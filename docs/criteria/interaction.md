@@ -1,0 +1,37 @@
+# Workspace dial and window zones
+
+Reprise must support these interactions offline, without an AI agent. Key assignments below are configurable proposals.
+
+## Workspace dial
+
+**DIAL-01** Show only workspaces authorised under AI-01, including in accessibility labels. Each sector has a distinct symbol and readable name. A check mark identifies the current workspace. Outline the candidate and preview its full name in the hub. Preserve sector directions across usage changes.
+
+**DIAL-02** Hold the dial shortcut to open the ring at the pointer. Point to a sector and release the trigger key to switch once. Hovering alone never switches. Releasing without choosing, releasing over the neutral hub or pressing Escape cancels. Preserve focus, workspace and layout on cancellation.
+
+**DIAL-03** A separate keyboard command opens the dial centred on the active window's display and leaves it open. Arrow keys reach every workspace, including overflow. Return or a click confirms. Escape cancels. VoiceOver announces names, current state and selection. Reduce Motion suppresses rotation.
+
+**DIAL-04** Keep every target inside the usable screen. Repositioning near a corner never preselects a sector under a stationary pointer. Long names with identical prefixes remain distinguishable. Offer an opaque, high-contrast setting. Both dial and zone overlays must communicate selection without colour, including over busy backgrounds.
+
+**DIAL-05** The first dial switches workspaces. The hub names the current action and previews its target. Reuse the same control for a future shortcut dial. Test Switch, Move and a sample layout in a model. Cancelling any of the three issues zero actions. Moving a window does not implicitly switch projects.
+
+## Window zones
+
+**ZONE-01** During a window drag, an exact modifier match reveals numbered zones on the pointer's display. Outline exactly one destination and preview its frame, even on a shared boundary. Crossing displays replaces the preview. Dropping on a valid target with the modifier held places only the dragged window, once.
+
+**ZONE-02** For a modifier-only drag, releasing that modifier cancels the preview. In either mode, Escape cancels the drop, and dropping outside all targets has no snap effect. Ordinary dragging, text selection and file dragging remain unaffected. Removing a display during a drag dismisses the overlay and keeps the window reachable.
+
+**ZONE-03** Users can resize boundaries visually, name layouts and set per-display defaults. During a drag, a layout shortcut takes precedence and keeps the selected zones visible after key release until mouse-up or Escape. Outside a drag it arranges recently focused eligible windows on the active display in the active workspace. Leave surplus windows untouched and unused zones empty. Follow AI-03 for temporary overrides.
+
+**ZONE-04** Respect the usable screen frame, including Dock and menu bar exclusions. With zero gaps and 5120 usable points, a 30/40/30 layout gives widths of 1536, 2048 and 1536. Place the active window centrally, the previous one left and the third right. Rounding on scaled displays must leave no unintended overlap or gap.
+
+**ZONE-05** One undo per drop or arrangement restores affected frames and displays subject to AI-05. Skip incompatible or unavailable windows and report them. Never substitute another project's window.
+
+**ZONE-06** A keyboard-only route can place the focused window in a single zone. VoiceOver announces the zone name or number, display and outcome. Verify a drop in zone 2 and undo with no changes to any other window.
+
+## Proposed defaults and manual checks
+
+Try Hyper + D for hold and point, Hyper + K for keyboard mode. Reject duplicate assignments. Preserve Alfred's Hyper + V. Try Shift alone for dragging and Hyper plus 1, 2, 3, 4 or 6 for centred focus, halves, 30/40/30, four columns or a three-column grid with two rows.
+
+Hyper combines Control, Option, Shift and Command. On an external keyboard and the built-in keyboard, drag with Hyper + 3. Release all keys before mouse-up. Expect one overlay, one drop and one undo. Test cancellation, Alfred and manual priority over AI-05 placement. Record focus and frames on the 5120 × 1440 ultrawide and laptop alone.
+
+Review 3, 8 and 12 workspaces at screen centre and all four corners over a busy document in light, dark and greyscale views. Check balanced spacing, clear hub hierarchy, no clipped labels and distinct current and candidate states. Repeat with VoiceOver and identical project names in separate contexts.

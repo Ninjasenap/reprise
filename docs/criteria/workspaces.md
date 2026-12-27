@@ -1,0 +1,43 @@
+# Project workspaces
+
+The user can leave project A open, work in B with the same apps, and return to A exactly where they stopped. These are acceptance targets. Each app and macOS version needs a live test.
+
+## Window ownership and switching
+
+**WS-01** Each managed window belongs to one workspace unless explicitly pinned across workspaces. Identify windows individually even when titles and app identifiers match. Leave unrelated windows unmanaged.
+
+**WS-02** Switching to B takes A's unpinned windows out of view. Returning restores display, position, size, stacking order, minimized state and focus without duplicates. Local app and window switchers show only current and pinned items.
+
+**WS-03** Opening an app through Reprise focuses its local window. If the running app has windows only in A, opening it in B requests one new window for B. A new window does not imply a new process or login. Repeating Open focuses that window. Explicit New asks for another. Test Dock clicks and external links separately. If routing fails, disclose the limitation and offer a direct Reprise shortcut. Never silently take another project's window.
+
+Bind a delayed window only to its original request and never pull focus back after a switch. Delay B's launch by five seconds, switch to A and manually open an identical window there. If authorship is ambiguous, claim neither. Offer a choice instead.
+
+**WS-04** Switch both displays together or each independently. In independent mode, switching the external display leaves laptop windows in place. Keep active windows reachable after disconnection. Restore the saved arrangement on reconnection.
+
+## Local windows and app sessions
+
+**WS-05** Edge opens a dedicated window with the project's ordered tabs. Revisiting preserves the selected tab and manual changes. Project links open in the matching window.
+
+**WS-06** Word opens a specified document or creates a blank one on request. Returning retains unsaved edits. If another workspace owns that document, offer to visit it. Never overwrite, duplicate or move it implicitly.
+
+**WS-07** ChatGPT opens a distinct window for each project and resumes its chosen conversation when supported. Verify both operations independently. If either fails, offer a dedicated browser window with a user-selected conversation link or manual selection. Leave existing chats untouched. Never send a message to establish a session.
+
+## Closing and recovery
+
+**WS-08** A local close affects only this workspace's unpinned windows. Honor save prompts and cancellation. Never quit a shared process during switching or local close. Label app-wide quit separately and disclose its scope.
+
+**WS-09** On normal exit, release managed windows. After a crash, all content must remain reachable without a working Reprise process. Offer recovery on relaunch. Reattach only unambiguous matches. Fail the second of three moves. Restore the previous placement where safe or report a partial result with each window reachable. Test missing documents, revoked permissions and unsupported windows separately.
+
+## Session evidence and workspace lifecycle
+
+**WS-10** Verify independent sessions per app separately from window ownership. If a required profile or account cannot be verified, stop before opening project data. In two Edge profiles at the same local origin, store distinct synthetic values under one local storage key. Reload both, change B and verify A stays unchanged. This establishes local storage separation only. Accounts, history and cloud data may still be shared.
+
+**WS-11** Create and name a workspace. Renaming preserves its stable ID and assignments. Move transfers just the chosen window and keeps the source workspace active by default. Switch transfers nothing. Pinning requires an explicit scope. Restart Reprise and verify names, membership and pins for uniquely identifiable windows. Report any that cannot be restored. Unpinning, detaching or retiring a workspace leaves affected documents open and reachable.
+
+## Two-project acceptance test
+
+1. Give A and B three local HTML tabs each, a disposable Word document and distinct test conversations. Use identical Edge window titles and a shared app identifier with different page markers.
+2. Leave A's Word edit unsaved. Give B different tab selection, focus and sizes. Alternate five times. Check content, focus, geometry and window counts after every switch.
+3. In B, edit a new Word document. Cancel local close at its save prompt. Verify both edits. Save B, complete local close and reopen B with a delayed window. Switch to A before it arrives. Verify A retains focus, tabs, conversation and unsaved edit while the new window belongs to B.
+4. Repeat after disconnecting and reconnecting the external display. Force quit only Reprise and verify recovery. Repeat recall with a wrong profile and check that no project data opens.
+5. Record OS and app versions and results per path, including direct launch and Dock routing. Distinguish native success, fallback, failure and untested. Browser success leaves native ChatGPT support unproven.
