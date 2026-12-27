@@ -4,20 +4,23 @@
 
 Reprise is a native macOS project in early development. The aim is to select a project on a dial, drag windows into zones, or ask an agent to restore a workspace. The same local rules should govern all three paths.
 
-**Phase 0 is in progress.** The Swift package contains a workspace model, layout and recall experiments, tests and opt-in macOS probes. There is no installable window manager or connected AI agent yet. See [results and limits](docs/delivery/phase-zero.md) before trying the probes.
+**Local prototype 0.1.0.** Reprise now builds as a menu bar app. Open the Krans dial, pause on a project for the Kompass preview, and select it to switch linked windows. Use Shift during a drag to preview drop zones. This build uses local rules and has no connected AI agent. Read the [native guide and limits](docs/delivery/native.md) and [feasibility results](docs/delivery/phase-zero.md).
 
 ## Try it locally
 
-Use a Mac with a Swift 6 toolchain and a macOS SDK. The deployment target is macOS 14. The [core tests](Tests/RepriseCoreTests) use synthetic projects by default. No downloaded reference project is required.
+Use a Mac with a Swift 6.2 or newer toolchain and a macOS SDK. The deployment target is macOS 14. The [core tests](Tests/RepriseCoreTests) use synthetic projects by default. No downloaded reference project is required.
 
 ```sh
 swift test
-open Design/dials.html
+Scripts/build-app.sh
+open artifacts/Reprise.app
 ```
 
-[Compare the dial designs](Design/dials.html) in a browser after checking out the repository. Click a project or use the arrow keys and Return after focusing a sector. Compare 3, 6, 8 or 12 workspaces in colour or greyscale. These Swedish sketches use invented projects and have no control over your desktop.
+Hyper combines Control, Option, Shift and Command. Press Hyper + K to open Krans. Link a focused window with Hyper + W. Repeat on another project, then switch between them. Accessibility permission is required for cross-app window control. Windows stay available through the Dock and live links last until you quit.
 
-[RepriseCore](Sources/RepriseCore) owns the model. [RepriseProbe](Sources/RepriseProbe) contains two separate experiments that open temporary windows. Run them only in a test session using the [probe instructions](docs/delivery/phase-zero.md#reproduce).
+[Compare the original dial designs](Design/dials.html) in a browser after checking out the repository. Click a project or use the arrow keys and Return after focusing a sector. Compare 3, 6, 8 or 12 workspaces in colour or greyscale. These Swedish sketches use invented projects and have no control over your desktop.
+
+[RepriseCore](Sources/RepriseCore) owns the model. [RepriseProbe](Sources/RepriseProbe) contains separate experiments that open temporary windows. Run them only in a test session using the [probe instructions](docs/delivery/phase-zero.md#reproduce).
 
 ## Start here
 

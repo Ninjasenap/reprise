@@ -18,10 +18,12 @@ struct RepriseProbe {
                 try await WindowFixture.control()
             case "windows":
                 try WindowFixture.run()
+            case "switch":
+                try SwitchFixture.run()
             case "edge":
                 try await EdgeProbe.run()
             default:
-                print("Usage: reprise-probe windows | edge")
+                print("Usage: reprise-probe windows | switch | edge")
                 exit(64)
             }
         } catch {

@@ -55,7 +55,16 @@ enum EdgeProbe {
                         fixture.counts[page, default: 0] > counts[page, default: 0]
                 }
         }
-        print("E1 observed one then two windows on one test process and six live pages. Tab order and membership unverified.")
+        print("E1 observed one then two windows on one test process and six live pages.")
+        // Check the generated snapshot only. Do not follow the user's normal profile.
+        for _ in 0..<18 {
+            if TabOrder.confirmed(in: root, base: base) {
+                print("E1 verified the two ordered three-tab groups in the fixture session file.")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        print("E1 inconclusive session file. Tab order and membership remain unverified.")
     }
 
     private static func testStorage(_ fixture: TabFixture, _ base: URL, _ sessions: Sessions) async throws {

@@ -6,11 +6,15 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "RepriseCore", targets: ["RepriseCore"]),
+        .executable(name: "Reprise", targets: ["RepriseApp"]),
         .executable(name: "reprise-probe", targets: ["RepriseProbe"])
     ],
     targets: [
         .target(name: "RepriseCore"),
+        .target(name: "RepriseMac", dependencies: ["RepriseCore"]),
+        .executableTarget(name: "RepriseApp", dependencies: ["RepriseCore", "RepriseMac"]),
         .executableTarget(name: "RepriseProbe", dependencies: ["RepriseCore"]),
+        .testTarget(name: "RepriseProbeTests", dependencies: ["RepriseProbe"]),
         .testTarget(name: "RepriseCoreTests", dependencies: ["RepriseCore"])
     ]
 )

@@ -1,6 +1,6 @@
 import CoreGraphics
 
-public enum ZoneLayout: Sendable {
+public enum ZoneLayout: String, Codable, Sendable {
     case focus, thirds, halves
 
     public static func focus(in frame: CGRect) -> [CGRect] {
@@ -89,6 +89,12 @@ public struct DialSelection<Action: Sendable>: Sendable {
             return
         }
         candidate = sector
+    }
+
+    /// A discrete target from a menu, a keyboard or a pointer after hit testing.
+    public mutating func highlight(_ index: Int?) {
+        guard !finished else { return }
+        candidate = index.flatMap { actions.indices.contains($0) ? $0 : nil }
     }
 
     public mutating func step(backwards: Bool = false) {

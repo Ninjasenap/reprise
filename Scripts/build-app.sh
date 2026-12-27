@@ -1,0 +1,52 @@
+#!/bin/bash
+set -euo pipefail
+unset CDPATH
+cd -P "$(dirname "$0")/.."
+
+target=artifacts/Reprise.app
+refuse() { echo "Refusing to overwrite an unrecognised bundle or follow a symlink." >&2; exit 1; }
+check_paths() {
+    local path links prior="$target/Contents/Info.plist"
+    for path in artifacts "$target" Packaging Packaging/Info.plist Packaging/Reprise.icns; do
+        [[ ! -L "$path" ]] || refuse
+    done
+    [[ -e "$target" ]] || return 0
+    links="$(find "$target" -type l -print -quit)" || refuse
+    [[ -d "$target" && -z "$links" ]] || refuse
+    [[ "$(plutil -extract CFBundleIdentifier raw "$prior")" == se.ninjasenap.Reprise ]] || refuse
+    [[ "$(plutil -extract RepriseLocalBuild raw "$prior")" == true ]] || refuse
+    codesign --verify --strict "$target" || refuse
+}
+
+check_paths
+swift build --configuration release --product Reprise
+binary="$(swift build --configuration release --show-bin-path)/Reprise"
+[[ ! -L "$binary" && -f "$binary" && -x "$binary" ]] || refuse
+check_paths
+mkdir -p artifacts
+stage="$(mktemp -d artifacts/.reprise.XXXXXXXX)"
+trap 'if [[ ! -d "$stage/prior.app" ]]; then rm -rf "$stage"; fi' EXIT
+bundle="$stage/Reprise.app"
+info="$bundle/Contents/Info.plist"
+mkdir -p "$bundle/Contents/MacOS"
+cp Packaging/Info.plist "$info"
+plutil -insert RepriseLocalBuild -bool true "$info"
+cp "$binary" "$bundle/Contents/MacOS/Reprise"
+if [[ -f Packaging/Reprise.icns ]]; then
+    mkdir -p "$bundle/Contents/Resources"
+    cp Packaging/Reprise.icns "$bundle/Contents/Resources/"
+    plutil -insert CFBundleIconFile -string Reprise.icns "$info"
+fi
+plutil -lint "$info"
+codesign --force --sign - --timestamp=none "$bundle"
+codesign --verify --strict "$bundle"
+
+# Preserve the previous build if publishing the verified bundle fails.
+check_paths
+if [[ -d "$target" ]]; then mv "$target" "$stage/prior.app"; fi
+if ! mv "$bundle" "$target"; then
+    if [[ -d "$stage/prior.app" ]]; then mv "$stage/prior.app" "$target"; fi
+    exit 1
+fi
+rm -rf "$stage/prior.app"
+echo "$PWD/$target"

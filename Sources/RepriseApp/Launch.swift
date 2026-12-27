@@ -1,0 +1,104 @@
+import AppKit
+import RepriseCore
+import RepriseMac
+import SwiftUI
+
+@main
+struct Launch {
+    @MainActor static func main() {
+        let application = NSApplication.shared
+        application.setActivationPolicy(.accessory)
+        let args = CommandLine.arguments
+        if let mode = args.dropFirst().first, ["--check-windows", "--fixture-window"].contains(mode) {
+            application.finishLaunching()
+            do {
+                if mode == "--fixture-window" { try WindowCheck.host() }
+                else { try WindowCheck.run() }
+            } catch {
+                print("Window check unavailable · \(error)")
+                exit(1)
+            }
+            return
+        }
+        if args.dropFirst().first == "--check-shortcuts" {
+            application.finishLaunching()
+            let hotkeys = HotKeys()
+            let failed = hotkeys.install { _, _ in }
+            hotkeys.uninstall()
+            print("Global shortcuts registered and released · \(8 - failed.count)/8")
+            if !failed.isEmpty { print("Unavailable shortcut IDs · \(failed)"); exit(1) }
+            return
+        }
+        if args.dropFirst().first == "--check-access" {
+            print(ManagedWindow.trusted ? "Accessibility available" : "Accessibility not granted")
+            return
+        }
+        if args.dropFirst().first == "--check-dial" {
+            application.finishLaunching()
+            do {
+                try DialCheck.run()
+                print("PASS · Krans, Kompass, selection and cancellation")
+            } catch {
+                print("Failed dial check · \(error)")
+                exit(1)
+            }
+            return
+        }
+        let delegate = AppDelegate()
+        application.delegate = delegate
+        withExtendedLifetime(delegate) { application.run() }
+    }
+}
+
+/// Synthetic windows only. No global shortcuts, AX calls, projects on disk or network.
+@MainActor
+private enum DialCheck {
+    enum Failure: Error { case failed(Int) }
+
+    static func run() throws {
+        guard let screen = NSScreen.main else { throw Failure.failed(#line) }
+        let book = try ProjectBook(names: ["Atlas", "Studio", "Analys", "Skriva", "Kod", "Arkiv"])
+        let choices = book.projects.map { DialItem(project: $0, apps: ["Microsoft Edge", "Microsoft Word", "ChatGPT"]) }
+        let pointer = CGPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY)
+        let dial = DialController { pointer }
+        var results: [UUID] = []
+        let show = { (held: Bool) in
+            dial.show(choices, active: book.active, held: held, screen: screen) { results.append($0) }
+        }
+        show(false)
+        guard dial.visible else { throw Failure.failed(#line) }
+        dial.key(124)
+        dial.key(124)
+        let end = Date(timeIntervalSinceNow: 0.62)
+        while Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.015)) }
+        guard NSApp.windows.contains(where: {
+            $0.isVisible && $0.contentView is NSHostingView<KompassView>
+        }), results.isEmpty else { throw Failure.failed(#line) }
+        dial.key(36)
+        dial.key(36)
+        show(false)
+        dial.key(124)
+        dial.key(53)
+        show(true)
+        dial.release()
+        guard results == [choices[1].id], !dial.visible else { throw Failure.failed(#line) }
+        var state = Krans(ids: choices.map(\.id), active: book.active, diameter: 392, opening: .zero)
+        state.step(backwards: false, at: .zero)
+        state.step(backwards: false, at: .zero)
+        let view = HStack(spacing: 12) {
+            KransView(items: choices, active: book.active, state: state, select: { _ in },
+                      changePage: {}, cancel: {}).frame(width: 392, height: 392)
+            KompassView(item: choices[1])
+        }.padding(24)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        guard let cg = renderer.cgImage, cg.width > 1000, cg.height > 700,
+              let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
+            throw Failure.failed(#line)
+        }
+        let path = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("artifacts", isDirectory: true)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+        try png.write(to: path.appendingPathComponent("krans.png"), options: .atomic)
+    }
+}
