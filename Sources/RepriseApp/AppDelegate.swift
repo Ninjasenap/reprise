@@ -18,9 +18,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var priorApplication: NSRunningApplication?
     private let file = URL.applicationSupportDirectory.appendingPathComponent("Reprise/projects.json")
     private lazy var drag = ShiftDrag(layout: { [weak self] in self?.desktop.active.layout ?? .focus },
-                                      allowed: { [weak self] in self?.desktop.allowed($0) == true },
+                                      allowed: { [weak self] window in
+        guard let self, !self.modal, !self.dial.visible else { return false }
+        return self.desktop.allowed(window)
+    },
                                       drop: { [weak self] window, placement in
-        self?.perform { try self?.desktop.place(window, in: placement) }
+        guard let self, !self.modal, !self.dial.visible else { return }
+        self.perform { try self.desktop.place(window, in: placement) }
     })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -117,8 +121,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func switchTo(_ id: UUID) throws {
         drag.cancel()
         desktop.rememberFocus()
-        try desktop.select(id)
+        let raised = try desktop.select(id)
         updateLabel()
+        if !raised { inform("Arbetsytan byttes. Kontrollera fönsterfokus.") }
     }
 
     private func updateLabel() {
@@ -148,12 +153,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catch {
             updateLabel()
             let detail: String
-            if error is ProjectBook.Failure {
+            if error as? ProjectBook.Failure == .invalidLocation {
+                detail = "Projektlistan är låst eller har osäkra filrättigheter. Kontrollera mappen Reprise i Bibliotek/Application Support."
+            } else if error is ProjectBook.Failure {
                 detail = "Välj ett unikt namn med 1 till 40 tecken. Du kan ha upp till 12 arbetsytor."
             } else if error is Desktop.Problem || error is LocalizedError {
                 detail = error.localizedDescription
             } else {
-                detail = "Kontrollera fönstren i Dock och behörigheten för Hjälpmedel."
+                detail = "Kontrollera fönstren i Dock och behörigheten för fönsterstyrning."
             }
             _ = prompt("Reprise kunde inte slutföra åtgärden", message: detail, button: "OK")
         }
@@ -178,11 +185,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("Ny arbetsyta…", to: edit) { try $0.editProject(new: true) }.isEnabled = items.count < 12
         add("Byt namn på aktiv arbetsyta…", to: edit) { try $0.editProject(new: false) }
         add("Ta bort aktiv arbetsyta…", to: edit) { owner in
-            guard owner.prompt("Ta bort \(desktop.active.name)?", message: "Endast en arbetsyta utan kopplade fönster kan tas bort.",
+            let project = desktop.active
+            guard owner.prompt("Ta bort \(project.name)?", message: "Endast en arbetsyta utan kopplade fönster kan tas bort. Eventuella Edge-profiler och deras data blir kvar på datorn.",
                                button: "Ta bort", cancel: true) != nil else { return }
-            try desktop.removeActive()
+            let raised = try desktop.removeActive(expected: project.id)
             owner.updateLabel()
-        }.isEnabled = items.count > 1
+            if !raised { owner.inform("Arbetsytan togs bort. Kontrollera fönsterfokus.") }
+        }.isEnabled = items.count > 1 && !opening
         menu.addItem(.separator())
         if !ManagedWindow.trusted {
             add("Aktivera fönsterstyrning…", to: menu) { $0.explainAccess() }
@@ -244,8 +253,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func choose(_ sender: NSMenuItem) {
         guard !modal, let command = sender.representedObject as? MenuCommand else { return }
+        let expected = desktop.active.id
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, !self.modal, self.desktop.active.id == expected else { return }
             perform { try command.run(self) }
         }
     }
@@ -258,31 +268,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func openBrowser() {
-        guard !opening else { return }
+        guard !opening, !modal else { return }
         let id = desktop.active.id
+        guard prompt("Öppna Edge för \(desktop.active.name)?",
+                     message: "Edge sparar historik, inloggningar och andra webbdata i en egen profilmapp. Den finns kvar när arbetsytan tas bort. En separat profil garanterar inte ett separat konto.",
+                     button: "Öppna Edge", cancel: true) != nil, desktop.active.id == id else { return }
         opening = true
         Task { [weak self] in
             guard let self else { return }
             defer { opening = false }
             do {
                 let window = try await browser.open(project: id)
-                guard desktop.active.id == id else {
+                guard !modal, !dial.visible, desktop.active.id == id else {
                     inform("Arbetsytan ändrades. Kontrollera Edge.")
                     return
                 }
                 try desktop.bindProjectWindow(window, to: id)
                 inform("Edge · " + desktop.active.name)
             } catch {
-                _ = prompt("Kontrollera Edge", message: error.localizedDescription, button: "OK")
+                if modal || dial.visible { inform("Kontrollera Edge i Dock") }
+                else { _ = prompt("Kontrollera Edge", message: error.localizedDescription, button: "OK") }
             }
         }
     }
 
     private func editProject(new: Bool) throws {
+        let active = desktop.active.id
         let name = prompt(new ? "Ny arbetsyta" : "Byt namn", message: "Välj ett namn med högst 40 tecken.",
                           initial: new ? "" : desktop.active.name, button: "Spara", cancel: true)
         guard let name else { return }
-        let active = desktop.active.id
+        guard desktop.active.id == active else { throw Desktop.Problem.changed }
         try desktop.edit {
             if new { _ = try $0.create(name) }
             else { try $0.rename(active, to: name) }
@@ -292,9 +307,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func explainAccess() {
         guard prompt("Styr dina fönster",
-                     message: "För att flytta och minimera fönster behöver Reprise åtkomst till Hjälpmedel. Det ger bred åtkomst till andra appar. Lägg till den här appen i Systeminställningar och öppna sedan menyn igen.",
+                     message: "Du kan använda Krans utan fönsterstyrning. På vissa versioner av macOS heter behörigheten Förbigå skydd för system och appar, på andra Hjälpmedel. Full kontroll ger möjlig åtkomst till alla dina data. Godkänn bara en version du litar på. Öppna sedan menyn igen.",
                      button: "Öppna inställningar", cancel: true) != nil else { return }
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") {
             NSWorkspace.shared.open(url)
         }
     }
@@ -353,6 +368,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func prompt(_ title: String, message: String, initial: String? = nil, button: String,
                         cancel: Bool = false) -> String? {
+        guard !modal else { return nil }
+        drag.cancel()
         if let app = NSWorkspace.shared.frontmostApplication, app != .current {
             priorApplication = app
         }

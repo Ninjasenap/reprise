@@ -29,7 +29,16 @@ public final class ManagedWindow {
         self.pid = pid
         self.launched = launched
         self.element = element
-        appName = app.localizedName ?? "App"
+        appName = Self.displayName(app.localizedName)
+    }
+
+    nonisolated static func displayName(_ name: String?) -> String {
+        guard let name, !name.isEmpty, name.utf8.count <= 256, name.count <= 64,
+              name.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
+              name.unicodeScalars.contains(where: {
+                  !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint
+              }) else { return "App" }
+        return name
     }
 
     public static func focused(in app: NSRunningApplication) throws -> ManagedWindow {
@@ -47,22 +56,48 @@ public final class ManagedWindow {
         if let fixture {
             guard fixture.processIdentifier == pid, fixture.isRunning else { throw Failure.unavailable }
         } else if launched == nil { throw Failure.unavailable }
-        let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, 0.5)
-        let raw = try read(kAXFocusedWindowAttribute, from: application)
-        guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { throw Failure.unavailable }
-        let window = ManagedWindow(app: app, pid: pid, launched: launched, element: raw as! AXUIElement, fixture: fixture)
+        let window = ManagedWindow(app: app, pid: pid, launched: launched,
+                                   element: try focusedElement(pid), fixture: fixture)
         AXUIElementSetMessagingTimeout(window.element, 0.5)
         try window.requireStandardWindow()
         guard try !window.minimized() else { throw Failure.unsupported }
         return window
     }
 
+    private static func focusedElement(_ pid: pid_t) throws -> AXUIElement {
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.5)
+        let raw = try read(kAXFocusedWindowAttribute, from: application)
+        guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { throw Failure.unavailable }
+        return raw as! AXUIElement
+    }
+
+    var appIsFrontmost: Bool {
+        !app.isTerminated && NSWorkspace.shared.frontmostApplication?.isEqual(app) == true
+    }
+
+    /// Validate the original handle after other potentially slow checks. Never
+    /// query the focused window of a different app if activation changed.
+    package func stillFocused() -> Bool {
+        guard appIsFrontmost, (try? requireStandardWindow()) != nil,
+              (try? minimized()) == false, let focused = try? Self.focusedElement(pid),
+              CFEqual(element, focused) else { return false }
+        return sameProcess && appIsFrontmost
+    }
+
     private var sameProcess: Bool {
         guard !app.isTerminated, app.processIdentifier == pid,
               let current = NSRunningApplication(processIdentifier: pid) else { return false }
-        if let fixture, !fixture.isRunning || fixture.processIdentifier != pid { return false }
-        return current.isEqual(app) && current.launchDate == launched
+        guard current.isEqual(app) else { return false }
+        let child = fixture.map { $0.isRunning && $0.processIdentifier == pid }
+        return Self.lifetimeMatches(launched, current: current.launchDate, childStillRunning: child)
+    }
+
+    // Only a retained child Process in the diagnostic harness can carry its own
+    // lifetime proof. A normal window always requires a stable launch date.
+    nonisolated static func lifetimeMatches(_ original: Date?, current: Date?, childStillRunning: Bool?) -> Bool {
+        if let childStillRunning { return childStillRunning }
+        return original != nil && original == current
     }
 
     public var alive: Bool {
@@ -80,9 +115,15 @@ public final class ManagedWindow {
         return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .invalidUIElement
     }
 
+    func matches(_ candidate: AXUIElement, owner: pid_t) -> Bool {
+        owner == pid && CFEqual(element, candidate) && alive
+    }
+
+    /// Ownership comparisons must not depend on two successful remote reads.
+    /// A temporary AX timeout cannot turn a known window into an unowned one.
     public func same(as other: ManagedWindow) -> Bool {
         pid == other.pid && launched == other.launched && app.isEqual(other.app)
-            && CFEqual(element, other.element) && alive && other.alive
+            && CFEqual(element, other.element)
     }
 
     public func frame() throws -> CGRect {
@@ -127,7 +168,7 @@ public final class ManagedWindow {
             try setOrigin()
             observed = try self.frame()
         }
-        guard Self.matches(observed, frame) else { throw Failure.unconfirmed }
+        guard Self.matches(observed, frame), try !minimized() else { throw Failure.unconfirmed }
     }
 
     public func minimized() throws -> Bool {
@@ -141,7 +182,8 @@ public final class ManagedWindow {
         try requireWritable(kAXMinimizedAttribute)
         try apply(kAXMinimizedAttribute, value ? kCFBooleanTrue : kCFBooleanFalse)
         // A successful AX write can precede the Dock animation's state update.
-        for _ in 0..<12 {
+        let deadline = ContinuousClock.now + .milliseconds(240)
+        while ContinuousClock.now < deadline {
             if try minimized() == value { return }
             Thread.sleep(forTimeInterval: 0.02)
         }

@@ -7,3 +7,17 @@ xcuserdata/
 *.xcuserstate
 /.local/
 /artifacts/
+.env
+.env.*
+*.p12
+*.p8
+*.key
+*.pem
+*.mobileprovision
+*.provisionprofile
+*.cer
+*.xcarchive
+*.dSYM
+*.app/
+*.dmg
+*.pkg

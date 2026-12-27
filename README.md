@@ -4,15 +4,16 @@
 
 Reprise is a native macOS project in early development. The aim is to select a project on a dial, drag windows into zones, or ask an agent to restore a workspace. The same local rules should govern all three paths.
 
-**Local prototype 0.1.0.** Reprise now builds as a menu bar app. Open the Krans dial, pause on a project for the Kompass preview, and select it to switch linked windows. Use Shift during a drag to preview drop zones. This build uses local rules and has no connected AI agent. Read the [native guide and limits](docs/delivery/native.md) and [feasibility results](docs/delivery/phase-zero.md).
+**Development build 0.1.1. No supported binary release.** Reprise builds as a menu bar app. Open the Krans dial, pause on a project for the Kompass preview, and select it to switch linked windows. Use Shift during a drag to preview drop zones. This build uses local rules and has no connected AI agent. Read the [native guide and limits](docs/delivery/native.md) and [feasibility results](docs/delivery/phase-zero.md).
+
+Read the [security and data handling notes](SECURITY.md) and [release blockers](docs/delivery/release-review.md) before granting any access. A full desktop permission may expose all of your data. Start with the unprivileged dial in a test account.
 
 ## Try it locally
 
 Use a Mac with a Swift 6.2 or newer toolchain and a macOS SDK. The deployment target is macOS 14. The [core tests](Tests/RepriseCoreTests) use synthetic projects by default. No downloaded reference project is required.
 
 ```sh
-swift test
-Scripts/build-app.sh
+Scripts/check-source.sh
 open artifacts/Reprise.app
 ```
 
@@ -32,6 +33,10 @@ Hyper combines Control, Option, Shift and Command. Press Hyper + K to open Krans
 | How does Reprise remember, learn and respond to an agent? | [Project recall and learning](docs/criteria/intelligence.md) |
 | Where will a new app, action or connector fit? | [Proposed architecture](docs/architecture.md) |
 | What can a single agent verify in one task? | [First work items](docs/delivery/work-items.md) · [Contributor instructions](AGENTS.md) |
+
+## Licence
+
+Reprise source code and documentation are available under the [MIT License](LICENSE). The external projects credited below retain their respective licences.
 
 ## Inspiration and credit
 

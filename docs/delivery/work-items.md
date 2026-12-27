@@ -52,3 +52,7 @@ Start with W1 and W2 on an isolated fixture. Then use only disposable project wi
 Run the [two-project test](../criteria/workspaces.md#two-project-acceptance-test) only once the component checks can be repeated safely. Compare A and B before and after each switch, including the first after restarting Reprise. Repeat the same recall through the agent and the local command. Record direct results separately from Dock, agent, profile and web fallbacks.
 
 A wrong project, lost unsaved work, stranded window or disclosure outside the permitted context blocks the affected path. A successful simulation cannot waive a failing live check. Report proven paths, unsupported paths and the smallest next decision before expanding scope.
+
+## Final step · Independent release review
+
+Run the [release review](release-review.md) after functional acceptance and again for the exact build being shipped. Record the revision, environment, commands, observed outcomes and residual risks. Keep public source separate from an approved download. Do not offer the app for sale while a release blocker remains.

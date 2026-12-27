@@ -8,6 +8,7 @@ struct Launch {
     @MainActor static func main() {
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)
+        #if DEBUG
         let args = CommandLine.arguments
         if let mode = args.dropFirst().first, ["--check-windows", "--fixture-window"].contains(mode) {
             application.finishLaunching()
@@ -44,12 +45,14 @@ struct Launch {
             }
             return
         }
+        #endif
         let delegate = AppDelegate()
         application.delegate = delegate
         withExtendedLifetime(delegate) { application.run() }
     }
 }
 
+#if DEBUG
 /// Synthetic windows only. No global shortcuts, AX calls, projects on disk or network.
 @MainActor
 private enum DialCheck {
@@ -96,9 +99,10 @@ private enum DialCheck {
               let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
             throw Failure.failed(#line)
         }
-        let path = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            .appendingPathComponent("artifacts", isDirectory: true)
-        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
-        try png.write(to: path.appendingPathComponent("krans.png"), options: .atomic)
+        let path = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Reprise-\(UUID().uuidString).png")
+        try png.write(to: path, options: .withoutOverwriting)
+        print("Preview · \(path.path)")
     }
 }
+#endif

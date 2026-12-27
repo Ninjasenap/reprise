@@ -1,6 +1,28 @@
 import AppKit
 import RepriseCore
 
+enum DragSafety {
+    static let events: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+
+    static func shiftOnly(_ flags: NSEvent.ModifierFlags) -> Bool {
+        flags.intersection(.deviceIndependentFlagsMask) == .shift
+    }
+
+    static func canFinish(escape: Bool, leftDown: Bool) -> Bool {
+        // A delayed mouse-up may arrive after the next press.
+        !escape && !leftDown
+    }
+
+    /// Both the pointer and the frame must translate together. Ignore text
+    /// selection, file drags, resizing and incidental motion near the anchor.
+    static func translated(from start: CGRect, to end: CGRect, anchor: CGPoint, point: CGPoint) -> Bool {
+        guard start.size == end.size, start.contains(anchor), end.contains(point) else { return false }
+        let dx = end.minX - start.minX, dy = end.minY - start.minY
+        let px = point.x - anchor.x, py = point.y - anchor.y
+        return hypot(dx, dy) >= 5 && hypot(px, py) >= 5 && abs(dx - px) <= 3 && abs(dy - py) <= 3
+    }
+}
+
 /// Observes only drags of the already focused window. The caller owns placement
 /// and undo. No event is consumed or retained.
 @MainActor
@@ -36,9 +58,7 @@ public final class ShiftDrag {
 
     public func start() {
         guard monitor == nil, ManagedWindow.trusted else { return }
-        monitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .flagsChanged]
-        ) { [weak self] event in
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: DragSafety.events) { [weak self] event in
             self?.receive(event)
         }
         guard monitor != nil else { return }
@@ -68,8 +88,8 @@ public final class ShiftDrag {
     public func latch(_ layout: ZoneLayout) -> Bool {
         guard var current = gesture, current.dragged, leftDown else { return false }
         guard !escapeDown else { cancel(); return false }
-        guard current.verified || moving(current, at: NSEvent.mouseLocation),
-              stillFocused(current) else { return false }
+        guard current.verified || moving(current, at: NSEvent.mouseLocation) else { return false }
+        guard stillFocused(current) else { cancel(); return false }
         current.verified = true
         current.layout = layout
         current.drag.latch(layout)
@@ -110,18 +130,16 @@ public final class ShiftDrag {
             RunLoop.main.add(timer, forMode: .common)
         case .leftMouseDragged:
             gesture?.dragged = true
-        case .flagsChanged:
-            if gesture?.dragged == true { sample() }
         case .leftMouseUp:
-            let shift = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .shift
-            finish(at: position(event), shift: shift)
+            finish(at: position(event), shift: DragSafety.shiftOnly(event.modifierFlags))
         default:
             break
         }
     }
 
     private func sample() {
-        guard let current = gesture, ManagedWindow.trusted, !escapeDown else { cancel(); return }
+        guard let current = gesture, ManagedWindow.trusted else { cancel(); return }
+        if current.dragged && (!current.window.appIsFrontmost || escapeDown) { cancel(); return }
         // A monitor can miss mouse-up. Allow any queued mouse-up to run first.
         guard leftDown else {
             timer?.invalidate()
@@ -132,7 +150,7 @@ public final class ShiftDrag {
             return
         }
         guard current.dragged else { return }
-        let shift = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask) == .shift
+        let shift = DragSafety.shiftOnly(NSEvent.modifierFlags)
         let point = NSEvent.mouseLocation
         guard current.latched || shift else { overlay.hide(); return }
         // Avoid AX round trips on every frame once actual motion is confirmed.
@@ -161,7 +179,8 @@ public final class ShiftDrag {
         guard current.dragged, current.latched || shift, !escapeDown,
               let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }),
               let placement = current.drag.drop(at: point, in: screen.visibleFrame, modifierOnly: shift),
-              moving(current, at: point), stillFocused(current) else { return }
+              moving(current, at: point), stillFocused(current),
+              DragSafety.canFinish(escape: escapeDown, leftDown: leftDown) else { return }
         drop(current.window, placement)
     }
 
@@ -171,19 +190,11 @@ public final class ShiftDrag {
     }
 
     private func stillFocused(_ current: Gesture) -> Bool {
-        guard let focused = frontWindow(), current.window.same(as: focused) else { return false }
-        return allowed(current.window)
+        allowed(current.window) && current.window.stillFocused()
     }
 
-    /// Text selections and dragged files leave the window stationary. Resizing
-    /// changes its size. Require translation matching the pointer in both axes.
     private func moving(_ current: Gesture, at point: CGPoint) -> Bool {
-        guard let frame = try? current.window.frame(), frame.size == current.frame.size,
-              frame.contains(point) else { return false }
-        let dx = frame.minX - current.frame.minX
-        let dy = frame.minY - current.frame.minY
-        return hypot(dx, dy) >= 5
-            && abs(dx - (point.x - current.anchor.x)) <= 3
-            && abs(dy - (point.y - current.anchor.y)) <= 3
+        guard let frame = try? current.window.frame() else { return false }
+        return DragSafety.translated(from: current.frame, to: frame, anchor: current.anchor, point: point)
     }
 }

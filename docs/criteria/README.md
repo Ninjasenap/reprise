@@ -16,6 +16,7 @@ Later he asks “Ta fram fönster för att jag ska kunna jobba med projekt A”.
 | Workspace dial | One deliberate gesture selects the right workspace. Cancelling leaves the desktop untouched. The same control can later present shortcuts. | [DIAL-01 through DIAL-05](interaction.md) |
 | Manual placement | Drag with a modifier to place one window. Use a layout shortcut to arrange a group. One undo reverses the placement. | [ZONE-01 through ZONE-06](interaction.md) |
 | Recall and learning | Resume the saved arrangement per project and screen setup. The agent can explain its choices, respect a correction and recover from an interrupted request. | [AI-01 through AI-10](intelligence.md) |
+| Release quality | Reproduce the build from clean source, assess data access and recovery, verify the binary and document independent findings against the tested revision. | [Final release checks](../delivery/release-review.md) |
 
 ## What “separate” means
 

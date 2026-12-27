@@ -14,6 +14,8 @@ let package = Package(
         .target(name: "RepriseMac", dependencies: ["RepriseCore"]),
         .executableTarget(name: "RepriseApp", dependencies: ["RepriseCore", "RepriseMac"]),
         .executableTarget(name: "RepriseProbe", dependencies: ["RepriseCore"]),
+        .testTarget(name: "RepriseAppTests", dependencies: ["RepriseApp", "RepriseCore"]),
+        .testTarget(name: "RepriseMacTests", dependencies: ["RepriseMac", "RepriseCore"]),
         .testTarget(name: "RepriseProbeTests", dependencies: ["RepriseProbe"]),
         .testTarget(name: "RepriseCoreTests", dependencies: ["RepriseCore"])
     ]

@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Darwin
 import Security
 
@@ -8,12 +9,12 @@ public final class ProjectBrowser {
     private struct Session {
         let app: NSRunningApplication
         let launched: Date
-        let directory: FileHandle
+        let profile: Profile
         var window: ManagedWindow?
     }
 
     private enum Failure: String, LocalizedError {
-        case permission = "Ge Reprise åtkomst under Integritet och säkerhet > Hjälpmedel."
+        case permission = "Reprise saknar åtkomst till fönsterstyrning."
         case identity = "Reprise kunde inte verifiera Microsoft Edge i mappen Program."
         case policy = "macOS eller en Edge-policy hindrar Reprise från att välja en separat profil."
         case profile = "Reprise kunde inte bekräfta att projektets profilmapp är privat."
@@ -24,7 +25,7 @@ public final class ProjectBrowser {
         var errorDescription: String? { rawValue }
     }
 
-    private static let bundleID = "com.microsoft.edgemac"
+    private nonisolated static let bundleID = "com.microsoft.edgemac"
     private static let bundle = URL(fileURLWithPath: "/Applications/Microsoft Edge.app", isDirectory: true)
     private static let executable = bundle.appendingPathComponent("Contents/MacOS/Microsoft Edge")
     private var sessions: [UUID: Session] = [:]
@@ -47,12 +48,12 @@ public final class ProjectBrowser {
               ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil,
               !CFPreferencesAppValueIsForced("UserDataDir" as CFString, Self.bundleID as CFString)
         else { throw Failure.policy }
-        try await Self.verifyInstallation(Self.bundle, Self.executable, Self.bundleID)
+        try await Self.verifyInstallation(Self.bundle, Self.executable)
         try Task.checkCancellation()
         guard ManagedWindow.trusted else { throw Failure.permission }
 
-        let (profile, fd) = try Self.profile(project)
-        let directory = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        let profile = try Profile(root: .applicationSupportDirectory, project: project)
+        let fd = profile.fd
         // Serialize launches across Reprise instances. Never follow or remove a stale Edge lock.
         var metadata = stat()
         guard flock(fd, LOCK_EX | LOCK_NB) == 0,
@@ -66,10 +67,11 @@ public final class ProjectBrowser {
         config.promptsUserIfNeeded = false
         config.activates = false
         config.arguments = [
-            "--user-data-dir=" + profile.path, "--no-first-run", "--no-default-browser-check",
+            "--user-data-dir=" + profile.url.path, "--no-first-run", "--no-default-browser-check",
             "--disable-background-mode", "--new-window", "about:blank"
         ]
         let existing = NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID)
+        try profile.validate()
         let started = Date()
         let app: NSRunningApplication
         do { app = try await NSWorkspace.shared.openApplication(at: Self.bundle, configuration: config) }
@@ -80,79 +82,160 @@ public final class ProjectBrowser {
               app.executableURL?.path == Self.executable.path, let launched = app.launchDate,
               launched >= started.addingTimeInterval(-1) else { throw Failure.uncertain }
         // Keep the launch reservation if the caller cancels or the window is slow to appear.
-        let session = Session(app: app, launched: launched, directory: directory)
+        let session = Session(app: app, launched: launched, profile: profile)
         sessions[project] = session
         return try await resolve(session, project: project)
     }
 
     private func resolve(_ session: Session, project: UUID) async throws -> ManagedWindow {
         let app = session.app
-        let fd = session.directory.fileDescriptor
         let pid = app.processIdentifier
+        try Task.checkCancellation()
+        try session.profile.validate()
+        try await Task.detached(priority: .userInitiated) { try Self.verifyRunning(pid) }.value
         let deadline = ContinuousClock.now + .seconds(15)
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             guard ManagedWindow.trusted else { throw Failure.permission }
-            guard !app.isTerminated, app.launchDate == session.launched else { throw Failure.uncertain }
-            let ownsProfile = Self.ownsLock(fd, pid: pid)
-            if let window = session.window {
-                guard ownsProfile, window.alive else { throw Failure.uncertain }
-                return window
-            }
-            if ownsProfile, app.isFinishedLaunching,
-               let window = try? ManagedWindow.focused(in: app), window.alive,
-               Self.ownsLock(fd, pid: pid) {
+            guard !app.isTerminated, app.processIdentifier == pid, app.launchDate == session.launched,
+                  NSRunningApplication(processIdentifier: pid)?.isEqual(app) == true else { throw Failure.uncertain }
+            try session.profile.validate()
+            if app.isFinishedLaunching, session.profile.ownsLock(pid: pid),
+               let window = try Self.uniqueWindow(in: app, cached: session.window) {
+                try Task.checkCancellation()
+                guard ManagedWindow.trusted else { throw Failure.permission }
+                try session.profile.validate()
+                guard session.profile.ownsLock(pid: pid) else { throw Failure.uncertain }
                 sessions[project]?.window = window
                 return window
             }
+            if session.window != nil { throw Failure.uncertain }
             try await Task.sleep(for: .milliseconds(150))
         }
         throw Failure.uncertain
     }
 
-    // Validate the fixed installation off the UI thread before running any code.
-    private nonisolated static func verifyInstallation(_ url: URL, _ binary: URL, _ identifier: String) async throws {
-        let rule = "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"UBF8T346G9\""
+    // The same Apple-issued Developer ID Application requirement applies to disk and process.
+    nonisolated static func edgeRequirement() throws -> SecRequirement {
+        let rule = """
+        anchor apple generic and identifier "\(bundleID)"
+        and certificate 1[field.1.2.840.113635.100.6.2.6]
+        and certificate leaf[field.1.2.840.113635.100.6.1.13]
+        and certificate leaf[subject.OU] = "UBF8T346G9"
+        """
         var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess,
+              let requirement else { throw Failure.identity }
+        return requirement
+    }
+
+    private nonisolated static func verifyInstallation(_ url: URL, _ binary: URL) async throws {
         var code: SecStaticCode?
         guard binary.resolvingSymlinksInPath().path == binary.path,
-              let installation = Bundle(url: url), installation.bundleIdentifier == identifier,
+              let installation = Bundle(url: url), installation.bundleIdentifier == bundleID,
               installation.executableURL?.path == binary.path,
-              SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess, let requirement,
               SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
-              SecStaticCodeCheckValidity(code, .noNetworkAccess, requirement) == errSecSuccess
+              SecStaticCodeCheckValidity(code, .noNetworkAccess, try edgeRequirement()) == errSecSuccess
         else { throw Failure.identity }
     }
 
-    private static func profile(_ project: UUID) throws -> (URL, Int32) {
-        var url = URL.applicationSupportDirectory
-        let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY
-        var fd = Darwin.open(url.path, flags)
-        guard fd >= 0 else { throw Failure.profile }
-        do {
-            for name in ["Reprise", "Browser", project.uuidString] {
-                guard mkdirat(fd, name, 0o700) == 0 || errno == EEXIST else { throw Failure.profile }
-                let next = openat(fd, name, flags)
-                guard next >= 0 else { throw Failure.profile }
-                close(fd)
-                fd = next
-                var info = stat()
-                guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o022 == 0,
-                      name == "Reprise" || info.st_mode & 0o777 == 0o700 else { throw Failure.profile }
-                url.appendPathComponent(name, isDirectory: true)
-            }
-            return (url, fd)
-        } catch {
-            close(fd)
-            throw error
-        }
+    nonisolated static func verifyRunning(_ pid: pid_t) throws {
+        let attributes = [kSecGuestAttributePid as String: NSNumber(value: pid)] as CFDictionary
+        var code: SecCode?
+        guard pid > 0, SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
+              SecCodeCheckValidity(code, .noNetworkAccess, try edgeRequirement()) == errSecSuccess
+        else { throw Failure.identity }
     }
 
-    private static func ownsLock(_ fd: Int32, pid: pid_t) -> Bool {
-        var bytes = [UInt8](repeating: 0, count: Int(PATH_MAX))
-        let count = readlinkat(fd, "SingletonLock", &bytes, bytes.count)
-        guard count > 0, count < bytes.count else { return false }
-        let suffix = "-\(pid)".utf8
-        return count > suffix.count && bytes.prefix(count).suffix(suffix.count).elementsEqual(suffix)
+    // Only the dedicated process is queried. Ambiguity must never select a different document.
+    private static func uniqueWindow(in app: NSRunningApplication, cached: ManagedWindow?) throws -> ManagedWindow? {
+        let pid = app.processIdentifier
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.5)
+        func read(_ key: String, _ element: AXUIElement) -> CFTypeRef? {
+            var value: CFTypeRef?
+            return AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success ? value : nil
+        }
+        guard let windows = read(kAXWindowsAttribute, application) as? [AnyObject] else { return nil }
+        let raw = try soleWindow(in: windows, pid: pid) { value -> pid_t? in
+            guard CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            var owner: pid_t = 0
+            return AXUIElementGetPid(value as! AXUIElement, &owner) == .success ? owner : nil
+        }
+        guard let raw else { return nil }
+        let element = raw as! AXUIElement
+        AXUIElementSetMessagingTimeout(element, 0.5)
+        guard read(kAXRoleAttribute, element) as? String == kAXWindowRole,
+              read(kAXSubroleAttribute, element) as? String == kAXStandardWindowSubrole,
+              let window = cached ?? (try? ManagedWindow.focused(in: app)) else { return nil }
+        guard window.matches(element, owner: pid) else { throw Failure.uncertain }
+        return window
+    }
+
+    nonisolated static func soleWindow<T>(in windows: [T], pid: pid_t, owner: (T) -> pid_t?) throws -> T? {
+        guard let only = windows.first else { return nil }
+        guard windows.count == 1, pid > 0, owner(only) == pid else { throw Failure.uncertain }
+        return only
+    }
+
+    /// Pin each directory while the session lives. Reopen without creating before trusting a path again.
+    struct Profile {
+        private let root: URL
+        private let project: UUID
+        private let directories: [FileHandle]
+        let url: URL
+        var fd: Int32 { directories[directories.count - 1].fileDescriptor }
+
+        init(root: URL, project: UUID, create: Bool = true) throws {
+            self.root = root
+            self.project = project
+            let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY
+            var fd = Darwin.open(root.path, flags)
+            guard fd >= 0 else { throw Failure.profile }
+            var handles = [FileHandle(fileDescriptor: fd, closeOnDealloc: true)]
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o022 == 0
+            else { throw Failure.profile }
+            var path = root
+            for name in ["Reprise", "Browser", project.uuidString] {
+                if create, mkdirat(fd, name, 0o700) != 0, errno != EEXIST { throw Failure.profile }
+                fd = openat(fd, name, flags)
+                guard fd >= 0 else { throw Failure.profile }
+                handles.append(FileHandle(fileDescriptor: fd, closeOnDealloc: true))
+                guard fstat(fd, &info) == 0, Self.privateMode(info) else { throw Failure.profile }
+                if let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) {
+                    acl_free(UnsafeMutableRawPointer(acl))
+                    throw Failure.profile
+                }
+                guard errno == ENOENT else { throw Failure.profile }
+                path.appendPathComponent(name, isDirectory: true)
+            }
+            directories = handles
+            url = path
+        }
+
+        static func privateMode(_ info: stat) -> Bool {
+            info.st_uid == geteuid() && info.st_mode & 0o7777 == 0o700
+        }
+
+        func validate() throws {
+            let current = try Profile(root: root, project: project, create: false)
+            for (pinned, reopened) in zip(directories, current.directories) {
+                var old = stat(), new = stat()
+                guard fstat(pinned.fileDescriptor, &old) == 0, fstat(reopened.fileDescriptor, &new) == 0,
+                      old.st_dev == new.st_dev, old.st_ino == new.st_ino else { throw Failure.profile }
+            }
+        }
+
+        func ownsLock(pid: pid_t) -> Bool {
+            var info = stat()
+            guard pid > 0, fstatat(fd, "SingletonLock", &info, AT_SYMLINK_NOFOLLOW) == 0,
+                  info.st_uid == geteuid(), info.st_mode & S_IFMT == S_IFLNK else { return false }
+            var bytes = [UInt8](repeating: 0, count: Int(PATH_MAX))
+            let count = readlinkat(fd, "SingletonLock", &bytes, bytes.count)
+            let suffix = "-\(pid)".utf8
+            return count > suffix.count && count < bytes.count && !bytes.prefix(count).contains(UInt8(ascii: "/"))
+                && bytes.prefix(count).suffix(suffix.count).elementsEqual(suffix)
+        }
     }
 }

@@ -16,11 +16,13 @@ The following commands require a logged-in desktop. Run them separately in a dis
 ```sh
 swift run reprise-probe windows
 swift run reprise-probe switch
+swift run reprise-probe placement
 swift run reprise-probe edge
 ```
 
 - **windows** briefly shows two AppKit windows containing invented text. The fixture terminates its own controller, verifies visibility and text, then closes both windows.
 - **switch** binds two disposable AppKit windows to separate projects. Each A → B → A cycle edits a synthetic draft and checks window identity, geometry, minimization and onscreen state. It releases both windows before closing them.
+- **placement** opens one synthetic draft for up to 90 seconds. With an authorized Reprise already running and the default 30/40/30 layout, focus only that test window. Press Hyper + 1 and then Hyper + Z after observing placement. It accepts both geometries within two points and checks that the draft survived. This passive check sends no input. Prefer a LaunchServices-launched test app so the window has a stable launch date.
 - **edge** requires Microsoft Edge in Applications. It starts a short-lived HTTP listener on IPv4 loopback, launches Edge with newly created user data directories and opens only generated local pages. Leave the test windows alone and avoid opening links during the run. Browser background traffic and keychain behaviour have not been independently measured. Let the command finish. It terminates only the processes it started and removes its own test directories after checking for live locks. A cleanup timeout or abrupt interruption can leave data in the system temporary directory with the prefix `Reprise-Edge-`. Confirm no test process still uses a directory before removing it.
 - **Dial sketches** run offline via `open Design/dials.html`. This is a design comparison. The sketches do not call the Swift package or switch live workspaces.
 

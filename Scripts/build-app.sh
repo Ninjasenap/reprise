@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 unset CDPATH
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 cd -P "$(dirname "$0")/.."
 
 target=artifacts/Reprise.app
@@ -19,7 +20,7 @@ check_paths() {
 }
 
 check_paths
-swift build --configuration release --product Reprise
+swift build --configuration release --product Reprise -Xswiftc -warnings-as-errors
 binary="$(swift build --configuration release --show-bin-path)/Reprise"
 [[ ! -L "$binary" && -f "$binary" && -x "$binary" ]] || refuse
 check_paths
@@ -32,13 +33,12 @@ mkdir -p "$bundle/Contents/MacOS"
 cp Packaging/Info.plist "$info"
 plutil -insert RepriseLocalBuild -bool true "$info"
 cp "$binary" "$bundle/Contents/MacOS/Reprise"
-if [[ -f Packaging/Reprise.icns ]]; then
-    mkdir -p "$bundle/Contents/Resources"
-    cp Packaging/Reprise.icns "$bundle/Contents/Resources/"
-    plutil -insert CFBundleIconFile -string Reprise.icns "$info"
-fi
+mkdir -p "$bundle/Contents/Resources"
+cp Packaging/Reprise.icns "$bundle/Contents/Resources/"
+plutil -insert CFBundleIconFile -string Reprise.icns "$info"
 plutil -lint "$info"
-codesign --force --sign - --timestamp=none "$bundle"
+strip -S "$bundle/Contents/MacOS/Reprise"
+codesign --force --sign - --options runtime --timestamp=none "$bundle"
 codesign --verify --strict "$bundle"
 
 # Preserve the previous build if publishing the verified bundle fails.

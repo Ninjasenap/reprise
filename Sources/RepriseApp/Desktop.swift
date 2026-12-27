@@ -26,34 +26,31 @@ final class Desktop {
         case incomplete = "Några fönster kunde inte återställas. Kontrollera Dock."
         case unsupported = "Appen kunde inte bekräfta placeringen. Reprise försökte återställa den."
         case noGroup = "Koppla först ett fönster på den här skärmen med Hyper + W."
-        case noPermission = "Ge Reprise åtkomst under Integritet och säkerhet > Hjälpmedel."
+        case noPermission = "Fönsterstyrning saknar åtkomst. Öppna Reprises meny för mer information."
+        case changed = "Arbetsytan har ändrats. Försök igen."
         var errorDescription: String? { rawValue }
     }
 
     init(storage: URL) throws {
         self.storage = storage
-        if FileManager.default.fileExists(atPath: storage.path) {
-            book = try ProjectBook.load(from: storage)
-        } else {
-            book = try ProjectBook(names: ["Atlas", "Studio", "Analys", "Skriva", "Kod", "Arkiv"])
-            try book.save(to: storage)
-        }
+        book = try ProjectBook.loadOrCreate(at: storage, names: ["Atlas", "Studio", "Analys", "Skriva", "Kod", "Arkiv"])
     }
 
     func edit(_ body: (inout ProjectBook) throws -> Void) throws {
         var next = book
         try body(&next)
-        try next.save(to: storage)
+        try next.save(to: storage, replacing: book)
         book = next
     }
 
-    func removeActive() throws {
+    func removeActive(expected: UUID) throws -> Bool {
+        guard book.active == expected else { throw Problem.changed }
         prune()
         guard group.windows(in: book.active).isEmpty else { throw Problem.inUse }
         let target = book.active
         var next = book
         try next.remove(target)
-        try transition(next)
+        return try transition(next)
     }
 
     private func prune() {
@@ -77,7 +74,9 @@ final class Desktop {
     func front() throws -> Window {
         guard Window.trusted else { throw Problem.noPermission }
         guard let app = NSWorkspace.shared.frontmostApplication else { throw Problem.noWindow }
-        return canonical(try Window.focused(in: app))
+        let current = canonical(try Window.focused(in: app))
+        guard current.stillFocused() else { throw Problem.noWindow }
+        return current
     }
 
     func rememberFocus() {
@@ -101,29 +100,37 @@ final class Desktop {
         guard id == book.active else { throw Problem.wrongOwner }
         let window = canonical(handle)
         guard allowed(window) else { throw Problem.wrongOwner }
+        let hidden = try window.minimized()
+        do {
+            if hidden { try window.setMinimized(false) }
+            try window.raise()
+        } catch {
+            if hidden { try? window.setMinimized(true) }
+            throw error
+        }
         group.bind(window, to: id)
-        if try window.minimized() { try window.setMinimized(false) }
-        try window.raise()
         group.touch(window)
     }
 
-    func select(_ id: UUID) throws {
+    func select(_ id: UUID) throws -> Bool {
         var next = book
         try next.select(id)
-        try transition(next)
+        return try transition(next)
     }
 
-    private func transition(_ next: ProjectBook) throws {
+    // Saving is the commit point. Failure to raise a window afterwards does not undo a switch.
+    private func transition(_ next: ProjectBook) throws -> Bool {
         prune()
         if !group.all.isEmpty && !Window.trusted { throw Problem.noPermission }
         try group.transition(to: next.active, read: { try $0.minimized() },
                              write: { try $0.setMinimized($1) }) {
-            try next.save(to: storage)
+            try next.save(to: storage, replacing: book)
         }
         book = next
         undo = []
         let first = group.windows(in: next.active).first { (try? $0.minimized()) == false }
-        if let first { try first.raise() }
+        guard let first else { return true }
+        do { try first.raise(); return true } catch { return false }
     }
 
     func release() -> Int {

@@ -20,10 +20,12 @@ struct RepriseProbe {
                 try WindowFixture.run()
             case "switch":
                 try SwitchFixture.run()
+            case "placement":
+                try PlacementFixture.run()
             case "edge":
                 try await EdgeProbe.run()
             default:
-                print("Usage: reprise-probe windows | switch | edge")
+                print("Usage: reprise-probe windows | switch | placement | edge")
                 exit(64)
             }
         } catch {

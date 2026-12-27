@@ -1,4 +1,4 @@
-# Native prototype · 0.1.0
+# Native prototype · 0.1.1
 
 ## What works together
 
@@ -22,28 +22,30 @@ Hyper means Control, Option, Shift and Command together. Physical key locations 
 Use a Swift 6.2 or newer toolchain on macOS with the macOS SDK. Run these commands from the repository root. An Xcode installation can be selected by setting `DEVELOPER_DIR` just for these commands.
 
 ```sh
-swift test
-Scripts/build-app.sh
-artifacts/Reprise.app/Contents/MacOS/Reprise --check-dial
-artifacts/Reprise.app/Contents/MacOS/Reprise --check-shortcuts
+Scripts/check-source.sh
+swift run -c debug Reprise --check-dial
+swift run -c debug Reprise --check-shortcuts
 open artifacts/Reprise.app
 ```
 
-The build script verifies an ad hoc local signature. The app is neither notarized nor distributed by a signing service. Put a single copy at a stable path before authorizing it. A rebuild may require fresh authorization. Close other copies before running the shortcut check. The dial check uses invented data and writes a rendering to `artifacts/krans.png`. Regenerate the icon with `swift Scripts/make-icon.swift`.
+The build script verifies an ad hoc local signature. The app is neither notarized nor distributed by a signing service. Put a single copy at a stable path before authorizing it. A rebuild may require fresh authorization. Close other copies before running the shortcut check. Debug-only checks are excluded from the local release bundle. The dial check uses invented data, writes a new temporary PNG and prints its path. Regenerate the icon with `swift Scripts/make-icon.swift`.
 
 ## Permissions and limits
 
-- macOS Accessibility is needed for other apps' windows. This grants broad access. Permission is optional for the dial and catalogue. Reprise never changes a system permission. Open the menu again after granting access. The drag monitor observes mouse and modifier events, checks Escape during a candidate drag and retains no input history.
+- The Accessibility API requires a system permission to control other apps. On the tested Swedish macOS 27.4 build, ordinary apps appear under **Integritet och säkerhet > Förbigå skydd för system och appar**. The separate **Hjälpmedel** pane accepts designated assistive apps only. macOS describes this grant as full control of the computer and all apps with potential access to all data. The user must decide whether to trust the build. Do not authorize a different copy. On other releases the pane may be called Accessibility.
+- Permission is optional for the dial and catalogue. Reprise never changes a system permission. Open the menu again after granting access. The drag monitor observes left mouse events, samples modifiers and Escape during a drag and retains no input history. A short Escape press between samples may be missed. See [Apple's updated permission model](https://developer.apple.com/news/?id=oqng0zjk).
 - Only linked windows participate in project switching. The current implementation minimizes windows to the Dock and restores only windows marked as minimized by Reprise. A manually minimized window stays minimized. Two changes by another app between reads may be indistinguishable. A failed operation attempts rollback. Use the menu's release command or the Dock if needed.
-- Names, stable IDs, icons, preferred layouts and active project are saved at `~/Library/Application Support/Reprise/projects.json`. Live handles and undo records exist only in memory. Quit releases managed windows. After a crash, use the Dock and relink manually. The app never reattaches by title.
-- The explicit Edge menu action requests a fresh blank window in a project-specific browser directory under `~/Library/Application Support/Reprise/Browser/<UUID>/`. This is persistent browser data. Removing the project never deletes that directory. The action requires a verified Edge installation, a dedicated data directory and a matching new app instance. It refuses to attach to a running profile by guesswork. The separate disposable Edge probe tests window and storage behaviour, not this menu flow.
+- Names, stable IDs, icons, preferred layouts and active project are saved at `~/Library/Application Support/Reprise/projects.json`. The catalogue uses a private directory and file with modes 0700 and 0600. Changes refuse an unsafe, missing or concurrently edited catalogue. Names are limited to 40 characters and 256 UTF-8 bytes. Live handles and undo records exist only in memory. Quit releases managed windows. After a crash, use the Dock and relink manually. The app never reattaches by title.
+- The Edge menu action asks for confirmation before requesting a fresh blank window in a project-specific browser directory under `~/Library/Application Support/Reprise/Browser/<UUID>/`. This is persistent browser data. Removing the project never deletes that directory. The action requires a verified Edge installation, a dedicated data directory and a matching new app instance. It refuses to attach to a running profile by guesswork. The separate disposable Edge probe tests window and storage behaviour, not this menu flow.
 - Project switching does not provide account isolation, redirect Dock launches, take ownership of other Spaces or intercept system app switching. It does not automate Word's save prompts or choose a ChatGPT conversation. Existing documents and chats may be linked as ordinary windows if their apps support the required operations.
 - Local command matching is deterministic. The code exercises agent authorization and learning separately with synthetic inputs. No remote AI connection or general command execution is enabled.
 
 ## Build record · 2026-12-28
 
-A clean archive built on Apple silicon with Swift 6.4 and macOS 27.4. With the optional installation check enabled, all 69 tests passed across the core (66) and probe (3) suites. The packaged binary passed the synthetic dial check. All eight global shortcut pairs registered and were released in the shortcut check. Registration does not prove routing on an external keyboard. Cross-app control, Shift drag and the persistent browser command require further live testing.
+The first 0.1.0 clean build passed 69 tests with optional installation checks. On macOS 27.4, launching that installed app through LaunchServices reported access while running the binary from a shell did not. The separate window check returned an unavailable result even after launch with access. A passive placement fixture timed out without an observed move.
+
+In 0.1.1, the developer build passed the native dial check and registered and released all eight shortcuts. Neither result proves global keyboard routing. This revision adds stage-level fixture diagnostics, catalogue protections, stricter identity checks, reduced event monitoring and a separate [release review](release-review.md).
 
 ## Reproduction checks
 
-See [phase 0](phase-zero.md) for the disposable Edge and AppKit experiments. The optional `--check-windows` mode uses only a child process running this same executable. It refuses to run without Accessibility permission. It never falls back to the user's front window.
+See [phase 0](phase-zero.md) for the disposable Edge and AppKit experiments. The optional debug-only `--check-windows` mode uses only a child process running this same executable. It refuses to run without Accessibility permission. It never falls back to the user's front window.

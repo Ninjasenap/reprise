@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import RepriseCore
 import Testing
@@ -112,7 +113,6 @@ struct ProjectBookTests {
         defer { try? oldReader.close() }
         try book.select(book.projects[1].id)
         try book.setLayout(.thirds, for: book.active)
-        try manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
         try book.save(to: file)
         #expect(try mode(file) == 0o600)
         #expect(try oldReader.readToEnd() == original)
@@ -124,17 +124,136 @@ struct ProjectBookTests {
         #expect(try Data(contentsOf: file) == corrupted)
     }
 
-    @Test func failedRenamePreservesDestinationAndCleansStagingFile() throws {
-        let manager = FileManager.default
-        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? manager.removeItem(at: root) }
-        let blocked = root.appendingPathComponent("reserved", isDirectory: false)
-        try manager.createDirectory(at: blocked, withIntermediateDirectories: true)
-        let marker = blocked.appendingPathComponent("unchanged")
-        try Data([1]).write(to: marker)
-        let book = try ProjectBook(names: ["Fixture"])
-        #expect(throws: POSIXError.self) { try book.save(to: blocked) }
-        #expect(try Data(contentsOf: marker) == Data([1]))
-        #expect(try manager.contentsOfDirectory(atPath: root.path) == ["reserved"])
+    @Test func rejectsUnboundedGraphemesAndHiddenControls() throws {
+        let boundary = "ab" + String(repeating: "\u{301}", count: 127)
+        #expect(boundary.utf8.count == ProjectBook.maximumNameBytes)
+        let book = try ProjectBook(names: [boundary, "Heart \u{2764}\u{FE0F}"])
+        #expect(book.projects[0].name == boundary)
+        for invalid in [boundary + "\u{301}", "\tA", "A\n", "A\u{200B}", "\u{202E}A", "A\u{2066}B",
+                        "A\u{061C}B", "A\u{034F}B", "A\u{FEFF}B", "\u{FE0F}"] {
+            #expect(throws: Failure.invalidName) { _ = try ProjectBook(names: [invalid]) }
+        }
+    }
+
+    private func fixture(_ test: (URL, URL, ProjectBook) throws -> Void) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("projects.json")
+        let book = try ProjectBook.loadOrCreate(at: file, names: ["First", "Second"])
+        try test(root, file, book)
+    }
+
+    private func rejected(_ file: URL, _ book: ProjectBook) {
+        #expect(throws: Failure.invalidLocation) { _ = try ProjectBook.load(from: file) }
+        #expect(throws: Failure.invalidLocation) { _ = try ProjectBook.loadOrCreate(at: file, names: ["New"]) }
+        #expect(throws: Failure.invalidLocation) { try book.save(to: file) }
+    }
+
+    @Test func startupSeedsOnlyAbsentStorage() throws {
+        try fixture { _, file, book in
+            #expect(try ProjectBook.loadOrCreate(at: file, names: ["Different"]) == book)
+            let invalid = Data("{".utf8)
+            try invalid.write(to: file)
+            #expect(throws: DecodingError.self) { _ = try ProjectBook.loadOrCreate(at: file, names: ["New"]) }
+            #expect(try Data(contentsOf: file) == invalid)
+        }
+    }
+
+    @Test func staleWritersCannotUndoExternalEditsOrRecreateMissingCatalogs() throws {
+        try fixture { _, file, original in
+            var external = original
+            try external.rename(original.active, to: "External")
+            try external.save(to: file, replacing: original)
+            var stale = original
+            try stale.setLayout(.halves, for: original.active)
+            #expect(throws: Failure.invalidLocation) { try stale.save(to: file, replacing: original) }
+            #expect(try ProjectBook.load(from: file) == external)
+            try FileManager.default.removeItem(at: file)
+            #expect(throws: Failure.invalidLocation) { try stale.save(to: file, replacing: external) }
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    @Test func unsafeModesAreNeverRepairedOrReplaced() throws {
+        try fixture { root, file, book in
+            let original = try Data(contentsOf: file)
+            for (url, mode, restore) in [(file, 0o644, 0o600), (file, 0o400, 0o600), (root, 0o755, 0o700)] {
+                try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+                rejected(file, book)
+                let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+                #expect(attributes[.posixPermissions] as? Int == mode)
+                #expect(try Data(contentsOf: file) == original)
+                try FileManager.default.setAttributes([.posixPermissions: restore], ofItemAtPath: url.path)
+            }
+        }
+    }
+
+    @Test func refusesWritableAncestorsAndNonlocalOrAmbiguousPaths() throws {
+        try fixture { root, file, book in
+            let nested = root.appendingPathComponent("private/projects.json")
+            try book.save(to: nested)
+            let manager = FileManager.default
+            try manager.setAttributes([.posixPermissions: 0o770], ofItemAtPath: root.path)
+            rejected(nested, book)
+            let attributes = try manager.attributesOfItem(atPath: root.path)
+            #expect(attributes[.posixPermissions] as? Int == 0o770)
+            try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+            rejected(root.appendingPathComponent("private/../projects.json"), book)
+            rejected(try #require(URL(string: file.absoluteString + "%00suffix")), book)
+            rejected(try #require(URL(string: "file://invalid.example" + file.path)), book)
+            #expect(try ProjectBook.load(from: file) == book)
+        }
+    }
+
+    @Test func concurrentWriterCannotReplaceALockedCatalog() throws {
+        try fixture { root, file, book in
+            let fd = Darwin.open(root.path, O_RDONLY | O_CLOEXEC | O_DIRECTORY)
+            try #require(fd >= 0)
+            defer { close(fd) }
+            try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
+            rejected(file, book)
+            try #require(flock(fd, LOCK_UN) == 0)
+            #expect(try ProjectBook.load(from: file) == book)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["projects.json"])
+        }
+    }
+
+    @Test func rejectsLinksIncludingDanglingAndIntermediateLinks() throws {
+        try fixture { root, file, book in
+            let manager = FileManager.default
+            let original = try Data(contentsOf: file)
+            let alias = root.appendingPathComponent("alias")
+            try manager.createSymbolicLink(at: alias, withDestinationURL: root)
+            rejected(alias.appendingPathComponent("projects.json"), book)
+            rejected(alias.appendingPathComponent("nested/projects.json"), book)
+            #expect(!manager.fileExists(atPath: root.appendingPathComponent("nested").path))
+            try manager.removeItem(at: alias)
+            try manager.createSymbolicLink(at: alias, withDestinationURL: file)
+            rejected(alias, book)
+            try manager.removeItem(at: alias)
+            try manager.linkItem(at: file, to: alias)
+            rejected(file, book)
+            try manager.removeItem(at: alias)
+            #expect(try Data(contentsOf: file) == original)
+            try manager.createSymbolicLink(atPath: alias.path, withDestinationPath: "missing")
+            rejected(alias, book)
+            #expect(try manager.destinationOfSymbolicLink(atPath: alias.path) == "missing")
+        }
+    }
+
+    @Test func rejectsSpecialFilesAndOversizedInputBeforeReplacement() throws {
+        try fixture { root, file, book in
+            let oversized = Data(repeating: 0x20, count: 65_537)
+            try oversized.write(to: file)
+            rejected(file, book)
+            #expect(try Data(contentsOf: file) == oversized)
+            try FileManager.default.removeItem(at: file)
+            try #require(mkfifo(file.path, 0o600) == 0)
+            rejected(file, book)
+            try FileManager.default.removeItem(at: file)
+            try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+            rejected(file, book)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["projects.json"])
+        }
     }
 }
