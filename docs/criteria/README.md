@@ -1,6 +1,6 @@
 # Reprise product criteria
 
-**Decision requested** · Review the intended behaviour and the first feasibility checks. The current milestone ends with these documents. Every runtime criterion remains untested.
+**Phase 0 is in progress.** These criteria define the target behaviour. See the [evidence and open questions](../delivery/phase-zero.md) for what has been tested.
 
 ## One ordinary interruption
 
@@ -23,7 +23,7 @@ A **project** stores the intended resources. A **workspace** is its live set of 
 
 For each app, record separate results for independent windows, reopening the right content, profile or account separation, and closing locally. A shared login is acceptable only for a project that permits one. A fallback must be visible and chosen. A required isolation level that cannot be met blocks that operation. Do not describe a browser fallback as native app support.
 
-## First decision after review
+## Feasibility decision
 
 Start with two disposable projects and the [smallest tests](../delivery/work-items.md). Validate the hardest boundaries before investing in a full interface. Continue only on demonstrated capabilities. If one app cannot provide the requested independence, present the exact limitation and the smallest tested alternative for a decision. A partial result stays partial.
 

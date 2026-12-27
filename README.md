@@ -2,9 +2,22 @@
 
 **Return to a project with its windows, documents and conversations where you left them.**
 
-Reprise is a proposed native macOS productivity app. A radial dial selects a project, drag targets place windows, and an agent can recall the same workspace from an ordinary sentence. One local model of the workspace serves all three interactions.
+Reprise is a native macOS project in early development. The aim is to select a project on a dial, drag windows into zones, or ask an agent to restore a workspace. The same local rules should govern all three paths.
 
-**Status · criteria in review.** This repository contains the product brief, acceptance tests and delivery plan. No app is built, installed or authorised. Hardware and application compatibility are open questions.
+**Phase 0 is in progress.** The Swift package contains a workspace model, layout and recall experiments, tests and opt-in macOS probes. There is no installable window manager or connected AI agent yet. See [results and limits](docs/delivery/phase-zero.md) before trying the probes.
+
+## Try it locally
+
+Use a Mac with a Swift 6 toolchain and a macOS SDK. The deployment target is macOS 14. The [core tests](Tests/RepriseCoreTests) use synthetic projects by default. No downloaded reference project is required.
+
+```sh
+swift test
+open Design/dials.html
+```
+
+[Compare the dial designs](Design/dials.html) in a browser after checking out the repository. Click a project or use the arrow keys and Return after focusing a sector. Compare 3, 6, 8 or 12 workspaces in colour or greyscale. These Swedish sketches use invented projects and have no control over your desktop.
+
+[RepriseCore](Sources/RepriseCore) owns the model. [RepriseProbe](Sources/RepriseProbe) contains two separate experiments that open temporary windows. Run them only in a test session using the [probe instructions](docs/delivery/phase-zero.md#reproduce).
 
 ## Start here
 

@@ -1,6 +1,6 @@
 # First work items
 
-**Status** · Proposed. No implementation tasks have started. The next decision is whether to run the feasibility checks. A successful simulation leaves the corresponding live test open.
+**Phase 0 is in progress.** See the [evidence by work item](phase-zero.md). Each row below defines a target. A successful simulation leaves the corresponding live test open.
 
 Each row is one assignment. The orchestrator provides one input, one file or fixture to own, a single expected result and the relevant criteria. Split further if a row needs more than one testable change. Rows are ordered within each group. Agents may run independent simulations in parallel. The orchestrator schedules one live desktop test at a time per Mac to avoid interference with focus, keyboard and displays.
 

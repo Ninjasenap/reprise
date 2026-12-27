@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reprise · Välj skiva</title>
+  <style>
+    :root { color-scheme:light dark; font:14px -apple-system,BlinkMacSystemFont,sans-serif; }
+    body { margin:0 auto; max-width:790px; padding:24px 6px; background:light-dark(#eef2f6,#101116); color:light-dark(#1d2434,#eef1f7); }
+    header, footer, nav { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:14px; }
+    header { justify-content:space-between; margin:0 12px 18px; }
+    nav { background:light-dark(#dde2ea,#2c2d35); padding:4px; border-radius:13px; gap:2px; }
+    h1 { margin:0; letter-spacing:-.05em; font-weight:650; font-size:26px; }
+    nav button, select { font:inherit; border:0; color:inherit; border-radius:10px; padding:9px 13px; background:none; }
+    select, nav button[aria-pressed=true] { background:light-dark(#fff,#52535c); box-shadow:0 2px 6px #0001; }
+    nav button[aria-pressed=true] { font-weight:600; }
+    main { border-radius:22px; background-image:radial-gradient(light-dark(#c6cbd3,#33353c) .85px,transparent 1px);background-size:16px 16px; }
+    footer { margin:18px auto; }
+    label { display:flex; align-items:center; gap:7px; }
+    p { text-align:center; font-size:13px; }
+  </style>
+</head>
+<body>
+<header><h1>Reprise</h1><nav aria-label="Skivor"><button aria-pressed="true">Krans</button><button aria-pressed="false">Satellit</button><button aria-pressed="false">Kompass</button></nav></header>
+<main>
+<div id="reprise-dials" lang="sv" aria-label="Reprise">
+  <div class="viz-carousel viz-dotted-background" aria-label="Skivor för Reprise" data-previous-label="Föregående skiva" data-next-label="Nästa skiva">
+    <section data-variant="Krans" aria-label="Krans">
+      <div class="rp-stage"><div class="rp-wheel rp-wedge"></div></div>
+    </section>
+    <section data-variant="Satellit" aria-label="Satellit" hidden>
+      <div class="rp-stage"><div class="rp-wheel rp-orbit"></div></div>
+    </section>
+    <section data-variant="Kompass" aria-label="Kompass" hidden>
+      <div class="rp-stage">
+        <div class="rp-case">
+          <div class="rp-wheel rp-compass"></div>
+          <div class="rp-detail"><div class="rp-caption">FÖRHANDSVISNING</div><strong></strong><div class="rp-layout"></div><div class="rp-apps"></div></div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div class="rp-voice" aria-live="polite"></div>
+</div>
+<style>
+#reprise-dials .rp-stage {
+  --ink:light-dark(#182436,#f3f6ff);
+  --paper:light-dark(#fdfdfd,#252831);
+  --edge:light-dark(#c1ccd9,#505969);
+  --blue:light-dark(#285ae5,#99bcff);
+  --shade:light-dark(#15233628,#0006);
+  --night:light-dark(#20232a,#171a21);
+  --rim:light-dark(#525762,#616571);
+  --peach:light-dark(#ffca92,#ffd39e);
+  --snow:light-dark(#fcfcff,#f7f7ff);
+  --fog:light-dark(#bfbed0,#c4c6d6);
+  --letter:light-dark(#1c2030,#161b25);
+  font:500 14px/1.2 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+  container-type:inline-size;
+  height:462px;
+  position:relative;
+  display:grid;
+  place-items:center;
+  color:var(--ink);
+  isolation:isolate;
+}
+#reprise-dials .rp-stage * { box-sizing:border-box }
+#reprise-dials .rp-voice {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#reprise-dials .rp-wheel {
+  width:min(390px,94cqi);
+  aspect-ratio:1;
+  border-radius:50%;
+  position:relative;
+  container-type:inline-size;
+}
+#reprise-dials .rp-stage button {
+  appearance:none;
+  padding:0;
+  margin:0;
+  border:0;
+  color:inherit;
+  font:inherit;
+  background:transparent;
+  -webkit-tap-highlight-color:transparent;
+  touch-action:manipulation;
+}
+#reprise-dials .rp-stage svg {display:block;flex-shrink:0;width:1em;height:1em;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+#reprise-dials .rp-target, #reprise-dials .rp-hub, #reprise-dials .rp-content {
+  display:flex;
+  align-items:center;
+  flex-direction:column;
+  justify-content:center;
+  position:absolute;
+  left:var(--x,50%);
+  top:var(--y,50%);
+  transform:translate(-50%,-50%);
+}
+#reprise-dials .rp-content {gap:1.7cqi;pointer-events:none}
+#reprise-dials .rp-icon {font-size:clamp(21px,7cqi,29px);position:relative}
+#reprise-dials .rp-name {font-size:clamp(12px,3.8cqi,15px);font-weight:550;letter-spacing:-.02em}
+#reprise-dials .rp-check {
+  display:none;
+  position:absolute;
+  left:calc(100% + 3px);
+  top:-5px;
+  background:var(--ink);
+  color:var(--paper);
+  font-size:clamp(15px,4.6cqi,18px);
+  width:1.15em;
+  height:1.15em;
+  border-radius:50%;
+  padding:2px;
+}
+#reprise-dials .rp-target[aria-pressed=true] .rp-check {display:grid}
+#reprise-dials .rp-check svg {width:100%;height:100%;stroke-width:3}
+#reprise-dials .rp-wedge .rp-inward .rp-check {left:auto;right:calc(100% + 2px)}
+#reprise-dials .rp-stage.rp-paged {padding-bottom:42px}
+#reprise-dials .rp-stage.rp-paged .rp-orbit {width:min(380px,96cqi)}
+#reprise-dials .rp-target:focus-visible .rp-name {text-decoration:underline;text-underline-offset:2px}
+#reprise-dials .rp-hub {
+  background:var(--paper);
+  border-radius:50%;
+  width:40%;
+  aspect-ratio:1;
+  gap:1.4cqi;
+  text-align:center;
+}
+#reprise-dials .rp-caption {font:600 11px/1.25 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:.11em}
+#reprise-dials .rp-hub strong {font-size:clamp(17px,6.1cqi,25px);letter-spacing:-.035em;font-weight:620;line-height:1.1}
+#reprise-dials .rp-hub small {font-size:clamp(11px,3.25cqi,13px)}
+#reprise-dials .rp-wedge {
+  color:var(--snow);
+  background:var(--night);
+  box-shadow:0 16px 42px -10px var(--shade),0 4px 10px var(--shade),0 0 0 1px var(--rim),inset 0 1px 2px var(--fog);
+}
+#reprise-dials .rp-wedge .rp-target {
+  width:100%;
+  height:100%;
+  left:50%;
+  top:50%;
+  background:var(--rim);
+  clip-path:var(--arc);
+}
+#reprise-dials .rp-wedge .rp-target::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  background:linear-gradient(160deg,light-dark(#464953,#3d414c),light-dark(#2b2e35,#262933) 80%);
+  clip-path:var(--inside);
+}
+#reprise-dials .rp-wedge .rp-hot {
+  background:var(--snow);
+  color:var(--letter);
+}
+#reprise-dials .rp-wedge .rp-hot::before {
+  background:linear-gradient(155deg,var(--snow),var(--peach) 42%);
+  clip-path:var(--inset);
+}
+#reprise-dials .rp-wedge .rp-check {background:var(--peach);color:var(--letter)}
+#reprise-dials .rp-wedge .rp-hot .rp-check {background:var(--letter);color:var(--snow)}
+#reprise-dials .rp-wedge .rp-hub {
+  background:radial-gradient(circle at 45% 0%,light-dark(#363842,#2b3038),var(--night) 80%);
+  box-shadow:0 0 0 1px var(--rim),inset 0 1px 1px var(--rim);
+}
+#reprise-dials .rp-wedge .rp-caption {color:var(--peach)}
+#reprise-dials .rp-wedge small,#reprise-dials .rp-compass small {color:var(--fog)}
+#reprise-dials .rp-orbit {width:min(410px,96cqi)}
+#reprise-dials .rp-orbit::before {
+  content:"";
+  position:absolute;
+  inset:12%;
+  border:2px dotted var(--edge);
+  border-radius:50%;
+}
+#reprise-dials .rp-orbit .rp-target {
+  width:28%;
+  height:23%;
+  background:var(--paper);
+  box-shadow:0 7px 15px -4px var(--shade),0 0 0 1px var(--edge);
+  border-radius:4.7cqi;
+  gap:1.5cqi;
+}
+#reprise-dials .rp-orbit .rp-hot {
+  box-shadow:0 0 0 3px var(--blue),0 13px 22px -4px var(--shade);
+  transform:translate(-50%,-50%) scale(1.055);
+}
+#reprise-dials .rp-orbit .rp-content {position:static;transform:none;flex-direction:row;gap:1.2cqi}
+#reprise-dials .rp-orbit .rp-icon {font-size:clamp(13px,4cqi,17px)}
+#reprise-dials .rp-orbit .rp-check {position:absolute;left:initial;right:-5px;top:-5px}
+#reprise-dials .rp-orbit .rp-icon {position:static}
+#reprise-dials .rp-orbit .rp-hub {
+  width:36%;
+  box-shadow:0 15px 26px -8px var(--shade),0 0 0 1px var(--edge),inset 0 0 0 5px var(--paper),inset 0 0 0 6px var(--edge);
+}
+#reprise-dials .rp-orbit .rp-caption {color:var(--blue)}
+#reprise-dials .rp-layout {
+  display:grid;
+  grid-template-rows:1fr;
+  gap:2px;
+  width:74%;
+  height:45%;
+}
+#reprise-dials .rp-layout span {
+  position:relative;
+  background:var(--pane);
+  border-radius:4px;
+  box-shadow:inset 0 0 0 1px #10122512;
+  overflow:hidden;
+}
+#reprise-dials .rp-layout span::after {
+  content:"";position:absolute;left:10%;right:10%;top:14%;height:2px;
+  background:var(--letter);
+  opacity:.45;
+  border-radius:2px;
+  box-shadow:0 5px var(--letter),0 10px var(--letter);
+}
+#reprise-dials .rp-case {
+  display:flex;
+  align-items:center;
+  justify-content:space-evenly;
+  width:min(620px,96cqi);
+  padding:22px 10px;
+  border-radius:40px;
+  background:var(--night);
+  color:var(--snow);
+  box-shadow:0 10px 24px var(--shade),inset 0 0 0 1px var(--rim);
+}
+#reprise-dials .rp-compass {
+  width:min(322px,51cqi);
+  background:repeating-conic-gradient(var(--rim) 0deg .45deg,transparent .45deg 3deg);
+}
+#reprise-dials .rp-compass::before {
+  content:"";position:absolute;inset:2.7%;
+  border-radius:50%;background:var(--night);
+  box-shadow:0 0 0 1px var(--rim);
+}
+#reprise-dials .rp-compass .rp-hub {
+  width:35%;
+  background:var(--night);
+  box-shadow:0 0 0 1px var(--rim);
+}
+#reprise-dials .rp-compass .rp-hub strong {font-size:clamp(15px,5.9cqi,20px)}
+#reprise-dials .rp-compass .rp-caption {color:var(--fog);font-size:10px}
+#reprise-dials .rp-compass .rp-target {
+  width:24%;height:23%;border-radius:29%;
+}
+#reprise-dials .rp-compass .rp-hot {
+  background:light-dark(#b6d6ff,#acc9ff);
+  color:var(--letter);
+  box-shadow:0 0 0 2px var(--night),0 0 0 3px var(--snow);
+}
+#reprise-dials .rp-compass .rp-check {background:var(--snow);color:var(--letter);left:80%}
+#reprise-dials .rp-compass .rp-content {left:50%;top:50%;gap:1cqi}
+#reprise-dials .rp-detail {width:38%;display:grid;gap:13px}
+#reprise-dials .rp-detail .rp-caption {color:var(--fog)}
+#reprise-dials .rp-detail strong {font-size:27px;font-weight:600;letter-spacing:-.03em}
+#reprise-dials .rp-detail .rp-layout {height:76px;width:100%;gap:4px}
+#reprise-dials .rp-detail .rp-layout span {border-radius:7px}
+#reprise-dials .rp-apps {display:grid;gap:8px;font-size:13px}
+#reprise-dials .rp-apps span {display:flex;align-items:center;gap:9px}
+#reprise-dials .rp-apps i {font-size:17px}
+#reprise-dials .rp-page {position:absolute;bottom:2px;display:flex;align-items:center;gap:10px;font-size:13px}
+#reprise-dials .rp-page button {display:grid;place-items:center;width:42px;height:40px;font-size:19px;border-radius:20px;background:var(--paper);box-shadow:0 0 0 1px var(--edge)}
+#reprise-dials .rp-small .rp-orbit .rp-target {width:23%;height:18%;gap:.9cqi}
+#reprise-dials .rp-small .rp-orbit .rp-icon > svg {display:none}
+#reprise-dials .rp-small .rp-orbit .rp-content {gap:0}
+#reprise-dials .rp-small .rp-name {font-size:clamp(11px,3.45cqi,14px)}
+#reprise-dials .rp-small .rp-compass .rp-target {width:20%;height:19%}
+@container (width < 560px) {
+  #reprise-dials .rp-case {flex-direction:column;gap:12px;padding:12px 10px;border-radius:30px}
+  #reprise-dials .rp-compass {width:min(292px,86cqi)}
+  #reprise-dials .rp-detail {width:94%;grid-template-columns:30% 1fr;align-items:center;gap:10px}
+  #reprise-dials .rp-detail strong,#reprise-dials .rp-detail .rp-caption {display:none}
+  #reprise-dials .rp-detail .rp-layout {height:57px}
+  #reprise-dials .rp-apps {font-size:12px;gap:4px}
+  #reprise-dials .rp-apps i {font-size:14px}
+}
+</style>
+</main>
+<footer>
+  <label>Arbetsytor <select id="count"><option>3</option><option selected>6</option><option>8</option><option>12</option></select></label>
+  <label><input id="grey" type="checkbox">Gråskala</label>
+</footer>
+<p>Peka för att förhandsvisa. Klicka för att byta. Du kan också använda piltangenterna och Retur.</p>
+<script>
+(() => {
+  const root = document.getElementById('reprise-dials');
+  const shapes = [
+    'M3 19 10 5l4 8 3-5 5 11Z M7 11l3 2 3-2',
+    'M12 3 2 8l10 5 10-5z M2 12l10 5 10-5 M2 16l10 5 10-5',
+    'M3 3v18h18 M8 16v-4 M13 16V6 M18 16V9',
+    'M14 5l5 5 M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z',
+    'M8 6l-6 6 6 6 M16 6l6 6-6 6 M14 3l-4 18',
+    'M2 5h8l2 3h10v12H2z M2 10h20',
+    'M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 5 9-5 M12 12v9',
+    'M4 3h16v13H9l-5 5z M8 8h8 M8 12h5',
+    'M12 3v18 M3 12h18 M6 6l12 12 M6 18 18 6',
+    'M5 4h14v16H5z M9 9h6 M9 13h5',
+    'M3 9h18v12H3z M9 9V4h6v5 M3 14h18 M12 13v3',
+    'M4 17V7l16-4v12 M4 16a3 3 0 1 0 0 2 M20 14a3 3 0 1 0 0 2'
+  ];
+  const names = ['Atlas','Studio','Analys','Skriva','Kod','Arkiv','Form','Möte','Idéer','Plan','Anbud','Ljud'];
+  const layouts = ['3fr 4fr 3fr','2fr 1fr','1fr 1fr 1fr','1fr 2fr','1fr 3fr 1fr','1fr 1fr'];
+  const titles = [
+    ['Edge · 3 flikar','Word · Projektplan','ChatGPT · Underlag'],
+    ['Figma · Skisser','Edge · 4 flikar'],
+    ['Excel · Utfall','Edge · 2 flikar','Word · Rapport'],
+    ['Edge · Källor','Word · Utkast'],
+    ['Terminal','Xcode · Reprise','Edge · Referens'],
+    ['Finder · Material','Förhandsvisning'],
+    ['Figma · Utkast','Edge · Bilder','Anteckningar'],
+    ['Kalender','Word · Agenda'],
+    ['Anteckningar','Edge · 2 flikar','ChatGPT · Idéer'],
+    ['Kalender','Påminnelser'],
+    ['Edge · 3 flikar','Word · Anbud','Excel · Kalkyl'],
+    ['Musik','Anteckningar']
+  ];
+  const tones = ['#89bbff','#ffd299','#b6acec','#98d5d0','#f4ac98','#b4cbe0'];
+  const icon = path => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
+  const badge = '<i class="rp-check">' + icon('M4 12l5 5L20 6') + '</i>';
+  function preview(box, id) {
+    box.style.gridTemplateColumns = layouts[id%6];
+    box.innerHTML = titles[id].map((_,k) => '<span style="--pane:'+tones[(id+k)%6]+'"></span>').join('');
+    box.setAttribute('aria-hidden','true');
+  }
+  function position(angle, r) {
+    return [50 + Math.sin(angle)*r, 50 - Math.cos(angle)*r].map(v=>v.toFixed(3)+'%');
+  }
+  function arc(angle, half, inset) {
+    const points=[];
+    for (const [radius,sign] of [[48.6-inset,1],[21.4+inset,-1]]) {
+      const span = half-(.37+inset)/radius;
+      for(let j=-20;j<=20;j++) points.push(position(angle+sign*span*j/20,radius).join(' '));
+    }
+    return 'polygon('+points.join(',')+')';
+  }
+  const settings = {count:'6', grey:false};
+  const stages = [...root.querySelectorAll('.rp-stage')];
+  let current = 0;
+  function refresh(stage) {
+    const count = Number(settings.count);
+    const perPage = count === 12 ? 6 : count;
+    const wheel = stage.querySelector('.rp-wheel');
+    const wedge = wheel.classList.contains('rp-wedge');
+    const orbit = wheel.classList.contains('rp-orbit');
+    const detail = stage.querySelector('.rp-detail');
+    stage.style.filter = settings.grey ? 'grayscale(1)' : '';
+    stage.classList.toggle('rp-small', perPage === 8);
+    stage.classList.toggle('rp-paged', count > perPage);
+    let start = current >= perPage ? perPage : 0;
+    let candidate = (current+1)%count;
+    if (candidate >= start+perPage || candidate<start) candidate=start;
+    let tiles = [];
+    let hub;
+    const announce = msg => { root.querySelector('.rp-voice').textContent = msg; };
+    function show(id) {
+      candidate = id;
+      const chosen = id === null ? current : id;
+      for (const [key,button] of tiles) {
+        button.classList.toggle('rp-hot',key===id);
+        button.setAttribute('aria-pressed',String(key===current));
+      }
+      hub.querySelector('strong').textContent=names[chosen];
+      hub.querySelector('small').textContent=titles[chosen].length+' fönster';
+      hub.querySelector('.rp-caption').textContent=chosen===current ? 'AKTIV' : 'BYT TILL';
+      if (detail) {
+        detail.querySelector('strong').textContent=names[chosen];
+        preview(detail.querySelector('.rp-layout'),chosen);
+        detail.querySelector('.rp-apps').innerHTML=titles[chosen].map((text,j)=>
+          '<span><i>'+icon(['M3 5h18v14H3z M3 9h18','M5 3h10l4 4v14H5z M9 11h6 M9 15h5','M3 4h18v13H9l-6 4z'][j])+'</i>'+text+'</span>').join('');
+      }
+    }
+    function choose(id) {
+      current = id;
+      const label = stage.querySelector('.rp-page span');
+      if(label) label.textContent = (start?2:1)+' / 2 · Aktiv '+names[current];
+      show(null);
+      announce('Aktiv arbetsyta '+names[id]);
+      stages.filter(other=>other!==stage).forEach(refresh);
+    }
+    function build() {
+      stage.querySelector('.rp-page')?.remove();
+      wheel.replaceChildren();
+      tiles=[];
+      for(let i=0;i<perPage;i++) {
+        const id = start+i;
+        const angle = 2*Math.PI*i/perPage;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'rp-target cursor-interaction';
+        button.setAttribute('aria-label','Byt till '+names[id]);
+        const label = document.createElement('span');
+        label.className = 'rp-content';
+        label.innerHTML='<i class="rp-icon">'+icon(shapes[id])+badge+'</i><span class="rp-name">'+names[id]+'</span>';
+        const [x,y] = position(angle,wedge?35:orbit?38:33);
+        const point = wedge ? label : button;
+        point.style.setProperty('--x',x);
+        point.style.setProperty('--y',y);
+        if(wedge) {
+          if (Math.sin(angle)>.6) button.classList.add('rp-inward');
+          for(const [key,inset] of [['arc',0],['inside',.26],['inset',.72]]) {
+            button.style.setProperty('--'+key,arc(angle,Math.PI/perPage,inset));
+          }
+        }
+        if(orbit) {
+          const layout = document.createElement('span');
+          layout.className='rp-layout';
+          preview(layout,id);
+          button.append(layout);
+        }
+        button.append(label);
+        button.addEventListener('pointerenter',event=>{ if(event.pointerType!=='touch') show(id); });
+        button.addEventListener('pointerleave',()=>{ if(candidate===id) show(null); });
+        button.addEventListener('click',()=>choose(id));
+        button.addEventListener('focus',()=>show(id));
+        wheel.append(button);
+        tiles.push([id,button]);
+      }
+      hub = document.createElement('div');
+      hub.className='rp-hub';
+      hub.innerHTML='<span class="rp-caption"></span><strong></strong><small></small>';
+      hub.addEventListener('pointerenter',()=>show(null));
+      wheel.append(hub);
+      if (count > perPage) {
+        const paging = document.createElement('div');
+        paging.className = 'rp-page';
+        paging.innerHTML = '<button type="button" class="cursor-interaction" aria-label="Föregående grupp">'+icon('M15 5l-7 7 7 7')+'</button><span>'+(start?2:1)+' / 2 · Aktiv '+names[current]+'</span><button type="button" class="cursor-interaction" aria-label="Nästa grupp">'+icon('M9 5l7 7-7 7')+'</button>';
+        paging.querySelectorAll('button').forEach(b=>b.onclick=()=>{
+          start = start ? 0 : perPage;
+          build();
+          tiles[0][1].focus({preventScroll:true});
+        });
+        stage.append(paging);
+      }
+    }
+    stage.onkeydown = event => {
+      if(event.key==='Escape') {
+        show(null);
+        announce('Avbrutet. Aktiv arbetsyta '+names[current]);
+      } else if (['ArrowLeft','ArrowUp','ArrowDown','ArrowRight'].includes(event.key)) {
+        event.preventDefault();
+        const step = ['ArrowLeft','ArrowUp'].includes(event.key) ? -1 : 1;
+        const target = ((candidate ?? current) + step + count)%count;
+        if(target<start || target>=start+perPage) {
+          start = target<perPage ? 0 : perPage;
+          build();
+        }
+        tiles[target-start][1].focus({preventScroll:true});
+        show(target);
+      } else if (event.key==='Enter' && event.repeat) {
+        event.preventDefault();
+      }
+    };
+    build();
+    show(candidate);
+  }
+  function render() {
+    if(current>=Number(settings.count)) current=0;
+    stages.forEach(refresh);
+  }
+  render();
+  const designs = document.querySelectorAll('nav button');
+  designs.forEach(button => button.onclick = () => {
+    designs.forEach(item => item.setAttribute('aria-pressed',String(item===button)));
+    root.querySelectorAll('[data-variant]').forEach(section => {
+      section.hidden = section.dataset.variant !== button.textContent;
+    });
+  });
+  document.getElementById('count').onchange = e => {settings.count=e.target.value; render();};
+  document.getElementById('grey').onchange = e => {settings.grey=e.target.checked; render();};
+})();
+</script>
+</body>
+</html>
