@@ -53,7 +53,8 @@ enum ResumeBinding {
     }
 }
 
-/// Opens linked apps one at a time and links each one while the next is opening. Never activates an app.
+/// Opens linked apps one at a time and links each one while the next is opening. Never activates an app. An app
+/// that has been opened is linked to its workspace even if the user moves on, so cancelling only stops further ones.
 @MainActor
 final class ResumeRunner {
     struct Result: Equatable {
@@ -102,7 +103,7 @@ final class ResumeRunner {
                 guard !running(app.bundleID), wanted(app) else { continue }
                 let process = try await open(app, target)
                 result.opened.append(target.name)
-                guard let process, !Task.isCancelled, stillCurrent(), wanted(app) else { continue }
+                guard let process, wanted(app) else { continue }
                 linking = true
                 links.append((target.name, Task { @MainActor in
                     defer { self.pending.remove(key) }
@@ -113,8 +114,7 @@ final class ResumeRunner {
             }
         }
         for (name, task) in links {
-            let linked = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-            if linked { result.linked.append(name) }
+            if await task.value { result.linked.append(name) }
         }
         return result
     }
@@ -310,11 +310,14 @@ extension AppDelegate {
         let current: @MainActor () -> Bool = { [weak desktop] in
             desktop?.visit == visit && desktop?.active.id == project
         }
+        desktop.isArriving = { [weak service] in service?.isOpening($0) == true }
         service.start(rules.filter { $0.workspaces.contains(project) }.map(\.app), stillCurrent: current,
                       wanted: wanted, link: { [weak self] app, process in
             guard let self else { return false }
-            let linked = await self.linkReopened(app, process: process, saved: saved) { current() && wanted(app) }
-            // The user has moved on, or the app has no usable window yet. A saved link still applies later.
+            self.automaticLinks.reopened.opened(process.processIdentifier)
+            let linked = await self.linkReopened(app, process: process, home: project, saved: saved) { wanted(app) }
+            self.automaticLinks.reopened.finished(process.processIdentifier, linked: linked)
+            // The app has no usable window yet, or the user has linked it. A saved link still applies later.
             if !linked { self.requestRestore(after: .milliseconds(1500)) }
             return linked
         }, finished: { [weak self] result in
@@ -337,9 +340,10 @@ extension AppDelegate {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
-    /// Links the windows of an app that this request started, and puts its main window in the saved zone. Never
-    /// raises, activates or reveals anything, so the user can keep working elsewhere.
-    private func linkReopened(_ app: LinkApp, process: NSRunningApplication, saved: RestoreService,
+    /// Links the windows of an app that this request started to the workspace it was started for. There the main
+    /// window moves to its saved zone. In any other workspace the windows are hidden. Never raises, activates or
+    /// reveals anything, so the user can keep working elsewhere.
+    private func linkReopened(_ app: LinkApp, process: NSRunningApplication, home: UUID, saved: RestoreService,
                               wanted: @escaping @MainActor () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + ResumeBinding.launchLimit
         let valid: @MainActor () -> Bool = {
@@ -361,12 +365,21 @@ extension AppDelegate {
         guard case .ready(let windows) = look(), ResumeBinding.sameWindows(windows, settled) else { return false }
         let known = Set(desktop.book.projects.map(\.id))
         let removed = known.filter { desktop.wasRemoved(app.bundleID, from: $0) }
+        let inFront = process.isActive
         guard let main = try? desktop.linkReopened(
-            windows, plan: RestoreRules.plan(rule, known: known).removing(removed), verify: {
+            windows, plan: RestoreRules.plan(rule, known: known).removing(removed), home: home, verify: {
                 try self.desktop.confirmCatalogue()
                 guard valid(), NSEvent.pressedMouseButtons == 0 else { throw Desktop.Problem.changed }
             }) else { return false }
-        await placeReopened(main, valid: valid)
+        guard desktop.isHere(main) else {
+            // Hiding the app returns focus to another one, which is not a choice either.
+            if inFront {
+                quietFocus()
+                noteStandingWindow()
+            }
+            return true
+        }
+        await placeReopened(main) { valid() && self.desktop.isHere(main) }
         return true
     }
 

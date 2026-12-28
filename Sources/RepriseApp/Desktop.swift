@@ -73,6 +73,8 @@ final class Desktop {
             }
         }
     }
+    /// Bundle identifiers of apps that Reprise is opening right now.
+    var isArriving: @MainActor (String?) -> Bool = { _ in false }
     private let placements = PlacementHistory<Window>()
     // Opaque role IDs and geometry live only for this process and project.
     private var positions: [UUID: SessionArrangement] = [:]
@@ -550,7 +552,8 @@ final class Desktop {
     /// are never linked automatically, so each belongs to the workspace where the user last brought it forward.
     private func rememberOpenWindows(leaving source: UUID) {
         let open = Window.openWindows()
-        let found = open.found.map(canonical)
+        // Windows of an app that Reprise is opening are linked, and if needed hidden, by that request.
+        let found = open.found.filter { !isArriving(process(of: $0)?.bundleIdentifier) }.map(canonical)
         Self.leaveAlone(allBut: found, group: group) { window in open.silent.contains { window.belongs(to: $0) } }
         silentApps = open.silent.count + (open.complete ? 0 : 1)
         for window in found {
@@ -1232,20 +1235,44 @@ extension Desktop {
         manualGeneration &+= 1
     }
 
-    /// Links every window of an app that Reprise has opened for the active workspace. The main window comes
-    /// first and gets everything saved. The others belong here until Reprise quits. Returns the main window.
-    func linkReopened(_ captured: [Window], plan: RestoreRules.Plan, verify: () throws -> Void) throws -> Window {
+    /// Links every window of an app that Reprise has opened for `home`. The main window comes first and gets
+    /// everything saved. The others belong to `home` until Reprise quits. If the user has moved on, windows that do
+    /// not belong to the active workspace are hidden. Returns the main window.
+    func linkReopened(_ captured: [Window], plan: RestoreRules.Plan, home: UUID,
+                      verify: () throws -> Void) throws -> Window {
         prune()
-        let here = active.id
         // The user may have linked one of them already. That choice stands.
-        guard Window.trusted, plan.workspaces.contains(here), captured.allSatisfy(unclaimedBrowser)
+        guard Window.trusted, plan.workspaces.contains(home), captured.allSatisfy(unclaimedBrowser)
         else { throw Problem.alreadyLinked }
         let windows = captured.map(canonical).filter { (try? requireRestorable($0)) != nil }
         try verify()
-        let main = try Self.adoptAll(windows, plan: plan, active: here, group: group)
+        let main = try Self.takeHome(windows, plan: plan, home: home, active: active.id, group: group,
+                                     visibility: visibility) { only, excluded in
+            try group.transitionBatched(
+                to: active.id, excluding: excluded, only: only, read: { try $0.minimizedForSwitch() },
+                begin: { try $0.beginMinimized($1) }, write: { try $0.setMinimized($1) }, commit: {})
+        }
         manualGeneration &+= 1
         return main
     }
+
+    /// `dock` handles the windows that cannot be hidden together with their app. A window that cannot be hidden at
+    /// all keeps its links and stays in view until the next switch.
+    static func takeHome<Handle: WorkspaceAppWindow>(
+        _ windows: [Handle], plan: RestoreRules.Plan, home: UUID, active: UUID, group: WindowGroup<Handle>,
+        visibility: WorkspaceVisibility<Handle>, dock: (Set<ObjectIdentifier>, Set<ObjectIdentifier>) throws -> Void
+    ) throws -> Handle {
+        let main = try adoptAll(windows, plan: plan, active: home, group: group)
+        let strays = windows.filter { !group.isMember($0, of: active) }
+        if !strays.isEmpty {
+            try? visibility.transition(group: group, from: home, to: active, only: strays) { excluded in
+                try dock(Set(strays.map(ObjectIdentifier.init)), excluded)
+            }
+        }
+        return main
+    }
+
+    func isHere(_ window: Window) -> Bool { group.isMember(window, of: active.id) }
 
     /// Either every window is linked or none is.
     static func adoptAll<Handle: AnyObject>(

@@ -62,6 +62,31 @@ struct StandingWindow<Window> {
     }
 }
 
+/// Apps that Reprise has opened. One that comes forward by itself is not the user's choice, whatever has been
+/// typed or clicked meanwhile. It counts again once the user has been in another app.
+struct ReopenedApps {
+    /// An app may activate itself a moment after its first window.
+    static let grace = Duration.seconds(10)
+    private var entries: [pid_t: (until: ContinuousClock.Instant?, front: Bool)] = [:]
+
+    mutating func opened(_ pid: pid_t) { entries[pid] = (nil, entries[pid]?.front ?? false) }
+
+    /// Without a linked window there is no telling when the app is ready, so only leaving it counts.
+    mutating func finished(_ pid: pid_t, linked: Bool, now: ContinuousClock.Instant = .now) {
+        if linked { entries[pid]?.until = now + Self.grace }
+    }
+
+    mutating func activated(_ pid: pid_t) {
+        entries = entries.filter { $0.key == pid || !$0.value.front }
+        entries[pid]?.front = true
+    }
+
+    func holds(_ pid: pid_t, now: ContinuousClock.Instant = .now) -> Bool {
+        guard let entry = entries[pid] else { return false }
+        return entry.until.map { now < $0 } ?? true
+    }
+}
+
 /// Links the window that the user brings forward and keeps using for a moment.
 @MainActor
 final class AutomaticLinkService {
@@ -75,6 +100,7 @@ final class AutomaticLinkService {
     private var look: Task<Void, Never>?
     var gate = AutomaticLinkGate()
     var standing = StandingWindow<ManagedWindow>()
+    var reopened = ReopenedApps()
     var watch: FocusWatch?
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
@@ -164,6 +190,7 @@ extension AppDelegate {
             return
         }
         automaticLinks.standing.activated(app.processIdentifier)
+        automaticLinks.reopened.activated(app.processIdentifier)
         followFrontmost()
         focusChanged(activated: true)
     }
@@ -177,7 +204,8 @@ extension AppDelegate {
         guard service.gate.accepts(pid: app.processIdentifier, activated: activated, launching: launching,
                                    input: .current()),
               // Windows that Reprise opens are linked by the command that opens them.
-              !opening, !reviewingDialogs, !ResumeService.shared.isOpening(app.bundleIdentifier) else { return }
+              !opening, !reviewingDialogs, !ResumeService.shared.isOpening(app.bundleIdentifier),
+              !service.reopened.holds(app.processIdentifier) else { return }
         let visit = desktop.visit
         service.start { [weak self] in await self?.linkFocused(in: app, visit: visit) }
     }

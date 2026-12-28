@@ -21,19 +21,25 @@ The app is opened without documents, arguments or activation. It may still resto
 Reprise links the new windows only when all of these hold:
 
 - No copy of the app was running immediately before the request, and the returned process started during it. It remains the only running copy.
-- The app is still linked to the workspace, and the user is still there.
+- The app is still linked to the workspace that it was opened for. The user may have moved on.
 - At least one standard, visible window is open, and the same windows are seen in three consecutive looks, about 0.8 seconds in total. Dialogs, full screen and minimized windows do not count. Reprise waits up to 30 seconds for this.
 - None of the app's windows has been linked meanwhile.
 - No Reprise dialog is open and no mouse button is pressed. Reprise waits for both.
 
 The app's main window gets all of its saved workspaces and zones. Any other windows belong to this workspace until Reprise quits. The main window is then moved to the zone. If the app applies its own saved position afterwards, Reprise places it up to two more times, but never after a click. This does not raise, activate or reveal anything, and does not replace **Ångra placering**.
 
-Typing, clicks and drags in other apps do not stop this. If the user leaves the workspace first, the app stays open and nothing is linked by this request. The ordinary [restore](restore-links.md#after-a-restart) then applies.
+Typing, clicks and drags in other apps do not stop this.
+
+An opened app belongs to the workspace that it was opened for. If the user has moved on when its windows appear, they are linked to that workspace and hidden, unless they also belong to the active one. If the user is back by then, they are placed as usual. No further apps are opened for a workspace that the user has left. Quitting Reprise brings hidden windows back.
+
+An app that Reprise has opened is not linked automatically because it comes forward by itself. That applies until the user has been in another app, or until 10 seconds after its windows were linked. Placing it in a zone or using Hyper + W always links it.
+
+If nothing could be linked within the limit, the ordinary [restore](restore-links.md#after-a-restart) applies.
 
 ## Limits
 
 - Reprise does not give focus to an app that it opens, even if the workspace is otherwise empty. Its window can be behind the front window if they overlap.
-- If the user leaves while an app is starting, its window can appear on the next workspace. It is hidden at the following switch.
+- If the user leaves while an app is starting, its window can be visible on the next workspace for about a second before it is hidden. The app can also take focus in that time. If its windows never settle within 30 seconds, they stay in view until the following switch.
 - Which document the app shows is up to the app.
 - If something else starts the same app in the brief interval after the absence check, the returned process still has to pass the signature check. It is not linked by this request.
 - A window that opens after the others have settled is not linked. Bring it forward to link it.
@@ -48,6 +54,7 @@ Use disposable apps in `/Applications` that are linked to an empty workspace wit
 1. Quit one app and switch to the workspace. It must open and move to its zone. Type in another app meanwhile. Focus must stay there unless the opened app takes it.
 2. Quit an app that restores two windows. Both must belong to the workspace, with the main one in the zone.
 3. Quit the app and pass quickly through the workspace. It must stay closed.
-4. Quit it during the visit. It must stay closed until the next visit.
-5. Restart Reprise in the workspace. Nothing may open.
-6. Unlink the app with Hyper + W, quit it, and return. It must stay closed.
+4. Quit it, switch to the workspace and leave at once after it starts to open. Type on the next workspace. The window must disappear there, not be linked there, and be in its zone when you return.
+5. Quit it during the visit. It must stay closed until the next visit.
+6. Restart Reprise in the workspace. Nothing may open.
+7. Unlink the app with Hyper + W, quit it, and return. It must stay closed.

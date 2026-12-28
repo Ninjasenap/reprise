@@ -135,6 +135,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 **AUTO-03 Open what is linked.** A switch the user starts opens the linked apps that are not running, once per visit, and puts each main window in its saved zone.
 
 - Test a cold start with one window, one with two windows, an Apple app, an app that is already running, a switch away during launch and an app whose signature no longer matches.
+- Switch away while an app is starting, with typing on the next workspace. The app is linked only where it was opened for, and hidden elsewhere. Quitting Reprise brings it back.
 - Starting Reprise, a reviewed switch and passing through a workspace open nothing.
 - Keep typing in another app throughout. Reprise must not move focus.
 

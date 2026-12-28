@@ -123,6 +123,31 @@ struct StandingWindowTests {
         #expect(passes(&standing, 1))
     }
 
+    /// The app shows itself on another workspace after keys have been pressed there.
+    @Test func anAppThatRepriseOpenedMayNotLinkItself() {
+        var reopened = ReopenedApps()
+        let start = ContinuousClock.now
+        reopened.opened(1)
+        reopened.activated(1)
+        #expect(reopened.holds(1, now: start + .seconds(60)) && !reopened.holds(2, now: start))
+        reopened.finished(1, linked: true, now: start)
+        reopened.activated(1)
+        #expect(reopened.holds(1, now: start + .seconds(9)))
+        // Going to another app and back is a choice.
+        reopened.activated(2)
+        reopened.activated(1)
+        #expect(!reopened.holds(1, now: start))
+        // An app that stayed in the background does not wait for that.
+        reopened.opened(3)
+        reopened.finished(3, linked: true, now: start)
+        reopened.activated(2)
+        #expect(reopened.holds(3, now: start) && !reopened.holds(3, now: start + ReopenedApps.grace))
+        // Without a linked window, only leaving the app counts.
+        reopened.opened(4)
+        reopened.finished(4, linked: false, now: start)
+        #expect(reopened.holds(4, now: start + .seconds(600)))
+    }
+
     @Test func theServiceNotesTheWindowOnceFocusHasSettled() async {
         let service = AutomaticLinkService()
         var looks = 0

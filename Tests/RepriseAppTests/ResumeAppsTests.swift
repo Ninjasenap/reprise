@@ -183,7 +183,8 @@ struct ResumeAppsTests {
         #expect(result == ResumeRunner.Result(opened: ["Synthetic"], linked: isNew ? ["Synthetic"] : []))
     }
 
-    @Test func aChangeDuringLaunchPreventsLinking() async throws {
+    /// The app belongs to the workspace it was started for, also when the user has moved on.
+    @Test func aChangeDuringLaunchStillLinksTheOpenedApp() async throws {
         let item = try app()
         let probe = Probe()
         let runner = ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { _, _ in
@@ -191,8 +192,42 @@ struct ResumeAppsTests {
             return NSRunningApplication.current
         })
         let result = await runner.run([item], stillCurrent: { probe.current }, link: { _, _ in probe.offered += 1; return true })
-        #expect(probe.offered == 0)
-        #expect(result == ResumeRunner.Result(opened: ["Synthetic"]))
+        #expect(probe.offered == 1)
+        #expect(result == ResumeRunner.Result(opened: ["Synthetic"], linked: ["Synthetic"]))
+    }
+
+    /// Bounded, so a fault fails the test instead of stopping the run.
+    private func until(_ done: @MainActor () -> Bool) async {
+        for _ in 0..<200 where !done() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    /// Going A, B, A while the app starts. It is opened once, linked once and never reported to the wrong visit.
+    @Test func aNewVisitStopsFurtherAppsButNotTheOneStarting() async throws {
+        let apps = try ["test.first", "test.second"].map { try app($0) }
+        let probe = Probe()
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        let service = ResumeService(runner: ResumeRunner(running: { probe.opened.contains($0) },
+                                                         verify: { _ in Self.target }, open: { app, _ in
+            probe.opened.append(app.bundleID)
+            probe.current = false
+            return .current
+        }), delay: .zero)
+        #expect(service.claim(UUID()))
+        service.start(apps, stillCurrent: { probe.current }, link: { _, _ in
+            for await _ in stream {}
+            #expect(!Task.isCancelled)
+            probe.offered += 1
+            return true
+        }) { _ in probe.looks += 1 }
+        await until { service.isOpening("test.first") && !probe.opened.isEmpty }
+        #expect(service.claim(UUID()) && service.isOpening("test.first"))
+        #expect(service.claim(UUID()))
+        service.start([apps[0]], stillCurrent: { true }, link: { _, _ in probe.offered += 10; return true }) { _ in }
+        await service.waitForCurrent()
+        #expect(probe.opened == ["test.first"] && probe.offered == 0)
+        continuation.finish()
+        await until { !service.isOpening("test.first") }
+        #expect(probe.offered == 1 && probe.looks == 0)
     }
 
     /// A slow app must not keep the others closed.

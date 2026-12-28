@@ -371,6 +371,80 @@ struct SharedVisibilityTests {
         #expect(passes(x))
     }
 
+    // MARK: Apps that Reprise opens
+
+    private func arrive(_ windows: [SyntheticWindow], home: UUID, active: UUID,
+                        saved: Set<UUID>? = nil) throws -> SyntheticWindow {
+        try Desktop.takeHome(windows, plan: .init(workspaces: saved ?? [home], zones: [:]), home: home, active: active,
+                             group: group, visibility: visibility) { only, excluded in
+            try group.transitionBatched(to: active, excluding: excluded, only: only, read: { $0.minimized },
+                                        begin: { window, hide in
+                window.minimized = hide
+                return {}
+            }, write: { $0.minimized = $1 }, commit: {})
+        }
+    }
+
+    /// The app was started for A. Its windows appear in B, next to a linked and an unlinked window there.
+    @Test func anAppStartedForAnotherWorkspaceIsLinkedThereAndHidden() throws {
+        let here = SyntheticWindow(SyntheticApp()), loose = SyntheticWindow(SyntheticApp())
+        let glance = SyntheticWindow(SyntheticApp()), x = SyntheticApp()
+        let main = SyntheticWindow(x), other = SyntheticWindow(x)
+        group.bind(here, to: b)
+        group.bind(glance, to: c)
+        group.remember(loose, in: [])
+        #expect(try arrive([main, other], home: a, active: b) === main)
+        #expect(x.hidden && !main.minimized && !other.minimized)
+        #expect(group.owner(of: main) == a && group.owner(of: other) == a && !group.isMember(main, of: b))
+        // Nothing else in view is touched.
+        for window in [here, loose, glance] { #expect(!window.app.hidden && !window.minimized) }
+        try go(from: b, to: a)
+        #expect(!x.hidden)
+        try go(from: a, to: b)
+        #expect(x.hidden && visibility.release() == 0 && !x.hidden)
+    }
+
+    @Test func aHiddenArrivalComesBackWhenRepriseQuits() throws {
+        let x = SyntheticApp(), docked = SyntheticApp()
+        docked.refusal = VisibilityFailure.ineligible
+        let window = SyntheticWindow(x), other = SyntheticWindow(docked)
+        _ = try arrive([window], home: a, active: b)
+        _ = try arrive([other], home: a, active: b)
+        #expect(x.hidden && other.minimized)
+        #expect(visibility.release() == 0)
+        #expect(group.releaseAll(read: { $0.minimized }, write: { $0.minimized = $1 }) == 0)
+        #expect(!x.hidden && !other.minimized)
+    }
+
+    @Test func anArrivalStaysInViewWhereItBelongs() throws {
+        let x = SyntheticApp(), y = SyntheticApp()
+        // Back in A by the time the window appears.
+        _ = try arrive([SyntheticWindow(x)], home: a, active: a)
+        // Saved in both workspaces. Only the second window has to go.
+        let main = SyntheticWindow(y), other = SyntheticWindow(y)
+        _ = try arrive([main, other], home: a, active: b, saved: [a, b])
+        #expect(!x.hidden && !y.hidden && !main.minimized && other.minimized)
+    }
+
+    /// An app that is already hidden waits for the next switch, even if it has been linked here meanwhile.
+    @Test func anArrivalRevealsNothing() throws {
+        let hidden = SyntheticWindow(SyntheticApp()), x = SyntheticApp()
+        group.bind(hidden, to: a)
+        try go(from: a, to: b)
+        try group.setShared(hidden, with: b, true, in: a)
+        #expect(hidden.app.hidden)
+        _ = try arrive([SyntheticWindow(x)], home: a, active: b)
+        #expect(x.hidden && hidden.app.hidden)
+    }
+
+    /// The user linked one of the windows while the app was starting.
+    @Test func anArrivalThatTheUserLinkedIsLeftAlone() throws {
+        let x = SyntheticApp(), main = SyntheticWindow(x), other = SyntheticWindow(x)
+        group.bind(other, to: b)
+        #expect(throws: (any Error).self) { try arrive([main, other], home: a, active: b) }
+        #expect(!x.hidden && group.owner(of: main) == nil && group.owner(of: other) == b)
+    }
+
     @Test func anEdgeWindowBelongsOnlyWhereItWasLastBroughtForward() throws {
         let edge = SyntheticWindow(SyntheticApp())
         try leave(a, for: b, open: [edge], edge: [edge])

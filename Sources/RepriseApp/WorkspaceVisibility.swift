@@ -37,7 +37,8 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
     private var hidden: [Receipt] = []
     private var switching = false
 
-    func transition(group: WindowGroup<Window>, from source: UUID, to target: UUID,
+    /// `only` hides nothing but these windows and shows nothing. Use it for windows that arrive after a switch.
+    func transition(group: WindowGroup<Window>, from source: UUID, to target: UUID, only: [Window]? = nil,
                     timing: SwitchTiming = SwitchTiming(),
                     perform: (Set<ObjectIdentifier>) throws -> Void) throws {
         guard !switching else { throw WindowGroup<Window>.Failure.busy }
@@ -60,8 +61,8 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                 try hidden.filter { try $0.first.applicationHidden() }
             }
             hidden = retained
-            for receipt in retained where !receipt.members.contains(where: { group.isTracked($0) })
-                || receipt.members.contains(where: { group.isPresent($0, in: target) }) {
+            for receipt in retained where only == nil && (!receipt.members.contains(where: { group.isTracked($0) })
+                || receipt.members.contains(where: { group.isPresent($0, in: target) })) {
                 // One shared member is enough to reveal the app. Its siblings then use the Dock.
                 changes.append((receipt, false))
                 do { try timing.measure(.applications) { try receipt.write(false) } } catch {
@@ -77,7 +78,7 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
             var aside: Set<ObjectIdentifier> = []
             if source != target {
                 var visited = Set<ObjectIdentifier>()
-                for window in group.present(in: source) + group.unlinked where !visited.contains(ObjectIdentifier(window)) {
+                for window in only ?? (group.present(in: source) + group.unlinked) where !visited.contains(ObjectIdentifier(window)) {
                     let members = group.all.filter { window.sameApplication(as: $0) }
                     visited.formUnion(members.map(ObjectIdentifier.init))
                     // Their app did not answer just now, so asking again would only delay the switch.

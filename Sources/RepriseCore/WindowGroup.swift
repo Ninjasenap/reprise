@@ -437,20 +437,21 @@ public final class WindowGroup<Handle: AnyObject> {
     /// Excluded handles are neither read nor changed. The caller handles their
     /// visibility. Excluding a handle with an outstanding minimization throws
     /// before anything changes.
+    /// `only` limits the change to these windows and leaves every other one as it is.
     public func transitionBatched(
-        to id: UUID, excluding: Set<ObjectIdentifier> = [],
+        to id: UUID, excluding: Set<ObjectIdentifier> = [], only: Set<ObjectIdentifier>? = nil,
         read: (Handle) throws -> Bool,
         begin: (Handle, Bool) throws -> (@MainActor () throws -> Void)?,
         write: (Handle, Bool) throws -> Void, commit: () throws -> Void
     ) throws {
         try performTransition(
-            to: id, excluding: excluding, batched: true, read: read,
+            to: id, excluding: excluding, only: only, batched: true, read: read,
             begin: begin, write: write, commit: commit
         )
     }
 
     private func performTransition(
-        to id: UUID, excluding: Set<ObjectIdentifier>, batched: Bool,
+        to id: UUID, excluding: Set<ObjectIdentifier>, only: Set<ObjectIdentifier>? = nil, batched: Bool,
         read: (Handle) throws -> Bool,
         begin: (Handle, Bool) throws -> (@MainActor () throws -> Void)?,
         write: (Handle, Bool) throws -> Void, commit: () throws -> Void
@@ -463,6 +464,7 @@ public final class WindowGroup<Handle: AnyObject> {
         defer { switching = false }
         func eligible(_ entry: Entry) -> Bool {
             !entry.pinned && !excluding.contains(ObjectIdentifier(entry.handle))
+                && only?.contains(ObjectIdentifier(entry.handle)) != false
         }
         for entry in entries where entry.isMember(of: id) { entry.stuck = false }
         let outgoing = entries.filter { eligible($0) && !$0.isMember(of: id) && !(($0.stuck || $0.aside) && $0.workspace == nil) }
