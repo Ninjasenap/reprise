@@ -30,8 +30,9 @@ package enum LayoutCommand {
     package static func request(_ text: String) -> Request? {
         guard isPlainAndBounded(text),
               var rest = payload(text, gap: { $0 == " " }), rest.first == " " else { return nil }
-        // The target is only recognized between "layout" and the widths.
+        // The target is only recognized immediately after "layout".
         let currentDisplay = take("här", from: &rest)
+        _ = take("med", from: &rest)
         guard let (widths, rows) = takeGrid(from: &rest) else { return nil }
 
         let name: String
@@ -107,10 +108,16 @@ package enum LayoutCommand {
         return tail
     }
 
+    /// Reserve a layout command even when its grid is incomplete.
     private static func payload(_ text: String, gap: (Unicode.Scalar) -> Bool) -> Scalars? {
+        func next(_ word: String, after rest: Scalars) -> Scalars? {
+            guard let separator = rest.first, gap(separator) else { return nil }
+            return dropPrefix(word, from: rest.drop(while: gap))
+        }
         let start = text.unicodeScalars.drop(while: gap)
-        guard let afterVerb = dropPrefix("spara", from: start) ?? dropPrefix("skapa", from: start),
-              let separator = afterVerb.first, gap(separator) else { return nil }
-        return dropPrefix("layout", from: afterVerb.drop(while: gap))
+        guard let verb = dropPrefix("skapa", from: start) ?? dropPrefix("spara", from: start) else { return nil }
+        let article = next("en", after: verb) ?? verb
+        let adjective = next("ny", after: article) ?? article
+        return next("layout", after: adjective)
     }
 }
