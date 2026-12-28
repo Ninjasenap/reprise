@@ -229,8 +229,6 @@ public final class ManagedWindow {
         )
     }
 
-    func stillFocusedForDrag() -> Bool { stillFocused() }
-
     private var sameProcess: Bool {
         guard !app.isTerminated, app.processIdentifier == pid,
               let current = NSRunningApplication(processIdentifier: pid) else { return false }
