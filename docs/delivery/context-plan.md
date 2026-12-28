@@ -42,6 +42,9 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
 - Codex paused at user request for Claude Code takeover. Diagnostics exited. No normal Reprise process was running at handoff. No new build required. Live acceptance is still open.
 
 - 12:57 CET. Claude Code took over at `9f00995`. The handoff branch on GitHub matches the local checkout, whose working tree was clean. Work continues on `claude/project-thread-i9cd6m`, based on that commit. A new baseline run and the installed identity check have started on the development Mac. No result is recorded yet, and P7 remains open.
+- 13:04 CET. Baseline verified. On the development Mac (macOS 27.4, Xcode 27.0) at `9f00995`, 1,635 tests in total: 1,634 passed, 0 failed and 1 skipped. The skipped test is `unboundInstalledAppsCannotRouteChat()`, which needs `REPRISE_TEST_INSTALLS=1`. The same source checks passed on a clean checkout in GitHub Actions for draft pull request 1.
+- The installed app has the expected CDHash `aca715df…2f11` and passes strict signature verification. Standalone access is available. One normal instance was started at 12:59. There were six workspaces, no saved link rules and no launch approvals before testing.
+- 13:07 CET. P7 link test started with Custom Video Speed for YouTube (`co.eluni.Custom-Video-Speed-for-YouTube`), a disposable Mac App Store app with one window. Hyper + W was sent once. The saved rule and restart have not been checked yet. The computer-use tools cannot resolve Reprise itself, so its menu and dialogs need another route or Henrik.
 
 ## Live checklist and known limits
 
