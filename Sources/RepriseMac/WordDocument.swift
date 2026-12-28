@@ -355,7 +355,7 @@ package enum WordDocument {
 
     /// An uncertain lookup aborts. Only a confirmed absence permits one open request.
     /// Created files require absence before the request and a previously unseen handle afterwards.
-    static func resolve<Handle>(fresh: ((Handle) -> Bool)? = nil,
+    static func resolve<Handle>(limit: Duration = .seconds(15), fresh: ((Handle) -> Bool)? = nil,
                                 validate: () throws -> Void, lookup: () throws -> Handle?,
                                 request: () async throws -> Void) async throws -> Handle {
         try validate()
@@ -366,7 +366,7 @@ package enum WordDocument {
         }
         try validate()
         try await request()
-        let deadline = ContinuousClock.now + .seconds(15)
+        let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline {
             try validate()
             if let window = try lookup() {

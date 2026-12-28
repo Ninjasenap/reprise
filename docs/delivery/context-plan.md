@@ -71,6 +71,7 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
   - Not tested: a physical mouse, everyday apps and windows leaving macOS tiling. Menu placements shortly after a click use the same late counter and could be cancelled without cause. That risk is read from the source, not measured.
 - Debug candidate `.local/candidate-debug-79cc410/Reprise.app`, CDHash `4c81cf116860d3d6f4fc4dc60aca0cb0c1cb6610`. The swap and the push each wait for Henrik.
 - A command ran by mistake in Henrik's main checkout. It changed one file and briefly started an old test copy of Reprise. The file was restored, the copy was quit, and the checkout was verified clean at `9f00995`.
+- 14:30 CET. CI failed on `d3104ba`, a documentation commit whose code had passed on `afab7e4`. One of 1,642 tests failed: `onlyOneRequestAndReadOnlyPolling()`. It polls against the real 15 second Word limit while sharing the main actor with the parallel suite, and it finished 34 seconds into the run. The limit is now a parameter with the same 15 second default, the polling test uses a longer one, and a new test covers an expired limit. App behaviour is unchanged. Verification is pending in CI.
 
 ## Live checklist and known limits
 

@@ -106,11 +106,22 @@ struct WordDocumentTests {
 
     @Test func onlyOneRequestAndReadOnlyPolling() async throws {
         var reads = 0, requests = 0
-        let handle = try await WordDocument.resolve(validate: {}, lookup: { () -> Int? in
+        // The main actor is shared with the whole suite, so a pause can outlast the normal limit.
+        let handle = try await WordDocument.resolve(limit: .seconds(600), validate: {}, lookup: { () -> Int? in
             reads += 1
             return reads == 3 ? 9 : nil
         }, request: { requests += 1 })
         #expect(requests == 1 && reads == 3 && handle == 9)
+    }
+
+    @Test func anExpiredLimitIsUncertainAfterOneRequest() async throws {
+        var requests = 0
+        do {
+            let _: Int = try await WordDocument.resolve(limit: .zero, validate: {}, lookup: { nil },
+                                                        request: { requests += 1 })
+            Issue.record("Accepted a missing window")
+        } catch WordDocument.Failure.uncertain {}
+        #expect(requests == 1)
     }
 
     @Test func uncertaintyNeverRequestsOrRetries() async throws {
