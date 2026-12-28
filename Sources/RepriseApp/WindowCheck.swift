@@ -187,7 +187,7 @@ enum WindowCheck {
         var confirmedWrites = 0
         var refusedWrites = 0
         var timings: [Duration] = []
-        let read: (ManagedWindow) throws -> Bool = { try $0.minimized() }
+        let read: (ManagedWindow) throws -> Bool = { try $0.minimizedForSwitch() }
         let write: (ManagedWindow, Bool) throws -> Void = { window, minimized in
             // The group may recover from a throwing setter, so count refusals too.
             if fast {

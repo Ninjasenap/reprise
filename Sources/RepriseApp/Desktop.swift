@@ -368,7 +368,7 @@ final class Desktop {
         try visibility.transition(group: group, from: previous, to: next.active, timing: timing) { excluded in
             try group.transitionBatched(
                 to: next.active, excluding: excluded,
-                read: { window in try timing.measure(.dock) { try window.minimized() } },
+                read: { window in try timing.measure(.dock) { try window.minimizedForSwitch() } },
                 begin: { window, hide in try timing.beginDock { try window.beginMinimized(hide) } },
                 write: { window, hide in try timing.measure(.dock) { try window.setMinimized(hide) } },
                 commit: { try timing.measure(.storage) { try persist(next) } }

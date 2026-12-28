@@ -69,6 +69,14 @@ package final class WindowDock {
         policy.observe(minimized: minimized)
     }
 
+    /// Update the restore policy only after the final owner check and a complete sample.
+    func observeForSwitch(verifyOwner: () throws -> Void) throws -> Bool {
+        let minimized = try DockReadback.observe(
+            verify: { try self.verify(verifyOwner) }, copy: batch, legacy: single)
+        policy.observe(minimized: minimized)
+        return minimized
+    }
+
     package func setMinimized(_ value: Bool, verifyOwner: () throws -> Void,
                               pause: () -> Void = { Thread.sleep(forTimeInterval: 0.006) }) throws {
         if try needsWrite(value, verifyOwner: verifyOwner) {

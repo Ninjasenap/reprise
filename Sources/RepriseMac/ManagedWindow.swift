@@ -326,6 +326,15 @@ public final class ManagedWindow {
 
     private lazy var dock = WindowDock(element: element, pid: pid)
 
+    /// Group reads before a switch write, after confirmation and during rollback.
+    /// WindowDock verifies the retained element's PID around each attribute request.
+    package func minimizedForSwitch() throws -> Bool {
+        try dock.observeForSwitch {
+            guard Self.trusted else { throw Failure.permission }
+            guard sameProcess else { throw Failure.unavailable }
+        }
+    }
+
     public func setMinimized(_ value: Bool) throws {
         try dock.setMinimized(value, verifyOwner: {
             guard Self.trusted else { throw Failure.permission }

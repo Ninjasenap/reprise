@@ -8,14 +8,34 @@ enum DockReadback {
     private static let core: [String] = [kAXRoleAttribute, kAXMinimizedAttribute]
     private static let restore: [String] = core + [kAXSubroleAttribute, "AXFullScreen"]
 
+    /// One fresh observation. Every request is enclosed by owner checks.
+    static func observe(
+        verify: () throws -> Void,
+        copy: ([String]) -> (AXError, CFArray?),
+        legacy: (String) -> (AXError, CFTypeRef?)
+    ) throws -> Bool {
+        func guarded<T>(_ request: () -> T) throws -> T {
+            try verify()
+            let reply = request()
+            try verify()
+            return reply
+        }
+        guard let minimized = try read(
+            restoring: false,
+            copy: { names in try guarded { copy(names) } },
+            legacy: { name in try guarded { legacy(name) } }
+        ) else { throw DockConfirmation.Failure.timeout }
+        return minimized
+    }
+
     /// Returns the minimized state, or nil when this sample is inconclusive.
     static func read(
         restoring: Bool,
-        copy: ([String]) -> (AXError, CFArray?),
-        legacy: (String) -> (AXError, CFTypeRef?)
+        copy: ([String]) throws -> (AXError, CFArray?),
+        legacy: (String) throws -> (AXError, CFTypeRef?)
     ) throws -> Bool? {
         let attributes = restoring ? restore : core
-        let (status, values) = copy(attributes)
+        let (status, values) = try copy(attributes)
 
         // Only an unimplemented batch call without a buffer may use single reads.
         if status != .notImplemented || values != nil {
@@ -34,7 +54,7 @@ enum DockReadback {
                 }
                 return try decode((values as NSArray)[index] as AnyObject)
             }
-            let (status, raw) = legacy(attributes[index])
+            let (status, raw) = try legacy(attributes[index])
             guard let value = try DockConfirmation.sample(status, raw) else { return nil }
             return try decode(value)
         }
