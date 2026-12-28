@@ -6,9 +6,9 @@ import Testing
     private let names = [
         "Hyper + D", "Hyper + K", "Hyper + 1", "Hyper + 2", "Hyper + 3", "Hyper + Z", "Hyper + W",
         "Hyper + E", "Control + Command + K", "Hyper + 4", "Hyper + 6", "Hyper + P", "Hyper + F", "Hyper + G",
-        "Hyper + B",
+        "Hyper + B", "Hyper + Tab",
     ]
-    private let ids = Array(UInt32(1)...15)
+    private let ids = Array(UInt32(1)...16)
     private let gesture = "Håll Skift medan du drar ett fönster."
     private let inactiveHeading = "\n\nEj aktiva\n"
 
@@ -21,9 +21,13 @@ import Testing
         #expect(ids.map { HotKeys.names[$0] } == names.map(Optional.some))
     }
 
-    @Test func everyFailureCombination() {
+    /// Sixteen parallel blocks together cover every one of the 65,536 combinations.
+    @Test(arguments: 0..<16)
+    func everyFailureCombination(block: Int) {
+        let blockSize = (1 << ids.count) / 16
+        let start = block * blockSize
         var mismatches: [Int] = []
-        for mask in 0..<(1 << ids.count) {
+        for mask in start..<(start + blockSize) {
             let failures = ids.filter { mask & (1 << Int($0 - 1)) != 0 }
             let failed = Set(failures)
             let guide = ShortcutGuide(failures: failures)
@@ -94,6 +98,17 @@ import Testing
         let failed = ShortcutGuide(failures: [15]).help(gesture: gesture)
         #expect(failed.contains(route + "\n"))
         #expect(failed.hasSuffix(inactiveHeading + "Hyper + B"))
+        let allFailed = ShortcutGuide(failures: ids).help(gesture: gesture)
+        #expect(allFailed.contains(route + "\n"))
+    }
+
+    @Test func windowCycleRouteRemainsWhenItsShortcutFails() {
+        let route = "Växla mellan fönster"
+        let registered = ShortcutGuide(failures: []).help(gesture: gesture)
+        #expect(registered.contains(route + "    Hyper + Tab\n"))
+        let failed = ShortcutGuide(failures: [16]).help(gesture: gesture)
+        #expect(failed.contains(route + "\n"))
+        #expect(failed.hasSuffix(inactiveHeading + "Hyper + Tab"))
         let allFailed = ShortcutGuide(failures: ids).help(gesture: gesture)
         #expect(allFailed.contains(route + "\n"))
     }

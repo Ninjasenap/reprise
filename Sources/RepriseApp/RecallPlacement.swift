@@ -81,7 +81,7 @@ struct RecallPlacement: Equatable, Sendable {
         // A name that only spells out the widths would repeat the geometry.
         if ZoneTemplate.parseWidths(template.name) != template.widths { parts.append(template.name) }
         parts.append(template.widths.map { String($0) }.joined(separator: "/"))
-        if template.rows > 1 { parts.append("\(template.rows) rader") }
+        if template.rows > 1 { parts.append(template.splitSummary) }
         return parts.joined(separator: " · ")
     }
 }

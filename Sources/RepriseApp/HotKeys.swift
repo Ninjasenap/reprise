@@ -35,7 +35,8 @@ final class HotKeys {
         hyperBinding(12, "P", kVK_ANSI_P),
         hyperBinding(13, "F", kVK_ANSI_F),
         hyperBinding(14, "G", kVK_ANSI_G),
-        hyperBinding(15, "B", kVK_ANSI_B)
+        hyperBinding(15, "B", kVK_ANSI_B),
+        hyperBinding(16, "Tab", kVK_Tab)
     ]
 
     nonisolated static let names: [UInt32: String] = Dictionary(
@@ -47,12 +48,15 @@ final class HotKeys {
 
     private let registration = Registration()
 
-    /// Rejects duplicate IDs, duplicate physical chords and the reserved Hyper + V.
+    /// Rejects duplicate IDs, duplicate physical chords and reserved chords.
+    /// Reserved are Hyper + V and the system app switcher, Command + Tab with or without Shift.
     nonisolated static func isValid(_ bindings: [Binding]) -> Bool {
         let ids = Set(bindings.map(\.id))
         let chords = Set(bindings.map { [$0.keyCode, $0.modifiers] })
+        let appSwitcher = [UInt32(cmdKey), UInt32(shiftKey | cmdKey)]
         let usesReserved = bindings.contains {
-            $0.keyCode == UInt32(kVK_ANSI_V) && $0.modifiers == hyper
+            ($0.keyCode == UInt32(kVK_ANSI_V) && $0.modifiers == hyper)
+                || ($0.keyCode == UInt32(kVK_Tab) && appSwitcher.contains($0.modifiers))
         }
         return ids.count == bindings.count && chords.count == bindings.count && !usesReserved
     }
@@ -78,15 +82,24 @@ final class HotKeys {
         return failures
     }
 
+    /// Accepts only valid sets that contain every known ID exactly once, in registry order.
+    nonisolated static func isComplete(_ candidate: [Binding]) -> Bool {
+        candidate.map(\.id) == bindings.map(\.id) && isValid(candidate)
+    }
+
     private nonisolated static func hyperBinding(_ id: UInt32, _ key: String, _ keyCode: Int) -> Binding {
         Binding(id: id, name: "Hyper + \(key)", keyCode: UInt32(keyCode), modifiers: hyper)
     }
 
     /// Replaces any previous registration. The action receives (id, true) on press and (id, false) on release.
     /// Returns the IDs that could not be registered. Capture the owner weakly in `action` to avoid a cycle.
-    func install(_ action: @escaping (UInt32, Bool) -> Void) -> [UInt32] {
+    /// An invalid or incomplete set registers nothing and reports every known ID as missing.
+    func install(
+        bindings: [Binding] = HotKeys.bindings,
+        _ action: @escaping (UInt32, Bool) -> Void
+    ) -> [UInt32] {
         // The Carbon context can briefly outlive its owner during asynchronous teardown.
-        registration.install { [weak self] id, down in
+        registration.install(bindings: bindings) { [weak self] id, down in
             guard self != nil else { return }
             action(id, down)
         }
@@ -94,9 +107,11 @@ final class HotKeys {
 
     /// Retries only the missing hot keys and returns the IDs that still could not be registered.
     /// While the handler is installed, the original action stays in place and `action` is ignored.
-    /// Otherwise this is equivalent to `install(action)`.
+    /// Otherwise this installs the currently configured bindings with `action`.
     func retry(_ action: @escaping (UInt32, Bool) -> Void) -> [UInt32] {
-        guard registration.isInstalled else { return install(action) }
+        guard registration.isInstalled else {
+            return install(bindings: registration.bindings, action)
+        }
         return registration.registerMissing()
     }
 
@@ -124,12 +139,19 @@ final class HotKeys {
         // Holds successful registrations only.
         private var hotKeys: [UInt32: EventHotKeyRef] = [:]
 
+        // The configured set survives teardown so a later retry uses the same bindings.
+        private(set) var bindings: [Binding] = HotKeys.bindings
+
         var isInstalled: Bool { handler != nil }
 
-        func install(_ action: @escaping (UInt32, Bool) -> Void) -> [UInt32] {
+        func install(
+            bindings: [Binding],
+            _ action: @escaping (UInt32, Bool) -> Void
+        ) -> [UInt32] {
             tearDown()
+            self.bindings = bindings
 
-            guard HotKeys.isValid(HotKeys.bindings), installHandler() else {
+            guard HotKeys.isComplete(bindings), installHandler() else {
                 return HotKeys.bindings.map(\.id)
             }
             delivery.start(action)
@@ -147,7 +169,7 @@ final class HotKeys {
         func registerMissing() -> [UInt32] {
             // Work on a copy so the callback can read `hotKeys` without an overlapping inout access.
             var installed = hotKeys
-            let failures = HotKeys.registerMissing(HotKeys.bindings, installed: &installed) { binding in
+            let failures = HotKeys.registerMissing(bindings, installed: &installed) { binding in
                 var hotKey: EventHotKeyRef?
                 let status = RegisterEventHotKey(
                     binding.keyCode,
@@ -264,8 +286,8 @@ final class HotKeyDelivery {
 
     func send(_ id: UInt32, pressed: Bool) {
         guard action != nil else { return }
-        // A held toggle must not bounce between workspaces or reopen the zone picker.
-        if id == 14 || id == 15 {
+        // A held key must not bounce between workspaces, reopen the zone picker or race through windows.
+        if id == 14 || id == 15 || id == 16 {
             if pressed {
                 guard heldToggles.insert(id).inserted else { return }
             } else {

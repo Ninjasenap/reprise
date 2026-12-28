@@ -57,7 +57,20 @@ enum ZoneEditor {
         let displayName: String?
         @Published var displayOnly: Bool
         @Published var name: String
-        @Published var rows: Int
+        /// One or two equal rows, or 0 when every column uses its own heights.
+        @Published var rows: Int {
+            didSet {
+                guard rows == 0, !hasCustomDraft, ZoneTemplate.rowRange.contains(oldValue) else { return }
+                hasCustomDraft = true
+                heightText = Self.uniformHeights(rows: oldValue, columns: widths.count)
+            }
+        }
+        /// Custom heights as typed. Width and mode changes never rewrite an existing draft.
+        @Published var heightText: String
+        /// True once custom mode has been active, so later switches keep the typed text.
+        private var hasCustomDraft: Bool
+        /// Matches the byte limit of the height parser.
+        private static let maximumHeightBytes = 256
         /// Always a valid split. Invalid text leaves the last valid widths in place.
         @Published private(set) var widths: [Int]
         @Published private(set) var percentagesAreValid: Bool
@@ -70,17 +83,63 @@ enum ZoneEditor {
             self.displayName = label?.isEmpty == false ? label : nil
             self.displayOnly = label?.isEmpty == false && displayOnly
             name = initial.name
-            rows = initial.rows
+            rows = initial.hasIndependentSplits ? 0 : initial.rows
+            hasCustomDraft = initial.hasIndependentSplits
+            heightText = initial.heightText
             widths = initial.widths
             percentagesAreValid = true
             percentageText = Self.split(initial.widths, separator: "/")
         }
 
         var template: ZoneTemplate? {
-            guard percentagesAreValid,
-                  let checked = try? ZoneTemplate(name: name, widths: widths, rows: rows) else { return nil }
-            if checked.name == initial.name, widths == initial.widths, rows == initial.rows { return initial }
+            guard percentagesAreValid, let checked = grid(named: name) else { return nil }
+            if checked.name == initial.name, widths == initial.widths, checked.heights == initial.heights {
+                return initial
+            }
             return checked
+        }
+
+        private func grid(named label: String) -> ZoneTemplate? {
+            guard rows == 0 else { return try? ZoneTemplate(name: label, widths: widths, rows: rows) }
+            guard let heights = ZoneTemplate.parseHeights(heightText, columns: widths.count) else { return nil }
+            return try? ZoneTemplate(name: label, widths: widths, heights: heights)
+        }
+
+        /// Falls back to undivided columns while the custom heights are invalid.
+        var previewTemplate: ZoneTemplate? {
+            template ?? grid(named: "Zoner") ?? (try? ZoneTemplate(name: "Zoner", widths: widths, rows: 1))
+        }
+
+        var heightsAreValid: Bool {
+            rows != 0 || grid(named: "Zoner") != nil
+        }
+
+        var heightWarning: String? {
+            guard !heightsAreValid else { return nil }
+            guard heightText.utf8.prefix(Self.maximumHeightBytes + 1).count <= Self.maximumHeightBytes else {
+                return "För många tecken i höjderna. Korta ner texten."
+            }
+            var semicolons = 0
+            var pipes = 0
+            for byte in heightText.utf8 {
+                if byte == UInt8(ascii: ";") { semicolons += 1 }
+                if byte == UInt8(ascii: "|") { pipes += 1 }
+            }
+            let isMixed = semicolons > 0 && pipes > 0
+            if isMixed || semicolons + pipes + 1 != widths.count {
+                return "Ange höjder för \(widths.count) kolumner, åtskilda med semikolon."
+            }
+            return "Minst \(ZoneTemplate.minimumHeight) % per zon, summa 100 per kolumn. Högst \(ZoneTemplate.maximumSplits) per kolumn, \(ZoneTemplate.maximumZones) totalt."
+        }
+
+        /// The height field shows the equal split in uniform mode and is editable only in custom mode.
+        var heightInput: String {
+            get { rows == 0 ? heightText : Self.uniformHeights(rows: rows, columns: widths.count) }
+            set { if rows == 0 { heightText = newValue } }
+        }
+
+        private static func uniformHeights(rows: Int, columns: Int) -> String {
+            Array(repeating: rows == 2 ? "50/50" : "100", count: columns).joined(separator: ";")
         }
 
         /// Keep the previous display preference even if a disabled control sends a stale edit.
@@ -185,6 +244,29 @@ enum ZoneEditor {
             setWidth(position - widths.prefix(column).reduce(0, +), at: column)
         }
 
+        /// The custom grid with one boundary moved, or nil when the draft or the request is invalid.
+        func movingHorizontalDivider(column: Int, after row: Int, y: CGFloat, height: CGFloat) -> ZoneTemplate? {
+            guard rows == 0, percentagesAreValid, y.isFinite, height.isFinite, height > 0,
+                  var heights = grid(named: "Zoner")?.heights,
+                  heights.indices.contains(column),
+                  heights[column].indices.dropLast().contains(row) else { return nil }
+            let position = Int((min(1, max(0, y / height)) * 100).rounded())
+            let start = heights[column].prefix(row).reduce(0, +)
+            let total = heights[column][row] + heights[column][row + 1]
+            let minimum = ZoneTemplate.minimumHeight
+            let value = min(total - minimum, max(minimum, position - start))
+            heights[column][row] = value
+            heights[column][row + 1] = total - value
+            return try? ZoneTemplate(name: "Zoner", widths: widths, heights: heights)
+        }
+
+        /// `y` is measured from the top. Typed text is kept as is when the heights do not change.
+        func moveHorizontalDivider(column: Int, after row: Int, y: CGFloat, height: CGFloat) {
+            guard let moved = movingHorizontalDivider(column: column, after: row, y: y, height: height),
+                  moved.heights != grid(named: "Zoner")?.heights else { return }
+            heightText = moved.heightText
+        }
+
         private func apply(_ next: [Int]) {
             guard next != widths else { return }
             if nameFollowsWidths { name = automaticName(for: next) }
@@ -220,12 +302,22 @@ enum ZoneEditor {
         private enum Field: Hashable {
             case name
             case percentages
+            case heights
             case column(Int)
         }
 
         @ObservedObject var draft: Draft
         let update: (Draft.SaveAction) -> Void
         @State private var drag: (column: Int, origin: CGFloat)?
+        /// Preview only. SwiftUI resets it when the drag ends or is cancelled.
+        private struct HeightDrag {
+            let column: Int
+            let row: Int
+            let y: CGFloat
+            let source: String
+        }
+
+        @GestureState private var heightDrag: HeightDrag? = nil
         @State private var didSetInitialFocus = false
         @FocusState private var focus: Field?
         private let peach = Color(red: 1, green: 0.81, blue: 0.62)
@@ -243,11 +335,12 @@ enum ZoneEditor {
                     .disabled(!draft.percentagesAreValid)
                     Picker("Rader", selection: $draft.rows) {
                         ForEach(ZoneTemplate.rowRange, id: \.self) { Text(String($0)).tag($0) }
-                    }.frame(width: 130)
+                        Text("Egna").tag(0)
+                    }.frame(width: 170)
                 }
                 .pickerStyle(.segmented)
                 preview
-                    .opacity(draft.percentagesAreValid ? 1 : 0.5)
+                    .opacity(draft.percentagesAreValid && draft.heightsAreValid ? 1 : 0.5)
                     .disabled(!draft.percentagesAreValid)
                 HStack(spacing: 5) {
                     ForEach(draft.widths.indices, id: \.self) { column in
@@ -302,6 +395,19 @@ enum ZoneEditor {
                         .accessibilityLabel("Kolumnernas bredd i procent")
                         .accessibilityHint("Skriv heltal med snedstreck eller kommatecken emellan. Summan ska bli 100.")
                 }
+                // Always present, so the fixed accessory view never needs to grow.
+                GridRow {
+                    Text("Höjd i procent")
+                    TextField("30/70;100;20/30/50", text: $draft.heightInput)
+                        .textFieldStyle(.roundedBorder)
+                        .monospacedDigit()
+                        .autocorrectionDisabled()
+                        .focused($focus, equals: Field.heights)
+                        .disabled(draft.rows != 0)
+                        .help("Välj Egna under Rader och skriv till exempel 30/70;100;20/30/50. Ange höjder uppifrån och ned med semikolon mellan kolumnerna.")
+                        .accessibilityLabel("Zonernas höjd i procent per kolumn")
+                        .accessibilityHint("Välj Egna under Rader för att redigera. Skriv höjder uppifrån och ned med snedstreck emellan och semikolon mellan kolumnerna. Summan ska bli 100 i varje kolumn.")
+                }
             }
         }
 
@@ -314,12 +420,14 @@ enum ZoneEditor {
                     Button("Återställ") { draft.restorePercentages() }
                         .buttonStyle(.link)
                         .accessibilityLabel("Återställ senast giltiga bredder")
+                } else if let message = draft.heightWarning {
+                    warning(message)
                 } else if draft.template == nil {
                     warning("Ange ett synligt namn på högst 32 tecken och 128 byte i UTF-8.")
                 } else if let message = draft.saveWarning {
                     warning(message)
                 } else {
-                    Text(draft.widthNote)
+                    Text(draft.rows == 0 ? "Höjd uppifrån och ned, semikolon mellan kolumner." : draft.widthNote)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Fördela jämnt") { draft.distribute(draft.widths.count) }.buttonStyle(.link)
@@ -358,23 +466,38 @@ enum ZoneEditor {
         private var preview: some View {
             GeometryReader { proxy in
                 let bounds = CGRect(origin: .zero, size: proxy.size)
-                let columns = draft.widths.count
-                let grid = draft.template ?? (try? ZoneTemplate(name: "Zoner", widths: draft.widths, rows: draft.rows))
+                let committed = draft.previewTemplate
+                let grid = liveTemplate(height: bounds.height) ?? committed
                 let cells = grid?.frames(in: bounds) ?? []
+                let cellColumns = grid?.columnIndices ?? []
                 ZStack(alignment: .topLeading) {
                     Color(white: 0.095)
                     ForEach(cells.indices, id: \.self) { index in
                         let cell = cells[index]
-                        let selected = focus == Field.column(index % columns)
-                        RoundedRectangle(cornerRadius: 8)
+                        let selected = focus == Field.column(cellColumns[index])
+                        // Low cells get a smaller gap, radius and label so that they stay readable.
+                        let height = max(0, cell.height - min(6, cell.height * 0.25))
+                        let radius = min(8, height / 3)
+                        let labelSize = max(1, min(17, height * 0.75))
+                        RoundedRectangle(cornerRadius: radius)
                             .fill(LinearGradient(colors: [Color(white: 0.25), Color(white: 0.16)],
                                                  startPoint: .top, endPoint: .bottom))
-                            .overlay(RoundedRectangle(cornerRadius: 8)
+                            .overlay(RoundedRectangle(cornerRadius: radius)
                                 .strokeBorder(selected ? peach : .white.opacity(0.35), lineWidth: selected ? 3 : 1))
-                            .overlay(Text(String(index + 1)).font(.system(size: 17, weight: .semibold, design: .rounded))
+                            .overlay(Text(String(index + 1)).font(.system(size: labelSize, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white))
-                            .frame(width: max(0, cell.width - 6), height: max(0, cell.height - 6))
+                            .frame(width: max(0, cell.width - 6), height: height)
                             .position(x: cell.midX, y: bounds.maxY - cell.midY)
+                    }
+                    if draft.rows == 0, draft.percentagesAreValid, draft.heightsAreValid, let committed, let grid {
+                        ForEach(committed.heights.indices, id: \.self) { column in
+                            if cells.indices.contains(column) {
+                                ForEach(committed.heights[column].indices.dropLast(), id: \.self) { row in
+                                    heightDivider(column, after: row, committed: committed.heights[column],
+                                                  live: grid.heights[column], cell: cells[column], bounds: bounds)
+                                }
+                            }
+                        }
                     }
                     ForEach(draft.widths.indices.dropLast(), id: \.self) { column in
                         if cells.indices.contains(column) {
@@ -386,7 +509,53 @@ enum ZoneEditor {
             }
             .frame(height: 154)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Förhandsvisning med \(draft.widths.count) kolumner och \(draft.rows) rader")
+            .accessibilityLabel(previewLabel)
+            .accessibilityHint("Välj Egna under Rader och ange exakta höjder i fältet Höjd i procent.")
+        }
+
+        private var previewLabel: String {
+            let columns = "Förhandsvisning med \(draft.widths.count) kolumner"
+            guard draft.rows == 0 else { return "\(columns) och \(draft.rows) rader" }
+            guard draft.heightsAreValid, let grid = draft.previewTemplate else {
+                return "\(columns). Höjderna behöver rättas."
+            }
+            return "\(columns) och \(grid.zoneCount) zoner med egna höjder"
+        }
+
+        /// Ignores a drag that started from other height text.
+        private func liveTemplate(height: CGFloat) -> ZoneTemplate? {
+            guard let heightDrag, heightDrag.source == draft.heightText else { return nil }
+            return draft.movingHorizontalDivider(column: heightDrag.column, after: heightDrag.row,
+                                                 y: heightDrag.y, height: height)
+        }
+
+        private func heightDivider(_ column: Int, after row: Int, committed: [Int], live: [Int],
+                                   cell: CGRect, bounds: CGRect) -> some View {
+            let source = draft.heightText
+            let active = heightDrag?.column == column && heightDrag?.row == row
+            let origin = CGFloat(committed.prefix(row + 1).reduce(0, +)) / 100 * bounds.height
+            let y = CGFloat(live.prefix(row + 1).reduce(0, +)) / 100 * bounds.height
+            // Stay clear of the vertical grips and of the neighbouring boundaries.
+            let hitWidth = max(0, cell.width - 28)
+            let hitHeight = min(20, CGFloat(min(committed[row], committed[row + 1])) / 100 * bounds.height)
+            return Capsule()
+                .fill(active ? .white : peach)
+                .frame(width: min(28, hitWidth), height: 4)
+                .frame(width: hitWidth, height: hitHeight)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .updating($heightDrag) { value, state, _ in
+                        state = HeightDrag(column: column, row: row,
+                                           y: origin + value.translation.height, source: source)
+                    }
+                    .onEnded { value in
+                        guard draft.heightText == source else { return }
+                        draft.moveHorizontalDivider(column: column, after: row,
+                                                    y: origin + value.translation.height, height: bounds.height)
+                    })
+                .position(x: cell.midX, y: y)
+                // New height text replaces the grip, which cancels a stale drag.
+                .id(source)
         }
 
         private func divider(_ column: Int, x: CGFloat, bounds: CGRect) -> some View {

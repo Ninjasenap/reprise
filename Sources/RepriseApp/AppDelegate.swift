@@ -9,6 +9,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var item: NSStatusItem!
     private(set) var desktop: Desktop!
     private(set) var failures: [UInt32] = []
+    private(set) var shortcutSettings: ShortcutSettings = .defaults
+    private(set) var shortcutLoadFailed = false
+    private var shortcutBindings: [HotKeys.Binding] = HotKeys.bindings
     let notice = StatusNotice()
     let palette = ProjectPalette()
     let zonePicker = ZonePickerController()
@@ -65,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         menu.delegate = self
         item.menu = menu
-        failures = keys.install { [weak self] id, down in self?.shortcut(id, down: down) }
+        loadShortcuts()
         updateLabel()
         checkPermission()
         NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged),
@@ -144,6 +147,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             switch id {
+            case 16:
+                guard !opening else { inform("Vänta tills öppningen är klar."); return }
+                try cycleWorkspaceWindows()
             case 15:
                 try returnToPrevious()
             case 14:
@@ -210,21 +216,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         try switchTo(id, announce: true)
     }
 
-    func switchTo(_ id: UUID, announce: Bool = false) throws {
+    func switchTo(_ id: UUID, announce: Bool = false, resume: Bool = true) throws {
         zonePicker.cancel()
         palette.cancel()
         drag.cancel()
         let timing = SwitchTiming()
         let input = PlacementInput.capture()
         timing.measure(.preparation) { desktop.rememberFocus() }
+        let before = desktop.active.id
         let raised = try desktop.select(id, input: input, timing: timing)
         if let pending = resourceOpening.id { resourceOpening.cancel(pending) }
         updateLabel()
-        if !raised { inform("Arbetsytan byttes. Kontrollera fönsterfokus.") }
+        let changed = desktop.active.id != before
+        if changed, !raised, desktop.sharedPlacementFailed {
+            inform("Arbetsytan byttes. Kontrollera fönsterfokus och delade fönster.")
+        }
+        else if !raised { inform("Arbetsytan byttes. Kontrollera fönsterfokus.") }
+        else if changed, desktop.sharedPlacementFailed {
+            inform("Arbetsytan byttes. Kontrollera delade fönster.")
+        }
         else if announce { inform("Tillbaka till " + desktop.active.name) }
+        if resume, changed {
+            reopenProfileIfNeeded()
+            resumeAppsIfNeeded()
+        }
     }
 
-    var guide: ShortcutGuide { ShortcutGuide(failures: failures) }
+    var guide: ShortcutGuide {
+        ShortcutGuide(failures: failures, bindings: shortcutBindings)
+    }
 
     static func statusDescription(project: String, guide: ShortcutGuide) -> String {
         var parts = ["Reprise", project]
@@ -236,17 +256,95 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func updateLabel() {
         notice.hide()
-        item?.button?.toolTip = Self.statusDescription(project: desktop.active.name, guide: guide)
+        var description = Self.statusDescription(project: desktop.active.name, guide: guide)
+        if shortcutLoadFailed { description += " · Genvägarna kunde inte läsas in" }
+        item?.button?.toolTip = description
         item?.button?.setAccessibilityValue(desktop.active.name)
         item?.button?.setAccessibilityHelp(item?.button?.toolTip)
     }
 
+    private nonisolated struct ShortcutsUnreadable: LocalizedError {
+        var errorDescription: String? {
+            "De sparade genvägarna kunde inte läsas in. Läs in dem igen innan du sparar ändringar."
+        }
+    }
+
+    private func registerShortcuts(_ bindings: [HotKeys.Binding]) -> [UInt32] {
+        keys.install(bindings: bindings) { [weak self] id, down in
+            self?.shortcut(id, down: down)
+        }
+    }
+
+    /// Unsafe storage leaves every shortcut unregistered and the stored file untouched.
+    private func loadShortcuts() {
+        do {
+            let loaded = try ShortcutStore(directory: directory).load()
+            let bindings = try loaded.bindings()
+            shortcutSettings = loaded
+            shortcutBindings = bindings
+            shortcutLoadFailed = false
+            failures = registerShortcuts(bindings)
+        } catch {
+            keys.uninstall()
+            shortcutLoadFailed = true
+            failures = shortcutBindings.map(\.id)
+        }
+    }
+
+    /// Registration changes can swallow a key release, so no held interaction may survive them.
+    private func cancelHeldShortcuts() {
+        zonePicker.cancel()
+        palette.cancel()
+        drag.cancel()
+        dial.cancel()
+    }
+
+    func saveShortcuts(_ proposed: ShortcutSettings) throws {
+        guard !shortcutLoadFailed else { throw ShortcutsUnreadable() }
+        let bindings = try proposed.bindings()
+        let current = shortcutSettings
+        let store = ShortcutStore(directory: directory)
+        cancelHeldShortcuts()
+        defer { updateLabel() }
+        try ShortcutSettings.apply(
+            proposed,
+            replacing: current,
+            previousFailures: failures,
+            register: { self.registerShortcuts($0) },
+            persist: { try store.save(proposed, replacing: current) },
+            report: { self.failures = $0 }
+        )
+        shortcutSettings = proposed
+        shortcutBindings = bindings
+    }
+
+    /// An ordinary retry registers only missing shortcuts and leaves held interactions alone.
     func retryShortcuts() {
-        guard !failures.isEmpty, !modal, !opening else { return }
-        failures = keys.retry { [weak self] id, down in self?.shortcut(id, down: down) }
+        guard !modal, !opening else { return }
+        guard shortcutLoadFailed || !failures.isEmpty else { return }
+        if shortcutLoadFailed {
+            loadShortcuts()
+        } else {
+            failures = keys.retry { [weak self] id, down in
+                self?.shortcut(id, down: down)
+            }
+        }
         updateLabel()
-        inform(failures.isEmpty ? "Alla genvägar är aktiva"
-               : "Ej aktiva genvägar \(failures.count). Se Kortkommandon och hjälp.")
+        if shortcutLoadFailed {
+            inform("Genvägarna kunde inte läsas in. Den sparade filen är orörd.")
+        } else if failures.isEmpty {
+            inform("Alla genvägar är aktiva")
+        } else {
+            inform("Ej aktiva genvägar \(failures.count). Se Kortkommandon och hjälp.")
+        }
+    }
+
+    func showSettings() {
+        guard !modal, !opening else { return }
+        _ = withDialog { () -> Void? in
+            SettingsPanel.show(owner: self)
+            return ()
+        }
     }
 
     func inform(_ message: String) {

@@ -60,7 +60,8 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
             hidden = retained
             for receipt in retained where receipt.owner == target || !receipt.members.contains(where: {
                 group.owner(of: $0) == receipt.owner
-            }) {
+            }) || receipt.members.contains(where: { group.isMember($0, of: target) }) {
+                // One shared member is enough to reveal the app. Its siblings then use the Dock.
                 changes.append((receipt, false))
                 try timing.measure(.applications) { try receipt.write(false) }
                 timing.count(.revealed)
@@ -72,10 +73,13 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                     let members = group.all.filter { window.sameApplication(as: $0) }
                     visited.formUnion(members.map(ObjectIdentifier.init))
                     guard !members.isEmpty, members.allSatisfy({
-                        group.owner(of: $0) == source && group.unowned($0) && !group.isPinned($0)
+                        group.owner(of: $0) == source && !group.isMember($0, of: target)
+                            && group.unowned($0) && !group.isPinned($0)
                     }), !hidden.contains(where: { $0.first.sameApplication(as: window) }) else {
                         // Only the in-memory ownership table is consulted here.
-                        if members.contains(where: { group.owner(of: $0) != source || group.isPinned($0) }) {
+                        if members.contains(where: {
+                            group.owner(of: $0) != source || group.isPinned($0) || group.isMember($0, of: target)
+                        }) {
                             timing.count(.shared)
                         }
                         continue

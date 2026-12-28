@@ -113,7 +113,7 @@ struct ConfigurationSchemaTests {
     }
 
     @Test func operationFieldsMatchAcceptedAndRejectedProposals() throws {
-        var book = try ProjectBook(names: ["A", "B"])
+        var book = try ProjectBook(names: ["A", "B", "D"])
         let id = book.projects[1].id.uuidString
         var options = ProjectOptions.empty
         try options.setTemplate(ZoneTemplate(name: "Saved", widths: [50, 50], rows: 1))

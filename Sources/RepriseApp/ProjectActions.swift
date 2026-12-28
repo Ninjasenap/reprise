@@ -170,7 +170,7 @@ extension AppDelegate {
         let skipped = "Placeringen hoppades över för att skydda dina ändringar."
         if (resources.hasContent || layout != nil) && !ManagedWindow.trusted { throw Desktop.Problem.noPermission }
         if let preview = decision.browser { try desktop.browser.validate(preview, project: target.id) }
-        try switchTo(target.id)
+        try switchTo(target.id, resume: false)
         guard resources.hasContent else {
             if let layout, !target.apps.isEmpty {
                 guard sameDisplay() else { throw Desktop.Problem.changed }
@@ -179,7 +179,7 @@ extension AppDelegate {
                 }
                 inform(result.map { placement.summary + ". " + $0 } ?? skipped)
             } else if layout != nil || decision.missingWindows {
-                inform("Inga kopplade fönster att ordna. Koppla med Hyper + W.")
+                inform("Inga kopplade fönster att ordna. Koppla fönster från Reprise-menyn.")
             }
             return
         }
@@ -344,7 +344,7 @@ extension AppDelegate {
         case .save(let project, let resources):
             guard desktop.revision == revision, desktop.visit == visit else { throw Desktop.Problem.changed }
             try desktop.configure(project) { $0.resources = resources }
-            inform("Sparat lokalt · Sök arbetsytan med Hyper + E för att öppna")
+            inform("Sparat lokalt · Öppna via Sök arbetsyta i Reprise-menyn")
         case nil: break
         }
     }
@@ -393,6 +393,6 @@ extension AppDelegate {
               plan.matches(book: desktop.book, revision: desktop.revision, visit: desktop.visit,
                            display: displayGeneration) else { throw Desktop.Problem.changed }
         try desktop.confirmCatalogue()
-        try switchTo(plan.destination)
+        try switchTo(plan.destination, resume: false)
     }
 }

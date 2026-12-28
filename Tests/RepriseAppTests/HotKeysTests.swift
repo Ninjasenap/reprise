@@ -19,12 +19,12 @@ struct HotKeysTests {
 
     @Test func bindingsAreValidAndOrdered() throws {
         #expect(HotKeys.isValid(HotKeys.bindings))
-        #expect(HotKeys.bindings.map(\.id) == Array(1...15))
-        try #require(HotKeys.count == 15 && HotKeys.names.count == 15)
+        #expect(HotKeys.bindings.map(\.id) == Array(1...16))
+        try #require(HotKeys.count == 16 && HotKeys.names.count == 16)
         let physical = [kVK_ANSI_D, kVK_ANSI_K, kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_Z,
                         kVK_ANSI_W, kVK_ANSI_E, kVK_ANSI_K, kVK_ANSI_4, kVK_ANSI_6, kVK_ANSI_P,
-                        kVK_ANSI_F, kVK_ANSI_G, kVK_ANSI_B]
-        let labels = ["D", "K", "1", "2", "3", "Z", "W", "E", "K", "4", "6", "P", "F", "G", "B"]
+                        kVK_ANSI_F, kVK_ANSI_G, kVK_ANSI_B, kVK_Tab]
+        let labels = ["D", "K", "1", "2", "3", "Z", "W", "E", "K", "4", "6", "P", "F", "G", "B", "Tab"]
         let hyper = UInt32(controlKey | optionKey | shiftKey | cmdKey)
         #expect(!HotKeys.bindings.contains { $0.keyCode == UInt32(kVK_ANSI_V) && $0.modifiers == hyper })
         for (index, binding) in HotKeys.bindings.enumerated() {
@@ -35,7 +35,7 @@ struct HotKeysTests {
         }
     }
 
-    @Test(arguments: [(UInt32(14), "Hyper + G"), (15, "Hyper + B")])
+    @Test(arguments: [(UInt32(14), "Hyper + G"), (15, "Hyper + B"), (16, "Hyper + Tab")])
     func retryRegistersOnlyTheFailedBinding(failedID: UInt32, name: String) {
         var installed: [UInt32: UInt32] = [:]
         var attempts: [UInt32] = []
@@ -68,6 +68,9 @@ struct HotKeysTests {
         #expect(!HotKeys.isValid([first, binding(1, kVK_ANSI_D)]))
         #expect(!HotKeys.isValid([first, binding(2, kVK_ANSI_K)]))
         #expect(!HotKeys.isValid([binding(1, kVK_ANSI_V)]))
+        #expect(!HotKeys.isValid([binding(1, kVK_Tab, UInt32(cmdKey))]))
+        #expect(!HotKeys.isValid([binding(1, kVK_Tab, UInt32(shiftKey | cmdKey))]))
+        #expect(HotKeys.isValid([binding(1, kVK_Tab)]))
         #expect(HotKeys.isValid([first, binding(2, kVK_ANSI_K, UInt32(controlKey | cmdKey))]))
     }
 
@@ -78,20 +81,27 @@ struct HotKeysTests {
         for _ in 0..<4 {
             delivery.send(15, pressed: true)
             delivery.send(14, pressed: true)
+            delivery.send(16, pressed: true)
         }
         delivery.send(15, pressed: false)
         delivery.send(15, pressed: true)
         delivery.send(14, pressed: true)
+        delivery.send(16, pressed: true)
+        delivery.send(16, pressed: false)
+        delivery.send(16, pressed: true)
         await drain()
-        #expect(recorder.events == ["15 down", "14 down", "15 up", "15 down"])
+        #expect(recorder.events == [
+            "15 down", "14 down", "16 down", "15 up", "15 down", "16 up", "16 down"
+        ])
         delivery.start { recorder.record($0, $1) }
         delivery.send(14, pressed: true)
         delivery.send(15, pressed: true)
+        delivery.send(16, pressed: true)
         await drain()
         withExtendedLifetime(delivery) {}
-        let end = Array(recorder.events.suffix(2))
-        #expect(end == ["14 down", "15 down"])
-        #expect(recorder.events.count == 6)
+        let end = Array(recorder.events.suffix(3))
+        #expect(end == ["14 down", "15 down", "16 down"])
+        #expect(recorder.events.count == 10)
     }
 
     @Test func deliversLaterInOrder() async {

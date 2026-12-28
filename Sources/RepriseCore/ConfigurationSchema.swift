@@ -81,11 +81,14 @@ public enum ConfigurationSchema {
         public let optional: [String]
         /// Minimum number of optional fields that must be present.
         public let minOptional: Int
+        /// Maps a required field to the one field that may replace it. Supply exactly one of the two.
+        public let alternatives: [String: String]?
         public let rules: [String]
 
         init(op: String, required: [String], optional: [String] = [],
-             minOptional: Int = 0, rules: [String] = []) {
+             minOptional: Int = 0, alternatives: [String: String]? = nil, rules: [String] = []) {
             self.op = op
+            self.alternatives = alternatives
             self.required = required
             self.optional = optional
             self.minOptional = minOptional
@@ -156,6 +159,19 @@ public enum ConfigurationSchema {
                         "Omit to preserve the current chat. An empty string clears it."])
     ]
 
+    /// Settings for fields listed in Operation.alternatives. Kept apart so version 1 settings stay unchanged.
+    public static let alternativeSettings: [Setting] = [
+        Setting(key: "project.heights", field: "heights", sensitivity: .projectMetadata, reset: .useClearZones,
+                rules: ["Only zones and saveTemplate accept heights. It replaces rows. Supply exactly one of the two.",
+                        "Example for three columns: 100|60/40|25/25/50.",
+                        "Separate columns with | from left to right, in the same order and number as widths.",
+                        "Within a column, separate heights with / from top to bottom. Use 100 for an undivided column.",
+                        "Heights are percentages as ASCII decimal integers. Each column must sum to 100.",
+                        "Spaces, commas, semicolons, signs, percent signs, leading zeros and empty parts are rejected.",
+                        "Each cell must be at least \(ZoneTemplate.minimumHeight) percent high.",
+                        "Use at most \(ZoneTemplate.maximumSplits) cells per column and \(ZoneTemplate.maximumZones) cells in total."])
+    ]
+
     public static let operations: [Operation] = [
         Operation(op: "create", required: ["op", "name"], optional: ["layout"],
                   rules: ["A ratio layout keeps focus as the preset fallback.",
@@ -167,14 +183,18 @@ public enum ConfigurationSchema {
                           "A ratio replaces a saved template with the same canonical name. Display overrides remain."]),
         Operation(op: "remove", required: ["op", "id"]),
         Operation(op: "zones", required: ["op", "id", "name", "widths", "rows"], optional: ["display"],
-                  rules: ["Sets the project-wide custom zones, or one display override when display is present.",
+                  alternatives: ["rows": "heights"],
+                  rules: ["Use rows for equal rows in every column, or heights to split each column independently.",
+                          "Sets the project-wide custom zones, or one display override when display is present.",
                           "Also saves the template. Each project supports up to 8 display overrides and 12 saved templates."]),
         Operation(op: "clearZones", required: ["op", "id"], optional: ["display"],
                   rules: ["Without display, clears only the project-wide custom zones and falls back to layout.",
                           "With display, clears only that override and falls back to the project-wide zones.",
                           "Saved templates remain."]),
         Operation(op: "saveTemplate", required: ["op", "id", "name", "widths", "rows"],
-                  rules: ["Changes only the saved list. Project and display layouts remain in use.",
+                  alternatives: ["rows": "heights"],
+                  rules: ["Use rows for equal rows in every column, or heights to split each column independently.",
+                          "Changes only the saved list. Project and display layouts remain in use.",
                           "New and replaced templates go first. An identical template keeps its position.",
                           "Each project supports up to 12 saved templates."]),
         Operation(op: "forgetTemplate", required: ["op", "id", "name"],
@@ -192,8 +212,12 @@ public enum ConfigurationSchema {
     /// Check only field membership. ProjectBook and the app still validate values and live state.
     public static func acceptsFields(_ change: [String: String]) -> Bool {
         guard let operation = operations.first(where: { $0.op == change["op"] }) else { return false }
-        let allowed = operation.required + operation.optional
-        return operation.required.allSatisfy { change[$0] != nil }
+        let alternatives = operation.alternatives ?? [:]
+        let allowed = operation.required + operation.optional + alternatives.values
+        return operation.required.allSatisfy { field in
+            let replaced = alternatives[field].map { change[$0] != nil } ?? false
+            return (change[field] != nil) != replaced
+        }
             && change.keys.allSatisfy(allowed.contains)
             && operation.optional.filter { change[$0] != nil }.count >= operation.minOptional
     }
@@ -243,6 +267,7 @@ public enum ConfigurationSchema {
             "savedCount": "Number of saved templates, as a decimal string."
         ]
         let settings = ConfigurationSchema.settings
+        let alternativeSettings = ConfigurationSchema.alternativeSettings
         let operations: [Operation]
     }
 

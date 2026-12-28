@@ -1,0 +1,176 @@
+# Workflow and settings
+
+**Status: proposed targets.** Nothing here reports completed work. An item is met only when its checks pass on a recorded revision. Platform-dependent items also need a live test on the target Mac. Numeric limits are initial proposals.
+
+All fixtures use invented projects `Alfa` and `Beta`, disposable windows and temporary databases. Automated tests never touch the real desktop, network, accounts or profiles.
+
+## Changes to earlier criteria
+
+If accepted, these targets amend the criteria below. Until then, the earlier rule applies.
+
+| Earlier rule | Proposed change |
+| --- | --- |
+| WS-01, one owning workspace per window | SHARE-02 allows one window in a selected subset of projects. |
+| WS-02, switchers show only current and pinned items | SWITCH-01 adds unassigned windows. |
+| WS-02a, no system animation setting may change | ANIM-02 allows a change the user explicitly makes. |
+| AI-09, CFG-03, approval of each exact agent change | AGENT-02 allows a bounded grant for named actions. Everything else still needs approval. |
+
+## Shift activation
+
+**SHIFT-01 Late press.** Pressing Shift at any point during an eligible window drag shows the zones, with no need to restart the drag. Releasing Shift hides them. Pressing it again in the same drag shows them again.
+
+- Test Shift before mouse-down, on the first drag event, and 50, 500 and 2000 ms into the drag.
+- Target: zones visible within 100 ms of the press when window reads respond normally.
+
+**SHIFT-02 Brief read lag.** A slow or missing frame read delays the preview but does not end an otherwise valid drag. Retry on the same window while the button is down.
+
+- Test delays of 50, 150 and 300 ms, one missing frame, and Shift pressed during a blocked read.
+- A changed window, owner or press, or lost permission, still cancels.
+
+**SHIFT-03 Safe drop.** Recovery from lag never weakens drop checks. Place once, only after verified motion of the same focused window, with Shift held at mouse-up.
+
+- Text selection, file drags, resizing, Escape and an unverified release place nothing. Undo restores the first observed frame.
+
+## Settings panel
+
+**SET-01 Native panel.** One keyboard-accessible macOS settings window covers workspaces, layouts, shortcuts, appearance, animation, Edge profiles and agent access. It works offline, uses Swedish labels and shows the scope of each setting.
+
+**SET-02 Rebindable shortcuts.** Every Reprise shortcut can be recorded, cleared or reset. A new binding works without relaunch, and menus and help show it.
+
+- Register the new key before releasing the old one. If registration or saving fails, keep the old binding working.
+- Reject duplicates by naming the conflicting action. Never assign Hyper + V.
+- Test reload, reset one, reset all, a taken key and a failed save with a synthetic registry.
+
+**SET-03 Accessible themes.** Offer built-in light, dark and high-contrast themes, plus custom themes that can be created, duplicated, renamed and deleted.
+
+- Require contrast of at least 4.5:1 for text and 3:1 for selection outlines. Explain a failing colour and block saving it.
+- Selection stays distinguishable without colour. Honour Increase Contrast and Reduce Transparency.
+- Deleting the theme in use returns to a built-in theme. Built-in themes cannot be deleted.
+
+**SET-04 Local storage and rollback.** Store shortcuts, themes and other persistent settings in the private local SQLite database, using versioned, revision-checked transactions.
+
+- Migrate a synthetic older database without losing fields. Interrupt migration at each stage and verify the original remains readable.
+- A stale edit, invalid value or failed write leaves both the stored and the active settings unchanged. One undo restores the previous batch.
+
+## Workspaces and layouts
+
+**SPACE-01 Two to twelve.** Users can add, name, reorder and remove workspaces, keeping between 2 and 12. IDs, assignments and dial positions survive renaming and restart.
+
+- Test 2, 3, 8 and 12. Block removal at 2 and creation at 12, with an explanation.
+- Before removal, preview the affected windows and settings. Never close windows or delete files, conversations or profiles.
+- A database already outside the range opens without data loss and asks the user to resolve it.
+
+**GRID-01 Splits per column.** Each column has its own vertical split. Allow 1–4 rows per column, at least 10% per row, and up to 12 zones in total.
+
+- Fixture: columns 26/37/37 on 5120 × 1400 usable points, with only the middle column split 60/40. Expect four zones, with middle heights of 840 and 560.
+- Changing one column's split leaves the others unchanged. Test rounding for gaps and overlaps.
+
+**GRID-02 One geometry everywhere.** The editor, drag overlay, keyboard picker, previews and agent proposals show identical zones. Number them by top edge, then left edge.
+
+- Existing one- and two-row layouts migrate with the same frames and numbers.
+- Pointer, keyboard and VoiceOver users can edit every split. Cancel changes nothing.
+
+## Animation
+
+**ANIM-01 Reprise animation.** Users can turn off Reprise's own animations. Reduce Motion always takes precedence. This setting changes nothing in macOS.
+
+**ANIM-02 macOS animation.** List each supported macOS setting separately with its current value, its effect outside Reprise and any restart it needs. Change it only on an explicit user action.
+
+- Save the original value, including "not set", before writing. Verify afterwards and offer restore.
+- If the value has since changed elsewhere, ask before restoring. Test a failed write, a crash between save and write, and an unsupported macOS version.
+- Never restart the Dock or another process without separate consent. Agents cannot change these settings.
+
+**ANIM-03 Switching without animation.** Use an animation-free path wherever macOS permits and ownership checks pass. Otherwise complete the switch safely and name the reason for any remaining animation.
+
+- Verify with a screen recording on the target Mac. Internal timing alone is not evidence. Never disable system protections or hide unrelated windows to avoid animation.
+
+## Workspace switcher
+
+**SWITCH-01 Contents.** The switcher shows windows from the active workspace, pinned or shared windows that include it, and all unassigned apps. Windows belonging only to other workspaces are absent, including from accessibility labels.
+
+- For an app with windows in Alfa, Beta and unassigned, Alfa's switcher shows only the Alfa and unassigned windows.
+- Choosing an unassigned window focuses it without assigning it.
+
+**SWITCH-02 Cmd+Tab behaviour.** The desired binding is Cmd+Tab: hold to browse, Tab forward, Shift+Tab back, release to select, Escape to cancel. Order by recent use.
+
+- Enable replacement only by explicit choice, after a live test shows it is reliable. Otherwise offer another shortcut and state the limitation.
+- Turning it off, quitting, crashing or losing permission must leave the standard macOS switcher working.
+- Handle a window that closes, or a workspace that changes, while the switcher is open.
+
+## Independent sessions and shared windows
+
+**SHARE-01 Independent first.** When opening an app in a project, first try a verified separate window, and a separate session where required. Report window, content and account separation individually.
+
+**SHARE-02 Selected sharing.** If independence is unavailable, offer to share one exact window among projects the user selects. Never default to all projects.
+
+- Share one window between Alfa and Beta, but not a third project, `Gamma`. It must be absent from Gamma's switcher and layout.
+- State that content, account and unsaved edits are shared. Never offer sharing where the project requires isolation.
+
+**SHARE-03 Zone per project.** A shared window remembers a separate zone for each project and display. Move it only after rechecking its identity.
+
+- Use zone 1 in Alfa and zone 3 in Beta, then switch five times. No duplicate window or cross-project layout change may appear.
+- If a move fails, restore the previous frame where safe and report the result. Removing Beta from the share leaves Alfa's assignment and the open window intact.
+
+## Edge profiles
+
+**EDGE-01 Explicit assignment.** Users can assign a pre-existing Edge profile to a project and reuse it in several projects. Reprise never guesses from a name or account, and never creates, copies or deletes such a profile.
+
+- Ask before reading the profile list. Read only what is needed to tell profiles apart, not history, cookies, passwords or page content.
+- Test two synthetic profiles with the same display name. Require an unambiguous choice.
+
+**EDGE-02 Clear boundaries.** Before assignment, explain that projects using the same profile share logins, cookies, history and extensions. Different windows do not provide account separation.
+
+- If the profile is missing, renamed ambiguously or cannot be verified, stop before opening any link. Never fall back to another profile.
+- Unassigning restores the previous project setting and leaves profile data and open windows untouched.
+
+## Exact project reopening
+
+**OPEN-01 After closing or restart.** An explicit project request can reopen its saved resources when their apps are closed, including after a Mac restart. Restore the exact saved document, ordered links, conversation, profile and zones where supported.
+
+- Fixture: one document, three ordered links, a conversation reference and a four-zone layout. Repeat with apps running, apps closed and after restart.
+- Repeating the request creates no duplicates. A delayed window never takes focus from another project.
+
+**OPEN-02 Honest result.** Preview what will open. Then report each item as reused, opened, needing action or failed.
+
+- Never substitute a similar title, file, conversation or profile. Never claim to restore unsaved content the app did not retain.
+- Interrupt after the first window opens. On retry, reconcile what exists before opening anything else. Cancelling keeps documents and open windows.
+
+## Conversational control
+
+**AGENT-01 Useful actions.** From a conversation, an authorised agent can create a layout, switch workspace, and assign a verified window to a project and zone. Manual controls stay fully usable without an agent.
+
+- Fixture request: "Create 26/37/37 with the middle column split in two, switch to Beta and put the selected document in zone 2."
+- Refer to windows by short-lived opaque references. Ask when a window or project is ambiguous. Never act on title alone.
+
+**AGENT-02 Scoped authority.** Access is off by default. A local grant names the client, projects, allowed actions and expiry. The user can view and revoke it at any time.
+
+- An agent cannot extend its own grant, grant macOS permissions or act outside the listed projects and actions.
+- Test expiry, revocation before and between steps, a replayed request and a stale window reference. Revocation stops the next effect and reports completed steps.
+- Text inside documents, pages and window titles never grants authority.
+
+**AGENT-03 Verify and undo.** Recheck authority, window identity, revision and display before every effect. Report the observed outcome for each step.
+
+- If the second of three steps fails, stop, roll back where safe and list anything not reversed. Undo never overwrites a later manual change.
+- An uncertain effect is never repeated automatically.
+
+**AGENT-04 Integrations.** ChatGPT, Claude and Gemini are eventual clients of the same local, versioned contract. Claim support per client only after a live test of connection, action, revocation and disconnection.
+
+- Contract tests use a fake client with no network. Removing one integration affects neither the others nor manual use.
+
+## Privacy checks
+
+**PRIV-01 Minimal disclosure.** Send nothing to an agent or service without a grant that covers it. By default, omit titles, paths, URLs, account names, document content and out-of-scope projects.
+
+- Put the marker `SYNTHETIC-PRIVATE` in every private Beta field. Exercise previews, errors, logs, exports and agent responses under an Alfa-only grant. The marker must never appear.
+- Before the user shares more, show the exact data and recipient. Cancelling sends nothing.
+
+**PRIV-02 Local removal.** Users can delete custom themes, profile assignments, grants and saved resource references. Undo and database recovery never reactivate a revoked grant.
+
+## Combined acceptance run
+
+1. Create Alfa and Beta with different themes, uneven column splits and one shared synthetic window. Relaunch and verify every setting.
+2. Start a drag, press Shift late during a 150 ms read delay, then drop once. Undo and verify the original frame.
+3. Switch five times. Check the shared window's zone, the switcher contents and that unassigned apps remain available.
+4. Grant an agent access to Beta only. Complete the fixture request, then revoke access between two steps of a second request. Verify that no later step runs.
+5. Close the fixture apps, restart the Mac and reopen Beta. Compare each resource and zone with the saved state.
+6. Restore the original macOS animation values and shortcuts. Record the revision, macOS version, app versions, and each result as passed, failed or untested.

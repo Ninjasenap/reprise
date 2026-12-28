@@ -36,7 +36,7 @@ package struct LayoutPreview: Encodable, Sendable {
               usable.contains(width), usable.contains(height) else { return nil }
         let frames = template.frames(in: CGRect(x: 0, y: 0, width: width, height: height))
         // An empty result means the grid does not fit.
-        guard frames.count == template.widths.count * template.rows,
+        guard frames.count == template.zoneCount,
               frames.allSatisfy({ $0.width >= 1 && $0.height >= 1 }) else { return nil }
 
         self.template = template
@@ -44,9 +44,14 @@ package struct LayoutPreview: Encodable, Sendable {
             "op": saveOnly ? "saveTemplate" : "zones",
             "id": project.uuidString,
             "name": template.name,
-            "widths": template.widths.map { String($0) }.joined(separator: "/"),
-            "rows": String(template.rows)
+            "widths": template.widths.map { String($0) }.joined(separator: "/")
         ]
+        // A proposal carries either rows or heights, never both.
+        if template.hasIndependentSplits {
+            change["heights"] = template.proposalHeights
+        } else {
+            change["rows"] = String(template.rows)
+        }
         if currentDisplay { change["display"] = "current" }
         proposal = Proposal(revision: revision, changes: [change])
         zones = frames.enumerated().map { offset, frame in

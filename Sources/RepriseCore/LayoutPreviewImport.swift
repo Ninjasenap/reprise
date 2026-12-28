@@ -10,8 +10,24 @@ private struct LayoutPreviewCandidate: Decodable {
         let op: String
         let name: String
         let widths: String
-        let rows: String
+        let rows: String?
+        let heights: String?
         let display: String?
+
+        /// Requires exactly one of rows or heights.
+        var template: ZoneTemplate? {
+            guard let columns = ZoneTemplate.parseWidths(widths) else { return nil }
+            switch (rows, heights) {
+            case (let raw?, nil):
+                guard let count = Int(raw) else { return nil }
+                return try? ZoneTemplate(name: name, widths: columns, rows: count)
+            case (nil, let raw?):
+                guard let splits = ConfigurationProposal.parseHeights(raw, columns: columns.count) else { return nil }
+                return try? ZoneTemplate(name: name, widths: columns, heights: splits)
+            default:
+                return nil
+            }
+        }
     }
 
     let proposal: Proposal
@@ -39,9 +55,7 @@ extension LayoutPreview {
               candidate.proposal.changes.count == 1, let change = candidate.proposal.changes.first,
               (change.op == "zones" && (change.display == nil || change.display == "current"))
                 || (change.op == "saveTemplate" && change.display == nil),
-              let widths = ZoneTemplate.parseWidths(change.widths),
-              let rows = Int(change.rows),
-              let template = try? ZoneTemplate(name: change.name, widths: widths, rows: rows),
+              let template = change.template,
               let preview = LayoutPreview(project: project, revision: revision, template: template,
                                           width: width, height: height, currentDisplay: change.display != nil,
                                           saveOnly: change.op == "saveTemplate"),

@@ -250,6 +250,10 @@ extension AppDelegate {
     }
 
     private static func summary(of template: ZoneTemplate) -> String {
+        if template.hasIndependentSplits {
+            let heights = template.heightText.replacingOccurrences(of: ";", with: " · ")
+            return "\(template.widths.count) kolumner, höjder \(heights) %"
+        }
         let rows = template.rows == 1 ? "1 rad" : "\(template.rows) rader"
         return "\(template.widths.count) kolumner, \(rows)"
     }
@@ -261,6 +265,18 @@ extension AppDelegate {
         case 2: columns = ["Vänster", "Höger"]
         case 3: columns = ["Vänster", "Mitten", "Höger"]
         default: columns = template.widths.indices.map { "Kolumn \($0 + 1)" }
+        }
+        if template.hasIndependentSplits {
+            // Zones run level by level, so earlier zones in the same column give the level.
+            var levels = Array(repeating: 0, count: columns.count)
+            return template.columnIndices.map { column -> String in
+                let heights = template.heights[column]
+                let level = levels[column]
+                levels[column] += 1
+                let position = heights.count == 1
+                    ? "hela höjden" : "zon \(level + 1) av \(heights.count) uppifrån"
+                return "\(columns[column]) · \(position) · \(heights[level]) %"
+            }
         }
         guard template.rows > 1 else { return columns }
         return ["Övre raden", "Nedre raden"].flatMap { row in

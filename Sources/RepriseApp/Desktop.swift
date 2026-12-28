@@ -30,11 +30,12 @@ extension WindowGroup where Handle: MenuSnapshotWindow {
             let apps = visibleWindows(in: project.id).compactMap { window -> String? in
                 guard refresh || !window.applicationEnded else { return nil }
                 let name = window.appName
-                let pinned = isPinned(window)
+                // A window is never both pinned and shared.
+                let mark: String? = isPinned(window) ? "Fäst" : shares(of: window).isEmpty ? nil : "Delat"
                 if refresh && includeLocal && project.id == book.active {
-                    windows.append((window, "\(windows.count + 1). \(name)" + (pinned ? " · Fäst" : "")))
+                    windows.append((window, "\(windows.count + 1). \(name)" + (mark.map { " · " + $0 } ?? "")))
                 }
-                return (pinned ? "Fäst · " : "") + name
+                return (mark.map { $0 + " · " } ?? "") + name
             }
             return DialItem(project: project, apps: apps, display: display, snapshot: !refresh)
         }
@@ -50,6 +51,8 @@ final class Desktop {
     private let group = WindowGroup<Window>()
     private let visibility = WorkspaceVisibility<Window>()
     private(set) var lastSwitch: SwitchReport?
+    /// The latest switch succeeded, but a chosen zone for a shared window was not confirmed.
+    private(set) var sharedPlacementFailed = false
     let browser = ProjectBrowser()
     private let store: ProjectStore
     private(set) var revision: Int64
@@ -73,13 +76,15 @@ final class Desktop {
     enum Problem: String, LocalizedError {
         case noWindow = "Välj först ett vanligt fönster i en annan app."
         case pinned = "Lossa fästet på fönstrets ursprungliga arbetsyta först."
+        case shared = "Sluta dela fönstret med andra arbetsytor först."
+        case dedicated = "Fönstret är reserverat för en arbetsyta och kan inte delas."
         case consent = "Aktivera inlärning manuellt på arbetsytan."
         case wrongOwner = "Det fönstret hör till en annan arbetsyta."
         case savedDocument = "En arbetsyta har redan sparat den sökvägen. Välj ett annat filnamn."
         case alreadyLinked = "Dokumentet är redan kopplat. Du kan välja det under Fönster här."
         case protectedProfile = "Projektets Edge-profil hör till sin egen arbetsyta."
         case possibleProfile = "Det kan vara en arbetsytas Edge-profil. Byt till rätt arbetsyta och använd Återkoppla Edge-fönstret. Om profilen är låst av en annan instans behöver du kontrollera den först."
-        case inUse = "Koppla loss arbetsytans fönster innan du tar bort den."
+        case inUse = "Koppla loss arbetsytans fönster och sluta dela fönster med den innan du tar bort den."
         case incomplete = "Några fönster kunde inte återställas. Kontrollera Dock."
         case unsupported = "Appen kunde inte bekräfta placeringen. Reprise försökte återställa den."
         case noGroup = "Koppla först ett fönster på den här skärmen med Hyper + W."
@@ -135,7 +140,7 @@ final class Desktop {
     private func validateConfiguration(_ next: ProjectBook) throws {
         guard next.active == book.active else { throw Problem.activeRemoval }
         for item in book.projects where !next.projects.contains(where: { $0.id == item.id }) {
-            guard group.windows(in: item.id).isEmpty else { throw Problem.inUse }
+            guard group.members(in: item.id).isEmpty else { throw Problem.inUse }
         }
     }
 
@@ -227,8 +232,9 @@ final class Desktop {
 
     func allowed(_ window: Window) -> Bool {
         if let source = browser.sessionOwner(of: window), source != book.active { return false }
-        guard let owner = group.owner(of: canonical(window)) else { return true }
-        return owner == book.active || group.isPinned(canonical(window))
+        let current = canonical(window)
+        guard group.owner(of: current) != nil else { return true }
+        return group.isMember(current, of: book.active) || group.isPinned(current)
     }
 
     func front() throws -> Window {
@@ -306,12 +312,14 @@ final class Desktop {
     /// Metadata only. File lookup is separately approved and signature-checked.
     func canRememberWord(_ window: Window) -> Bool {
         window.isWordCandidate && !window.applicationEnded && group.unowned(window)
+            && group.shares(of: window).isEmpty
             && pinCandidate(for: window)?.pinned == false
     }
 
     func togglePin(_ window: Window) throws -> String {
         manualGeneration &+= 1
         guard group.owner(of: window) == book.active else { throw Problem.wrongOwner }
+        guard group.shares(of: window).isEmpty else { throw Problem.shared }
         guard browser.sessionOwner(of: window) == nil else { throw Problem.protectedProfile }
         guard window.stillFocused() else { throw Problem.noWindow }
         let pinned = !group.isPinned(window)
@@ -340,6 +348,7 @@ final class Desktop {
         manualGeneration &+= 1
         guard source == book.active, source != target, book.projects.contains(where: { $0.id == target }),
               group.owner(of: current) == source else { throw Problem.changed }
+        guard group.shares(of: current).isEmpty else { throw Problem.shared }
         guard browser.sessionOwner(of: current) == nil else { throw Problem.protectedProfile }
         guard current.stillFocused() else { throw Problem.noWindow }
         try group.move(current, from: source, to: target, read: { try $0.minimized() }, write: { window, hide in
@@ -419,7 +428,7 @@ final class Desktop {
         guard current() else { throw Problem.changed }
         guard let removing else { return candidate }
         guard candidate.active == removing else { throw Problem.changed }
-        guard group.windows(in: removing).isEmpty else { throw Problem.inUse }
+        guard group.members(in: removing).isEmpty else { throw Problem.inUse }
         var next = candidate
         try next.remove(removing)
         return next
@@ -437,7 +446,13 @@ final class Desktop {
         let changed = next.active != book.active
         do {
             let focused = try performTransition(next, timing: timing, input: input)
-            if changed { lastSwitch = timing.report(focused ? .completed : .focusFailed) }
+            if changed {
+                // The report covers the switch itself. Optional placement starts afterwards.
+                lastSwitch = timing.report(focused ? .completed : .focusFailed)
+                // Without confirmed focus nothing is placed, so report any configured zones as unconfirmed.
+                sharedPlacementFailed = !focused && hasSharedZones(in: next.active)
+                if focused { placeSharedWindows(input: input) }
+            }
             return focused
         } catch {
             if changed {
@@ -468,7 +483,7 @@ final class Desktop {
         placements.clear()
         return timing.measure(.focus) {
             SwitchFocus.restore(
-                group.windows(in: next.active),
+                group.members(in: next.active),
                 uninterrupted: { input.unchanged },
                 attempt: { try $0.focusForSwitch(input) },
                 confirmed: { $0.switchFocusConfirmed() }
@@ -594,6 +609,131 @@ final class Desktop {
         do {
             try placements.undo(allowed: allowed, reachable: reachable, canWrite: { Window.trusted && input.unchanged })
         } catch Problem.incomplete { throw canUndo ? Problem.retryPlacement : Problem.partialPlacement }
+    }
+}
+
+extension Desktop {
+    struct Sharing {
+        let owner: UUID
+        let workspaces: Set<UUID>
+        let zones: [UUID: SharedZone]
+        let pinned: Bool
+        /// Known without file access. Sharing performs the complete check again.
+        let reserved: Bool
+    }
+
+    /// Nil for a window without an explicit link. Reads only process-local state.
+    func sharing(for window: Window?) -> Sharing? {
+        guard let window, let owner = group.owner(of: window) else { return nil }
+        let shares = group.shares(of: window)
+        var zones: [UUID: SharedZone] = [:]
+        for id in shares.union([owner]) { zones[id] = group.zone(of: window, in: id) }
+        return Sharing(owner: owner, workspaces: shares, zones: zones, pinned: group.isPinned(window),
+                       reserved: browser.sessionOwner(of: window) != nil)
+    }
+
+    private func requireSharingOwner(_ window: Window, source: UUID, target: UUID) throws {
+        guard source == book.active, group.owner(of: window) == source,
+              book.projects.contains(where: { $0.id == target }) else { throw Problem.changed }
+        guard !group.isPinned(window) else { throw Problem.pinned }
+    }
+
+    /// Focus and profile checks can block. Repeat the process-local checks right before a change.
+    private func confirmSharing(_ window: Window, source: UUID, target: UUID,
+                                visit: UUID, generation: UInt64) throws {
+        guard window.stillFocused() else { throw Problem.noWindow }
+        guard self.visit == visit, manualGeneration == generation else { throw Problem.changed }
+        try requireSharingOwner(window, source: source, target: target)
+    }
+
+    func setSharing(_ window: Window, with target: UUID, _ enabled: Bool, from source: UUID) throws {
+        manualGeneration &+= 1
+        let start = (visit: visit, generation: manualGeneration)
+        try requireSharingOwner(window, source: source, target: target)
+        guard source != target else { throw Problem.changed }
+        if enabled {
+            guard browser.sessionOwner(of: window) == nil else { throw Problem.protectedProfile }
+            // An ordinary Edge link may be old, so check the profile again before widening access.
+            if browser.needsProfileCheck(window) {
+                guard browser.permitsOrdinaryBinding(window, projects: book.projects.map(\.id))
+                else { throw Problem.possibleProfile }
+            }
+            guard !book.projects.contains(where: {
+                $0.options.resources.document.map(window.represents) == true
+            }) else { throw Problem.dedicated }
+        }
+        try confirmSharing(window, source: source, target: target,
+                           visit: start.visit, generation: start.generation)
+        try group.setShared(window, with: target, enabled, in: source)
+    }
+
+    /// Stores a choice for later switches. Never moves the window now.
+    func setSharedZone(_ zone: SharedZone?, for window: Window, in target: UUID, from source: UUID) throws {
+        manualGeneration &+= 1
+        let start = (visit: visit, generation: manualGeneration)
+        try requireSharingOwner(window, source: source, target: target)
+        try confirmSharing(window, source: source, target: target,
+                           visit: start.visit, generation: start.generation)
+        try group.setZone(zone, for: window, in: target, owner: source)
+    }
+
+    /// Reads only process-local state.
+    private func hasSharedZones(in project: UUID) -> Bool {
+        group.members(in: project).contains {
+            !group.shares(of: $0).isEmpty && group.zone(of: $0, in: project) != nil
+        }
+    }
+
+    /// The switch has already committed, so a failure here never undoes it. Minimized or
+    /// hidden windows, other displays and edited layouts are skipped without any write.
+    private func placeSharedWindows(input: PlacementInput) {
+        let project = active
+        // Placement never bumps manualGeneration itself. A new value means a later user action.
+        let start = (revision, visit, manualGeneration)
+        func current() -> Bool {
+            (revision, visit, manualGeneration) == start && active == project
+        }
+        var prepared: [ObjectIdentifier: (zone: SharedZone, frame: CGRect, display: NSScreen, area: CGRect)] = [:]
+        var targets: [(Window, CGRect)] = []
+        for window in group.members(in: project.id) {
+            guard let zone = group.zone(of: window, in: project.id) else { continue }
+            guard input.unchanged else { return }
+            guard placeableShared(window, in: project.id), let frame = try? window.frame(),
+                  let display = screen(for: frame) else { continue }
+            let area = display.visibleFrame
+            let key = display.repriseKey
+            guard let target = zone.destination(display: key, template: project.template(for: key), area: area),
+                  target != frame else { continue }
+            // The reads above can block. Never prepare a choice that changed meanwhile.
+            guard current(), group.zone(of: window, in: project.id) == zone else {
+                sharedPlacementFailed = true
+                return
+            }
+            prepared[ObjectIdentifier(window)] = (zone, frame, display, area)
+            targets.append((window, target))
+        }
+        guard !targets.isEmpty, input.unchanged else { return }
+        do {
+            try placements.apply(targets, allowed: allowed, reachable: reachable,
+                                 canWrite: { Window.trusted && input.unchanged && current() }) { window, prior in
+                guard let expected = prepared[ObjectIdentifier(window)], prior == expected.frame,
+                      self.placeableShared(window, in: project.id),
+                      self.screen(for: prior) === expected.display,
+                      expected.display.visibleFrame == expected.area,
+                      // Last, because placeableShared performs blocking reads.
+                      self.group.zone(of: window, in: project.id) == expected.zone,
+                      current(), input.unchanged
+                else { throw Problem.changed }
+            }
+        } catch {
+            sharedPlacementFailed = true
+        }
+    }
+
+    private func placeableShared(_ window: Window, in project: UUID) -> Bool {
+        !group.shares(of: window).isEmpty && group.isMember(window, of: project) && !group.isPinned(window)
+            && group.unowned(window) && allowed(window)
+            && (try? window.minimized()) == false && (try? window.applicationHidden()) == false
     }
 }
 
@@ -771,5 +911,69 @@ extension Desktop {
                   displays.updateValue(screen.visibleFrame, forKey: key) == nil else { throw Problem.changed }
         }
         return displays
+    }
+}
+
+/// In-memory ownership lookups for the workspace window switcher.
+extension Desktop {
+    func cycleIncludes(_ window: Window) -> Bool {
+        group.visibleWindows(in: book.active).contains { $0 === window }
+    }
+
+    func cycleLink(of window: Window) -> (linked: Bool, pinned: Bool) {
+        let handle = canonical(window)
+        return (group.owner(of: handle) != nil, group.isPinned(handle))
+    }
+
+    func cycleAllows(_ app: NSRunningApplication) -> Bool {
+        group.cycleAllowsApplication(in: book.active) { $0.belongs(to: app) }
+    }
+}
+
+// MARK: - Assistant handoff
+
+extension Desktop {
+    struct AgentMove {
+        let window: Window
+        let before: CGRect
+        let after: CGRect
+    }
+
+    /// Only an unowned window outside Edge can join a handoff. Edge needs its own profile review.
+    func requireAgentEligible(_ window: Window) throws {
+        guard Window.trusted else { throw Problem.noPermission }
+        let browserWindow = browser.sessionOwner(of: window) != nil || browser.needsProfileCheck(window)
+        if let problem = AgentProblem.rejection(owner: group.owner(of: canonical(window)),
+                                                active: book.active, browser: browserWindow) { throw problem }
+    }
+
+    /// Read-only evidence in the caller's order. Refuse closed, hidden or ambiguous windows.
+    func agentFrames(_ windows: [Window]) throws -> [CGRect] {
+        try windows.map { window in
+            try requireAgentEligible(window)
+            guard let frame = try? window.positionFrame() else { throw AgentProblem.notVisible }
+            return frame
+        }
+    }
+
+    /// Link only after every placement succeeds. A failed batch rolls back and links nothing.
+    func placeAndBindAgentWindows(_ moves: [AgentMove], project: UUID, input: PlacementInput,
+                                  verify: () throws -> Void) throws {
+        guard !moves.isEmpty, book.active == project, input.unchanged else { throw Problem.changed }
+        try confirmCatalogue()
+        let start = (visit, revision)
+        // apply advances the generation once before its first write.
+        let generation = manualGeneration &+ 1
+        let before = Dictionary(moves.map { (ObjectIdentifier($0.window), $0.before) }, uniquingKeysWith: { first, _ in first })
+        try apply(moves.map { ($0.window, $0.after) }, input: input) { window, prior in
+            try verify()
+            try requireAgentEligible(window)
+            guard before[ObjectIdentifier(window)] == prior, book.active == project,
+                  (visit, revision) == start, manualGeneration == generation, window.alive,
+                  (try? window.minimized()) == false, (try? window.applicationHidden()) == false
+            else { throw Problem.changed }
+        }
+        for move in moves { try requireAgentEligible(move.window) }
+        for move in moves { try group.recover(move.window, in: project, pin: false) }
     }
 }

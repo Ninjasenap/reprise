@@ -1,9 +1,17 @@
 /// Pure text model describing which shortcuts work after registration.
-/// HotKeys is the single source of truth for identifiers, names and order.
+/// The active bindings are the single source of truth for identifiers, names and order.
 struct ShortcutGuide: Sendable {
-    private let failed: Set<UInt32>
+    /// Registry defaults by identifier, built once because guides are created in bulk.
+    private static let defaults = Dictionary(
+        HotKeys.bindings.map { ($0.id, $0) },
+        uniquingKeysWith: { first, _ in first }
+    )
 
-    init(failures: [UInt32]) {
+    private let failed: Set<UInt32>
+    private let bindings: [HotKeys.Binding]
+
+    init(failures: [UInt32], bindings: [HotKeys.Binding] = HotKeys.bindings) {
+        self.bindings = bindings
         failed = Set(failures)
     }
 
@@ -14,7 +22,7 @@ struct ShortcutGuide: Sendable {
 
     /// Full names in registry order. Unknown and duplicate failures vanish here.
     var unavailable: [String] {
-        HotKeys.bindings.compactMap { failed.contains($0.id) ? $0.name : nil }
+        bindings.compactMap { failed.contains($0.id) ? $0.name : nil }
     }
 
     func suffix(_ id: UInt32) -> String { Self.menuSuffix(label(id)) }
@@ -31,6 +39,7 @@ struct ShortcutGuide: Sendable {
             menu("Visa Krans", dialKeys),
             menu("Sök arbetsyta", searchKeys),
             "Tillbaka till föregående arbetsyta" + suffix(15),
+            "Växla mellan fönster" + suffix(16),
             "Koppla eller lossa fönster" + suffix(7),
             "Fönster här → Fäst på alla arbetsytor" + suffix(12),
             "Placera aktivt fönster → Välj zon…" + suffix(14),
@@ -51,7 +60,7 @@ struct ShortcutGuide: Sendable {
         for start in stride(from: 0, to: active.count, by: 2) {
             controls.append(active[start...].prefix(2).joined(separator: " · "))
         }
-        if HotKeys.bindings.contains(where: { $0.modifiers == HotKeys.hyper && !failed.contains($0.id) }) {
+        if bindings.contains(where: { $0.modifiers == HotKeys.hyper && !failed.contains($0.id) }) {
             controls.append("Hyper = ⌃⌥⇧⌘ samtidigt.")
         }
 
@@ -74,8 +83,31 @@ struct ShortcutGuide: Sendable {
     }
 
     private func label(_ id: UInt32) -> String? {
-        guard !failed.contains(id), let name = HotKeys.names[id] else { return nil }
-        return id == 9 ? "⌃⌘K" : name
+        guard !failed.contains(id),
+              let binding = bindings.first(where: { $0.id == id })
+        else { return nil }
+        if binding.modifiers == HotKeys.hyper { return binding.name }
+        // Other defaults keep their full names. The dial default is always compact.
+        if id != 9, let original = Self.defaults[id],
+           original.keyCode == binding.keyCode,
+           original.modifiers == binding.modifiers {
+            return binding.name
+        }
+        return Self.compact(binding.name)
+    }
+
+    /// Turns a full name such as "Control + Command + K" into "⌃⌘K".
+    private static func compact(_ name: String) -> String {
+        name.split(separator: " ").map { part -> String in
+            switch part {
+            case "+": ""
+            case "Control": "⌃"
+            case "Option": "⌥"
+            case "Shift": "⇧"
+            case "Command": "⌘"
+            default: String(part)
+            }
+        }.joined()
     }
 
     private static func menuSuffix(_ label: String?) -> String {

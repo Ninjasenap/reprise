@@ -4,7 +4,7 @@ import Foundation
 /// validation. The read and write closures use true for a minimized window.
 @MainActor
 public final class WindowGroup<Handle: AnyObject> {
-    public enum Failure: Error { case busy, unconfirmedWrite, invalidMove, invalidPin, invalidExclusion }
+    public enum Failure: Error { case busy, unconfirmedWrite, invalidMove, invalidPin, invalidExclusion, invalidShare }
 
     private enum Minimization { case unowned, owned, uncertain }
 
@@ -13,11 +13,17 @@ public final class WindowGroup<Handle: AnyObject> {
         var workspace: UUID
         var pinned = false
         var state = Minimization.unowned
+        /// Additional workspaces only. The owner is never listed here.
+        var shares: Set<UUID> = []
+        /// Zone choices for the owner and the additional workspaces.
+        var zones: [UUID: SharedZone] = [:]
 
         init(_ handle: Handle, in workspace: UUID) {
             self.handle = handle
             self.workspace = workspace
         }
+
+        func isMember(of id: UUID) -> Bool { workspace == id || shares.contains(id) }
     }
 
     /// One attempted change. The window had the opposite state before it.
@@ -68,7 +74,7 @@ public final class WindowGroup<Handle: AnyObject> {
     public func bind(_ window: Handle, to id: UUID) {
         guard !switching else { return }
         if let entry = entries.first(where: { $0.handle === window }) {
-            guard !entry.pinned, entry.workspace != id else { return }
+            guard !entry.pinned, entry.shares.isEmpty, entry.workspace != id else { return }
             entry.workspace = id
             touch(window)
         } else {
@@ -94,13 +100,13 @@ public final class WindowGroup<Handle: AnyObject> {
         guard !switching else { return }
         let start = focusRevision
         let canPromote = entries.dropFirst().contains { entry in
-            focusRevision == start && entry.workspace == workspace && belongs(entry.handle)
+            focusRevision == start && entry.isMember(of: workspace) && belongs(entry.handle)
         }
         // Each callback can reenter the group, even detaching and reattaching
         // the very same handle. Discard its result if the group changed.
         guard canPromote, focusRevision == start,
               let handle = focused(), focusRevision == start,
-              entries.first?.handle !== handle, owner(of: handle) == workspace,
+              entries.first?.handle !== handle, isMember(handle, of: workspace),
               belongs(handle), focusRevision == start else { return }
         touch(handle)
     }
@@ -120,14 +126,59 @@ public final class WindowGroup<Handle: AnyObject> {
         guard verified(handle) else { return screen == nil ? result : fallback() }
 
         // Even a detach and reattach of the same handle invalidates promotion.
-        if focusRevision == start, entries.first?.handle !== handle, owner(of: handle) == workspace {
+        if focusRevision == start, entries.first?.handle !== handle, isMember(handle, of: workspace) {
             touch(handle)
         }
         return result
     }
 
+    /// Owned windows only. Use members(in:) to include windows shared from another owner.
     public func windows(in id: UUID) -> [Handle] {
         entries.filter { $0.workspace == id }.map(\.handle)
+    }
+
+    /// Owned and shared windows in focus order, each listed once. Excludes foreign pins.
+    package func members(in id: UUID) -> [Handle] {
+        entries.filter { $0.isMember(of: id) }.map(\.handle)
+    }
+
+    package func isMember(_ handle: Handle, of id: UUID) -> Bool {
+        entries.first { $0.handle === handle }?.isMember(of: id) == true
+    }
+
+    /// Additional workspaces, without the owner.
+    package func shares(of handle: Handle) -> Set<UUID> {
+        entries.first { $0.handle === handle }?.shares ?? []
+    }
+
+    /// Only the owner can change sharing, and only while the window has no outstanding
+    /// Dock change. Ending a share also forgets its zone, and the last one forgets all zones.
+    package func setShared(_ handle: Handle, with target: UUID, _ value: Bool, in owner: UUID) throws {
+        guard !switching else { throw Failure.busy }
+        guard target != owner, let entry = entries.first(where: { $0.handle === handle }),
+              entry.workspace == owner, !entry.pinned, entry.state == .unowned
+        else { throw Failure.invalidShare }
+        guard entry.shares.contains(target) != value else { return }
+        focusRevision &+= 1
+        if value {
+            entry.shares.insert(target)
+        } else {
+            entry.shares.remove(target)
+            entry.zones[target] = nil
+            if entry.shares.isEmpty { entry.zones = [:] }
+        }
+    }
+
+    package func zone(of handle: Handle, in id: UUID) -> SharedZone? {
+        entries.first { $0.handle === handle }?.zones[id]
+    }
+
+    /// Zones exist only for a shared window, in workspaces where it is a member.
+    package func setZone(_ zone: SharedZone?, for handle: Handle, in id: UUID, owner: UUID) throws {
+        guard !switching else { throw Failure.busy }
+        guard let entry = entries.first(where: { $0.handle === handle }), entry.workspace == owner,
+              !entry.shares.isEmpty, entry.isMember(of: id) else { throw Failure.invalidShare }
+        entry.zones[id] = zone
     }
 
     /// The caller supplies the active workspace. Only the owner can change a global pin.
@@ -135,7 +186,8 @@ public final class WindowGroup<Handle: AnyObject> {
     public func setPinned(_ handle: Handle, _ value: Bool, in workspace: UUID) throws {
         guard !switching else { throw Failure.busy }
         guard let entry = entries.first(where: { $0.handle === handle }),
-              entry.workspace == workspace, entry.state == .unowned else { throw Failure.invalidPin }
+              entry.workspace == workspace, entry.state == .unowned,
+              !value || entry.shares.isEmpty else { throw Failure.invalidPin }
         if entry.pinned != value { focusRevision &+= 1 }
         entry.pinned = value
     }
@@ -146,7 +198,7 @@ public final class WindowGroup<Handle: AnyObject> {
 
     /// Eligible windows in focus order. Check actual minimization before raising one.
     public func visibleWindows(in id: UUID) -> [Handle] {
-        entries.filter { $0.workspace == id || $0.pinned }.map(\.handle)
+        entries.filter { $0.isMember(of: id) || $0.pinned }.map(\.handle)
     }
 
     /// The caller verifies focus and supplies the active source. Transfer only after hiding succeeds.
@@ -156,7 +208,7 @@ public final class WindowGroup<Handle: AnyObject> {
     ) throws {
         guard !switching else { throw Failure.busy }
         guard source != target, let entry = entries.first(where: { $0.handle === handle }),
-              entry.workspace == source, !entry.pinned else { throw Failure.invalidMove }
+              entry.workspace == source, !entry.pinned, entry.shares.isEmpty else { throw Failure.invalidMove }
         switching = true
         defer { switching = false }
         guard try !read(handle) else { throw Failure.invalidMove }
@@ -225,13 +277,13 @@ public final class WindowGroup<Handle: AnyObject> {
         let eligible = entries.filter {
             !$0.pinned && !excluding.contains(ObjectIdentifier($0.handle))
         }
-        let outgoing = eligible.filter { $0.workspace != id }
-        let incoming = eligible.filter { $0.workspace == id && $0.state != .unowned }
+        let outgoing = eligible.filter { !$0.isMember(of: id) }
+        let incoming = eligible.filter { $0.isMember(of: id) && $0.state != .unowned }
         var changes: [Change] = []
         do {
             // Restore the most recently used incoming window last.
             for entry in outgoing + incoming.reversed() {
-                let hide = entry.workspace != id
+                let hide = !entry.isMember(of: id)
                 let before = try read(entry.handle)
                 if !before { entry.state = .unowned }
                 guard hide != before else { continue }

@@ -180,8 +180,8 @@ public final class ShiftDrag {
     private let adjusted: (ManagedWindow) -> Void
     private let overlay = ZoneOverlay()
     private var gesture: Gesture?
-    // Only the preceding direct preview probe. Never passed to release or learning.
-    private var previewPoint: DragPreviewPoint?
+    // Only the preceding tick of this gesture. Never passed to release or learning.
+    private var evidence = DragPreviewEvidence()
     private var recovery: FocusRecovery?
     // Captured once per press, also while no window has been acquired yet.
     private var pressModifier: ZoneModifier?
@@ -241,7 +241,7 @@ public final class ShiftDrag {
         timer?.invalidate()
         timer = nil
         gesture = nil
-        previewPoint = nil
+        evidence = .init()
         overlay.hide()
     }
 
@@ -366,7 +366,7 @@ public final class ShiftDrag {
     private func begin(_ window: ManagedWindow, frame: CGRect, anchor: CGPoint, modifier: ZoneModifier,
                        excluded: Bool, baseline: DragBaseline? = nil, retry: DragBaseline.Retry? = nil) {
         guard NSScreen.screens.contains(where: { $0.frame.contains(anchor) }) else { return }
-        previewPoint = nil
+        evidence = .init()
         gesture = Gesture(window: window, frame: frame, anchor: anchor, baseline: baseline,
                           baselineRetry: retry, modifier: modifier, excluded: excluded)
     }
@@ -437,8 +437,8 @@ public final class ShiftDrag {
         guard var current = gesture, current.dragged, let started = press else { return false }
         let input = started.input
         // Take the earlier sample. Every exit drops it unless this probe stores a new one.
-        let prior = previewPoint
-        previewPoint = nil
+        var prior = evidence
+        evidence = .init()
         if !current.verified && current.shortcut.pending != nil {
             // A provisional overlay cannot outlive direct eligibility.
             overlay.hide()
@@ -457,11 +457,9 @@ public final class ShiftDrag {
         // Reuses the probed frame, but always checks the live pointer and sample age.
         func supported(at point: CGPoint) -> Bool {
             guard direct(), let probe, let frame = probe.frame else { return false }
-            let now = ProcessInfo.processInfo.systemUptime
-            return [prior, probe.before].compactMap { $0 }.contains {
-                $0.supportsPreview(from: current.frame, to: frame, anchor: current.anchor,
-                                   current: point, now: now)
-            }
+            return prior.supportsPreview(from: current.frame, to: frame, anchor: current.anchor,
+                                         probe: probe.before, current: point,
+                                         now: ProcessInfo.processInfo.systemUptime)
         }
         let result = DragActivation.evaluate(
             verified: current.verified,
@@ -498,8 +496,13 @@ public final class ShiftDrag {
         // A newer shortcut may have arrived during either AX operation. Never let
         // stale feedback supersede it. A failed live or focus check stays terminal.
         guard result == .cancel || gesture?.shortcut.sameRequest(as: current.shortcut) == true else { return false }
-        if result == .wait || result == .hint, probe?.frame != nil, leftDown, direct() {
-            previewPoint = probe?.before
+        if result == .hide, !current.verified, current.modifier != .disabled,
+           flags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad]).isEmpty {
+            // Plain dragging reads no frame. Keep only its latest pointer sample for a late modifier.
+            evidence = .init(after: result, sample: .init(point: NSEvent.mouseLocation,
+                                                          time: ProcessInfo.processInfo.systemUptime))
+        } else if let probe, probe.frame != nil, leftDown, direct() {
+            evidence = .init(after: result, sample: probe.before, matched: prior.matched)
         }
         switch result {
         case .cancel: cancel()
@@ -510,7 +513,11 @@ public final class ShiftDrag {
         case .hint:
             // Focus may have been slow. Use one fresh point for both the check and the overlay.
             let point = NSEvent.mouseLocation
-            guard leftDown, inputCount == input, !escapeDown, supported(at: point) else { overlay.hide(); return false }
+            guard leftDown, inputCount == input, !escapeDown, supported(at: point) else {
+                evidence.hinted = false
+                overlay.hide()
+                return false
+            }
             preview(current, at: point)
         case .show:
             current.verified = true

@@ -826,7 +826,34 @@ extension ManagedWindow {
     }
 }
 
+/// One look at a newly started application's windows.
+package enum SoleWindow<Handle> {
+    /// Nothing usable yet, or a read was inconclusive. The caller may look again within its limit.
+    case waiting
+    /// More than one window. The caller must not choose between them, even if one closes later.
+    case ambiguous
+    case ready(Handle)
+}
+
 extension ManagedWindow {
+    /// Read-only. The caller must verify this exact process first. No titles are read, and the
+    /// window server must agree that the single AX window is the application's only surface.
+    package static func soleWindow(in app: NSRunningApplication) -> SoleWindow<ManagedWindow> {
+        guard trusted, app.isFinishedLaunching, !app.isTerminated, !app.isHidden,
+              let launched = app.launchDate, let live = try? elements(in: app),
+              let only = live.first else { return .waiting }
+        guard live.count == 1 else { return .ambiguous }
+        let window = ManagedWindow(app: app, pid: app.processIdentifier, launched: launched,
+                                   element: only, fixture: nil)
+        do {
+            guard window.sameProcess, try window.positionFrame(requireSoleSurface: true) != nil
+            else { return .waiting }
+            // A second enumeration rejects a window that opened during the checks.
+            try window.requireExactWindows([window])
+        } catch { return .waiting }
+        return .ready(window)
+    }
+
     /// For explicit checkpoints and recovery. A hidden or minimized window is excluded.
     /// An ambiguous surface (including a different Space) stops the review.
     package func positionFrame(requireSoleSurface: Bool = false) throws -> CGRect? {

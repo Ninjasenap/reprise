@@ -209,7 +209,6 @@ extension AppDelegate {
     static func layoutDetails(_ template: ZoneTemplate) -> String {
         let ratios = template.presetLayout == .thirds ? "tre lika breda kolumner"
             : template.widths.map(String.init).joined(separator: "/")
-        let rows = template.rows == 1 ? "1 rad" : "2 rader"
-        return "\(ConfigurationReview.quotedName(template.name)) · \(ratios) · \(rows)"
+        return "\(ConfigurationReview.quotedName(template.name)) · \(ratios) · \(template.splitSummary)"
     }
 }
