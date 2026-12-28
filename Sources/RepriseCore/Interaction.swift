@@ -22,6 +22,8 @@ public struct ZoneDrag: Sendable {
     public struct Placement: Sendable {
         public let destination: CGRect
         public let undoFrame: CGRect
+        /// The layout that was shown, which may be a quick layout.
+        public let template: ZoneTemplate
     }
 
     private let originalFrame: CGRect
@@ -58,7 +60,7 @@ public struct ZoneDrag: Sendable {
     public mutating func drop(at point: CGPoint, in frame: CGRect, modifierOnly: Bool) -> Placement? {
         defer { finished = true }
         guard let target = preview(at: point, in: frame, modifierOnly: modifierOnly) else { return nil }
-        return Placement(destination: target, undoFrame: originalFrame)
+        return Placement(destination: target, undoFrame: originalFrame, template: shortcut ?? template)
     }
 }
 

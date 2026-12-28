@@ -1,91 +1,110 @@
 # Saved window links
 
-Every explicit link is saved at once. Linking with Hyper + W or **Koppla eller lossa fönster**, sharing, moving or choosing a zone saves a rule for the window's app without a further prompt. The message says where it was saved, or why it was not. After Reprise restarts, a matching window can be linked again. Saving a rule never authorizes Reprise to open the app. That requires a separate approval under [workspace apps](resume-apps.md).
+Reprise remembers which workspaces an app belongs to, and one zone per workspace. It saves this at once when a window is linked, moved or placed in a zone, without a prompt. After a restart, a matching window is linked again. Saving never opens an app. That requires a separate approval under [workspace apps](resume-apps.md).
+
+## How a window is linked
+
+A window can belong to several workspaces. All of them are equal. There are three ways to link it to the active one:
+
+- **Bring it forward.** With **Koppla fönster automatiskt** on, which is the default, a window is linked once it has been in front for about 1.5 seconds after a click or key press.
+- **Place it in a zone** by dragging, with the keyboard, from the menu or by arranging the workspace. This links it if needed and saves the zone for this workspace only. With the setting off, only windows already linked here keep a zone.
+- **Hyper + W** or **Koppla eller lossa fönster**. The same command again unlinks it from this workspace only.
+
+A window that comes forward is not linked automatically if:
+
+- no click or key press has happened since Reprise last acted, or the latest one is more than 10 seconds old. Within 30 seconds of an app's launch, the limit is 30 seconds. Reprise reads only counts and times, never which key or where.
+- it is a dialog, sheet or panel, blocks the rest of its app, is full screen or belongs to Reprise
+- a drag, menu, dialog, dial or zone picker is in use. Reprise waits up to 10 seconds for it to end.
+- it is pinned, belongs to Edge, or shows the saved document of another workspace
+- the user has unlinked its app here
+
+Closing a Reprise dialog returns focus to the app behind it, and that does not link. Neither does a window that is already in front when Reprise starts. Click another window first, or use one of the other two ways.
+
+## Switching
+
+When the user switches workspace with the setting on, every ordinary window on the current Space that does not belong to the destination is hidden, linked or not. Pinned windows stay. An unlinked window returns with each workspace where it was in view when the user left. This memory lasts until Reprise quits and is never saved. A window unlinked in the workspace is hidden too, but does not return there.
+
+- Full screen windows, and windows that cannot be minimized, are left alone.
+- Windows that the user minimized stay minimized, and apps that the user hid stay hidden.
+- An unlinked window that cannot be hidden never stops the switch. It is left alone until its workspace is visited again. A linked window that fails still rolls the whole switch back.
+- Quitting Reprise brings back everything it hid. After a crash, look in the Dock.
+- Reviewed and assistant switches hide only linked windows and those already remembered.
+
+After the switch, each linked window with a zone in the destination moves there, also to another display. A window within two points of its zone is not moved. If one window refuses its zone, the others are still placed.
+
+## Zones
+
+- Moving a window freely keeps its saved zone, which applies again at the next visit.
+- New widths or heights in the workspace's layout keep the zone number, as long as each column has as many zones as before. With any other structure, the window stays where it is until it is placed again.
+- A zone from a quick layout that differs from the workspace's own keeps the proportions of that quick layout.
+- The zone names a display. If that display is missing, the window is not moved.
+- **Ångra placering** also restores the zone that was saved before. It does not unlink a window that the placement linked.
 
 ## What is saved
 
-A rule names an app, not a window. Saving therefore needs only a verified app. How many windows the app has, and whether they are visible, matters when a rule is [tried](#when-a-rule-is-tried), not when it is saved.
+A saved link names an app, not a window. Any number of windows can therefore be saved. The result is the union of their workspaces, and the latest placement in a workspace decides the app's zone there.
 
 - The app is in `/Applications`, `/System/Applications` or `~/Applications`, or a subfolder of one of them.
 - It is signed by Apple, for the Mac App Store or with a Developer ID, and both the bundle and the running process satisfy its designated requirement. Ad hoc and locally signed apps are refused, since their identity changes with every build.
 - It is an ordinary app, not a background app.
 
-This policy (`LinkPolicy`) is separate from the stricter one for opening apps (`ResumePolicy`). The two identities are different types, so a saved link can never be used as an approval to open an app.
+Other windows can still be linked until Reprise quits, and the notice says so. This policy (`LinkPolicy`) is separate from the stricter one for opening apps (`ResumePolicy`). The two identities are different types, so a saved link can never be used as an approval to open an app.
 
-Edge is never saved this way. A rule cannot tell profiles apart, and Reprise cannot see which profile a window uses. Linking an ordinary Edge window lasts until Reprise quits, and the message points to **Befintlig Edge-profil**. A saved [profile assignment](edge-profiles.md) can open the right profile, but the new window must still be linked by hand. The dedicated project Edge window has its own recovery command.
+Edge is not saved this way, since Reprise cannot see which profile a window uses. An ordinary Edge window can be linked with Hyper + W until Reprise quits. See [Edge profiles](edge-profiles.md).
 
-Links created by a saved rule, workspace apps or an assistant plan do not create rules. Ending a share or clearing a zone updates a rule but never creates one.
+The file holds the bundle identifier, the signature identity, workspace IDs, the workspaces where the app was unlinked, and the zones with display ID and layout. Titles, documents, paths and window frames are not stored. A restored window may show a different document. Pins are never saved.
 
-## One rule per app
+## Unlinking
 
-- **First link.** The active workspace becomes the owner.
-- **The app has a rule and none of its windows is linked.** The window joins the rule. It gets the saved owner, shares and zones, and the active workspace is added as a share if it is not already included. Memory and disk then agree.
-- **The rule's owner no longer exists.** The new link replaces the rule.
-- **The app has another linked window.** Windows with the same owner, shares and zones fit one rule. If they differ, the first rule is kept, the new link lasts until Reprise quits, and the message says so.
-- **The window shows a workspace's saved document.** It is linked to the active workspace only and does not join a shared rule.
+Hyper + W removes the window from the active workspace, also if it was first linked there. Other workspaces keep it. If no other window of the app is linked here:
 
-**Spara arbetsytans kopplingar…** and **Sparade fönsterkopplingar** remain as a manual fallback for windows that are already linked but not saved, and for rules that could not be updated. Both ask for confirmation. The first applies the rules above. The second also requires a single running copy of the app.
+- the app is saved as unlinked here. Neither focus nor a restart links it here again until the user links it with Hyper + W or places it in a zone here.
+- this workspace's approval to open the app under **Arbetsytans appar** is withdrawn.
 
-Pins are never saved. [Edge profile links](edge-profiles.md) and a workspace's saved document reference are separate settings. Linking or unlinking a window does not change them.
+If another window of the app is still linked here, the saved link stays and only this window is kept out, until Reprise quits. Moving a window to another workspace also counts as unlinking it from the one it left.
 
-A rule contains the owner workspace ID, the bundle identifier, the signature identity, the IDs of shared workspaces and the chosen zones, including display ID and layout. Titles, documents, paths and window frames are not stored. The restored window may therefore show a different document.
+Closing a window, quitting its app or quitting Reprise is not unlinking.
 
-## When a rule is tried
+**Sparade fönsterkopplingar** lists every saved app and workspace. **Glöm** removes one and leaves live windows alone. **Tillåt … igen** clears an earlier unlink. Links to removed workspaces are listed as **Borttagen arbetsyta** until the app's next change.
 
-`restoreLinksIfNeeded()` runs after startup, after a completed workspace change and after the resume feature opens an app. It never opens an app. A new call replaces the pass in progress. Only rules that the active workspace owns, or that share with it, are considered. The window always gets the owner in the rule. A share does not make another workspace an owner.
+## After a restart
+
+`restoreLinksIfNeeded()` runs after startup, after a completed switch, when an app launches and after the resume feature opens an app. It never opens an app. Links to the active workspace come first. With automatic linking on, apps that belong only to other workspaces are linked too, so that they are hidden from the first switch.
 
 A window is linked only when all of these hold:
 
-- Exactly one copy of the app is running, from the only installed copy in the folders above. An app directly in `/Applications` is compared only with other copies there. It is a regular app and both its bundle and process pass the saved signature check. Edge and background apps are excluded.
-- No other existing workspace has a rule for the same app, and no window of the app is already linked.
+- Exactly one copy of the app is running, from the only installed copy in the folders above. An app directly in `/Applications` is compared only with other copies there. Both its bundle and process pass the saved signature check.
+- No window of the app is already linked.
 - The app exposes exactly one standard, visible window, stable for three looks and one final check. The checks and limits are the same as for [workspace apps](resume-apps.md).
 - The window does not show a document reserved by a workspace.
 - The visit, catalogue, displays, manual window actions and drag counter are unchanged, and Reprise shows no dialog or opening in progress.
 
-Linking does not raise, activate, reveal, move or resize the window. Zones apply at the next switch, and only if the display and layout still match. Shares with removed workspaces are ignored. If anything is unclear, nothing is linked and the rule remains.
+This does not raise, reveal, move or resize the window. Zones apply at the next switch. Each app is settled once per process, so a relaunched app gets a new attempt.
 
-## Choosing between several windows
+If the app shows several windows, nothing is linked and one notice asks the user to bring the right one forward. That window is linked to the active workspace with the zone saved there. When a linked window is the app's only one, it gets all of the app's saved workspaces and zones.
 
-If the app shows several windows, the pass links nothing. Once per rule and process, a notice points to **Koppla valt fönster** under **Sparade fönsterkopplingar**. The rule remains.
+## Storage
 
-1. Go to the workspace that owns the rule, or one it is shared with, and focus the intended window.
-2. Choose **Koppla valt fönster i …** in the Reprise menu and confirm.
-
-The command acts only on the window that was focused when the menu opened. The process and bundle signature, exact focus and workspace state are checked before the dialog and again after consent. Focus gets about two seconds to return from the dialog. Reprise then links the window with the saved shares and zones, without raising, activating or moving it. The rule on disk is not changed.
-
-The command is not offered without a rule that the active workspace owns or shares, for excluded apps including Edge, or if any window of the app is already linked or pinned. A window showing a document reserved by a workspace is refused after consent. Any change during the checks cancels the link. Titles are never read.
-
-## Existing links and removals
-
-- If the window is already linked, for example by the resume feature, its sharing is left alone. In the owner's workspace, a notice points to **Använd sparad delning**, which requires confirmation and replaces the current sharing and zones.
-- Hyper + W or the menu on a window owned by another workspace shares it with the active workspace. The rule gets the new share, or is created with the real owner and all shares. The same command again ends only that share and updates the rule. An approval under **Arbetsytans appar** is kept.
-- An explicit unlink with Hyper + W or the menu in the owner's workspace deletes the app's saved rule for that workspace. It also deletes that workspace's approval to open and link the app under **Arbetsytans appar**, if there is one. Rules and approvals owned by other workspaces are kept.
-- Closing the window or app, removing stale links and quitting Reprise are not unlinks. They keep the rule.
-- Changing sharing or a zone in the menu updates the rule without a prompt. Moving the window to another workspace moves the rule there, but not an approval under **Arbetsytans appar**.
-- The rule is not updated if the app has other linked windows with different sharing, or if saving fails. The live change still applies, a message explains this and the earlier rule remains. After a move or an ended share, that rule is not used again until Reprise restarts or the user approves it again.
-- Each rule is settled once per app process. Closing the linked window does not make Reprise adopt another window of that process. A relaunched app gets a new attempt.
-- **Glöm** under **Sparade fönsterkopplingar** removes only the link rule and leaves live links alone. Rules of deleted workspaces remain listed as **Borttagen arbetsyta** until they are removed or replaced by a new link. A rule forgotten while a save is being checked is not recreated by that save.
+`Durable/links.sqlite` uses format version 2. Version 1 had one owner per app and optional shares. It is read as it is, with the owner and shares as equal workspaces. The first save converts it in one transaction and leaves the original beside it as `links-v1.sqlite`. Older builds refuse version 2. To go back, quit Reprise and restore that copy.
 
 ## Limits
 
-- Apps with several windows need **Koppla valt fönster** after each restart of Reprise or the app. Splash windows and unexplained surfaces, such as windows on another Space, are not linked automatically and give no notice, but the command can still be used.
+- Two windows of one app share one saved zone per workspace, and which window was which is not known after a restart. Titles, frames and window order can change or coincide, and window server numbers do not survive a restart. Any of them could attach the wrong window.
+- Hiding covers the Space or Spaces in view. Windows on other Spaces are not touched.
+- An app that does not answer is left out of the switch after at most 0.4 seconds per read. The time with many real windows has not been measured. **Senaste byte** under **Fönsterlägen** shows it for each switch.
 - Two kinds of hidden AppKit surface are not counted as windows. One is the backing surface of a menu bar, matched against the actual screen geometry. The other is the 500 × 500 surface that AppKit keeps at the lower left corner of the primary display after text input starts. It is accepted once per process, only with that exact geometry and only when macOS lists its window number on no Space. A minimized window with exactly that frame on another Space could be mistaken for it. This case has not been tested.
-- Some apps keep other hidden surfaces. They are saved, but not linked automatically after a restart. **Koppla valt fönster** still works.
-- Rules cannot safely cover several windows of one app. Reprise's window handles and role IDs last only for the current process. Titles, frames and window order can change or coincide, and window server numbers do not survive an app restart. Storing any of them could attach the wrong window with the wrong sharing. Expanding the store requires a stable identity, such as a verified local document reference, with its own consent and checks. The store therefore keeps one rule per app.
-- Finder is not in an application folder and is not saved. Safari has not been tested.
-- The database format is unchanged and existing rules load as before. Apple apps are stored with an empty team identifier. Reprise builds before this change refuse the whole list if it contains one, so restore a backup of `links.sqlite` when going back to such a build.
-- A drag or window action during the check stops that attempt. The next trigger tries again.
-- Accessibility access granted after startup has no effect on rules until the next trigger.
+- Some apps keep other hidden surfaces. They are saved, but not linked automatically after a restart. Bringing the window forward still works.
+- Finder is not in an application folder and is not saved.
+- A drag or window action during a restore check stops that attempt. The next trigger tries again.
 
 ## Manual check
 
-Use a disposable signed app in `/Applications`.
+Use disposable signed apps in `/Applications` and two empty workspaces, Alfa and Beta.
 
-1. Link a window with Hyper + W. Confirm that no prompt appears, that the message names the workspace and that one rule is listed. Restart Reprise and confirm the link.
-2. Add a share and a zone. Confirm that no prompt appears, then restart and confirm the link, share and zone.
-3. Close the window, quit the app and quit Reprise in turn. The rule must remain each time.
-4. Approve the app under **Arbetsytans appar**, then unlink its window. Both entries for this workspace must be gone, and entries for other workspaces unchanged. Restart and confirm that the app is neither opened nor linked.
-5. Link one window of an app with two windows. The rule must be saved. Link the second window in another workspace. The first rule must remain, and the message must say so. Close both windows, reopen one and link it in a third workspace. That workspace must be added to the rule and to the window.
-6. With a saved rule, restart with two windows, a second workspace active, a changed display and revoked access. A window may be linked only when every condition above holds, for example on a later visit to a workspace in the rule. Type in another app throughout. Focus must never move.
-7. With a saved rule with a share and zones, open two windows and restart Reprise. Confirm the notice, focus the second window and use **Koppla valt fönster**. Only that window may be linked, with the saved share and zones. Repeat and switch window while the dialog is open or just after consent. Nothing may be linked. The command must be missing on workspaces outside the rule and once a window of the app is linked.
-8. Share a saved app from Alfa with Beta, then quit Reprise with Beta active and start it again. The window must be linked in Beta with Alfa as owner, and Hyper + W in Beta must only end Beta's share.
+1. Switch to Alfa. Every window is hidden. Bring one forward with a click in the Dock and wait two seconds. One short notice names the app and Alfa.
+2. Drag it to zone 1. Switch to Beta, bring the same window forward and drag it to zone 2. Switch five times. The window must be in the right zone each time.
+3. Click a third app and leave it within a second. It must not be linked.
+4. Use Hyper + W in Alfa. The window must remain in Beta. Bring it forward in Alfa, restart Reprise and bring it forward again. It must not be linked in Alfa until it is placed in a zone there.
+5. Minimize one window and hide one app yourself. Switch back and forth. Both must stay as they were.
+6. Quit Reprise in Beta. Every window that it hid must return.
+7. Turn the setting off. Unlinked windows must stay in view at a switch, and nothing may be linked by focus.

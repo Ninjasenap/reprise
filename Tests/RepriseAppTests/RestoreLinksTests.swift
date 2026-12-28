@@ -12,11 +12,11 @@ struct RestoreLinksTests {
     @MainActor
     private final class Probe { var events: [String] = [] }
 
-    private func rule(_ id: String = "test.synthetic.one", in workspace: UUID, shares: Set<UUID> = [],
-                      zones: [UUID: SharedZone] = [:]) throws -> DurableLink {
-        let app = try #require(LinkApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
-                                         requirement: "identifier \"\(id)\" and anchor apple generic"))
-        return try #require(DurableLink(app: app, shares: shares, zones: zones))
+    private func rule(_ id: String = "test.synthetic.one", in workspaces: Set<UUID>,
+                      zones: [UUID: SharedZone] = [:], excluded: Set<UUID> = []) throws -> DurableLink {
+        let app = try #require(LinkApp(bundleID: id, team: "ABCDE12345",
+                                       requirement: "identifier \"\(id)\" and anchor apple generic"))
+        return try #require(DurableLink(app: app, workspaces: workspaces, zones: zones, excluded: excluded))
     }
 
     private func zone(_ index: Int = 1) throws -> SharedZone {
@@ -26,132 +26,71 @@ struct RestoreLinksTests {
 
     // MARK: Rules
 
-    @Test func theOwnerAndItsSharesResolveARule() throws {
-        let a = UUID(), b = UUID()
-        let own = try rule(in: a, shares: [b]), other = try rule("test.synthetic.two", in: b)
-        #expect(RestoreRules.eligible([own, other], active: a, known: [a, b]) == [own])
-        #expect(RestoreRules.eligible([own, other], active: b, known: [a, b]) == [own, other])
-        let c = UUID()
-        #expect(RestoreRules.eligible([own, other], active: c, known: [a, b, c]).isEmpty)
-        // Neither a removed owner nor a competing owner can restore through a share.
-        #expect(RestoreRules.eligible([own], active: b, known: [b]).isEmpty)
-        let rival = try rule(in: c)
-        #expect(RestoreRules.eligible([own, rival], active: b, known: [a, b, c]).isEmpty)
+    @Test func theActiveWorkspaceComesFirst() throws {
+        let a = UUID(), b = UUID(), c = UUID(), known: Set<UUID> = [a, b, c]
+        let both = try rule(in: [a, b]), other = try rule("test.synthetic.two", in: [b])
+        func found(_ active: UUID, everywhere: Bool, known: Set<UUID>) -> [DurableLink] {
+            RestoreRules.eligible([other, both], active: active, known: known, everywhere: everywhere)
+        }
+        #expect(found(a, everywhere: false, known: known) == [both])
+        #expect(found(a, everywhere: true, known: known) == [both, other])
+        #expect(found(b, everywhere: false, known: known) == [other, both])
+        #expect(found(c, everywhere: false, known: known).isEmpty)
+        // An app that belongs only to removed workspaces is never restored.
+        #expect(found(a, everywhere: true, known: [a]) == [both])
+        #expect(found(b, everywhere: true, known: [a]).isEmpty)
     }
 
-    @Test func competingOwnersAreAmbiguousUntilOneIsRemoved() throws {
+    @Test func anExcludedWorkspaceIsNotRestored() throws {
         let a = UUID(), b = UUID()
-        let first = try rule(in: a), second = try rule("test.Synthetic.One", in: b)
-        #expect(RestoreRules.eligible([first, second], active: a, known: [a, b]).isEmpty)
-        #expect(RestoreRules.conflict(first.app, in: [second], known: [a, b]) == b)
-        #expect(RestoreRules.eligible([first, second], active: a, known: [a]) == [first])
-        #expect(RestoreRules.conflict(first.app, in: [first, second], known: [a]) == nil)
+        let saved = try rule(in: [b], excluded: [a])
+        #expect(RestoreRules.eligible([saved], active: a, known: [a, b], everywhere: false).isEmpty)
+        #expect(RestoreRules.plan(saved, known: [a, b]).workspaces == [b])
     }
 
     @Test func removedWorkspacesLeaveThePlan() throws {
         let a = UUID(), b = UUID(), c = UUID()
         let left = try zone(0), right = try zone()
-        let saved = try rule(in: a, shares: [b, c], zones: [a: left, b: right, c: right])
+        let saved = try rule(in: [a, b, c], zones: [a: left, b: right, c: right])
         #expect(RestoreRules.plan(saved, known: [a, b])
-            == RestoreRules.Plan(shares: [b], zones: [a: left, b: right]))
-        #expect(RestoreRules.plan(saved, known: [a]) == RestoreRules.Plan(shares: [], zones: [:]))
-    }
-
-    @Test func savingReplacesOnlyTheSameAppAndWorkspace() throws {
-        let a = UUID(), b = UUID()
-        let old = try rule(in: a), new = try rule(in: a, shares: [b]), other = try rule("test.synthetic.two", in: a)
-        #expect(try RestoreRules.adding(new, to: [old, other], known: [a, b]) == [other, new])
-        #expect(RestoreRules.removing(old, from: [new, other]) == [other])
-    }
-
-    @Test func onlyARemovedWorkspacesRuleIsReplaced() throws {
-        let a = UUID(), gone = UUID()
-        let old = try rule("test.Synthetic.One", in: gone), new = try rule(in: a)
-        #expect(RestoreRules.conflict(new.app, in: [old], known: [a]) == nil)
-        #expect(try RestoreRules.adding(new, to: [old], known: [a]) == [new])
-        #expect(throws: RestoreFailure.conflict("en annan arbetsyta")) {
-            try RestoreRules.adding(new, to: [old], known: [a, gone])
-        }
+            == RestoreRules.Plan(workspaces: [a, b], zones: [a: left, b: right]))
+        #expect(RestoreRules.plan(saved, known: [a]) == RestoreRules.Plan(workspaces: [a], zones: [a: left]))
     }
 
     // MARK: Links
 
-    @Test func aRestoredLinkGetsExactlyTheSavedSharingWithoutAPin() throws {
+    @Test func aRestoredLinkGetsExactlyWhatWasSavedWithoutAPin() throws {
         let a = UUID(), b = UUID(), c = UUID()
         let group = WindowGroup<Window>()
         let window = Window()
         let left = try zone(0), right = try zone()
-        try group.recover(window, in: a, pin: false)
-        try Desktop.applySharing(.init(shares: [b, c], zones: [a: left, b: right]),
-                                 to: window, owner: a, group: group)
-        #expect(group.owner(of: window) == a && group.shares(of: window) == [b, c])
+        try Desktop.adopt(window, plan: .init(workspaces: [a, b, c], zones: [a: left, b: right]), active: a, group: group)
+        for id in [a, b, c] { #expect(group.isMember(window, of: id)) }
         #expect(group.zone(of: window, in: a) == left && group.zone(of: window, in: b) == right)
         #expect(group.zone(of: window, in: c) == nil && !group.isPinned(window))
-
-        try Desktop.applySharing(.init(shares: [c], zones: [:]), to: window, owner: a, group: group)
-        #expect(group.shares(of: window) == [c])
-        #expect(group.zone(of: window, in: a) == nil && group.zone(of: window, in: b) == nil)
+        // A window that is already linked is left alone.
+        #expect(throws: Desktop.Problem.changed) {
+            try Desktop.adopt(window, plan: .init(workspaces: [a], zones: [:]), active: a, group: group)
+        }
+        #expect(group.isMember(window, of: c))
     }
 
-    @Test func sharingIsRefusedForAnotherOwnerOrAPin() throws {
-        let a = UUID(), b = UUID()
-        let group = WindowGroup<Window>()
-        let window = Window()
-        let plan = RestoreRules.Plan(shares: [b], zones: [:])
-        #expect(throws: Desktop.Problem.changed) {
-            try Desktop.applySharing(plan, to: window, owner: a, group: group)
-        }
-        try group.recover(window, in: a, pin: true)
-        #expect(throws: Desktop.Problem.changed) {
-            try Desktop.applySharing(plan, to: window, owner: a, group: group)
-        }
-        try group.setPinned(window, false, in: a)
-        #expect(throws: Desktop.Problem.changed) {
-            try Desktop.applySharing(plan, to: window, owner: b, group: group)
-        }
-        #expect(throws: Desktop.Problem.changed) {
-            try Desktop.applySharing(.init(shares: [a, b], zones: [:]), to: window, owner: a, group: group)
-        }
-        #expect(group.shares(of: window).isEmpty)
-    }
-
-    @Test func summaryNeverClaimsThatDifferingSharingWasApplied() {
-        #expect(AppDelegate.restoreSummary(.init()) == nil)
-        #expect(AppDelegate.restoreSummary(.init(linked: ["A", "B"], failed: ["test.c"]))
-            == "Återkopplade A, B. Kunde inte bekräfta test.c. Regeln finns kvar.")
-        let text = AppDelegate.restoreSummary(.init(differing: ["A"]))
-        #expect(text?.hasPrefix("A är redan kopplat utan den sparade delningen.") == true)
+    @Test func theSummaryTellsWhatToDoNext() {
+        #expect(AppDelegate.restoreSummary(.init(), automatic: true) == nil)
+        #expect(AppDelegate.restoreSummary(.init(linked: ["A", "B"], failed: ["test.c"]), automatic: true)
+            == "Återkopplade A, B. Kunde inte bekräfta test.c. Kopplingen finns kvar.")
+        #expect(AppDelegate.restoreSummary(.init(ambiguous: ["A"]), automatic: true)
+            == "Flera fönster är öppna i A. Ta fram det som hör hit, så kopplas det.")
+        #expect(AppDelegate.restoreSummary(.init(ambiguous: ["A"]), automatic: false)?
+            .contains("Koppla eller lossa fönster") == true)
     }
 
     // MARK: Help text
 
-    @Test func helpDescribesAutomaticSavingAndRemoval() {
+    @Test func helpDescribesSavingZonesAndUnlinking() {
         let text = AppDelegate.restoreLimits
-        #expect(text.contains("sparas det direkt"))
-        #expect(text.contains("läggs den till i samma koppling"))
-        #expect(text.contains("glöms kopplingen och valet att öppna appen"))
-        #expect(!text.contains("sparas inte automatiskt"))
-    }
-
-    /// The stored behaviour that the help text promises.
-    @Test func aSavedRuleFollowsSharingAndMovesUntilUnlinked() async throws {
-        try await withRoot { root in
-            let store = DurableStore(directory: root)
-            let links = AutoLink(store: store)
-            let a = UUID(), b = UUID(), id = "test.synthetic.one"
-            let other = try rule("test.synthetic.two", in: a)
-            try store.save([try rule(in: a), other], replacing: [])
-
-            let zones = [a: try zone(0), b: try zone()]
-            #expect(try links.follow(id, from: a, to: a, live: .init(shares: [b], zones: zones)))
-            #expect(try store.load() == [try rule(in: a, shares: [b], zones: zones), other])
-
-            #expect(try links.follow(id, from: a, to: b, live: .init(shares: [], zones: [:])))
-            #expect(try store.load() == [try rule(in: b), other])
-
-            #expect(try !links.remove(id, owner: a))
-            #expect(try links.remove(id, owner: b))
-            #expect(try store.load() == [other])
+        for part in ["sparas direkt", "en zon för varje arbetsyta", "bara den arbetsyta du är på"] {
+            #expect(text.contains(part))
         }
     }
 
@@ -184,7 +123,7 @@ struct RestoreLinksTests {
         try await withRoot { root in
             let service = RestoreService(store: DurableStore(directory: root))
             let a = UUID()
-            let first = try rule(in: a), second = try rule("test.synthetic.two", in: a)
+            let first = try rule(in: [a]), second = try rule("test.synthetic.two", in: [a])
             // The test process is only an opaque token here.
             service.settle(first, .current)
             #expect(service.isSettled(first, .current) && !service.isSettled(second, .current))
@@ -233,37 +172,27 @@ struct RestoreLinksTests {
         }
     }
 
-    @Test func rulesOfRemovedWorkspacesCanStillBeForgotten() async throws {
+    @Test func everySavedWorkspaceCanBeForgottenAlone() async throws {
         _ = NSApplication.shared
         try await withRoot { root in
             let desktop = try Desktop(directory: root.appendingPathComponent("Catalogue", isDirectory: true))
             let delegate = AppDelegate(testing: desktop)
             let service = RestoreService(store: DurableStore(directory: root))
-            let here = try rule("test.here", in: desktop.active.id), gone = try rule("test.gone", in: UUID())
-            try service.store.save([here, gone], replacing: [])
+            let projects = desktop.book.projects, gone = UUID()
+            let saved = try rule("test.here", in: [projects[0].id, gone], zones: [projects[0].id: zone()],
+                                 excluded: [projects[1].id])
+            try service.store.save([saved], replacing: [])
 
             let menu = NSMenu()
-            delegate.addRestoreMenu(to: menu, front: nil, service: service)
-            let section = try #require(menu.items.first?.submenu)
-            #expect(section.items.contains { $0.title == "Glöm test.here · \(desktop.active.name)…" && $0.isEnabled })
-            #expect(section.items.contains { $0.title == "Glöm test.gone · Borttagen arbetsyta…" && $0.isEnabled })
-            #expect(section.items.contains { $0.title.hasPrefix("Välj en kopplad app") && !$0.isEnabled })
+            delegate.addRestoreMenu(to: menu, service: service)
+            let titles = try #require(menu.items.first?.submenu).items.filter(\.isEnabled).map(\.title)
+            #expect(titles.contains("Glöm test.here · \(projects[0].name) · Zon 2…"))
+            #expect(titles.contains("Glöm test.here · Borttagen arbetsyta…"))
+            #expect(titles.contains("Tillåt test.here igen · \(projects[1].name)"))
 
-            try AppDelegate.forgetRestore(gone, service: service)
-            #expect(try service.store.load() == [here])
-        }
-    }
-
-    @Test func theManualSaveRowRemainsAndMentionsAutomaticSaving() async throws {
-        _ = NSApplication.shared
-        try await withRoot { root in
-            let desktop = try Desktop(directory: root.appendingPathComponent("Catalogue", isDirectory: true))
-            let delegate = AppDelegate(testing: desktop)
-            let menu = NSMenu()
-            delegate.addSaveWorkspace(to: menu)
-            let row = try #require(menu.items.first)
-            #expect(row.title == "Spara arbetsytans kopplingar…" && row.isEnabled)
-            #expect(row.toolTip?.contains("sparas direkt") == true)
+            try AppDelegate.forgetRestore("test.here", in: gone, service: service)
+            try AppDelegate.forgetRestore("test.here", in: projects[1].id, service: service)
+            #expect(try service.store.load() == [rule("test.here", in: [projects[0].id], zones: [projects[0].id: zone()])])
         }
     }
 
@@ -274,7 +203,7 @@ struct RestoreLinksTests {
             let delegate = AppDelegate(testing: desktop)
             let service = RestoreService(store: DurableStore(directory: root))
             // No installed or running application has this synthetic identifier.
-            let saved = try rule("test.synthetic.absent", in: desktop.active.id)
+            let saved = try rule("test.synthetic.absent", in: [desktop.active.id])
             try service.store.save([saved], replacing: [])
             delegate.restoreLinksIfNeeded(service: service)
             await service.waitForCurrent()

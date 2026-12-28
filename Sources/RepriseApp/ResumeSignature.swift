@@ -54,14 +54,19 @@ struct ResumeTarget: Equatable, Sendable {
 /// Blocking disk and signature work. Call from a detached task.
 enum ResumeSignature {
     /// Record the identity of an app the user chose while that exact process is running.
-    static func capture<App: SignedApp>(_ type: App.Type, workspace: UUID, bundleID: String, at url: URL,
-                                        pid: pid_t) throws -> App {
-        let (_, code, team) = try inspect(type, url, bundleID: bundleID)
+    static func captureLink(bundleID: String, at url: URL, pid: pid_t) throws -> LinkApp {
+        try capture(bundleID: bundleID, at: url, pid: pid) { LinkApp(bundleID: bundleID, team: $0, requirement: $1) }
+    }
+
+    /// `make` receives the verified team and designated requirement.
+    static func capture<App: SignedApp>(bundleID: String, at url: URL, pid: pid_t,
+                                        make: (String, String) -> App?) throws -> App {
+        let (_, code, team) = try inspect(App.self, url, bundleID: bundleID)
         var designated: SecRequirement?
         var text: CFString?
         guard SecCodeCopyDesignatedRequirement(code, [], &designated) == errSecSuccess, let designated,
               SecRequirementCopyString(designated, [], &text) == errSecSuccess, let text,
-              let app = App(workspace: workspace, bundleID: bundleID, team: team, requirement: text as String)
+              let app = make(team, text as String)
         else { throw App.identityFailure }
         _ = try verify(app, at: url)
         try verifyRunning(app, pid: pid)

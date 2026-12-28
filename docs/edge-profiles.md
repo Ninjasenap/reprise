@@ -11,7 +11,7 @@ A workspace can refer to an ordinary Edge profile that the user already has. Thi
 - **Öppna nytt Edge-fönster** requests a new window each time it is chosen.
 - **Öppna vid byte hit om Edge är stängt** is off by default and set per workspace. Choosing a different profile turns it off again. It acts only after a user-initiated switch, and only when no process with Edge's bundle identifier is running. An isolated project window counts as running Edge.
 - **Öppna vid byte hit även om Edge är igång** is a separate choice, also off by default and turned off by a different profile. See [Opening while Edge is running](#opening-while-edge-is-running).
-- A saved profile can belong to several workspaces, one or none. Edge windows without a link are left alone when workspaces switch, whichever profile they use.
+- A saved profile can belong to several workspaces, one or none. With [automatic linking](restore-links.md) on, Edge windows without a link are hidden with the workspace where they were open and return with it until Reprise quits. With it off, they are left alone.
 - After checking the actual profile in Edge, use **Bekräfta Edge-profil för fönster** to associate the focused window with the workspace. The confirmation is local to this session. It records the user’s choice and cannot prove which account Edge is using. Edge's own startup settings decide whether it restores earlier tabs or windows.
 
 ## Opening while Edge is running

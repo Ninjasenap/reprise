@@ -45,8 +45,7 @@ extension AppDelegate {
             return
         }
         addSharing(to: menu, front: front)
-        addSaveWorkspace(to: menu)
-        addRestoreMenu(to: menu, front: front)
+        addRestoreMenu(to: menu)
         addAgentMenu(to: menu)
         addContextSuggestions(to: menu)
         addProfileMenu(to: menu)
@@ -90,10 +89,17 @@ extension AppDelegate {
             try owner.toggleWindowBinding(front)
         }
         binding.isEnabled = front != nil
-        binding.toolTip = "Kopplingen sparas direkt. "
-            + "Hör fönstret till en annan arbetsyta visas samma fönster även här. Gör om valet för att sluta visa det här. "
-            + "Lossar du fönstret på arbetsytan det hör till försvinner det från alla, och kopplingen och valet att "
-            + "öppna appen där glöms."
+        binding.toolTip = "Gäller bara den här arbetsytan och sparas direkt. "
+            + "Hör fönstret också till en annan arbetsyta finns det kvar där när du lossar det här."
+        let automatic = desktop.linksAutomatically
+        let toggle = add("Koppla fönster automatiskt", to: menu) { owner in
+            owner.setLinksAutomatically(!automatic)
+            owner.inform(automatic ? "Fönster kopplas bara när du själv väljer det."
+                : "Fönster som du tar fram kopplas till arbetsytan.")
+        }
+        toggle.state = automatic ? NSControl.StateValue.on : .off
+        toggle.toolTip = "Ett fönster som du tar fram och använder en kort stund kopplas till arbetsytan. "
+            + "När du byter arbetsyta minimeras alla fönster som inte hör till nästa."
         let local = submenu("Fönster här", in: menu)
         if windows.isEmpty { add("Inga kopplade fönster", to: local) { _ in }.isEnabled = false }
         for window in windows {

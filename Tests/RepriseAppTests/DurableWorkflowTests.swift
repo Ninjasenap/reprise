@@ -27,15 +27,15 @@ struct DurableWorkflowTests {
         try ZoneTemplate(name: "Arbete", widths: widths, heights: heights)
     }
 
-    /// Owned by A and shared with B: upper middle zone in A, second right zone in B.
+    /// Belongs to A and B: upper middle zone in A, second right zone in B.
     private func sharedLink() throws -> DurableLink {
         let id = "test.synthetic.shared"
-        let app = try #require(LinkApp(workspace: a, bundleID: id, team: "ABCDE12345",
+        let app = try #require(LinkApp(bundleID: id, team: "ABCDE12345",
                                          requirement: "identifier \"\(id)\" and anchor apple generic"))
         let template = try layout()
         let zoneA = try #require(SharedZone(display: display, template: template, index: 1))
         let zoneB = try #require(SharedZone(display: display, template: template, index: 4))
-        return try #require(DurableLink(app: app, shares: [b], zones: [a: zoneA, b: zoneB]))
+        return try #require(DurableLink(app: app, workspaces: [a, b], zones: [a: zoneA, b: zoneB]))
     }
 
     /// Saves through one store and reads the eligible rule back through a new one.
@@ -46,30 +46,22 @@ struct DurableWorkflowTests {
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let first = DurableStore(directory: root)
-        let existing = try first.load()
-        let plan = SaveWorkspacePlan(existing: existing, captured: [.init(name: "Shared", link: link)],
-                                     skipped: [], workspace: a, ownerName: { _ in nil })
-        #expect(plan.saved.map(\.link) == [link])
-        #expect(plan.skipped.isEmpty)
-        try first.save(plan.links, replacing: existing)
+        let live = RestoreRules.Plan(workspaces: link.workspaces, zones: link.zones)
+        try AutoLink(store: DurableStore(directory: root))
+            .commit(link.app, live: live, removed: [], hadRule: false, known: link.workspaces)
 
         let rules = try DurableStore(directory: root).load()
         #expect(rules == [link])
-        // The owner and each saved share that still exists can restore the link. No other workspace can.
-        #expect(RestoreRules.eligible(rules, active: b, known: known).isEmpty == !known.contains(b))
-        #expect(RestoreRules.eligible(rules, active: c, known: known).isEmpty)
-        let eligible = RestoreRules.eligible(rules, active: a, known: known)
-        try #require(eligible.count == 1)
-        return eligible[0]
+        #expect(RestoreRules.eligible(rules, active: b, known: known, everywhere: false).isEmpty == !known.contains(b))
+        #expect(RestoreRules.eligible(rules, active: c, known: known, everywhere: false).isEmpty)
+        return try #require(RestoreRules.eligible(rules, active: a, known: known, everywhere: false).first)
     }
 
     /// A new group stands in for a restarted Reprise.
     private func restored(_ window: Window, known: Set<UUID>, from active: UUID? = nil) throws -> WindowGroup<Window> {
         let rule = try reloaded(try sharedLink(), known: known)
         let group = WindowGroup<Window>()
-        try Desktop.recover(window, plan: RestoreRules.plan(rule, known: known), owner: rule.app.workspace,
-                            active: active ?? a, group: group)
+        try Desktop.adopt(window, plan: RestoreRules.plan(rule, known: known), active: active ?? a, group: group)
         #expect(window.frame == start)
         #expect(!window.minimized)
         return group
@@ -92,8 +84,7 @@ struct DurableWorkflowTests {
         let window = Window()
         let group = try restored(window, known: [a, b, c])
         let template = try layout()
-        #expect(group.owner(of: window) == a)
-        #expect(group.shares(of: window) == [b])
+        #expect(group.isMember(window, of: a) && group.isMember(window, of: b))
 
         try switchTo(b, group, template: template)
         #expect(!window.minimized)
@@ -115,63 +106,42 @@ struct DurableWorkflowTests {
         #expect(window.moves == 3)
     }
 
-    /// Reprise starts in B, a workspace that only shares the window.
-    @Test func aSharedWorkspaceRestoresTheOriginalOwnerSharesAndZones() throws {
-        let window = Window()
-        let group = try restored(window, known: [a, b, c], from: b)
-        let template = try layout()
-        #expect(group.owner(of: window) == a && group.shares(of: window) == [b])
-        #expect(group.members(in: b).count == 1 && group.windows(in: b).isEmpty)
-        #expect(try Desktop.linkAction(for: window, in: b, group: group) == .leave(owner: a))
-
-        try switchTo(a, group, template: template)
-        #expect(!window.minimized && window.frame == frameA)
-        try switchTo(c, group, template: template)
-        #expect(window.minimized)
-        try switchTo(b, group, template: template)
-        #expect(!window.minimized && window.frame == frameB)
+    @Test func theLinkIsTheSameWhereverRepriseStarts() throws {
+        for active in [a, b, c] {
+            let window = Window()
+            let group = try restored(window, known: [a, b, c], from: active)
+            let template = try layout()
+            #expect(group.isMember(window, of: a) && group.isMember(window, of: b) && !group.isMember(window, of: c))
+            try switchTo(c, group, template: template)
+            #expect(window.minimized)
+            try switchTo(b, group, template: template)
+            #expect(!window.minimized && window.frame == frameB)
+            try switchTo(a, group, template: template)
+            #expect(!window.minimized && window.frame == frameA)
+        }
     }
 
-    @Test func aWorkspaceOutsideTheRuleNeverLinksTheWindow() throws {
+    @Test func aRemovedWorkspaceLeavesTheOthersAlone() throws {
         let window = Window()
-        let group = WindowGroup<Window>()
-        let plan = RestoreRules.plan(try sharedLink(), known: [a, b, c])
-        #expect(throws: Desktop.Problem.changed) {
-            try Desktop.recover(window, plan: plan, owner: a, active: c, group: group)
-        }
-        // A plan that cannot be applied leaves no partial link.
-        #expect(throws: Desktop.Problem.changed) {
-            try Desktop.recover(window, plan: .init(shares: [a, b], zones: [:]), owner: a, active: b, group: group)
-        }
-        #expect(group.all.isEmpty)
-    }
-
-    @Test func aMissingShareHidesTheWindowWithoutMovingIt() throws {
-        let window = Window()
-        // B was removed after the save, so the rule keeps neither its share nor any zone.
         let group = try restored(window, known: [a, c])
         let template = try layout()
-        #expect(group.shares(of: window).isEmpty)
-        #expect(group.zone(of: window, in: a) == nil)
-        #expect(group.zone(of: window, in: b) == nil)
-
+        #expect(group.shares(of: window).isEmpty && group.zone(of: window, in: b) == nil)
         for id in [b, c] {
             try switchTo(id, group, template: template)
             #expect(window.minimized)
         }
+        // The only remaining workspace keeps its zone.
         try switchTo(a, group, template: template)
-        #expect(!window.minimized)
-        #expect(window.frame == start)
-        #expect(window.moves == 0)
+        #expect(!window.minimized && window.frame == frameA && window.moves == 1)
     }
 
-    @Test func aWrongLayoutOrDisplayNeverMovesTheWindow() throws {
+    @Test func anotherStructureOrDisplayNeverMovesTheWindow() throws {
         let window = Window()
         let group = try restored(window, known: [a, b, c])
-        let widths = try layout([30, 35, 35])
-        let heights = try layout([26, 37, 37], [[100], [50, 50], [25, 25, 50]])
+        let columns = try layout([50, 50], [[60, 40], [25, 25, 50]])
+        let rows = try layout([26, 37, 37], [[100], [50, 25, 25], [50, 50]])
 
-        for template in [widths, heights] {
+        for template in [columns, rows] {
             for id in [b, a] {
                 try switchTo(id, group, template: template)
                 #expect(!window.minimized)

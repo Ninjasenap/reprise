@@ -8,7 +8,6 @@ protocol SignedApp: Equatable, Sendable {
     /// Empty only for Apple's own apps, which carry no team identifier.
     var team: String { get }
     var requirement: String { get }
-    init?(workspace: UUID, bundleID: String, team: String, requirement: String)
 
     static func allows(_ bundleID: String) -> Bool
     static func isStandardLocation(_ url: URL) -> Bool
@@ -76,24 +75,17 @@ enum LinkPolicy {
 
 /// The verified identity behind a saved link. No path, name, window title or argument is ever stored.
 struct LinkApp: SignedApp {
-    let workspace: UUID
     let bundleID: String
     let team: String
     let requirement: String
 
-    init?(workspace: UUID, bundleID: String, team: String, requirement: String) {
+    init?(bundleID: String, team: String, requirement: String) {
         guard Self.allows(bundleID), Self.acceptsIdentity(team: team, requirement: requirement)
                 || (team.isEmpty && LinkPolicy.isApple(bundleID) && Self.acceptsRequirement(requirement))
         else { return nil }
-        self.workspace = workspace
         self.bundleID = bundleID
         self.team = team
         self.requirement = requirement
-    }
-
-    /// The same verified app identity for another workspace.
-    func owned(by workspace: UUID) -> LinkApp? {
-        LinkApp(workspace: workspace, bundleID: bundleID, team: team, requirement: requirement)
     }
 
     static func allows(_ bundleID: String) -> Bool { LinkPolicy.allows(bundleID) }

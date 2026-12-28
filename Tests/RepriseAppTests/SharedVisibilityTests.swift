@@ -8,6 +8,8 @@ import Testing
 private final class SyntheticApp {
     var hidden = false
     var writes: [Bool] = []
+    var refusal: (any Error)?
+    var refusesOnce = false
 }
 
 @MainActor
@@ -23,6 +25,10 @@ private final class SyntheticWindow: WorkspaceAppWindow, MenuSnapshotWindow {
     func sameApplication(as other: SyntheticWindow) -> Bool { app === other.app }
     func applicationHidden() throws -> Bool { app.hidden }
     func setApplicationHidden(_ hidden: Bool, members: [SyntheticWindow]) throws {
+        if let refusal = app.refusal {
+            if app.refusesOnce { app.refusal = nil }
+            throw refusal
+        }
         app.hidden = hidden
         app.writes.append(hidden)
     }
@@ -152,5 +158,74 @@ struct SharedVisibilityTests {
         let (items, rows) = group.menuSnapshot(book: book, display: nil, refresh: true)
         #expect(items.map(\.apps) == [["Delat · Chat"], ["Delat · Chat"], []])
         #expect(rows.map(\.label) == ["1. Chat · Delat"])
+    }
+
+    // MARK: Unlinked windows
+
+    @Test func unlinkedWindowsAreHiddenWithTheirAppAndReturn() throws {
+        let app = SyntheticApp()
+        let windows = [SyntheticWindow(app), SyntheticWindow(app)]
+        for window in windows { group.remember(window, in: [a]) }
+        try go(from: a, to: b)
+        #expect(app.hidden && windows.allSatisfy { !$0.minimized })
+        try go(from: b, to: c)
+        #expect(app.hidden)
+        try go(from: c, to: a)
+        #expect(!app.hidden && app.writes == [true, false])
+        try go(from: a, to: b)
+        #expect(visibility.release() == 0 && !app.hidden)
+    }
+
+    /// One window is linked to B, the other was only open in A.
+    @Test func anUnlinkedSiblingIsNotDraggedAlong() throws {
+        let app = SyntheticApp()
+        let linked = SyntheticWindow(app), loose = SyntheticWindow(app)
+        group.bind(linked, to: b)
+        group.remember(loose, in: [a])
+        try go(from: a, to: b)
+        #expect(app.writes.isEmpty && !linked.minimized && loose.minimized)
+        try go(from: b, to: a)
+        #expect(linked.minimized && !loose.minimized)
+    }
+
+    @Test func anAppThatRefusesToHideUsesTheDockWhenNothingIsLinked() throws {
+        let app = SyntheticApp()
+        app.refusal = Fault.restore
+        app.refusesOnce = true
+        let loose = SyntheticWindow(app)
+        group.remember(loose, in: [a])
+        try go(from: a, to: b)
+        #expect(!app.hidden && loose.minimized)
+        #expect(visibility.release() == 0)
+
+        // A linked window still stops the switch.
+        let other = SyntheticApp()
+        other.refusal = Fault.restore
+        other.refusesOnce = true
+        group.bind(SyntheticWindow(other), to: b)
+        #expect(throws: Fault.restore) { try go(from: b, to: c) }
+    }
+
+    @Test func anUnlinkedAppThatNeverAnswersDoesNotStopAnySwitch() throws {
+        let app = SyntheticApp()
+        app.refusal = Fault.restore
+        let loose = SyntheticWindow(app)
+        group.remember(loose, in: [a])
+        for (source, target) in [(a, b), (b, c), (c, a)] { try go(from: source, to: target) }
+        #expect(!app.hidden && !loose.minimized)
+        app.refusal = nil
+        #expect(visibility.release() == 0)
+    }
+
+    @Test func anUnlinkedAppThatCannotReturnDoesNotStopTheSwitch() throws {
+        let app = SyntheticApp()
+        group.remember(SyntheticWindow(app), in: [a])
+        try go(from: a, to: b)
+        app.refusal = Fault.restore
+        try go(from: b, to: a)
+        #expect(app.hidden)
+        app.refusal = nil
+        try go(from: a, to: b)
+        #expect(visibility.release() == 0 && !app.hidden)
     }
 }

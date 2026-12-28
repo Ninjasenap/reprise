@@ -597,6 +597,42 @@ extension ManagedWindow {
     package var applicationEnded: Bool { app.isTerminated }
 }
 
+// MARK: - Open windows
+
+extension ManagedWindow {
+    /// Standard windows on the Spaces shown now, front to back, except Reprise's own. Skips full screen, minimized
+    /// and hidden windows and those that cannot be minimized. An app that does not answer is left out.
+    /// `sole` is true for an app with a single window. Titles are never read.
+    package static func openWindows() -> [(window: ManagedWindow, sole: Bool)] {
+        guard trusted else { return [] }
+        let surfaces = DragSurface.onscreen()
+        var seen: Set<pid_t> = [getpid()]
+        var found: [(window: ManagedWindow, sole: Bool)] = []
+        for pid in surfaces.map(\.pid) where seen.insert(pid).inserted {
+            guard let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
+                  !app.isHidden, let launched = app.launchDate, let live = try? elements(in: app) else { continue }
+            for element in live {
+                let window = ManagedWindow(app: app, pid: pid, launched: launched, element: element, fixture: nil)
+                guard let sample = try? window.readVisibilitySample(), sample.standard, !sample.fullScreen,
+                      !sample.minimized, (try? window.requireWritable(kAXMinimizedAttribute)) != nil,
+                      let frame = try? window.dragFrame(),
+                      surfaces.contains(where: { $0.pid == pid && matches($0.frame, frame) }) else { continue }
+                found.append((window, live.count == 1))
+            }
+        }
+        return found
+    }
+
+    /// Some dialogs are ordinary windows that block the rest of their app. False if the app does not say.
+    package var isModal: Bool { (try? Self.read(kAXModalAttribute, from: element)) as? Bool == true }
+
+    /// The application's only window, including minimized ones. False if the application does not answer.
+    package var soleInApplication: Bool {
+        guard sameProcess, let live = try? Self.elements(in: app), live.count == 1 else { return false }
+        return CFEqual(live[0], element)
+    }
+}
+
 // MARK: - Application visibility
 
 /// Hides or reveals a whole application without the Dock animation. Hiding is allowed only
