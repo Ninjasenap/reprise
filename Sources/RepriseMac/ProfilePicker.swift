@@ -7,6 +7,7 @@ package enum ProfilePicker {
     package enum Failure: String, LocalizedError {
         case missing = "Reprise hittade ingen Edge-mapp på den vanliga platsen. Starta Edge en gång, eller ange profilmappen själv med Lägg till profil…"
         case unreadable = "Reprise kunde inte läsa Edge-mappen säkert. Ange profilmappen själv med Lägg till profil…"
+        case blocked = "macOS hindrar Reprise från att läsa Edges mapp, eftersom den hör till en annan app. Ange profilmappen själv med Lägg till profil…"
         case empty = "Reprise hittade inga profilmappar som heter Default eller Profile följt av ett nummer. Ange profilmappen själv med Lägg till profil…"
         case tooMany = "Edge-mappen innehåller för många objekt för att visas säkert. Ange profilmappen själv med Lägg till profil…"
         case gone = "Profilmappen finns inte längre. Inget sparades. Öppna menyn igen."
@@ -27,7 +28,18 @@ package enum ProfilePicker {
     package static func confirm(_ directory: ProfileDirectory) throws { try confirm(directory, in: standardRoot) }
 
     static func confirm(_ directory: ProfileDirectory, in root: URL) throws {
-        do { try ProfileLauncher.requireExisting(directory, in: root) } catch { throw Failure.gone }
+        do { try ProfileLauncher.requireExisting(directory, in: root) }
+        catch ProfileLauncher.Failure.blocked { throw Failure.blocked }
+        catch { throw Failure.gone }
+    }
+
+    /// macOS app data protection answers EPERM. Ordinary file permissions answer EACCES.
+    static func failure(for code: Int32) -> Failure {
+        switch code {
+        case ENOENT: .missing
+        case EPERM: .blocked
+        default: .unreadable
+        }
     }
 
     /// `root` must be a physical path, because a symlink in any component is refused.
@@ -35,7 +47,7 @@ package enum ProfilePicker {
     static func scan(in root: URL, maximumEntries: Int = ProfilePicker.maximumEntries,
                      maximumDirectories: Int = ProfilePicker.maximumDirectories) throws -> [ProfileDirectory] {
         let descriptor = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
-        guard descriptor >= 0 else { throw errno == ENOENT ? Failure.missing : Failure.unreadable }
+        guard descriptor >= 0 else { throw failure(for: errno) }
         guard let stream = fdopendir(descriptor) else {
             close(descriptor)
             throw Failure.unreadable
@@ -48,7 +60,7 @@ package enum ProfilePicker {
         while true {
             errno = 0
             guard let entry = readdir(stream) else {
-                guard errno == 0 else { throw Failure.unreadable }
+                guard errno == 0 else { throw failure(for: errno) }
                 break
             }
             entries += 1

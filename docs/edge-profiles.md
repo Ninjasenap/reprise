@@ -32,6 +32,8 @@ Reprise cannot see which profile an unlinked window uses, and never infers it fr
 
 Only directories owned by the current user and named exactly `Default` or `Profile N` are listed. Symlinked profiles are skipped, and a symlink anywhere in the root path stops the scan. More than 4096 entries or 128 matching directories is an error, not a shortened list. Scan results are not stored.
 
+macOS can refuse the scan because the folder belongs to another app. This happened in the installed app on 28 December 2026, while the same scan worked from a terminal. Reprise then says that macOS blocks the reading and points to **Lägg till profil…**. It does not ask for wider access. The check before a launch opens the chosen directory and may be refused in the same way. In that case Edge is not started. Whether that happens in the installed app has not been tested.
+
 Each row shows the directory name, any label saved in Reprise and how many current workspaces use it. Nothing is preselected. Choosing a saved profile reuses its reference. The directory is checked again just before saving.
 
 To identify a directory, the user opens Edge in the intended profile, enters `edge://version` in the address bar and reads the last component of the profile path. The dialog explains this in Swedish.

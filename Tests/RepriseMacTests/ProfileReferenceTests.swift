@@ -325,6 +325,17 @@ struct ProfileLauncherTests {
         }
     }
 
+    /// macOS app data protection cannot be provoked in a test, so check how its error code is reported.
+    @Test func protectedFolderIsNotReportedAsMissing() {
+        #expect(ProfilePicker.failure(for: EPERM) == .blocked)
+        #expect(ProfilePicker.failure(for: EACCES) == .unreadable)
+        #expect(ProfilePicker.failure(for: ENOENT) == .missing)
+        #expect(ProfileLauncher.failure(for: EPERM) == .blocked)
+        #expect(ProfileLauncher.failure(for: ENOENT) == .directory)
+        #expect(ProfilePicker.Failure.blocked.rawValue.contains("Lägg till profil…"))
+        #expect(ProfileLauncher.Failure.blocked.rawValue.contains("Edge öppnades inte"))
+    }
+
     @Test func edgeStartedDuringVerificationPreventsReopening() async throws {
         let edge = Edge()
         edge.duringVerification = { edge.running = true }

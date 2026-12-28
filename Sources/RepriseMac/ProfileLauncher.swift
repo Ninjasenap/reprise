@@ -31,6 +31,7 @@ package struct ProfileLauncher {
         case identity = "Reprise kunde inte verifiera Microsoft Edge i mappen Program."
         case policy = "macOS eller en Edge-policy hindrar Reprise från att välja en Edge-profil."
         case directory = "Reprise kunde inte bekräfta att profilmappen finns på Edges vanliga plats. Edge öppnades inte. Kontrollera mappnamnet på edge://version i rätt profil."
+        case blocked = "macOS hindrar Reprise från att kontrollera profilmappen, eftersom den hör till en annan app. Edge öppnades inte. Öppna profilen själv i Edge."
         case launch = "Reprise kunde inte bekräfta att Edge öppnades. Kontrollera om ett fönster har öppnats innan du försöker igen."
 
         package var errorDescription: String? { rawValue }
@@ -81,7 +82,7 @@ package struct ProfileLauncher {
     nonisolated static func requireExisting(_ directory: ProfileDirectory, in root: URL) throws {
         let path = root.appendingPathComponent(directory.name, isDirectory: true).path
         let descriptor = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
-        guard descriptor >= 0 else { throw Failure.directory }
+        guard descriptor >= 0 else { throw failure(for: errno) }
         defer { close(descriptor) }
         // The volume may ignore case, so compare with the name actually stored on disk.
         var buffer = [UInt8](repeating: 0, count: Int(PATH_MAX))
@@ -89,6 +90,9 @@ package struct ProfileLauncher {
         let stored = String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
         guard stored.split(separator: "/").last.map(String.init) == directory.name else { throw Failure.directory }
     }
+
+    /// macOS app data protection answers EPERM. The directory may well exist, so do not say otherwise.
+    nonisolated static func failure(for code: Int32) -> Failure { code == EPERM ? .blocked : .directory }
 
     /// The complete argument list. The directory type excludes every other switch and URL.
     package nonisolated static func arguments(for directory: ProfileDirectory) -> [String] {
