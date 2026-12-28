@@ -54,12 +54,16 @@ The same window can be on several workspaces with a zone on each. It is one wind
 | Hyper + W on a window that is | Result |
 | --- | --- |
 | Not linked here | Linked here too. Other workspaces keep it. |
-| Linked here | Unlinked here only. It is not linked here again until you use Hyper + W or place it in a zone here. |
+| Linked here | Unlinked here only and minimized. It is not linked here again until you use Hyper + W or place it in a zone here. |
 | Pinned | Refused. A pinned window is already on every workspace. |
+
+Minimizing a linked window also unlinks it from the active workspace. Bring it forward here to link it again, with the same zone. Turn this off with **Koppla loss fönster som minimeras** in the status menu. The [exact rules](restore-links.md#minimizing-a-linked-window) say when Reprise leaves the link alone.
+
+**Fönster här** in the status menu lists the windows linked to the active workspace: app name, zone number, and whether the window is pinned or shared with other workspaces. Each kind has its own symbol. Several windows of one app are numbered. If the window in front is not linked here, the last row says so. Window titles are not shown.
 
 **Dela mellan arbetsytor** shows and changes all workspaces and zones of the focused window. The project's dedicated Edge window and documents saved as a workspace resource cannot be on several workspaces.
 
-With the setting off, only Hyper + W and the menu link windows, and unlinked windows stay in view when you switch. Turning it off shows the unlinked windows that Reprise had hidden.
+With **Koppla fönster automatiskt** off, only Hyper + W and the menu link windows, minimizing never unlinks, and unlinked windows stay in view when you switch. Turning it off shows the unlinked windows that Reprise had hidden.
 
 ## Saved window links
 

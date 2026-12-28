@@ -365,8 +365,9 @@ extension AppDelegate {
         Flyttar du ett fönster fritt finns zonen kvar och används nästa gång du kommer till arbetsytan. Ändrar du måtten \
         i en layout följer zonen med. Ändrar du antalet zoner i någon kolumn behöver du välja zon igen.
 
-        Kopplar du loss ett fönster gäller det bara den arbetsyta du är på. Appen kopplas inte dit automatiskt igen \
-        förrän du själv kopplar den eller placerar den i en zon där. Stänger du bara fönstret eller appen finns \
+        Kopplar du loss ett fönster minimeras det, och det gäller bara den arbetsyta du är på. Appen kopplas inte dit \
+        automatiskt igen förrän du själv kopplar den eller placerar den i en zon där. Minimerar du ett fönster kopplas \
+        det också loss där, men det kopplas igen när du tar fram det. Stänger du bara fönstret eller appen finns \
         kopplingen kvar.
 
         Byter du till en arbetsyta där en stängd app är kopplad öppnas appen och placeras i sin zon. Det stänger du av \

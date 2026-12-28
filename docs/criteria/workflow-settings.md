@@ -123,7 +123,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - With linked windows in Alfa, bring another app forward in Beta. It must be hidden on return to Alfa, also after several switches and with an unlinked window from before in view.
 - A window the user minimized, an app the user hid and a full screen window are never changed.
 - An unlinked window that cannot be hidden must not stop the switch. A linked one rolls it back.
-- Quitting Reprise brings back everything it hid.
+- Quitting Reprise brings back everything it hid. A start within five minutes hides the same windows again, except those linked here, pinned, focused, turned to since the start or impossible to tell apart. A later start, a missing or damaged note and a changed workspace hide nothing.
 
 **AUTO-02 Link what the user brings forward.** A standard window that stays in front for about 1.5 seconds after a click or key press is linked and saved, with a notice and no dialog.
 
@@ -140,6 +140,17 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - Keep typing in another app throughout. Reprise must not move focus.
 
 **AUTO-04 Bounded wait.** Apps that do not answer must not delay a switch without limit. Looking for unlinked windows ends within one second plus one read, whatever the number of apps and windows.
+
+**AUTO-05 Put a window away.** Unlinking a window minimizes it at once, and minimizing a linked window unlinks it. Both concern the active workspace only and are saved at once.
+
+- A window that cannot be minimized is still unlinked, and the notice says so.
+- Minimize with the yellow button, Command + M and a double-click in the title bar, also for a window that is not in front. Each is unlinked here with one notice and no dialog.
+- Bring it forward again. It is linked here with its earlier zone. After Hyper + W it is not.
+- Command + H, closing, quitting, Mission Control, sleep, lock, a display change, a workspace switch, an app that Reprise opens and Reprise quitting never unlink anything. Neither does a window that is minimized without recent user input.
+- Pinned windows and a project's own Edge are never unlinked this way.
+- With two windows of one app linked here, minimizing one keeps the saved link.
+
+**AUTO-06 Show what is linked.** The status menu lists every window linked to the active workspace with app, zone number, and pinned or shared state in words and symbols. It says when the window in front is not linked.
 
 ## Persistent window links
 

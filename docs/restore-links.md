@@ -8,7 +8,7 @@ A window can belong to several workspaces. All of them are equal. There are thre
 
 - **Bring it forward.** With **Koppla fönster automatiskt** on, which is the default, a window is linked once it has been in front for about 1.5 seconds after a click or key press.
 - **Place it in a zone** by dragging, with the keyboard, from the menu or by arranging the workspace. This links it if needed and saves the zone for this workspace only. With the setting off, only windows already linked here keep a zone.
-- **Hyper + W** or **Koppla eller lossa fönster**. The same command again unlinks it from this workspace only.
+- **Hyper + W** or **Koppla eller lossa fönster**. The same command again unlinks it from this workspace only and minimizes it.
 
 A window that comes forward is not linked automatically if:
 
@@ -16,7 +16,7 @@ A window that comes forward is not linked automatically if:
 - it is a dialog, sheet or panel, blocks the rest of its app, is full screen or belongs to Reprise
 - a drag, menu, dialog, dial or zone picker is in use. Reprise waits up to 10 seconds for it to end.
 - it is pinned, belongs to a project's own Edge, or shows the saved document of another workspace
-- the user has unlinked its app here
+- the user has unlinked its app here with Hyper + W or the menu
 
 Closing a Reprise dialog returns focus to the app behind it, and that does not link. Neither does a window that is already in front when Reprise starts or when a workspace becomes active, however much the user types or clicks in it. Focus changes during the first half second after a switch count as part of the switch. Click another window first, or use one of the other two ways.
 
@@ -27,7 +27,8 @@ When the user switches workspace with the setting on, every ordinary window on t
 A project's own Edge window follows its project. One left over from an earlier Reprise run cannot be linked this way. Until Reprise quits, it belongs to the workspace where the user last brought it forward.
 
 - Full screen windows, and windows that cannot be minimized, are left alone.
-- Windows that the user minimized stay minimized, and apps that the user hid stay hidden.
+- Windows that the user minimized stay minimized. With [the setting on](#minimizing-a-linked-window), that also ends their link here.
+- Apps that the user hid stay hidden.
 - An unlinked window that cannot be hidden never stops the switch. It is left alone until it is linked. A linked window that fails still rolls the whole switch back.
 - Quitting Reprise brings back everything it hid. Turning the setting off brings back every unlinked window. After a crash, look in the Dock.
 - Reviewed and assistant switches hide only linked windows and unlinked ones that an earlier switch has already hidden.
@@ -64,7 +65,29 @@ Hyper + W removes the window from the active workspace, also if it was first lin
 
 If another window of the app is still linked here, the saved link stays and only this window is kept out, until Reprise quits. Moving a window to another workspace also counts as unlinking it from the one it left.
 
+The unlink is saved first, and then the window is minimized. If it cannot be minimized, it is still unlinked and the notice says so. Only that window is minimized, never the whole app. A window that is linked elsewhere is shown again there. One that is linked nowhere is the user's own, so quitting Reprise leaves it in the Dock.
+
 Closing a window, quitting its app or quitting Reprise is not unlinking.
+
+### Minimizing a linked window
+
+With **Koppla loss fönster som minimeras** on, which is the default, minimizing a window that is linked here unlinks it from this workspace at once. A short notice says so. It works the same with the yellow button, Command + M, a double-click in the title bar or the app's own menu, because macOS reports which window was minimized. The app does not need to be in front.
+
+It differs from Hyper + W in one way. The app is not kept out of the workspace, so bringing the window forward here links it again. It then gets back the zone it had here, if Reprise has not been restarted and no other zone was chosen for the app here meanwhile.
+
+If another window of the app is linked here, the saved link stays, as for Hyper + W.
+
+Reprise does nothing unless all of these hold:
+
+- The window was linked here and in view, is not pinned and does not belong to a project's own Edge.
+- It reads as minimized, once at the report and if needed once more after 0.3 seconds, and its app is not hidden.
+- There has been a click or key press since Reprise last acted, and the latest one is at most 3 seconds old.
+- At least 2 seconds have passed since Reprise switched, moved or opened something, since a display changed, and since sleep, lock or a change of user.
+- No menu, dialog, dial or zone picker is open, and the app is not being opened by Reprise.
+
+Command + H, closing a window, quitting an app and Mission Control are not reported as minimizing. The window that macOS moves focus to afterwards is not linked until the next click or key press.
+
+The setting needs **Koppla fönster automatiskt**. Without that, a minimized window could not be linked again by bringing it forward, so minimizing then never unlinks.
 
 **Sparade fönsterkopplingar** lists every saved app and workspace. **Glöm** removes one and leaves live windows alone. **Tillåt … igen** clears an earlier unlink. Links to removed workspaces are listed as **Borttagen arbetsyta** until the app's next change.
 
@@ -84,6 +107,19 @@ This does not raise, reveal, move or resize the window. Zones apply at the next 
 
 If the app shows several windows, nothing is linked and one notice asks the user to bring the right one forward. That window is linked to the active workspace with the zone saved there. When a linked window is the app's only one, it gets all of the app's saved workspaces and zones.
 
+### Windows that quitting brought back
+
+Quitting Reprise shows every window that it had hidden. If it starts again within five minutes, for example after an update, it puts the same windows away again. This happens once, when the saved links have been restored and nothing else is in progress.
+
+The list comes from a small note, `hidden-windows.json`, that Reprise writes when it quits and deletes as soon as it starts. The note is used only if the active workspace is still the one from the start and **Koppla fönster automatiskt** is on. These windows are left in view:
+
+- windows linked here or pinned, and the focused window
+- all windows of an app that the user has turned to since the start
+- windows in a process that has been restarted
+- windows that cannot be told apart, see [limits](#limits)
+
+Quitting again brings the rest back as usual. **Visa alla dolda projektfönster** writes no note. Without a valid note nothing is hidden.
+
 ## Storage
 
 `Durable/links.sqlite` uses format version 2. Version 1 had one owner per app and optional shares. It is read as it is, with the owner and shares as equal workspaces. The first save converts it in one transaction and leaves the original beside it as `links-v1.sqlite`. Older builds refuse version 2. To go back, quit Reprise and restore that copy.
@@ -91,6 +127,8 @@ If the app shows several windows, nothing is linked and one notice asks the user
 ## Limits
 
 - Two windows of one app share one saved zone per workspace, and which window was which is not known after a restart. Titles, frames and window order can change or coincide, and window server numbers do not survive a restart. Any of them could attach the wrong window.
+- macOS offers no public way to get a window's number from Accessibility. For the note at quit, Reprise matches process and frame within two points. If an app has several windows with the same frame, they are used only when all of them were hidden. Otherwise they stay in view.
+- Minimizing by another tool, or by the app itself, counts as the user's if it happens within 3 seconds of a click or key press. An app that takes longer than that to report is missed, and the link stays. An app that refuses to be observed is asked three times and then left alone.
 - Hiding covers the Space or Spaces in view. Windows on other Spaces are not touched.
 - An app that does not answer costs one read of at most 0.4 seconds when Reprise looks for unlinked windows, and its unlinked windows are left in view for that switch. That search starts no new read after one second in total, so many such apps can leave some windows in view. The notice after the switch says so. Linked windows of an app that does not answer are still read one by one. The time with many real windows has not been measured. **Senaste byte** under **Fönsterlägen** shows it for each switch.
 - Two kinds of hidden AppKit surface are not counted as windows. One is the backing surface of a menu bar, matched against the actual screen geometry. The other is the 500 × 500 surface that AppKit keeps at the lower left corner of the primary display after text input starts. It is accepted once per process, only with that exact geometry and only when macOS lists its window number on no Space. A minimized window with exactly that frame on another Space could be mistaken for it. This case has not been tested.
@@ -105,7 +143,7 @@ Use disposable signed apps in `/Applications` and two empty workspaces, Alfa and
 1. Switch to Alfa. Every window is hidden. Bring one forward with a click in the Dock and wait two seconds. One short notice names the app and Alfa.
 2. Drag it to zone 1. Switch to Beta, bring the same window forward and drag it to zone 2. Switch five times. The window must be in the right zone each time.
 3. Click a third app and leave it within a second. It must not be linked.
-4. Use Hyper + W in Alfa. The window must remain in Beta. Bring it forward in Alfa, restart Reprise and bring it forward again. It must not be linked in Alfa until it is placed in a zone there.
-5. Minimize one window and hide one app yourself. Switch back and forth. Both must stay as they were.
-6. Quit Reprise in Beta. Every window that it hid must return.
-7. Turn the setting off. Unlinked windows must stay in view at a switch, and nothing may be linked by focus.
+4. Use Hyper + W in Alfa. The window must be minimized at once and remain linked in Beta. Bring it forward in Alfa, restart Reprise and bring it forward again. It must not be linked in Alfa until it is placed in a zone there.
+5. Minimize a linked window with the yellow button, another with Command + M and a third by double-clicking its title bar. One notice each must say that it was unlinked here only. Bring one forward from the Dock. It must be linked again with its old zone. Hide an app with Command + H and close a window. Neither may be unlinked.
+6. Quit Reprise in Beta. Every window that it hid must return. Start it again within five minutes. The same windows must be hidden again, but not one that you brought forward meanwhile. Wait more than five minutes instead, and all must stay in view.
+7. Turn **Koppla fönster automatiskt** off. Unlinked windows must stay in view at a switch, and nothing may be linked by focus.
