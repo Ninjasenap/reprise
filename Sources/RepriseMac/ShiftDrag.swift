@@ -448,6 +448,7 @@ public final class ShiftDrag {
         var probe: Probe?
         let retry = current.baselineRetry
         let generation = dragGeneration
+        let flags = NSEvent.modifierFlags
         current.baselineRetry = nil
         func direct() -> Bool {
             !current.verified && current.shortcut.pending == nil && current.shortcut.active == nil
@@ -464,7 +465,7 @@ public final class ShiftDrag {
         }
         let result = DragActivation.evaluate(
             verified: current.verified,
-            active: DragSafety.matches(NSEvent.modifierFlags, modifier: current.modifier),
+            active: DragSafety.matches(flags, modifier: current.modifier),
             latched: current.shortcut.active != nil, pending: current.shortcut.pending != nil,
             live: {
                 press?.id == started.id && inputCount == input && !escapeDown && ManagedWindow.trusted
@@ -480,11 +481,12 @@ public final class ShiftDrag {
             },
             focused: { stillFocused(current) },
             retryBaseline: {
-                guard let retry, let probe, let frame = probe.frame, direct(),
+                guard let retry, let probe, let frame = probe.frame,
                       press?.id == started.id, dragGeneration == generation,
                       let latest = gesture, latest.window === current.window,
                       !latest.verified, latest.baseline == nil,
-                      latest.shortcut.pending == nil, latest.shortcut.active == nil else { return }
+                      latest.shortcut.allowsBaseline(from: current.shortcut, direct: direct(),
+                                                     stableKeys: flags == NSEvent.modifierFlags) else { return }
                 let held = leftDown && !escapeDown && inputCount == input
                 let elapsed = ProcessInfo.processInfo.systemUptime - started.timestamp
                 gesture?.baseline = retry.baseline(frame: frame, before: probe.before.point, after: probe.after,
@@ -493,6 +495,9 @@ public final class ShiftDrag {
             hint: { supported(at: NSEvent.mouseLocation) }
         )
         guard press?.id == started.id else { return false }
+        // A newer shortcut may have arrived during either AX operation. Never let
+        // stale feedback supersede it. A failed live or focus check stays terminal.
+        guard result == .cancel || gesture?.shortcut.sameRequest(as: current.shortcut) == true else { return false }
         if result == .wait || result == .hint, probe?.frame != nil, leftDown, direct() {
             previewPoint = probe?.before
         }

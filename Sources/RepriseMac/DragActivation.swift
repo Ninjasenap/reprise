@@ -31,8 +31,8 @@ enum DragActivation {
             if !moved {
                 // AX motion may still trail the pointer, so the caller can retry.
                 // Only a directly held modifier may preview before that proof.
-                guard active, !latched, !pending else { return .wait }
-                guard hint() else {
+                guard !latched else { return .wait }
+                guard !pending, hint() else {
                     // A retry can only help later probes. This one still lacks motion.
                     retryBaseline()
                     return .wait

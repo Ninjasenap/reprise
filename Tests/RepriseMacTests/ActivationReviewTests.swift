@@ -143,7 +143,7 @@ struct ActivationReviewTests {
         #expect(!accepts(elapsed: .nan))
     }
 
-    @Test func callbackOnlyRunsForALiveHeldDirectProbeWithoutMotionOrAHint() {
+    @Test func callbackOnlyRunsForALiveHeldProbeWithoutMotionOrAHint() {
         func retries(active: Bool = true, pending: Bool = false, latched: Bool = false, moved: Bool = false,
                      hint: Bool = false, liveAfter: Bool = true, heldAfter: Bool = true, focus: Bool = true) -> Int {
             var count = 0
@@ -157,7 +157,10 @@ struct ActivationReviewTests {
         }
         #expect(retries() == 1)
         #expect(retries(active: false) == 0)
-        #expect(retries(pending: true) == 0)
+        #expect(retries(pending: true) == 1)
+        #expect(retries(active: false, pending: true) == 1)
+        #expect(retries(pending: true, liveAfter: false) == 0)
+        #expect(retries(pending: true, heldAfter: false) == 0)
         #expect(retries(latched: true) == 0)
         #expect(retries(moved: true) == 0)
         #expect(retries(hint: true) == 0)
