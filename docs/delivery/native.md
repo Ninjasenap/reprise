@@ -214,6 +214,8 @@ The first drag event with the selected modifier can start a preview immediately.
 
 A fresh second or third click can start a zone drag. These clicks never train a layout preference. During initial focus acquisition, up to one point of pointer jitter can be ignored. A real movement or layout shortcut locks the original window for that gesture.
 
+If the pointer is still moving while the initial frame is read, the next existing preview check can establish a stable reference. This only works if it sees the identical frame and a steady pointer on the same press within the original time limit. A subsequent move must still demonstrate that the window followed the pointer. The first observed frame remains the undo position.
+
 A drop requires confirmed movement of the same focused window and unchanged size. A missing position or size may be checked again up to three times, 20 ms apart, with the original 120 ms deadline. A confirmed first read needs no extra wait. The deadline prevents a late placement but cannot interrupt a blocking call to another app. A very short Escape press between samples can be missed. Fast drags before focus settles may be skipped.
 
 Each drag frame sample requests the window role, position and size together. An app that explicitly reports the batch operation as unimplemented without returning data gets individual reads. The reader checks the owner after every request. Malformed coordinates, an invalid role or a failed batch cannot prove motion. The change reduces AX request count on the batch path. Its effect on drop reliability and latency needs real-window tests.

@@ -6,11 +6,11 @@ enum DragActivation {
     enum Result: Equatable { case hide, wait, cancel, hint, show }
 
     /// `moving` and `focused` may block on AX, so live input is checked again after each call.
-    /// `hint` must only read local data that `moving` has already collected.
+    /// Both preview callbacks reuse the existing read. Neither may issue an AX request.
     static func evaluate(verified: Bool, active: Bool, latched: Bool, pending: Bool,
                          live: () -> Bool, held: () -> Bool,
                          moving: () -> Bool, focused: () -> Bool,
-                         hint: () -> Bool = { false }) -> Result {
+                         retryBaseline: () -> Void = {}, hint: () -> Bool = { false }) -> Result {
         // Read the button before the context. An unchanged input counter then
         // proves that the button state belongs to this press, not a later one.
         func interruption() -> Result? {
@@ -31,7 +31,12 @@ enum DragActivation {
             if !moved {
                 // AX motion may still trail the pointer, so the caller can retry.
                 // Only a directly held modifier may preview before that proof.
-                guard active, !latched, !pending, hint() else { return .wait }
+                guard active, !latched, !pending else { return .wait }
+                guard hint() else {
+                    // A retry can only help later probes. This one still lacks motion.
+                    retryBaseline()
+                    return .wait
+                }
                 result = .hint
             }
         }

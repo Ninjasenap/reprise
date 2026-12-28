@@ -161,7 +161,8 @@ public final class ShiftDrag {
         let window: ManagedWindow
         let frame: CGRect
         let anchor: CGPoint
-        let baseline: DragBaseline?
+        var baseline: DragBaseline?
+        var baselineRetry: DragBaseline.Retry?
         // The setting at mouse-down. A later change cancels the gesture.
         let modifier: ZoneModifier
         var shortcut = DragShortcut()
@@ -308,12 +309,14 @@ public final class ShiftDrag {
                     guard press?.id == start.id else { return }
                     let after = recoveryInput()
                     recovery?.valid(after)
+                    let held = after.leftDown && !after.escape && inputCount == input
+                    let elapsed = after.now - event.timestamp
                     let baseline = DragBaseline(press: point, start: frame, before: before.pointer,
-                                                after: after.pointer,
-                                                held: after.leftDown && !after.escape && inputCount == input,
-                                                elapsed: after.now - event.timestamp)
+                                                after: after.pointer, held: held, elapsed: elapsed)
+                    let retry = DragBaseline.Retry(press: point, start: frame, before: before.pointer,
+                                                   after: after.pointer, held: held, elapsed: elapsed)
                     begin(window, frame: frame, anchor: point, modifier: selected, excluded: excluded,
-                          baseline: baseline)
+                          baseline: baseline, retry: retry)
                 }
             }
             guard press?.id == start.id else { return }
@@ -361,11 +364,11 @@ public final class ShiftDrag {
     }
 
     private func begin(_ window: ManagedWindow, frame: CGRect, anchor: CGPoint, modifier: ZoneModifier,
-                       excluded: Bool, baseline: DragBaseline? = nil) {
+                       excluded: Bool, baseline: DragBaseline? = nil, retry: DragBaseline.Retry? = nil) {
         guard NSScreen.screens.contains(where: { $0.frame.contains(anchor) }) else { return }
         previewPoint = nil
-        gesture = Gesture(window: window, frame: frame, anchor: anchor, baseline: baseline, modifier: modifier,
-                          excluded: excluded)
+        gesture = Gesture(window: window, frame: frame, anchor: anchor, baseline: baseline,
+                          baselineRetry: retry, modifier: modifier, excluded: excluded)
     }
 
     private func recoveryInput() -> FocusRecovery.Input {
@@ -428,6 +431,8 @@ public final class ShiftDrag {
         _ = refreshPreview()
     }
 
+    private typealias Probe = (moved: Bool, frame: CGRect?, before: DragPreviewPoint, after: CGPoint)
+
     private func refreshPreview() -> Bool {
         guard var current = gesture, current.dragged, let started = press else { return false }
         let input = started.input
@@ -440,7 +445,10 @@ public final class ShiftDrag {
             guard current.shortcut.probeDue(at: .now) else { return false }
             gesture?.shortcut = current.shortcut
         }
-        var probe: (moved: Bool, frame: CGRect?, before: DragPreviewPoint)?
+        var probe: Probe?
+        let retry = current.baselineRetry
+        let generation = dragGeneration
+        current.baselineRetry = nil
         func direct() -> Bool {
             !current.verified && current.shortcut.pending == nil && current.shortcut.active == nil
                 && DragSafety.matches(NSEvent.modifierFlags, modifier: current.modifier)
@@ -464,11 +472,24 @@ public final class ShiftDrag {
             },
             held: { leftDown },
             moving: {
+                // Consume before AX so a reentrant callback cannot claim this retry.
+                if retry != nil { gesture?.baselineRetry = nil }
                 let latest = previewMoving(current)
                 probe = latest
                 return latest.moved
             },
             focused: { stillFocused(current) },
+            retryBaseline: {
+                guard let retry, let probe, let frame = probe.frame, direct(),
+                      press?.id == started.id, dragGeneration == generation,
+                      let latest = gesture, latest.window === current.window,
+                      !latest.verified, latest.baseline == nil,
+                      latest.shortcut.pending == nil, latest.shortcut.active == nil else { return }
+                let held = leftDown && !escapeDown && inputCount == input
+                let elapsed = ProcessInfo.processInfo.systemUptime - started.timestamp
+                gesture?.baseline = retry.baseline(frame: frame, before: probe.before.point, after: probe.after,
+                                                   held: held, elapsed: elapsed)
+            },
             hint: { supported(at: NSEvent.mouseLocation) }
         )
         guard press?.id == started.id else { return false }
@@ -581,23 +602,23 @@ public final class ShiftDrag {
         CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
     }
 
-    /// `moved` is the only proof. `frame` and `before` may support a provisional overlay.
-    private func previewMoving(_ current: Gesture) -> (moved: Bool, frame: CGRect?, before: DragPreviewPoint) {
+    /// Only `moved` proves motion. The other fields bracket this same AX read.
+    private func previewMoving(_ current: Gesture) -> Probe {
         let before = DragPreviewPoint(point: NSEvent.mouseLocation, time: ProcessInfo.processInfo.systemUptime)
-        guard let frame = try? current.window.dragFrame() else { return (false, nil, before) }
+        guard let frame = try? current.window.dragFrame() else { return (false, nil, before, before.point) }
         // Read the pointer after AX, so a slow call cannot put the frame ahead of it.
         let point = NSEvent.mouseLocation
         if proven(current, frame: frame, at: point)
             || current.baseline?.translated(to: frame, point: point) == true
             || DragSafety.lagging(from: current.frame, to: frame, anchor: current.anchor, point: point) {
-            return (true, frame, before)
+            return (true, frame, before, point)
         }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else {
-            return (false, frame, before)
+            return (false, frame, before, point)
         }
         let moved = DragSafety.edgeLagging(from: current.frame, to: frame, anchor: current.anchor,
                                            point: point, visible: screen.visibleFrame)
-        return (moved, frame, before)
+        return (moved, frame, before, point)
     }
 
     private func proven(_ current: Gesture, frame: CGRect, at point: CGPoint) -> Bool {

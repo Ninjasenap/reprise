@@ -15,15 +15,47 @@ struct DragBaseline {
     /// `before` and `after` are pointer samples taken on either side of the frame read.
     /// A nearly still pointer across the read ties `start` to `after`.
     init?(press: CGPoint, start: CGRect, before: CGPoint, after: CGPoint, held: Bool, elapsed: TimeInterval) {
-        guard held, elapsed.isFinite, elapsed >= 0, elapsed <= FocusRecovery.duration,
-              Self.valid(start), Self.finite(press), Self.finite(before), Self.finite(after),
-              start.contains(press), start.contains(before), start.contains(after),
+        guard Self.eligible(press: press, start: start, before: before, after: after, held: held, elapsed: elapsed),
               Self.distance(before, after) <= Self.jitter else { return nil }
-        let offset = Self.distance(press, after)
-        guard offset > Self.minOffset, offset <= DragSafety.maxLag else { return nil }
         self.press = press
         self.start = start
         anchor = after
+    }
+
+    private static func eligible(press: CGPoint, start: CGRect, before: CGPoint, after: CGPoint,
+                                 held: Bool, elapsed: TimeInterval) -> Bool {
+        guard held, elapsed.isFinite, elapsed >= 0, elapsed <= FocusRecovery.duration,
+              valid(start), finite(press), finite(before), finite(after),
+              start.contains(press), start.contains(before), start.contains(after) else { return false }
+        let offset = distance(press, after)
+        return offset > minOffset && offset <= DragSafety.maxLag
+    }
+
+    /// The initial read failed only the stability check. This value proves no motion.
+    /// The gesture consumes it before the first existing frame probe, even on failure.
+    struct Retry {
+        private let press: CGPoint
+        private let start: CGRect
+        private let seed: CGPoint
+        private let initialElapsed: TimeInterval
+
+        init?(press: CGPoint, start: CGRect, before: CGPoint, after: CGPoint, held: Bool, elapsed: TimeInterval) {
+            guard distance(before, after) > jitter,
+                  eligible(press: press, start: start, before: before, after: after, held: held, elapsed: elapsed)
+            else { return nil }
+            self.press = press
+            self.start = start
+            seed = after
+            initialElapsed = elapsed
+        }
+
+        func baseline(frame: CGRect, before: CGPoint, after: CGPoint, held: Bool,
+                      elapsed: TimeInterval) -> DragBaseline? {
+            guard elapsed >= initialElapsed, frame.origin == start.origin, frame.size == start.size,
+                  distance(seed, before) <= jitter, distance(seed, after) <= jitter else { return nil }
+            return DragBaseline(press: press, start: start, before: before, after: after,
+                                held: held, elapsed: elapsed)
+        }
     }
 
     /// Strict translation only. Edge-limited, lagging and resized frames never qualify.
