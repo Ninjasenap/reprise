@@ -40,6 +40,9 @@ private func requirePending(input: Pipe, output: Pipe, done: DispatchGroup) thro
               try !readable(output) else { throw PipeFailure.earlyResponse }
         guard DispatchTime.now() < deadline else { throw PipeFailure.timeout }
     } while try readable(input)
+    // At the last chunk the full JSON is already valid. It must still be waiting for EOF.
+    guard done.wait(timeout: .now() + .milliseconds(2)) == .timedOut,
+          try !readable(output) else { throw PipeFailure.earlyResponse }
 }
 
 private func invoke(
@@ -56,14 +59,20 @@ private func invoke(
     // Also runs on timeout or a thrown error, so a stuck reader receives EOF.
     defer { if writerIsOpen { try? writer.close() } }
 
-    // Keep both ends alive on timeout. Wrong-direction handles fail without SIGPIPE.
-    DispatchQueue.global().async(group: done) {
+    // A synchronous worker on the shared queue can starve behind other blocking tests.
+    // Keep both ends alive on timeout and confirm startup before timing a partial write.
+    let started = DispatchSemaphore(value: 0)
+    done.enter()
+    Thread.detachNewThread {
+        defer { done.leave() }
+        started.signal()
         let code = LayoutPreviewCLI.run(
             input: brokenInput ? input.fileHandleForWriting : input.fileHandleForReading,
             output: brokenOutput ? output.fileHandleForReading : output.fileHandleForWriting
         )
         status.withLock { $0 = code }
     }
+    guard started.wait(timeout: .now() + .seconds(5)) == .success else { throw PipeFailure.unavailable }
 
     for chunk in chunks {
         try writer.write(contentsOf: chunk)
