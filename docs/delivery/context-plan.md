@@ -3,7 +3,7 @@
 Working checklist, 28 December 2026. Start with this file on every resumption.
 Baseline: `5238df8` on `feat/automatic-window-links`. The installed app at planning time was `7f9f0f4`. Work on `feat/context-workflows`. Keep version and build numbers unchanged.
 
-**Resume here:** Push, review and install the zone fix `79cc410` once Henrik approves. Then try it with a physical mouse and finish P7 with shares, zones and two windows. See [Claude Code handoff](../../CLAUDE.md) for the working rules. Its installed-app details describe the previous build. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
+**Resume here:** Install the reviewed zone fix `79cc410`, renew Accessibility and try it with a physical mouse. Then finish P7 with shares, zones and two windows. Henrik has given standing approval to push, merge and install once verification has passed. See [Claude Code handoff](../../CLAUDE.md) for the working rules. Its installed-app details describe the previous build. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
 
 ## Delivery order
 
@@ -72,6 +72,8 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
 - Debug candidate `.local/candidate-debug-79cc410/Reprise.app`, CDHash `4c81cf116860d3d6f4fc4dc60aca0cb0c1cb6610`. The swap and the push each wait for Henrik.
 - A command ran by mistake in Henrik's main checkout. It changed one file and briefly started an old test copy of Reprise. The file was restored, the copy was quit, and the checkout was verified clean at `9f00995`.
 - 14:30 CET. CI failed on `d3104ba`, a documentation commit whose code had passed on `afab7e4`. One of 1,642 tests failed: `onlyOneRequestAndReadOnlyPolling()`. It polls against the real 15 second Word limit while sharing the main actor with the parallel suite, and it finished 34 seconds into the run. The limit is now a parameter with the same 15 second default, the polling test uses a longer one, and a new test covers an expired limit. App behaviour is unchanged. Verification is pending in CI.
+- 14:47 CET. Henrik gave standing approval to merge, push and install after verification. This replaces the earlier rule against merging in this pass. Release, distribution, licensing and version changes are still out of scope.
+- 14:50 CET. The lead reviewed the full diff of `4286d53` and `79cc410` and found no blocking fault. Both are pushed and merged into the working branch. The app reads window owner, number and bounds, never titles. The removed tests covered the deleted hint and anchor code. Recorded drags and motion tests replace them. One open question for the physical test: if macOS tiles a window at a screen edge on release, its size changes and the drop is refused.
 
 ## Live checklist and known limits
 
