@@ -785,18 +785,40 @@ extension ManagedWindow {
                                        surfaces: [[String: Any]]) throws {
         // AppKit maintains several off-screen backing surfaces for each menu bar.
         // Match their actual screen geometry, never an approximate "small window" rule.
-        let menuBars = NSScreen.screens.compactMap { screen -> CGRect? in
-            let frame = screen.frame
-            let height = frame.maxY - screen.visibleFrame.maxY
-            guard height > 0, height <= 64 else { return nil }
-            return CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: height)
+        let menuBars = NSScreen.screens.compactMap { screen in
+            menuBarBacking(frame: screen.frame, visible: screen.visibleFrame,
+                           safeTop: screen.safeAreaInsets.top, primaryTop: top)
         }
         try verifySurfaces(pid: pid, frames: frames, primaryTop: top, surfaces: surfaces,
-                           menuBars: menuBars, statusLevel: Int(CGWindowLevelForKey(.statusWindow)))
+                           menuBars: menuBars, statusLevel: Int(CGWindowLevelForKey(.statusWindow)),
+                           ordered: orderedWindows)
     }
 
+    /// Windows that are ordered in on any Space, including Spaces not shown now. Public API that needs
+    /// no screen recording access. Minimized and ordered-out windows are absent.
+    private static func orderedWindows() -> Set<Int>? {
+        NSWindow.windowNumbers(options: [.allApplications, .allSpaces]).map { Set($0.map(\.intValue)) }
+    }
+
+    /// The tallest hidden menu bar surface expected on a screen, in top-left coordinates. The visible
+    /// frame normally ends below the separator. Beside a camera housing it can end at the safe area,
+    /// one point above the separator that the surface includes.
+    static func menuBarBacking(frame: CGRect, visible: CGRect, safeTop: CGFloat, primaryTop top: CGFloat) -> CGRect? {
+        let inset = frame.maxY - visible.maxY
+        guard inset > 0 else { return nil }
+        let height = safeTop > 0 ? max(inset, safeTop + 1) : inset
+        guard height <= 64 else { return nil }
+        return CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: height)
+    }
+
+    /// `ordered` is read only after the surfaces, and only if the text input surface is present.
     static func verifySurfaces(pid: pid_t, frames expected: [CGRect], primaryTop top: CGFloat,
-                               surfaces: [[String: Any]], menuBars: [CGRect], statusLevel: Int) throws {
+                               surfaces: [[String: Any]], menuBars: [CGRect], statusLevel: Int,
+                               ordered: () -> Set<Int>? = { nil }) throws {
+        // AppKit keeps one hidden surface here after text input starts. A real window on another Space
+        // can have the same metadata, so the window must also be ordered out on every Space.
+        let input = CGRect(x: 0, y: top - 500, width: 500, height: 500)
+        var inputSeen = false
         var frames = expected
         for surface in surfaces {
             guard (surface[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid else { continue }
@@ -819,7 +841,9 @@ extension ManagedWindow {
                 $0.origin == bounds.origin && $0.width == bounds.width &&
                     (0...1).contains($0.height - bounds.height)
             }) {
-                throw Failure.unsupported
+                guard bounds == input, !inputSeen, let number = surface[kCGWindowNumber as String] as? Int,
+                      let ordered = ordered(), !ordered.contains(number) else { throw Failure.unsupported }
+                inputSeen = true
             }
         }
         guard frames.isEmpty else { throw Failure.unsupported }

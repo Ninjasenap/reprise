@@ -108,4 +108,85 @@ import Testing
             #expect(!accepted([surface(window), surface(near, onScreen: false)]))
         }
     }
+
+    // MARK: - Text input backing surface
+
+    /// AppKit creates this hidden 500 x 500 surface at the primary display's lower left corner when
+    /// text input starts. Geometry alone cannot tell it from a real window on another Space.
+    private let input = CGRect(x: 0, y: 500, width: 500, height: 500)
+
+    private func numbered(_ bounds: CGRect, _ number: Int?, layer: Int = 0, onScreen: Bool = false) -> [String: Any] {
+        var result = surface(bounds, layer: layer, onScreen: onScreen)
+        if let number { result["kCGWindowNumber"] = number }
+        return result
+    }
+
+    private func known(_ surfaces: [[String: Any]], ordered: Set<Int>?) -> Bool {
+        (try? ManagedWindow.verifySurfaces(pid: 42, frames: [expected], primaryTop: 1000, surfaces: surfaces,
+                                           menuBars: [bar], statusLevel: 25, ordered: { ordered })) != nil
+    }
+
+    @Test func acceptsTextInputSurfaceThatIsOnNoSpace() {
+        #expect(known([surface(window), numbered(input, 7)], ordered: [1]))
+        #expect(known([numbered(input, 7), surface(window)], ordered: []))
+    }
+
+    @Test func refusesRealWindowWithTextInputGeometryOnAnotherSpace() {
+        #expect(!known([surface(window), numbered(input, 7)], ordered: [1, 7]))
+        // The harmless surface does not excuse a real window beside it, in either order.
+        #expect(!known([surface(window), numbered(input, 7), numbered(input, 8)], ordered: [1, 8]))
+        #expect(!known([surface(window), numbered(input, 8), numbered(input, 7)], ordered: [1, 8]))
+    }
+
+    @Test func refusesTextInputSurfaceWithoutProof() {
+        #expect(!known([surface(window), numbered(input, 7)], ordered: nil))
+        #expect(!known([surface(window), numbered(input, nil)], ordered: [1]))
+        // AppKit creates one per process. A second is unexplained even if it is on no Space.
+        #expect(!known([surface(window), numbered(input, 7), numbered(input, 8)], ordered: [1]))
+        #expect(!known([surface(window), numbered(input, 7, onScreen: true)], ordered: [1]))
+    }
+
+    @Test func refusesOtherHiddenSurfacesEvenWhenTheyAreOnNoSpace() {
+        for (x, y, width, height) in [(1, 500, 500, 500), (0, 499, 500, 500), (0, 500, 499, 500), (0, 500, 500, 501)] {
+            let near = CGRect(x: x, y: y, width: width, height: height)
+            #expect(!known([surface(window), numbered(near, 7)], ordered: [1]))
+        }
+        #expect(!known([surface(window), numbered(elsewhere, 7)], ordered: [1]))
+    }
+
+    @Test func readsSpacesOnlyWhenTheTextInputSurfaceIsPresent() {
+        var reads = 0
+        try? ManagedWindow.verifySurfaces(pid: 42, frames: [expected], primaryTop: 1000,
+                                          surfaces: [surface(window), surface(bar, onScreen: false)],
+                                          menuBars: [bar], statusLevel: 25, ordered: { reads += 1; return [] })
+        #expect(reads == 0)
+    }
+
+    // MARK: - Menu bar geometry
+
+    @Test func derivesMenuBarBackingFromScreenGeometry() {
+        // Measured: an external display whose visible frame already includes the separator.
+        let external = ManagedWindow.menuBarBacking(
+            frame: CGRect(x: 0, y: 0, width: 5120, height: 1440),
+            visible: CGRect(x: 0, y: 0, width: 5120, height: 1409), safeTop: 0, primaryTop: 1440)
+        #expect(external == CGRect(x: 0, y: 0, width: 5120, height: 31))
+        // Measured: a display with a camera housing, whose visible frame ends at the safe area.
+        let notched = ManagedWindow.menuBarBacking(
+            frame: CGRect(x: 5120, y: 271, width: 1800, height: 1169),
+            visible: CGRect(x: 5120, y: 271, width: 1800, height: 1131), safeTop: 38, primaryTop: 1440)
+        #expect(notched == CGRect(x: 5120, y: 0, width: 1800, height: 39))
+    }
+
+    @Test func handlesHiddenTallAndSeparatorInclusiveMenuBars() {
+        let frame = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        func height(_ inset: CGFloat, safe: CGFloat) -> CGFloat? {
+            ManagedWindow.menuBarBacking(frame: frame, visible: CGRect(x: 0, y: 0, width: 1512, height: 982 - inset),
+                                         safeTop: safe, primaryTop: 982)?.height
+        }
+        #expect(height(0, safe: 0) == nil)
+        #expect(height(0, safe: 32) == nil)
+        #expect(height(33, safe: 32) == 33)
+        #expect(height(24, safe: 0) == 24)
+        #expect(height(65, safe: 0) == nil)
+    }
 }
