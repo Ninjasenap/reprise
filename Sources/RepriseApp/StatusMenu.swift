@@ -13,7 +13,7 @@ extension AppDelegate {
         let front = opening ? nil : try? desktop.front()
         let target = desktop.zoneSelection(for: front, generation: displayGeneration)
         let screenBeforeMenu = target?.display ?? NSScreen.main ?? NSScreen.screens.first
-        let items = desktop.items(display: screenBeforeMenu?.repriseKey, refresh: !opening)
+        let (items, windows) = desktop.menuSnapshot(display: screenBeforeMenu?.repriseKey, refresh: !opening)
         let shortcuts = guide
         addLaunchers(to: menu, shortcuts: shortcuts)
         if let id = resourceOpening.id {
@@ -67,7 +67,6 @@ extension AppDelegate {
             try owner.toggleWindowBinding(front)
         }.isEnabled = front != nil
         let local = submenu("Fönster här", in: menu)
-        let windows = desktop.localWindows()
         if windows.isEmpty { add("Inga kopplade fönster", to: local) { _ in }.isEnabled = false }
         for window in windows {
             add(window.label, to: local) { try $0.desktop.focus(window.handle) }

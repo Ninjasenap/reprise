@@ -2,6 +2,44 @@ import AppKit
 import RepriseCore
 import RepriseMac
 
+@MainActor
+protocol MenuSnapshotWindow: AnyObject {
+    var appName: String { get }
+    var applicationEnded: Bool { get }
+    var closed: Bool { get }
+}
+
+extension ManagedWindow: MenuSnapshotWindow {}
+
+extension WindowGroup where Handle: MenuSnapshotWindow {
+    func pruneClosed() {
+        for window in all where window.closed { detach(window) }
+    }
+
+    /// One closure check per handle, even for pins shared across workspaces.
+    /// Read the catalogue after the potentially blocking checks, as in the dial.
+    func menuSnapshot(
+        book catalogue: @autoclosure () -> ProjectBook, display: String?, refresh: Bool, includeLocal: Bool = true
+    ) -> (items: [DialItem], windows: [(handle: Handle, label: String)]) {
+        if refresh { pruneClosed() }
+        let book = catalogue()
+        var windows: [(handle: Handle, label: String)] = []
+        let items = book.projects.map { project in
+            let apps = visibleWindows(in: project.id).compactMap { window -> String? in
+                guard refresh || !window.applicationEnded else { return nil }
+                let name = window.appName
+                let pinned = isPinned(window)
+                if refresh && includeLocal && project.id == book.active {
+                    windows.append((window, "\(windows.count + 1). \(name)" + (pinned ? " · Fäst" : "")))
+                }
+                return (pinned ? "Fäst · " : "") + name
+            }
+            return DialItem(project: project, apps: apps, display: display, snapshot: !refresh)
+        }
+        return (items, windows)
+    }
+}
+
 /// Live handles are deliberately process-local. Only project metadata goes to disk.
 @MainActor
 final class Desktop {
@@ -173,19 +211,17 @@ final class Desktop {
     }
 
     private func prune() {
-        for window in group.all where window.closed { group.detach(window) }
+        group.pruneClosed()
     }
 
     func items(display: String? = nil, refresh: Bool = true) -> [DialItem] {
-        if refresh { prune() }
-        return book.projects.map { project in
-            let links = group.visibleWindows(in: project.id)
-            let apps = links.compactMap { window -> String? in
-                guard refresh || !window.applicationEnded else { return nil }
-                return (group.isPinned(window) ? "Fäst · " : "") + window.appName
-            }
-            return DialItem(project: project, apps: apps, display: display, snapshot: !refresh)
-        }
+        group.menuSnapshot(book: book, display: display, refresh: refresh, includeLocal: false).items
+    }
+
+    func menuSnapshot(
+        display: String?, refresh: Bool
+    ) -> (items: [DialItem], windows: [(handle: Window, label: String)]) {
+        group.menuSnapshot(book: book, display: display, refresh: refresh)
     }
 
     private func canonical(_ window: Window) -> Window {
@@ -284,13 +320,6 @@ final class Desktop {
         let pinned = !group.isPinned(window)
         try group.setPinned(window, pinned, in: book.active)
         return pinned ? "Fäst på alla arbetsytor" : "Visas bara på " + active.name
-    }
-
-    func localWindows() -> [(handle: Window, label: String)] {
-        prune()
-        return group.visibleWindows(in: book.active).enumerated().map { index, window in
-            (window, "\(index + 1). \(window.appName)" + (group.isPinned(window) ? " · Fäst" : ""))
-        }
     }
 
     func focus(_ handle: Window) throws {
