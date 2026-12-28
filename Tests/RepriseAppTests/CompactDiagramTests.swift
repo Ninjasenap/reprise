@@ -83,8 +83,11 @@ import Testing
         let diagram = LayoutDiagram(template: template, width: 2000, height: 1200, compact: true)
 
         #expect(boxes(diagram).count == 12)
-        #expect(labels(diagram).map(\.stringValue)
-            == (1...12).map(String.init) + ["50\u{a0}%"] + Array(repeating: "10\u{a0}%", count: 5))
+        let numbers = (1...12).map { String($0) }
+        let shares = ["50\u{a0}%"] + Array(repeating: "10\u{a0}%", count: 5)
+        let expected = numbers + shares
+        let actual = labels(diagram).map(\.stringValue)
+        #expect(actual == expected)
         let description = try #require(diagram.accessibilityLabel())
         #expect(description.contains("2 rader"))
         #expect(description.contains("Kolumn 6 är 200 punkter bred (10\u{a0}%)"))
