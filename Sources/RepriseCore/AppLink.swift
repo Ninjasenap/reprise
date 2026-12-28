@@ -21,8 +21,7 @@ struct InstalledApp: Hashable, Sendable {
         let path = canonicalURL.path
         guard canonicalURL.isFileURL, canonicalURL.host?.isEmpty != false,
               canonicalURL.query == nil, canonicalURL.fragment == nil,
-              path.hasPrefix("/"), path.hasSuffix(".app"), !bundleID.isEmpty,
-              !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
+              path.hasSuffix(".app"), !bundleID.isEmpty, LocalPath.components(path) != nil
         else { return nil }
         // An explicit isDirectory avoids a disk lookup and unifies trailing slashes.
         self.installURL = URL(fileURLWithPath: path, isDirectory: true)

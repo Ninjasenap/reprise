@@ -192,14 +192,13 @@ private struct Catalog {
     static func withFile<T>(_ url: URL, writing: Bool, createParent: Bool = false,
                             _ body: (Catalog) throws -> T) throws -> T {
         let path = url.path
-        guard url.isFileURL, path.hasPrefix("/"), path.utf8.count < Int(PATH_MAX), !path.utf8.contains(0),
+        guard url.isFileURL, path.utf8.count < Int(PATH_MAX), !path.utf8.contains(0),
               url.absoluteString == URL(fileURLWithPath: path, isDirectory: false).absoluteString else {
             throw unsafe
         }
         // macOS exposes temporary files through /var, the system alias for /private/var.
-        let absolute = path.hasPrefix("/var/") ? "/private" + path : path
-        var parts = absolute.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
-        guard parts.count >= 2, parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { throw unsafe }
+        let absolute = path.utf8.starts(with: "/var/".utf8) ? "/private" + path : path
+        guard var parts = LocalPath.components(absolute), parts.count >= 2 else { throw unsafe }
         let name = parts.removeLast()
         let flags = O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW
         var directory = Darwin.open("/", flags)

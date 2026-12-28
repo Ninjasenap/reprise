@@ -91,13 +91,11 @@ public struct ProjectResources: Equatable, Codable, Sendable {
               parts.host == "", parts.user == nil, parts.password == nil, parts.port == nil,
               parts.query == nil, parts.fragment == nil,
               let path = parts.percentEncodedPath.removingPercentEncoding,
-              path.hasPrefix("/"), path.utf8.count < Int(PATH_MAX),
+              path.utf8.count < Int(PATH_MAX),
               path.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
               !path.contains("\\"), !path.contains(/%[A-Fa-f0-9]{2}/),
               URL(fileURLWithPath: path, isDirectory: false).absoluteString == url.absoluteString else { return false }
-        let segments = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
-        guard !segments.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
-              let filename = segments.last else { return false }
+        guard let filename = LocalPath.components(path)?.last else { return false }
         return filename.count > 5 && filename.lowercased().hasSuffix(".docx")
     }
 

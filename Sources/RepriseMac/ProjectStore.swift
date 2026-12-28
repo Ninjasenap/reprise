@@ -62,21 +62,19 @@ public struct ProjectStore: Sendable {
 
     private func withDirectory<T>(bootstrap: Bool, _ body: (Folder) throws -> T) throws -> T {
         let path = directory.path
-        guard directory.isFileURL, path.hasPrefix("/"), !path.utf8.contains(0),
+        guard directory.isFileURL, !path.utf8.contains(0),
               path.utf8.count < Int(PATH_MAX) - 80,
               URL(fileURLWithPath: path, isDirectory: directory.hasDirectoryPath).absoluteString == directory.absoluteString
         else { throw Self.unsafe }
         // SQLite's NOFOLLOW also rejects the system /var alias for /private/var.
-        let physical = path.hasPrefix("/var/") ? "/private" + path : path
-        let parts = physical.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
-        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { throw Self.unsafe }
+        let physical = path.utf8.starts(with: "/var/".utf8) ? "/private" + path : path
+        guard let parts = LocalPath.components(physical) else { throw Self.unsafe }
 
         let flags = O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW
         var fd = Darwin.open("/", flags)
         guard fd >= 0 else { throw Self.unsafe }
         defer { close(fd) }
-        for part in parts {
-            let name = String(part)
+        for name in parts {
             var next = openat(fd, name, flags)
             if next < 0, errno == ENOENT, bootstrap {
                 guard mkdirat(fd, name, 0o700) == 0 || errno == EEXIST else { throw Self.unsafe }

@@ -158,10 +158,8 @@ public final class ManagedWindow {
               !path.unicodeScalars.contains(where: {
                   $0.properties.isDefaultIgnorableCodePoint || $0 == "\u{FFFD}"
               }) else { return nil }
-        // A combining mark can join a slash into one Character and hide a preceding "..".
-        let parts = path.unicodeScalars.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
-        guard let root = parts.first, ![".file", ".vol", "net", "network"].contains(String(root).lowercased()),
-              !parts.contains(where: { ["", ".", ".."].contains(String($0)) }) else { return nil }
+        guard let root = LocalPath.components(path)?.first,
+              ![".file", ".vol", "net", "network"].contains(root.lowercased()) else { return nil }
         guard isCanonicalFileURL(raw, path: path),
               let reported = URL(string: raw, encodingInvalidCharacters: false),
               reported.absoluteString.utf8.elementsEqual(raw.utf8) else { return nil }
@@ -665,7 +663,8 @@ extension ManagedWindow {
         if fixture != nil { return true }
         guard launched != nil, app.bundleIdentifier != nil,
               let path = app.bundleURL?.standardizedFileURL.path else { return false }
-        return !path.hasPrefix("/System/Library/")
+        guard let parts = LocalPath.components(path) else { return false }
+        return !parts.prefix(2).map { $0.lowercased() }.elementsEqual(["system", "library"])
     }
 
     /// False is a known reason to use individual windows. A lost identity, an
@@ -877,19 +876,18 @@ extension ManagedWindow {
     nonisolated static func recoverableIndex(
         _ documents: [String?], file: URL, sameFile: (URL, URL) -> Bool = { _, _ in false }
     ) -> Int? {
-        guard file.baseURL == nil, isCanonicalFileURL(file.absoluteString, path: file.path) else { return nil }
+        guard file.baseURL == nil, LocalPath.components(file.path) != nil,
+              isCanonicalFileURL(file.absoluteString, path: file.path) else { return nil }
         var match: (index: Int, location: URL)?
         for (index, document) in documents.enumerated() {
             // A remote URL might refer to the cloud copy of this same file.
             guard let raw = document, raw.utf8.count <= 4096,
                   let location = URL(string: raw, encodingInvalidCharacters: false),
-                  documentMatches(raw, location), location.path.hasPrefix("/"),
+                  documentMatches(raw, location), LocalPath.components(location.path) != nil,
                   isCanonicalFileURL(raw, path: location.path),
                   location.path.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
                   !location.path.contains("\\"),
                   !location.path.contains(/%[0-9a-fA-F]{2}/) else { return nil }
-            let parts = location.path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
-            guard !parts.contains(where: { ["", ".", ".."].contains($0) }) else { return nil }
             if documentMatches(raw, file) {
                 guard match == nil else { return nil }
                 match = (index, location)

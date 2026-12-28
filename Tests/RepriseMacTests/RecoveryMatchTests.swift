@@ -20,6 +20,17 @@ import Testing
         #expect(ManagedWindow.recoverableIndex([composed], file: nfd) == nil)
     }
 
+    @Test func combiningMarksCannotHideUnsafeSeparatorsInAnyWindow() throws {
+        for prefix in ["../", "./", "/"] {
+            let raw = "file:///Fixtures/" + prefix + "%CC%81Other.docx"
+            let invalid = try #require(URL(string: raw, encodingInvalidCharacters: false))
+            #expect(ManagedWindow.recoverableIndex([match, raw], file: file) == nil)
+            #expect(ManagedWindow.recoverableIndex([raw], file: invalid) == nil)
+        }
+        let valid = "file:///Fixtures/%CC%81Other.docx"
+        #expect(ManagedWindow.recoverableIndex([match, valid], file: file) == 0)
+    }
+
     private func lookup(_ documents: [String?], target: String, verdict: Bool = true) throws
         -> (index: Int?, probes: [[String]]) {
         let url = try #require(URL(string: target, encodingInvalidCharacters: false))

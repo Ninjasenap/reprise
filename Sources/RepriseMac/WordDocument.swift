@@ -651,16 +651,14 @@ package enum WordDocument {
             let size = Int32(mounts.count * MemoryLayout<statfs>.stride)
             let count = getfsstat(&mounts, size, MNT_NOWAIT)
             guard count > 0, count <= capacity else { return false }
-            let candidate = path.lowercased()
+            var roots: [String] = []
             for mount in mounts.prefix(Int(count)) where !local(mount.f_flags) {
-                let root = withUnsafeBytes(of: mount.f_mntonname) {
-                    String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self).lowercased()
-                }
-                if root.isEmpty || root == "/" || candidate == root || candidate.hasPrefix(root + "/") {
-                    return false
-                }
+                guard let root = withUnsafeBytes(of: mount.f_mntonname, {
+                    String(bytes: $0.prefix { $0 != 0 }, encoding: .utf8)
+                }) else { return false }
+                roots.append(root)
             }
-            return true
+            return !LocalPath.isOnNonlocalMount(path, nonlocalMounts: roots)
         }
 
         fileprivate static func inspect(_ url: URL) throws -> (Int32, Identity) {
