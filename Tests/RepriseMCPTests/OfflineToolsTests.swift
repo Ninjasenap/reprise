@@ -101,15 +101,15 @@ import Testing
     }
 
     @Test func invalidFieldsGiveOneSafeError() throws {
-        let secret = "SYNTHETIC_7F3A"
+        let syntheticMarker = "SYNTHETIC_7F3A"
         let changes: [(String, Any)] = [
             ("version", 2), ("revision", 0), ("revision", Int64.min),
             ("revision", 9_007_199_254_740_992), ("revision", Int64.max),
             ("width", 0), ("width", 1), ("width", 65537), ("height", 1), ("height", Int.max),
-            ("project", secret), ("project", 1), ("project", Data()),
-            ("command", ""), ("command", "   "), ("command", secret), ("command", "Spara layout 50/49"),
-            ("command", secret + "\n"), ("command", "Spara layout 50/50" + String(repeating: " ", count: 495)),
-            ("command", NSNull()), ("command", Date(timeIntervalSince1970: 0)), (secret, secret),
+            ("project", syntheticMarker), ("project", 1), ("project", Data()),
+            ("command", ""), ("command", "   "), ("command", syntheticMarker), ("command", "Spara layout 50/49"),
+            ("command", syntheticMarker + "\n"), ("command", "Spara layout 50/50" + String(repeating: " ", count: 495)),
+            ("command", NSNull()), ("command", Date(timeIntervalSince1970: 0)), (syntheticMarker, syntheticMarker),
         ]
         var inputs: [[String: Any]] = changes.map { key, value in
             var input = arguments(command)
@@ -120,14 +120,14 @@ import Testing
             var input = arguments(command)
             input[field] = nil
             inputs.append(input)
-            input[secret] = 1
+            input[syntheticMarker] = 1
             inputs.append(input)
         }
         inputs.append([:])
 
-        let error = try call(schema, [secret: secret])
+        let error = try call(schema, [syntheticMarker: syntheticMarker])
         #expect(error.isError)
-        #expect(!error.text.isEmpty && !error.text.contains(secret))
+        #expect(!error.text.isEmpty && !error.text.contains(syntheticMarker))
         for input in inputs {
             let result = try call(preview, input)
             #expect(result.isError)
