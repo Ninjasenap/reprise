@@ -145,11 +145,12 @@ extension AppDelegate {
         }
         menu.addItem(.separator())
         let ai = submenu("Konfigurera med AI", in: menu)
+        let display = ConfigurationDisplay.capture(screenBeforeMenu, generation: displayGeneration)
         add("Kopiera underlag för aktiv arbetsyta…", to: ai) { try $0.copyConfiguration(.active) }
-        add("Granska förslag för aktiv arbetsyta…", to: ai) { try $0.reviewConfiguration(.active) }
+        add("Granska förslag för aktiv arbetsyta…", to: ai) { try $0.reviewConfiguration(.active, display: display) }
         let all = submenu("Alla arbetsytor", in: ai)
         add("Kopiera underlag för alla…", to: all) { try $0.copyConfiguration(.all) }
-        add("Granska förslag för alla…", to: all) { try $0.reviewConfiguration(.all) }
+        add("Granska förslag för alla…", to: all) { try $0.reviewConfiguration(.all, display: display) }
         ai.addItem(.separator())
         add("Ångra AI-ändring…", to: ai) { owner in
             guard !owner.opening else { throw Desktop.Problem.changed }

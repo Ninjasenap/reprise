@@ -5,6 +5,8 @@ public struct ConfigurationProposal: Sendable {
     public let before: ProjectBook
     public let after: ProjectBook
     public let revision: Int64
+    /// The display bound to the "current" alias, or nil when no change used it.
+    package let boundDisplay: UUID?
 
     package enum Failure: Error { case invalid, stale, unchanged }
 
@@ -50,10 +52,11 @@ public struct ConfigurationProposal: Sendable {
         let projects: [Item]
     }
 
-    private init(before: ProjectBook, after: ProjectBook, revision: Int64) {
+    private init(before: ProjectBook, after: ProjectBook, revision: Int64, boundDisplay: UUID?) {
         self.before = before
         self.after = after
         self.revision = revision
+        self.boundDisplay = boundDisplay
     }
 
     public static func snapshot(_ book: ProjectBook, revision: Int64) throws -> Data {
@@ -66,14 +69,17 @@ public struct ConfigurationProposal: Sendable {
     }
 
     /// The caller must review removals and recheck the revision before saving.
-    public static func preview(_ data: Data, in book: ProjectBook, revision: Int64) throws -> ConfigurationProposal {
-        try review(parse(data, revision: revision), in: book, revision: revision)
+    public static func preview(_ data: Data, in book: ProjectBook, revision: Int64,
+                               currentDisplay: UUID? = nil) throws -> ConfigurationProposal {
+        try review(parse(data, revision: revision), in: book, revision: revision,
+                   currentDisplay: currentDisplay)
     }
 
     /// Checks every operation against the selected project before applying any of them.
     /// The result still holds full books for local approval, so do not return it to the proposing agent.
     public static func preview(_ data: Data, in book: ProjectBook, revision: Int64,
-                               only project: UUID) throws -> ConfigurationProposal {
+                               only project: UUID,
+                               currentDisplay: UUID? = nil) throws -> ConfigurationProposal {
         _ = try selected(project, in: book)
         let changes = try parse(data, revision: revision)
         for change in changes {
@@ -82,7 +88,7 @@ public struct ConfigurationProposal: Sendable {
                   let raw = change["id"], raw.utf8.count == 36, UUID(uuidString: raw) == project
             else { throw Failure.invalid }
         }
-        return try review(changes, in: book, revision: revision)
+        return try review(changes, in: book, revision: revision, currentDisplay: currentDisplay)
     }
 
     private static func selected(_ id: UUID, in book: ProjectBook) throws -> ProjectBook.Project {
@@ -112,16 +118,19 @@ public struct ConfigurationProposal: Sendable {
     }
 
     private static func review(_ changes: [[String: String]], in book: ProjectBook,
-                               revision: Int64) throws -> ConfigurationProposal {
+                               revision: Int64, currentDisplay: UUID?) throws -> ConfigurationProposal {
         var next = book
+        var boundDisplay: UUID?
         for change in changes {
-            try apply(change, to: &next)
+            try apply(change, to: &next, currentDisplay: currentDisplay, boundDisplay: &boundDisplay)
         }
         guard next != book else { throw Failure.unchanged }
-        return ConfigurationProposal(before: book, after: next, revision: revision)
+        return ConfigurationProposal(before: book, after: next, revision: revision,
+                                     boundDisplay: boundDisplay)
     }
 
-    private static func apply(_ change: [String: String], to book: inout ProjectBook) throws {
+    private static func apply(_ change: [String: String], to book: inout ProjectBook,
+                              currentDisplay: UUID?, boundDisplay: inout UUID?) throws {
         guard ConfigurationSchema.acceptsFields(change) else { throw Failure.invalid }
         if change["op"] == "create" {
             guard let name = change["name"] else { throw Failure.invalid }
@@ -147,10 +156,10 @@ public struct ConfigurationProposal: Sendable {
                   let widths = ZoneTemplate.parseWidths(raw)
             else { throw Failure.invalid }
             let template = try ZoneTemplate(name: name, widths: widths, rows: integer(rows))
-            let display = try displayKey(change["display"])
+            let display = try displayKey(change["display"], current: currentDisplay, bound: &boundDisplay)
             try updateOptions(of: id, in: &book) { try $0.setTemplate(template, display: display) }
         case "clearZones":
-            let display = try displayKey(change["display"])
+            let display = try displayKey(change["display"], current: currentDisplay, bound: &boundDisplay)
             try updateOptions(of: id, in: &book) { options in
                 if let display {
                     options.byDisplay.removeValue(forKey: display)
@@ -220,8 +229,14 @@ public struct ConfigurationProposal: Sendable {
     }
 
     /// Returns the canonical uppercase key, or nil when the project default is the target.
-    private static func displayKey(_ raw: String?) throws -> String? {
+    /// The exact alias "current" resolves to the caller's display and records that binding.
+    private static func displayKey(_ raw: String?, current: UUID?, bound: inout UUID?) throws -> String? {
         guard let raw else { return nil }
+        if raw == "current" {
+            guard let current else { throw Failure.invalid }
+            bound = current
+            return current.uuidString
+        }
         guard raw.utf8.count == 36, let display = UUID(uuidString: raw) else { throw Failure.invalid }
         return display.uuidString
     }

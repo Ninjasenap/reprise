@@ -21,6 +21,16 @@ public enum ConfigurationSchema {
         static let widths = RatioFormat()
     }
 
+    /// Machine-readable syntax for a display target. This is static text and never describes a real screen.
+    public struct DisplayFormat: Encodable, Sendable {
+        public let alias = "current"
+        public let aliasCaseSensitive = true
+        public let alternative = "UUID"
+        public let whenOmitted = "projectWide"
+
+        static let target = DisplayFormat()
+    }
+
     public struct Setting: Encodable, Sendable {
         public enum Sensitivity: String, Encodable, Sendable {
             case privateLabel, projectMetadata, privateIdentifier, privateResource
@@ -39,6 +49,7 @@ public enum ConfigurationSchema {
         /// Literal choices and ratioFormat are alternatives when both appear.
         public let allowedValues: [String]?
         public let ratioFormat: RatioFormat?
+        public let displayFormat: DisplayFormat?
         public let minCharacters: Int?
         public let maxCharacters: Int?
         public let maxUTF8Bytes: Int?
@@ -47,13 +58,15 @@ public enum ConfigurationSchema {
         init(key: String, field: String, sensitivity: Sensitivity, reset: Reset,
              defaultValue: String? = nil, allowedValues: [String]? = nil,
              minCharacters: Int? = nil, maxCharacters: Int? = nil, maxUTF8Bytes: Int? = nil,
-             rules: [String] = [], ratioFormat: RatioFormat? = nil) {
+             rules: [String] = [], ratioFormat: RatioFormat? = nil,
+             displayFormat: DisplayFormat? = nil) {
             self.key = key
             self.field = field
             self.sensitivity = sensitivity
             self.reset = reset
             self.defaultValue = defaultValue
             self.allowedValues = allowedValues
+            self.displayFormat = displayFormat
             self.ratioFormat = ratioFormat
             self.minCharacters = minCharacters
             self.maxCharacters = maxCharacters
@@ -110,9 +123,13 @@ public enum ConfigurationSchema {
         Setting(key: "project.rows", field: "rows", sensitivity: .projectMetadata, reset: .useClearZones,
                 allowedValues: ZoneTemplate.rowRange.map { String($0) }),
         Setting(key: "project.display", field: "display", sensitivity: .privateIdentifier, reset: .useClearZones,
-                minCharacters: 36, maxCharacters: 36, maxUTF8Bytes: 36,
-                rules: ["Display UUID, stored in uppercase. Omit to target the project-wide custom zones.",
-                        "Snapshots never return display IDs."]),
+                minCharacters: DisplayFormat.target.alias.count, maxCharacters: 36, maxUTF8Bytes: 36,
+                rules: ["Only zones and clearZones accept display. Omitting it targets the project-wide custom zones.",
+                        "Use the exact case-sensitive alias current for the screen captured when opening the Reprise menu for review.",
+                        "Reprise shows that screen locally and rechecks it before applying. No UUID is needed for current.",
+                        "Alternatively, use a 36-character display UUID provided by the user. It is stored in uppercase.",
+                        "Never guess display IDs. Snapshots never return them."],
+                displayFormat: .target),
         Setting(key: "project.learning", field: "learning", sensitivity: .projectMetadata, reset: .setDefaultValue,
                 defaultValue: String(ProjectOptions.empty.learning), allowedValues: ["false"],
                 rules: ["Disabling learning clears this project's local learning history.",

@@ -105,17 +105,21 @@ extension ConfigurationReview {
         Eget rutnät
 
         {"op":"zones","id":"<id>","name":"<mallnamn>","widths":"30,40,30","rows":"1"}
+        {"op":"zones","id":"<id>","name":"26/37/37","widths":"26/37/37","rows":"1","display":"current"}
         {"op":"zones","id":"<id>","name":"<mallnamn>","widths":"50,50","rows":"1","display":"<skärmens UUID>"}
 
         • I widths och i kortformen för layout anger du kolumnernas bredd i hela procent från vänster till höger. Använd antingen snedstreck eller kommatecken genom hela listan. Mellanslag runt avgränsarna går bra. Exempelvis ger 26/37/37 och 26, 37, 37 samma bredder. Välj 2 till 6 kolumner med minst 10 procent per kolumn och sammanlagt 100 procent.
-        • Utan display gäller rutnätet hela arbetsytan. Med display gäller det bara den skärmen.
-        • Använd display bara om jag redan har angett skärmens UUID. Gissa aldrig.
+        • Utan display ändrar du arbetsytans standardrutnät. Skärmar med egna rutnät behåller dem.
+        • Om jag ber om den här skärmen, använd "display":"current". Skriv current exakt så, med små bokstäver. Då behövs inget UUID för skärmen. Bara zones och clearZones tillåter display.
+        • Med current väljer Reprise skärmen lokalt när jag öppnar Reprise-menyn för att granska förslaget. Jag ser vilken skärm det gäller i förhandsvisningen. Reprise kontrollerar skärmen igen innan ändringen sparas.
+        • Ange skärmens UUID i display bara om jag redan har delat det. Gissa aldrig. Fråga mig om det är oklart vilken ändring jag vill göra.
         • Rutnätet sparas också som mall och ersätter en sparad mall med samma namn, oavsett stora och små bokstäver.
         • När layout är focus, halves eller thirds tas arbetsytans eget rutnät bort. Rutnät för enskilda skärmar finns kvar.
 
         Ta bort ett eget rutnät
 
         {"op":"clearZones","id":"<id>"}
+        {"op":"clearZones","id":"<id>","display":"current"}
         {"op":"clearZones","id":"<id>","display":"<skärmens UUID>"}
 
         • Utan display följer arbetsytan sin layout igen. Med display följer skärmen arbetsytan igen.

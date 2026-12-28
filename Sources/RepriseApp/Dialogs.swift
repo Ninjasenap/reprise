@@ -53,39 +53,57 @@ extension AppDelegate {
         inform("Kopierat · Lägg till din fråga hos din AI")
     }
 
-    func reviewConfiguration(_ scope: ConfigurationScope) throws {
-        try withDialogSequence { try reviewProposal(scope) }
+    func reviewConfiguration(_ scope: ConfigurationScope, display: ConfigurationDisplay?) throws {
+        try withDialogSequence { try reviewProposal(scope, display: display) }
     }
 
-    private func reviewProposal(_ scope: ConfigurationScope) throws {
+    private func reviewProposal(_ scope: ConfigurationScope, display: ConfigurationDisplay?) throws {
         let project = scope == .active ? desktop.active.id : nil
         let revision = desktop.revision
         let visit = desktop.visit
         let title = scope == .active ? "Granska förslag för \(desktop.active.name)" : "Granska förslag för alla arbetsytor"
         let limits = scope == .active ? "Förslaget får bara ändra den aktiva arbetsytan."
             : "Förslaget kan ändra flera arbetsytor, skapa nya och ta bort befintliga."
+        let destination = display.map {
+            "I förslaget betyder ”current” skärmen \(ConfigurationReview.quotedName($0.name))."
+        } ?? "Ingen skärm har identifierats. Värdet ”current” kan inte användas."
         var draft = ""
         var hint = "Klistra in enbart JSON. Nästa steg visar vad som skulle ändras."
         let plan: ConfigurationProposal
         while true {
-            guard !opening, let input = prompt(title, message: limits + " " + hint,
+            guard !opening, let input = prompt(title, message: [limits, destination, hint].joined(separator: "\n"),
                         button: "Förhandsvisa", cancel: true, document: draft, editable: true) else { return }
             guard input.utf8.count <= ConfigurationSchema.maxBytes else { throw Desktop.Problem.invalidProposal }
             guard !opening, desktop.revision == revision, desktop.visit == visit else { throw Desktop.Problem.changed }
             do {
-                plan = try desktop.previewConfiguration(Data(input.utf8), only: project)
+                plan = try desktop.previewConfiguration(Data(input.utf8), only: project, currentDisplay: display?.id)
                 break
             } catch Desktop.Problem.invalidProposal {
                 draft = input
                 hint = "Inget har sparats. Kontrollera JSON, arbetsytans ID och att förslaget gör en tillåten ändring. Ta bort eventuella kodblock."
             }
         }
+        let geometry = display.flatMap { ConfigurationGeometry(proposal: plan, display: $0.id, name: $0.name) }
+        if plan.boundDisplay != nil, geometry == nil { throw Desktop.Problem.displayChanged }
+        var details = ConfigurationReview.summary(plan)
+        var diagram: LayoutDiagram?
+        if let display, let geometry {
+            try display.verify(generation: displayGeneration)
+            details = geometry.summary + "\n\n" + details
+            if let template = geometry.diagram {
+                guard !template.frames(in: display.area).isEmpty else { throw Desktop.Problem.displayChanged }
+                diagram = LayoutDiagram(template: template, width: display.area.width,
+                                        height: display.area.height, compact: true)
+            }
+        }
         guard prompt("Tillämpa ändringarna?",
                      message: "Fönster och Edge-profiler lämnas orörda. Du kan ångra innan nästa ändring, byte eller avslut. Avstängd inlärning och raderad historik återställs inte.",
                      button: "Tillämpa", cancel: true,
-                     document: ConfigurationReview.summary(plan)) != nil else { return }
+                     document: details, diagram: diagram) != nil else { return }
         guard !opening, desktop.revision == revision, desktop.visit == visit else { throw Desktop.Problem.changed }
-        try desktop.applyConfiguration(plan)
+        if geometry != nil { try display?.verify(generation: displayGeneration) }
+        try desktop.confirmCatalogue()
+        try desktop.applyConfiguration(plan, verifiedDisplay: display?.id)
         inform("Inställningarna har sparats")
     }
 
@@ -171,7 +189,7 @@ extension AppDelegate {
 
     func prompt(_ title: String, message: String, initial: String? = nil, button: String,
                         cancel: Bool = false, document: String? = nil, editable: Bool = false,
-                        destructive: Bool = false, option: NSButton? = nil) -> String? {
+                        destructive: Bool = false, option: NSButton? = nil, diagram: LayoutDiagram? = nil) -> String? {
         guard !modal else { return nil }
         let alert = NSAlert()
         alert.messageText = title
@@ -196,7 +214,7 @@ extension AppDelegate {
             preview = scroll
             text = view
         }
-        alert.accessoryView = Self.optionAccessory(preview: preview, options: [], option: option)
+        alert.accessoryView = Self.optionAccessory(preview: preview, options: [], option: option, diagram: diagram)
         if let text {
             alert.window.initialFirstResponder = text
             // A pasted return or an accidental keystroke must never approve an edit or export.

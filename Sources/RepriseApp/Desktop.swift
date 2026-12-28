@@ -55,6 +55,7 @@ final class Desktop {
         case staleProposal = "Förslaget gäller en äldre version. Kopiera ett nytt underlag och försök igen."
         case activeRemoval = "Byt först till en annan arbetsyta om du vill ta bort den aktiva."
         case changed = "Arbetsytan har ändrats. Försök igen."
+        case displayChanged = "Skärmen eller dess tillgängliga yta har ändrats. Öppna menyn på nytt och granska förslaget igen."
         var errorDescription: String? { rawValue }
     }
 
@@ -97,14 +98,17 @@ final class Desktop {
         }
     }
 
-    func previewConfiguration(_ data: Data, only project: UUID? = nil) throws -> ConfigurationProposal {
+    func previewConfiguration(_ data: Data, only project: UUID? = nil,
+                              currentDisplay: UUID? = nil) throws -> ConfigurationProposal {
         if let project, project != book.active { throw Problem.changed }
         let proposal: ConfigurationProposal
         do {
             if let project {
-                proposal = try ConfigurationProposal.preview(data, in: book, revision: revision, only: project)
+                proposal = try ConfigurationProposal.preview(data, in: book, revision: revision,
+                                                             only: project, currentDisplay: currentDisplay)
             } else {
-                proposal = try ConfigurationProposal.preview(data, in: book, revision: revision)
+                proposal = try ConfigurationProposal.preview(data, in: book, revision: revision,
+                                                             currentDisplay: currentDisplay)
             }
         } catch ConfigurationProposal.Failure.stale { throw Problem.staleProposal }
         catch { throw Problem.invalidProposal }
@@ -112,7 +116,10 @@ final class Desktop {
         return proposal
     }
 
-    func applyConfiguration(_ proposal: ConfigurationProposal) throws {
+    func applyConfiguration(_ proposal: ConfigurationProposal, verifiedDisplay: UUID? = nil) throws {
+        guard proposal.boundDisplay == nil || proposal.boundDisplay == verifiedDisplay else {
+            throw Problem.displayChanged
+        }
         guard proposal.revision == revision, proposal.before == book else { throw Problem.staleProposal }
         try validateConfiguration(proposal.after)
         for item in proposal.after.projects where item.options.learning {
