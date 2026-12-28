@@ -89,7 +89,7 @@ struct ProfileBindingTests {
         let app = try AppDelegate(testing: Desktop(directory: root))
         let store = ProfileStore(directory: root)
         app.profileController = ProfileController(store: store, launcher: ProfileLauncher(
-            isRunning: { false }, verify: {}, requireDirectory: { _ in },
+            processes: { [] }, verify: {}, requireDirectory: { _ in },
             open: { _ in Issue.record("The menu must never start Edge") }))
 
         func rows() throws -> [NSMenuItem] {

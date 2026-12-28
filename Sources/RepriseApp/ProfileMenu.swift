@@ -8,6 +8,8 @@ import RepriseMac
 extension AppDelegate {
     static let profileSharingNotice = "Arbetsytor som använder samma Edge-profil delar inloggningar, cookies, historik och tillägg. Före öppning kontrollerar Reprise bara att profilmappen finns, inte vad den innehåller eller om det är rätt profil. Nya Edge-fönster kopplas inte automatiskt, så koppla dem själv med Koppla eller lossa fönster. Projektets separata Edge-profil påverkas inte."
 
+    static let alongsideMessage = "När du själv byter till arbetsytan öppnas ett nytt fönster i profilen, även om Edge redan är igång med en annan profil. Det sker bara om arbetsytan saknar ett kopplat Edge-fönster och högst en gång så länge Edge är igång.\n\nReprise kan inte se vilken profil ett okopplat fönster använder. Därför kan du få ett extra fönster i samma profil. Om Edge var igång innan Reprise startade öppnas inget automatiskt."
+
     /// Tests must assign a controller with a temporary store and a synthetic launcher.
     var profileController: ProfileController {
         get {
@@ -58,6 +60,21 @@ extension AppDelegate {
         reopen.state = reopens ? .on : .off
         reopen.isEnabled = ready && linked != nil
 
+        let opens = book.opensAlongside(workspace.id)
+        let alongside = add("Öppna vid byte hit även om Edge är igång", to: section) { owner in
+            if !opens {
+                guard owner.prompt("Öppna Edge vid byte till \(workspace.name), även när Edge är igång?",
+                                   message: Self.alongsideMessage + "\n\n" + Self.profileSharingNotice,
+                                   button: "Aktivera", cancel: true) != nil else { return }
+            }
+            try owner.editProfiles(book, workspace: workspace.id) { try $0.setAlongside(!opens, for: workspace.id) }
+            owner.inform(opens ? "Edge öppnas inte längre vid byte när Edge är igång."
+                               : "Profilen öppnas vid byte hit om arbetsytan saknar ett kopplat Edge-fönster.")
+        }
+        alongside.state = opens ? .on : .off
+        alongside.isEnabled = ready && linked != nil
+        alongside.toolTip = "Högst en gång per arbetsyta så länge Edge är igång. Koppla fönstret själv efteråt."
+
         let choices = submenu("Välj sparad profil", in: section)
         if book.profiles.isEmpty { add("Inga sparade profiler", to: choices) { _ in }.isEnabled = false }
         for profile in book.profiles {
@@ -97,8 +114,8 @@ extension AppDelegate {
         }
     }
 
-    /// Call only after a completed switch that the user started.
-    func reopenProfileIfNeeded() {
+    /// Call only after a completed switch that the user started. Tests can replace the window check.
+    func reopenProfileIfNeeded(linkedEdge: (@MainActor (UUID) -> Bool)? = nil) {
         guard desktop != nil else { return }
         profileController.cancel()
         let book: ProfileBook
@@ -108,14 +125,36 @@ extension AppDelegate {
             return
         }
         let workspace = desktop.active.id
-        guard book.reopens(workspace), let profile = book.profile(for: workspace) else { return }
+        let alongside = book.opensAlongside(workspace)
+        guard alongside || book.reopens(workspace), let profile = book.profile(for: workspace) else { return }
         // An unfinished opening may be about to start an isolated Edge.
         guard !opening else {
             inform("Edge-profilen öppnades inte, eftersom en annan öppning pågår.")
             return
         }
-        profileController.launch(profile.directory, mode: .onlyIfAbsent,
-                                 stillCurrent: profileScope(workspace)) { [weak self] result in
+        let isolated = desktop.browser.isolatedProcesses
+        var mode = ProfileLauncher.Mode.onlyIfAbsent
+        var current = profileScope(workspace)
+        if alongside {
+            let linkedEdge = linkedEdge ?? { [weak self] in self?.desktop.hasLinkedEdgeWindow(in: $0) ?? true }
+            guard !linkedEdge(workspace) else { return }
+            let controller = profileController
+            if controller.alongside(workspace, isolated: isolated) == .unknown {
+                if controller.shouldNotice(workspace) {
+                    inform("Edge var igång innan Reprise startade, så \(profile.label) öppnades inte. Koppla fönstret om det redan finns, annars välj Öppna nytt Edge-fönster.")
+                }
+                return
+            }
+            mode = .explicit
+            // An earlier request may finish first, so repeat both checks right before the handoff.
+            let scope = current
+            current = { [weak controller] in
+                scope() && !linkedEdge(workspace)
+                    && controller?.alongside(workspace, isolated: isolated) == .allowed
+            }
+        }
+        profileController.launch(profile.directory, mode: mode, workspace: workspace, isolated: isolated,
+                                 stillCurrent: current) { [weak self] result in
             switch result {
             case .success(.requested): self?.informProfileRequested(profile)
             case .success(.alreadyRunning): break
@@ -127,7 +166,8 @@ extension AppDelegate {
     private func openProfile(_ profile: ProfileBook.Profile, expected book: ProfileBook) throws {
         guard !opening, !modal else { throw Desktop.Problem.changed }
         guard try profileController.load() == book else { throw ProfileStore.Failure.changed }
-        profileController.launch(profile.directory, mode: .explicit,
+        profileController.launch(profile.directory, mode: .explicit, workspace: desktop.active.id,
+                                 isolated: desktop.browser.isolatedProcesses,
                                  stillCurrent: profileScope(desktop.active.id)) { [weak self] result in
             switch result {
             case .success: self?.informProfileRequested(profile)

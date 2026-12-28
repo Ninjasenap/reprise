@@ -13,6 +13,17 @@ package struct ProfileLauncher {
         case onlyIfAbsent
     }
 
+    /// One running process with Edge's bundle identifier.
+    package struct Running: Hashable, Sendable {
+        package let pid: pid_t
+        package let launched: Date?
+
+        package init(pid: pid_t, launched: Date?) {
+            self.pid = pid
+            self.launched = launched
+        }
+    }
+
     package enum Outcome: Equatable, Sendable { case requested, alreadyRunning }
 
     package enum Failure: String, LocalizedError {
@@ -29,18 +40,18 @@ package struct ProfileLauncher {
     private nonisolated static let bundlePath = "/Applications/Microsoft Edge.app"
     private nonisolated static let executablePath = bundlePath + "/Contents/MacOS/Microsoft Edge"
 
-    private let isRunning: @MainActor () -> Bool
+    private let processes: @MainActor () -> Set<Running>
     private let verify: @MainActor () async throws -> Void
     private let requireDirectory: @MainActor (ProfileDirectory) throws -> Void
     private let open: @MainActor ([String]) async throws -> Void
 
     package init(
-        isRunning: @escaping @MainActor () -> Bool,
+        processes: @escaping @MainActor () -> Set<Running>,
         verify: @escaping @MainActor () async throws -> Void,
         requireDirectory: @escaping @MainActor (ProfileDirectory) throws -> Void,
         open: @escaping @MainActor ([String]) async throws -> Void
     ) {
-        self.isRunning = isRunning
+        self.processes = processes
         self.verify = verify
         self.requireDirectory = requireDirectory
         self.open = open
@@ -48,7 +59,11 @@ package struct ProfileLauncher {
 
     package static var live: ProfileLauncher {
         ProfileLauncher(
-            isRunning: { !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty },
+            processes: {
+                Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                    .filter { !$0.isTerminated }
+                    .map { Running(pid: $0.processIdentifier, launched: $0.launchDate) })
+            },
             verify: {
                 try requirePolicy()
                 try await Task.detached(priority: .userInitiated) { try verifyInstallation() }.value
@@ -80,15 +95,18 @@ package struct ProfileLauncher {
         ["--profile-directory=" + directory.name, "--new-window"]
     }
 
+    /// Includes isolated project browsers. Reads process identity only, never windows.
+    package func running() -> Set<Running> { processes() }
+
     package func launch(
         _ directory: ProfileDirectory, mode: Mode, stillCurrent: @MainActor () -> Bool
     ) async throws -> Outcome {
         guard stillCurrent() else { throw Failure.stale }
-        if mode == .onlyIfAbsent, isRunning() { return .alreadyRunning }
+        if mode == .onlyIfAbsent, !processes().isEmpty { return .alreadyRunning }
         try await verify()
         // Verification suspends. Recheck both conditions with no suspension before the handoff.
         guard stillCurrent() else { throw Failure.stale }
-        if mode == .onlyIfAbsent, isRunning() { return .alreadyRunning }
+        if mode == .onlyIfAbsent, !processes().isEmpty { return .alreadyRunning }
         try requireDirectory(directory)
         try await open(Self.arguments(for: directory))
         return .requested

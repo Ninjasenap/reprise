@@ -59,6 +59,11 @@ public final class ProjectBrowser {
             && sessions[project]?.app.isTerminated != false && sessionOwner(of: candidate) == nil
     }
 
+    package func isEdge(_ window: ManagedWindow) -> Bool { window.hasBundleIdentifier(Self.bundleID) }
+
+    /// Processes that Reprise itself started for isolated project profiles.
+    package var isolatedProcesses: Set<pid_t> { Set(sessions.values.map(\.app.processIdentifier)) }
+
     package func needsProfileCheck(_ window: ManagedWindow) -> Bool {
         window.hasBundleIdentifier(Self.bundleID) && sessionOwner(of: window) == nil
     }

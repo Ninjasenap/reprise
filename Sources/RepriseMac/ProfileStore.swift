@@ -15,7 +15,6 @@ package struct ProfileStore: Sendable {
     static let folderName = "ProfileLinks"
     static let databaseName = "profiles.sqlite"
     private static let applicationID = "1380992326" // 0x52504546, RPEF
-    private static let version = "1"
     private static let maximumBytes: Int64 = 1_048_576
 
     private static let profiles = """
@@ -30,6 +29,17 @@ package struct ProfileStore: Sendable {
             workspace_id TEXT PRIMARY KEY NOT NULL,
             profile_id TEXT NOT NULL REFERENCES profiles(id),
             reopen INTEGER NOT NULL CHECK(reopen IN (0, 1))
+        ) STRICT
+        """
+
+    /// Version 2 adds the second choice. It is written only when a workspace uses that choice, so
+    /// earlier builds can read every other file.
+    private static let alongsideProfiles = """
+        CREATE TABLE workspace_profiles (
+            workspace_id TEXT PRIMARY KEY NOT NULL,
+            profile_id TEXT NOT NULL REFERENCES profiles(id),
+            reopen INTEGER NOT NULL CHECK(reopen IN (0, 1)),
+            alongside INTEGER NOT NULL CHECK(alongside IN (0, 1))
         ) STRICT
         """
 
@@ -52,21 +62,24 @@ package struct ProfileStore: Sendable {
             try Self.transaction(path, writing: true) { db in
                 let current = try Self.read(db)
                 guard (current ?? ProfileBook()) == expected else { throw Failure.changed }
-                if current == nil {
-                    try db.run("PRAGMA application_id = \(Self.applicationID)")
-                    try db.run("PRAGMA user_version = \(Self.version)")
-                    try db.run(Self.profiles)
-                    try db.run(Self.workspaceProfiles)
+                let alongside = book.links.values.contains { $0.alongside }
+                if current != nil {
+                    try db.run("DROP TABLE workspace_profiles")
+                    try db.run("DROP TABLE profiles")
                 }
-                try db.run("DELETE FROM workspace_profiles")
-                try db.run("DELETE FROM profiles")
+                try db.run("PRAGMA application_id = \(Self.applicationID)")
+                try db.run("PRAGMA user_version = \(alongside ? 2 : 1)")
+                try db.run(Self.profiles)
+                try db.run(alongside ? Self.alongsideProfiles : Self.workspaceProfiles)
                 for profile in book.profiles {
                     try db.run("INSERT INTO profiles(id, label, directory) VALUES(?, ?, ?)",
                                [profile.id.uuidString, profile.label, profile.directory.name])
                 }
                 for (workspace, link) in book.links {
-                    try db.run("INSERT INTO workspace_profiles(workspace_id, profile_id, reopen) VALUES(?, ?, ?)",
-                               [workspace.uuidString, link.profile.uuidString, link.reopen ? "1" : "0"])
+                    let values = [workspace.uuidString, link.profile.uuidString, link.reopen ? "1" : "0"]
+                        + (alongside ? [link.alongside ? "1" : "0"] : [])
+                    let marks = values.map { _ in "?" }.joined(separator: ", ")
+                    try db.run("INSERT INTO workspace_profiles VALUES(\(marks))", values)
                 }
                 guard try Self.read(db) == book else { throw Failure.unsafe }
             }
@@ -157,7 +170,9 @@ package struct ProfileStore: Sendable {
         let schema = try db.run("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")
         let identity = try db.run("PRAGMA application_id") + db.run("PRAGMA user_version")
         if schema.isEmpty, identity == [["0"], ["0"]] { return nil }
-        guard identity == [[applicationID], [version]], schema == [[profiles], [workspaceProfiles]],
+        let alongside = identity == [[applicationID], ["2"]]
+        guard alongside || identity == [[applicationID], ["1"]],
+              schema == [[profiles], [alongside ? alongsideProfiles : workspaceProfiles]],
               try db.run("PRAGMA integrity_check(1)") == [["ok"]],
               try db.run("PRAGMA foreign_key_check").isEmpty else { throw Failure.unsafe }
 
@@ -165,10 +180,11 @@ package struct ProfileStore: Sendable {
         for row in try db.run("SELECT id, label, directory FROM profiles ORDER BY rowid") {
             try book.add(id: identifier(row[0]), label: row[1], directory: row[2])
         }
-        for row in try db.run("SELECT workspace_id, profile_id, reopen FROM workspace_profiles") {
+        for row in try db.run("SELECT * FROM workspace_profiles") {
             let workspace = try identifier(row[0])
             try book.link(workspace, to: identifier(row[1]))
             try book.setReopen(row[2] == "1", for: workspace)
+            if alongside { try book.setAlongside(row[3] == "1", for: workspace) }
         }
         return book
     }

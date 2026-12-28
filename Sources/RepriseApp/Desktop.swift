@@ -287,6 +287,11 @@ final class Desktop {
         group.owner(of: canonical(window)) == nil && browser.needsProfileCheck(window)
     }
 
+    /// Counts shared and isolated project windows. A window that cannot be read counts as present.
+    func hasLinkedEdgeWindow(in project: UUID) -> Bool {
+        group.members(in: project).contains { browser.isEdge($0) && !$0.closed }
+    }
+
     func toggleBinding(_ captured: Window, allowProfileCheck: Bool = false) throws -> String {
         manualGeneration &+= 1
         prune()
