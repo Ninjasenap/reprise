@@ -186,4 +186,15 @@ import Testing
         #expect(destination.open(using: { _ in false }, fallback: { true }) == .openedSettings)
         #expect(destination.open(using: { _ in false }, fallback: { false }) == .failed)
     }
+
+    @Test func reduceMotionOpensItsOwnPaneWhereThereIsOne() {
+        let destination = AnimationSettingsDestination.reduceMotion
+        if #available(macOS 26, *) {
+            #expect(destination.path == "Hjälpmedel → Rörelse")
+            #expect(destination.address.hasSuffix("com.apple.Accessibility-Settings.extension?Motion"))
+        } else {
+            #expect(destination == .accessibilityDisplay)
+            #expect(destination.address.hasSuffix("com.apple.Accessibility-Settings.extension?Seeing_Display"))
+        }
+    }
 }

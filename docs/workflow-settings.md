@@ -26,7 +26,7 @@ The presets are Reprise, Forest, Darcula, macOS Dark, macOS Light, Nord, Dracula
 
 Reprise asks before each change, saves the previous value and reads the result back. It refuses managed or unexpected values. Quitting Reprise does not restore the setting. Turn it back on in the same tab.
 
-Reprise only reads **Minska rörelse** and does not change the Dock. This setting does not remove Dock, Mission Control or Space animations.
+Reprise only reads **Minska rörelse** and does not change the Dock. The button opens **Hjälpmedel → Rörelse** on macOS 26 and later, and **Hjälpmedel → Bildskärm** on earlier versions. This setting does not remove Dock, Mission Control or Space animations.
 
 ## Window shortcut cycle
 

@@ -179,14 +179,21 @@ enum WindowAnimationPreference: String, Equatable, Sendable {
 
 /// Fixed System Settings destinations. No URL is ever built from input.
 enum AnimationSettingsDestination: CaseIterable, Sendable {
-    case accessibilityDisplay, desktopAndDock
+    /// Reduce Motion has its own Motion pane from macOS 26. Earlier versions keep it under Display.
+    case accessibilityMotion, accessibilityDisplay, desktopAndDock
+
+    static var reduceMotion: Self {
+        if #available(macOS 26, *) { .accessibilityMotion } else { .accessibilityDisplay }
+    }
 
     enum Result: Equatable, Sendable { case requested, openedSettings, failed }
 
     var address: String {
         switch self {
+        case .accessibilityMotion:
+            "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?Motion"
         case .accessibilityDisplay:
-            "x-apple.systempreferences:com.apple.preference.universalaccess?Seeing_Display"
+            "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?Seeing_Display"
         case .desktopAndDock:
             "x-apple.systempreferences:com.apple.Desktop-Settings.extension"
         }
@@ -194,7 +201,8 @@ enum AnimationSettingsDestination: CaseIterable, Sendable {
 
     var path: String {
         switch self {
-        case .accessibilityDisplay: "Hjälpmedel → Skärm"
+        case .accessibilityMotion: "Hjälpmedel → Rörelse"
+        case .accessibilityDisplay: "Hjälpmedel → Bildskärm"
         case .desktopAndDock: "Skrivbord och Dock"
         }
     }
@@ -235,8 +243,8 @@ struct AnimationSettingsView: View {
         Form {
             Section("Minska rörelse") {
                 LabeledContent("Status i macOS", value: reduceMotion ? "På" : "Av")
-                note("Slå på ”Minska rörelse” under Hjälpmedel → Skärm för att minska vissa systemanimationer. I vissa macOS-versioner finns valet under Hjälpmedel → Rörelse. Reprise kan bara läsa av inställningen.")
-                Button("Öppna Hjälpmedel → Skärm…") { open(.accessibilityDisplay) }
+                note("Slå på ”Minska rörelse” under \(AnimationSettingsDestination.reduceMotion.path) för att minska vissa systemanimationer. Reprise kan bara läsa av inställningen.")
+                Button("Öppna \(AnimationSettingsDestination.reduceMotion.path)…") { open(.reduceMotion) }
             }
 
             Section("Dock") {
