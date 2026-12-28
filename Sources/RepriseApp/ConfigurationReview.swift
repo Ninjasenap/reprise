@@ -19,7 +19,7 @@ enum ConfigurationReview {
 
         {"version":1,"revision":\(revision),"changes":[]}
 
-        Det finns åtta åtgärder. Exemplen nedan visar formatet och innehåller platshållare. Ersätt dem med värden som passar mitt mål och kopiera id exakt från projektlistan. Alla värden inuti en åtgärd i changes ska vara JSON-strängar. På den yttre nivån är version och revision tal och changes en lista.
+        Exemplen nedan visar formatet och innehåller platshållare. Ersätt dem med värden som passar mitt mål och kopiera id exakt från projektlistan. Alla värden inuti en åtgärd i changes ska vara JSON-strängar. På den yttre nivån är version och revision tal och changes en lista.
 
         Skapa, byta namn, välja layout och ta bort
 
@@ -36,7 +36,7 @@ enum ConfigurationReview {
         {"op":"create","name":"<namn>","layout":"26/37/37"}
         {"op":"zones","id":"<id>","name":"26/37/37","widths":"26/37/37","rows":"1"}
 
-        Välj en av åtgärderna. Med procentsatser i layout sparas ett eget rutnät med en rad och namnet 26/37/37 i det här exemplet. Grundlayouten och skärmspecifika rutnät finns kvar. Använd zones om mallen ska ha ett annat namn eller två rader. Vid en tillgänglig yta på 5120 × 1440 blir kolumnerna 1331, 1895 och 1894 enheter breda.
+        Välj en av åtgärderna. Med procentsatser i layout sparas ett eget rutnät med en rad och namnet 26/37/37 i det här exemplet. Grundlayouten och skärmspecifika rutnät finns kvar. Använd zones för att använda en namngiven mall eller två rader direkt. Använd saveTemplate om jag bara vill spara mallen. Vid en tillgänglig yta på 5120 × 1440 blir kolumnerna 1331, 1895 och 1894 enheter breda.
 
         • Behåll mellan 1 och \(ProjectBook.maximumProjects) arbetsytor efter varje steg. Arbetsytornas namn måste vara unika, oavsett stora och små bokstäver. Använd 1 till \(ProjectBook.maximumNameLength) synliga tecken, högst \(ProjectBook.maximumNameBytes) byte i UTF-8, utan styrtecken eller radbrytningar.
         • Behåll befintliga arbetsytors id när du ändrar dem. Använd remove bara om jag uttryckligen ber om det. Då försvinner arbetsytans inställningar, kopplingar och inlärningshistorik. Filer, chattar, fönster och profiler finns kvar. Ångra återställer varken inlärning eller raderad historik. Reprise skyddar den aktiva arbetsytan och arbetsytor med kopplade fönster mot borttagning.

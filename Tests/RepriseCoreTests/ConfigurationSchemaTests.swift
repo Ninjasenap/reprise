@@ -30,9 +30,20 @@ struct ConfigurationSchemaTests {
             "project.dragModifier", "project.tabs", "project.chat"
         ])
         let operations = try #require(root["operations"] as? [[String: Any]])
-        #expect(operations.compactMap { $0["op"] as? String } == [
-            "create", "rename", "layout", "remove", "zones", "clearZones", "preferences", "resources"
-        ])
+        let names = operations.compactMap { $0["op"] as? String }
+        let expected = [
+            "create", "rename", "layout", "remove", "zones", "clearZones",
+            "saveTemplate", "forgetTemplate", "preferences", "resources"
+        ]
+        #expect(names == expected)
+        let scoped = try Schema.encoded(singleProject: true)
+        let document = try #require(JSONSerialization.jsonObject(with: scoped) as? [String: Any])
+        let allowed = try #require(document["operations"] as? [[String: Any]])
+        let scopedNames = allowed.compactMap { $0["op"] as? String }
+        let scopedExpected = [
+            "rename", "layout", "zones", "clearZones", "saveTemplate", "forgetTemplate", "preferences", "resources"
+        ]
+        #expect(scopedNames == scopedExpected)
     }
 
     @Test func registryCoversSnapshotSettingsAndDetectsAnUnregisteredField() throws {
@@ -114,6 +125,8 @@ struct ConfigurationSchemaTests {
             ["op": "remove", "id": id],
             ["op": "zones", "name": "New", "id": id, "widths": "30,40,30", "rows": "2"],
             ["op": "clearZones", "id": id],
+            ["op": "saveTemplate", "id": id, "name": "Second", "widths": "26/37/37", "rows": "1"],
+            ["op": "forgetTemplate", "id": id, "name": "Saved"],
             ["op": "preferences", "id": id, "highContrast": "true"],
             ["op": "resources", "id": id, "tabs": "https://example.test/"]
         ]

@@ -109,11 +109,12 @@ public enum ConfigurationSchema {
         Setting(key: "project.zones.name", field: "name", sensitivity: .privateLabel, reset: .useClearZones,
                 minCharacters: 1, maxCharacters: ZoneTemplate.maximumNameLength,
                 maxUTF8Bytes: ZoneTemplate.maximumNameBytes,
-                rules: ["The zones operation uses this field for the template name.",
-                        "Trim surrounding spaces before counting grapheme clusters.",
+                rules: ["The zones, saveTemplate and forgetTemplate operations use this field for the template name.",
+                        "For zones and saveTemplate, trim surrounding spaces before counting grapheme clusters.",
                         "Require visible text without control characters or line breaks.",
                         "Reject default ignorable code points except variation selectors.",
-                        "Replaces a saved template whose lowercased name matches."]),
+                        "The zones and saveTemplate operations replace a saved template whose lowercased name matches.",
+                        "For forgetTemplate, supply the exact saved name, including case and spaces."]),
         Setting(key: "project.widths", field: "widths", sensitivity: .projectMetadata, reset: .useClearZones,
                 rules: ["ASCII decimal integers separated by either slashes or commas, never both.",
                         "ASCII spaces are allowed only around separators. Signs, percent signs and leading zeros are rejected.",
@@ -172,6 +173,14 @@ public enum ConfigurationSchema {
                   rules: ["Without display, clears only the project-wide custom zones and falls back to layout.",
                           "With display, clears only that override and falls back to the project-wide zones.",
                           "Saved templates remain."]),
+        Operation(op: "saveTemplate", required: ["op", "id", "name", "widths", "rows"],
+                  rules: ["Changes only the saved list. Project and display layouts remain in use.",
+                          "New and replaced templates go first. An identical template keeps its position.",
+                          "Each project supports up to 12 saved templates."]),
+        Operation(op: "forgetTemplate", required: ["op", "id", "name"],
+                  rules: ["Removes only the saved copy. Project and display layouts remain in use.",
+                          "Match the exact UTF-8 name without trimming. An unknown name rejects the proposal.",
+                          "Use a name supplied by the user. Snapshots expose only the count."]),
         Operation(op: "preferences", required: ["op", "id"],
                   optional: ["learning", "highContrast", "previewDelay", "dragModifier"], minOptional: 1,
                   rules: ["Omitted preferences remain unchanged."]),
@@ -249,7 +258,8 @@ public enum ConfigurationSchema {
     /// Opt in deliberately. Adding a catalogue operation never expands the scoped export.
     static func supportsSingleProject(_ operation: String) -> Bool {
         switch operation {
-        case "rename", "layout", "zones", "clearZones", "preferences", "resources": true
+        case "rename", "layout", "zones", "clearZones", "saveTemplate", "forgetTemplate",
+             "preferences", "resources": true
         default: false
         }
     }

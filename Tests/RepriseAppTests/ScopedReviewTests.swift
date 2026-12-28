@@ -10,8 +10,10 @@ struct ScopedReviewTests {
         let data = try ConfigurationSchema.encoded(singleProject: true)
         let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let operations = try #require(root["operations"] as? [[String: Any]])
-        #expect(operations.compactMap { $0["op"] as? String } ==
-            ["rename", "layout", "zones", "clearZones", "preferences", "resources"])
+        let keys = operations.compactMap { $0["op"] as? String }
+        let expected = ["rename", "layout", "zones", "clearZones", "saveTemplate", "forgetTemplate",
+                        "preferences", "resources"]
+        #expect(keys == expected)
         #expect(root["approvalRequired"] as? Bool == true)
     }
 

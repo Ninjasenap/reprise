@@ -4,24 +4,41 @@ import SwiftUI
 
 @MainActor
 enum ZoneEditor {
-    static func run(initial: ZoneTemplate, displayName: String?, displayOnly: Bool)
-        -> (template: ZoneTemplate, displayOnly: Bool)? {
-        let draft = Draft(initial: initial, displayName: displayName, displayOnly: displayOnly)
+    struct Choice: Equatable {
+        let template: ZoneTemplate
+        let displayOnly: Bool
+        let saveOnly: Bool
+    }
+
+    /// A saveOnly choice goes to the saved list without applying it to any layout.
+    static func run(initial: ZoneTemplate, displayName: String?, displayOnly: Bool,
+                    saved: [ZoneTemplate]) -> Choice? {
+        present(Draft(initial: initial, displayName: displayName, displayOnly: displayOnly, saved: saved))
+    }
+
+    private static func present(_ draft: Draft) -> Choice? {
         let alert = NSAlert()
         alert.messageText = "Anpassa zoner"
         alert.informativeText = "Skriv kolumnernas bredd, till exempel 26/37/37. Du kan också dra gränserna i förhandsvisningen eller justera med piltangenterna."
-        let save = alert.addButton(withTitle: "Spara")
+        // The default action has the longest title, so the alert reserves enough space.
+        let save = alert.addButton(withTitle: draft.saveAction.title)
+        save.isEnabled = draft.saveAction.enabled
         alert.addButton(withTitle: "Avbryt").keyEquivalent = "\u{1b}"
-        let host = NSHostingView(rootView: Editor(draft: draft) { [weak save] in save?.isEnabled = $0 })
-        host.setFrameSize(host.fittingSize)
-        alert.accessoryView = host
+        alert.accessoryView = makeHost(draft) { [weak save] action in
+            save?.title = action.title
+            save?.isEnabled = action.enabled
+        }
         // Reopen instead of discarding the draft if Save ever wins over a pending validity update.
         while alert.runModal() == .alertFirstButtonReturn {
-            if let template = draft.template {
-                return (template, draft.displayName != nil && draft.displayOnly)
-            }
+            if let choice = draft.choice { return choice }
         }
         return nil
+    }
+
+    static func makeHost(_ draft: Draft, update: @escaping (Draft.SaveAction) -> Void) -> NSView {
+        let host = NSHostingView(rootView: Editor(draft: draft, update: update))
+        host.setFrameSize(host.fittingSize)
+        return host
     }
 
     /// Keep edits local to the alert. A boundary only redistributes its two neighbours.
@@ -29,7 +46,14 @@ enum ZoneEditor {
     final class Draft: ObservableObject {
         static let maximumPercentagesLength = 64
 
+        struct SaveAction: Equatable {
+            let title: String
+            let enabled: Bool
+        }
+
         private let initial: ZoneTemplate
+        private let saved: [ZoneTemplate]
+        @Published var saveOnly = false
         let displayName: String?
         @Published var displayOnly: Bool
         @Published var name: String
@@ -39,8 +63,9 @@ enum ZoneEditor {
         @Published private(set) var percentagesAreValid: Bool
         @Published private var percentageText: String
 
-        init(initial: ZoneTemplate, displayName: String?, displayOnly: Bool) {
+        init(initial: ZoneTemplate, displayName: String?, displayOnly: Bool, saved: [ZoneTemplate] = []) {
             self.initial = initial
+            self.saved = saved
             let label = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
             self.displayName = label?.isEmpty == false ? label : nil
             self.displayOnly = label?.isEmpty == false && displayOnly
@@ -56,6 +81,55 @@ enum ZoneEditor {
                   let checked = try? ZoneTemplate(name: name, widths: widths, rows: rows) else { return nil }
             if checked.name == initial.name, widths == initial.widths, rows == initial.rows { return initial }
             return checked
+        }
+
+        /// Keep the previous display preference even if a disabled control sends a stale edit.
+        var effectiveDisplayOnly: Bool {
+            get { displayName != nil && displayOnly && !saveOnly }
+            set { if displayName != nil && !saveOnly { displayOnly = newValue } }
+        }
+
+        private var replacement: ZoneTemplate? {
+            guard let template, template.presetLayout == nil else { return nil }
+            let key = template.name.lowercased()
+            return saved.first { $0.name.lowercased() == key }
+        }
+
+        var saveWarning: String? {
+            guard let template else { return nil }
+            if saveOnly, replacement == template { return "Mallen är redan sparad." }
+            if saveOnly, initial.presetLayout != nil {
+                let key = template.name.lowercased()
+                if ZoneLayout.allCases.contains(where: { ZoneTemplate.preset($0).name.lowercased() == key }) {
+                    return "Ge mallen ett eget namn i fältet Namn."
+                }
+            }
+            if template.presetLayout == nil, saved.count >= 12, replacement == nil {
+                return "Du har redan 12 mallar. Ange ett befintligt namn för att ersätta en."
+            }
+            return nil
+        }
+
+        var choice: Choice? {
+            guard let template, saveWarning == nil else { return nil }
+            return Choice(template: template, displayOnly: effectiveDisplayOnly, saveOnly: saveOnly)
+        }
+
+        var saveAction: SaveAction {
+            let title = if saveOnly {
+                replacement == nil ? "Spara mall" : "Ersätt mall"
+            } else {
+                "Spara och använd"
+            }
+            return SaveAction(title: title, enabled: choice != nil)
+        }
+
+        var widthNote: String {
+            if template?.presetLayout == .thirds { return "Tre lika delar. Ändringar använder hela procent." }
+            if initial.presetLayout == .thirds, widths == initial.widths {
+                return "Den egna mallen använder 33/34/33 %."
+            }
+            return "Varje kolumn får minst 10 %."
         }
 
         /// The text as typed. Valid text updates the widths, invalid text stays visible and blocks saving.
@@ -150,7 +224,7 @@ enum ZoneEditor {
         }
 
         @ObservedObject var draft: Draft
-        let validityChanged: (Bool) -> Void
+        let update: (Draft.SaveAction) -> Void
         @State private var drag: (column: Int, origin: CGFloat)?
         @State private var didSetInitialFocus = false
         @FocusState private var focus: Field?
@@ -182,8 +256,17 @@ enum ZoneEditor {
                 }
                 .disabled(!draft.percentagesAreValid)
                 if let display = draft.displayName {
-                    Toggle("Endast på \(display)", isOn: $draft.displayOnly)
+                    Toggle("Endast på \(display)", isOn: $draft.effectiveDisplayOnly)
                         .toggleStyle(.checkbox).lineLimit(1).truncationMode(.middle)
+                        .disabled(draft.saveOnly)
+                }
+                HStack(spacing: 10) {
+                    Toggle("Spara bara som mall", isOn: $draft.saveOnly)
+                        .toggleStyle(.checkbox)
+                        .accessibilityHint("Sparar i arbetsytans mallar utan att byta layout.")
+                    Text(draft.saveOnly ? "Nuvarande layout behålls." : "Layouten används när du sparar.")
+                        .foregroundStyle(.secondary)
+                        .font(.callout)
                 }
             }
             .padding(.vertical, 4)
@@ -197,7 +280,7 @@ enum ZoneEditor {
                 focus = .percentages
             }
             .onChange(of: draft.widths.count) { drag = nil }
-            .onChange(of: draft.template != nil, initial: true) { _, valid in validityChanged(valid) }
+            .onChange(of: draft.saveAction, initial: true) { _, action in update(action) }
         }
 
         private var fields: some View {
@@ -233,10 +316,10 @@ enum ZoneEditor {
                         .accessibilityLabel("Återställ senast giltiga bredder")
                 } else if draft.template == nil {
                     warning("Ange ett synligt namn på högst 32 tecken och 128 byte i UTF-8.")
+                } else if let message = draft.saveWarning {
+                    warning(message)
                 } else {
-                    Text(draft.template?.presetLayout == .thirds
-                         ? "Tre lika delar. Ändringar använder hela procent."
-                         : "Varje kolumn får minst 10 %.")
+                    Text(draft.widthNote)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Fördela jämnt") { draft.distribute(draft.widths.count) }.buttonStyle(.link)

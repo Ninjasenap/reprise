@@ -14,14 +14,14 @@ extension ConfigurationReview {
 
         {"version":1,"revision":\(revision),"changes":[]}
 
-        Endast sex åtgärder är tillåtna. De är rename, layout, zones, clearZones, preferences och resources. Du får inte skapa eller ta bort arbetsytor. Exemplen innehåller platshållare. Kopiera id exakt från projektlistan och använd samma id i varje åtgärd. Alla värden inuti en åtgärd ska vara strängar.
+        Använd bara rename, layout, zones, clearZones, saveTemplate, forgetTemplate, preferences och resources. Du får inte skapa eller ta bort arbetsytor. Exemplen innehåller platshållare. Kopiera id exakt från projektlistan och använd samma id i varje åtgärd. Alla värden inuti en åtgärd ska vara strängar.
 
         {"op":"rename","id":"<id>","name":"<nytt namn>"}
         {"op":"layout","id":"<id>","layout":"halves"}
         {"op":"layout","id":"<id>","layout":"26/37/37"}
         {"op":"zones","id":"<id>","name":"26/37/37","widths":"26/37/37","rows":"1"}
 
-        Layouten focus ger 30/40/30, halves ger halvor och thirds ger tredjedelar. För fördelningen 26/37/37 räcker en av de två sista åtgärderna. Välj zones om mallen ska ha ett eget namn eller två rader.
+        Layouten focus ger 30/40/30, halves ger halvor och thirds ger tredjedelar. För att använda 26/37/37 direkt, välj ett av de två sista exemplen. Välj zones för att använda en namngiven mall eller två rader. Om jag bara vill spara mallen, använd saveTemplate.
 
         • Namnet får ha 1 till \(ProjectBook.maximumNameLength) synliga tecken och högst \(ProjectBook.maximumNameBytes) byte, utan styrtecken eller radbrytningar. Reprise kontrollerar lokalt att namnet är unikt.
         • Hela svaret får vara högst \(ConfigurationSchema.maxBytes) byte. Lägg inte till fält eller upprepa nycklar. Förslaget kan inte byta arbetsyta, styra appar eller köra kommandon. Jag granskar det lokalt i Reprise.

@@ -99,12 +99,15 @@ extension AppDelegate {
         let removal = submenu("Ta bort sparad layout", in: layout)
         for template in options.saved {
             let row = add(template.name + "…", to: removal) { owner in
-                guard owner.prompt("Ta bort \(template.name)?",
-                                   message: "Layouten tas bort från listan. Där den redan används ligger den kvar.",
-                                   button: "Ta bort", cancel: true, destructive: true) != nil else { return }
-                try owner.desktop.configure(id) { options in
-                    options.saved.removeAll { $0 == template }
+                let removed = try owner.desktop.editSavedTemplate(
+                    .forget(template), project: id, revision: owner.desktop.revision, visit: owner.desktop.visit
+                ) { plan in
+                    owner.prompt("Ta bort mallen ur listan?",
+                                 message: "Fönstren ligger kvar. Arbetsytan och skärmarna behåller sina layouter.",
+                                 button: "Ta bort", cancel: true, document: ConfigurationReview.summary(plan),
+                                 destructive: true) != nil
                 }
+                guard removed else { return }
                 owner.inform("Layouten togs bort från listan")
             }
             row.toolTip = Self.summary(of: template)
@@ -185,16 +188,37 @@ extension AppDelegate {
     private func editLayout(_ initial: ZoneTemplate, for id: UUID, key: String?,
                             displayName: String?, displayOnly: Bool) throws {
         guard desktop.active.id == id else { throw Desktop.Problem.changed }
-        guard let result = self.withDialog({
-            ZoneEditor.run(initial: initial, displayName: displayName, displayOnly: displayOnly)
+        let revision = desktop.revision
+        let visit = desktop.visit
+        let generation = displayGeneration
+        let saved = desktop.active.options.saved
+        guard let result = withDialog({
+            ZoneEditor.run(initial: initial, displayName: displayName, displayOnly: displayOnly, saved: saved)
         }) else { return }
-        guard desktop.active.id == id else { throw Desktop.Problem.changed }
+        guard desktop.active.id == id, desktop.revision == revision, desktop.visit == visit else {
+            throw Desktop.Problem.changed
+        }
 
         let template = result.template
+        if result.saveOnly {
+            let replaced = saved.contains { $0.name.lowercased() == template.name.lowercased() }
+            let changed = try desktop.editSavedTemplate(.save(template), project: id, revision: revision,
+                                                        visit: visit) { plan in
+                // The editor already confirms a new entry. Replacing an existing one needs its own review.
+                guard replaced else { return true }
+                return prompt("Ersätt den sparade mallen?",
+                              message: "Bara listan ändras. Arbetsytan och skärmarna behåller sina layouter.",
+                              button: "Ersätt mallen", cancel: true, document: ConfigurationReview.summary(plan),
+                              destructive: true) != nil
+            }
+            if changed { inform("Mall sparad · " + template.name) }
+            return
+        }
+
+        guard displayGeneration == generation else { throw Desktop.Problem.displayChanged }
         let target = result.displayOnly ? key : nil
         if result.displayOnly && target == nil { throw Desktop.Problem.changed }
         if let target { try checkDisplayCapacity(for: target) }
-        let saved = desktop.active.options.saved
         if template.presetLayout == nil, saved.count >= 12,
            !saved.contains(where: { $0.name.lowercased() == template.name.lowercased() }) {
             throw LayoutLimit.saved

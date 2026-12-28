@@ -42,7 +42,15 @@ extension ConfigurationReview {
                                 after: describeDisplay(display, in: after))
         }
 
-        lines += describeSaved(from: old.saved, to: new.saved)
+        if old.saved != new.saved {
+            lines += describeSaved(from: old.saved, to: new.saved)
+            if old.custom == new.custom, before.layout == after.layout {
+                lines.append("Arbetsytans standardrutnät är oförändrat.")
+            }
+            if old.byDisplay == new.byDisplay {
+                lines.append("Skärmarnas egna rutnät är oförändrade.")
+            }
+        }
 
         if old.highContrast != new.highContrast {
             lines += comparison("inställning för hög kontrast", adjective: "Ny",
@@ -124,6 +132,16 @@ extension ConfigurationReview {
 
         • Utan display följer arbetsytan sin layout igen. Med display följer skärmen arbetsytan igen.
         • Sparade mallar finns kvar.
+
+        Ändra bara listan med sparade mallar
+
+        {"op":"saveTemplate","id":"<id>","name":"<mallnamn>","widths":"26/37/37","rows":"2"}
+        {"op":"forgetTemplate","id":"<id>","name":"<mallnamn>"}
+
+        • Alla fält i respektive exempel krävs. Lägg inte till andra fält. Arbetsytans standardrutnät och skärmarnas egna rutnät påverkas inte.
+        • Projektlistan visar antalet sparade mallar men inga mallnamn. Gissa aldrig ett mallnamn. Fråga mig om jag inte har angett namnet.
+        • saveTemplate lägger till en mall eller ersätter en mall med samma namn oavsett stora och små bokstäver. Ange bredder som för zones och skriv "1" eller "2" i rows.
+        • forgetTemplate tar bort en sparad mall. Namnet måste stämma exakt, även stora och små bokstäver.
 
         Inställningar
 
@@ -220,24 +238,26 @@ extension ConfigurationReview {
 
     /// Saved templates are identified by lowercased name, matching the catalogue rule.
     private static func describeSaved(from old: [ZoneTemplate], to new: [ZoneTemplate]) -> [String] {
-        guard old != new else { return [] }
         let oldKeys = old.map { $0.name.lowercased() }
         let newKeys = new.map { $0.name.lowercased() }
         var lines: [String] = []
 
+        func change(_ action: String, before: ZoneTemplate?, after: ZoneTemplate?) -> [String] {
+            ["\(action) sparad mall",
+             "Före  \(before.map(describeTemplate) ?? "Ingen")",
+             "Efter  \(after.map(describeTemplate) ?? "Ingen")"]
+        }
+
         for (key, template) in zip(oldKeys, old) where !newKeys.contains(key) {
-            lines += comparison("sparad mall", adjective: "Ny",
-                                before: describeTemplate(template), after: "Ingen, mallen tas bort")
+            lines += change("Ta bort", before: template, after: nil)
         }
         for (key, template) in zip(newKeys, new) {
             guard let index = oldKeys.firstIndex(of: key) else {
-                lines += comparison("sparad mall", adjective: "Ny",
-                                    before: "Ingen, mallen läggs till", after: describeTemplate(template))
+                lines += change("Lägg till", before: nil, after: template)
                 continue
             }
             if old[index] != template {
-                lines += comparison("sparad mall", adjective: "Ny",
-                                    before: describeTemplate(old[index]), after: describeTemplate(template))
+                lines += change("Ersätt", before: old[index], after: template)
             }
         }
 

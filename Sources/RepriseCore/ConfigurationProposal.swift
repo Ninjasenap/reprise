@@ -151,13 +151,20 @@ public struct ConfigurationProposal: Sendable {
             try setLayout(raw, for: id, in: &book)
         case "remove":
             try book.remove(id)
-        case "zones":
+        case "zones", "saveTemplate":
             guard let name = change["name"], let raw = change["widths"], let rows = change["rows"],
                   let widths = ZoneTemplate.parseWidths(raw)
             else { throw Failure.invalid }
             let template = try ZoneTemplate(name: name, widths: widths, rows: integer(rows))
-            let display = try displayKey(change["display"], current: currentDisplay, bound: &boundDisplay)
-            try updateOptions(of: id, in: &book) { try $0.setTemplate(template, display: display) }
+            if change["op"] == "saveTemplate" {
+                try updateOptions(of: id, in: &book) { try $0.saveTemplate(template) }
+            } else {
+                let display = try displayKey(change["display"], current: currentDisplay, bound: &boundDisplay)
+                try updateOptions(of: id, in: &book) { try $0.setTemplate(template, display: display) }
+            }
+        case "forgetTemplate":
+            guard let name = change["name"] else { throw Failure.invalid }
+            try updateOptions(of: id, in: &book) { try $0.forgetTemplate(name) }
         case "clearZones":
             let display = try displayKey(change["display"], current: currentDisplay, bound: &boundDisplay)
             try updateOptions(of: id, in: &book) { options in

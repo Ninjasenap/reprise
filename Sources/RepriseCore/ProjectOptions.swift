@@ -38,12 +38,33 @@ public struct ProjectOptions: Equatable, Codable, Sendable {
     public mutating func setTemplate(_ template: ZoneTemplate, display: String? = nil) throws {
         var next = self
         if let display { next.byDisplay[display] = template } else { next.custom = template }
-        if template.presetLayout == nil {
-            next.saved.removeAll { $0.name.lowercased() == template.name.lowercased() }
-            next.saved.insert(template, at: 0)
-        }
+        if template.presetLayout == nil { next.storeFirst(template) }
         try next.validate()
         self = next
+    }
+
+    /// Save a custom grid without applying it or reordering an identical entry.
+    public mutating func saveTemplate(_ template: ZoneTemplate) throws {
+        guard template.presetLayout == nil else { throw ZoneTemplate.Failure.invalidPreset }
+        var next = self
+        if !saved.contains(template) { next.storeFirst(template) }
+        try next.validate()
+        self = next
+    }
+
+    /// Only the exact saved spelling authorizes removal. In-use copies remain intact.
+    public mutating func forgetTemplate(_ name: String) throws {
+        guard let index = saved.firstIndex(where: { $0.name.utf8.elementsEqual(name.utf8) })
+        else { throw ZoneTemplate.Failure.invalidName }
+        var next = self
+        next.saved.remove(at: index)
+        try next.validate()
+        self = next
+    }
+
+    private mutating func storeFirst(_ template: ZoneTemplate) {
+        saved.removeAll { $0.name.lowercased() == template.name.lowercased() }
+        saved.insert(template, at: 0)
     }
 }
 
