@@ -57,21 +57,6 @@ struct DragShortcutTests {
         #expect(shortcut.active == custom)
     }
 
-    @Test func firstProbeIsImmediateAndRetriesAreBounded() {
-        var shortcut = DragShortcut()
-        let start = ContinuousClock.now
-        let before = shortcut.probeDue(at: start)
-        shortcut.request(.preset(.thirds))
-        let first = shortcut.probeDue(at: start)
-        let skipped = shortcut.probeDue(at: start + .milliseconds(16))
-        let next = shortcut.probeDue(at: start + .milliseconds(32))
-        shortcut.request(.preset(.halves))
-        let updated = shortcut.probeDue(at: start + .milliseconds(36))
-        _ = shortcut.promote()
-        let after = shortcut.probeDue(at: start + .seconds(1))
-        #expect([before, first, skipped, next, updated, after] == [false, true, false, true, true, false])
-    }
-
     @Test func activeStaysUntilVerifiedReplacement() throws {
         var shortcut = DragShortcut()
         var drag = ZoneDrag(originalFrame: original)
@@ -90,6 +75,18 @@ struct DragShortcutTests {
         drag.latch(try #require(second))
         #expect(shortcut.active == .preset(.halves))
         #expect(drag.preview(at: point, in: screen, modifierOnly: false) == halves)
+    }
+
+    @Test func anotherRequestInvalidatesALookupInProgress() {
+        var shortcut = DragShortcut()
+        shortcut.request(.preset(.halves))
+        let first = shortcut
+        #expect(shortcut.sameRequest(as: first))
+        shortcut.request(.preset(.halves))
+        #expect(!shortcut.sameRequest(as: first))
+        let pending = shortcut
+        _ = shortcut.promote()
+        #expect(!shortcut.sameRequest(as: pending))
     }
 
     @Test func recreationDropsPendingAndActive() {

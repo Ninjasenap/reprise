@@ -9,7 +9,7 @@ struct DragPressTests {
     private let away = CGPoint(x: -48.99, y: 30)
 
     private func press(_ clicks: Int = 1, now: TimeInterval = 0.01) -> DragPress? {
-        DragPress(clickCount: clicks, input: 5, number: 86, timestamp: 0, now: now, anchor: anchor)
+        DragPress(clickCount: clicks, counter: 5, number: 86, timestamp: 0, now: now, anchor: anchor)
     }
 
     @Test(arguments: [2, 3, 4])
@@ -17,31 +17,14 @@ struct DragPressTests {
         let start = try #require(press(clicks))
         let excluded = start.excludesAdjustment(flags: [], modifier: .shift)
         #expect(excluded)
-        #expect(!start.canProbe(flags: [], modifier: .shift))
-        #expect(start.canProbe(flags: [.shift, .capsLock], modifier: .shift))
-        #expect(!start.canProbe(flags: [.shift, .command], modifier: .shift))
         #expect(DragSafety.completion(flags: [], latched: false, excluded: excluded) == .ignore)
         #expect(DragSafety.completion(flags: .shift, latched: false, excluded: excluded) == .snap)
         #expect(DragSafety.completion(flags: [], latched: true, excluded: excluded, modifier: .disabled) == .snap)
     }
 
-    @Test func waitingForLateShiftDoesNotSpendTheRecoveryProbe() throws {
-        let start = try #require(press(2))
-        var recovery = FocusRecovery(anchor: anchor, startedAt: 0)
-        var input = FocusRecovery.Input(now: 0.02, pointer: tiny, leftDown: true, escape: false)
-        let skipped = recovery.due(input, enabled: start.canProbe(flags: [], modifier: .shift))
-        input.now = 0.03
-        let first = recovery.due(input, enabled: start.canProbe(flags: .shift, modifier: .shift))
-        #expect(!skipped && first)
-        input.pointer = away
-        _ = recovery.due(input, enabled: false)
-        #expect(!recovery.open)
-    }
-
     @Test func ordinarySingleDragStillAllowsLearning() throws {
         let start = try #require(press())
         #expect(!start.excludesAdjustment(flags: [], modifier: .shift))
-        #expect(start.canProbe(flags: [], modifier: .shift))
         #expect(start.excludesAdjustment(flags: .option, modifier: .controlOption))
         #expect(start.excludesAdjustment(flags: .shift, modifier: .disabled))
     }
@@ -51,14 +34,13 @@ struct DragPressTests {
         #expect(press(-1) == nil)
         #expect(press(2, now: -0.01) == nil)
         #expect(press(2, now: .nan) == nil)
-        #expect(press(2, now: FocusRecovery.duration) == nil)
+        #expect(press(2, now: DragPress.freshness) == nil)
         let start = try #require(press(2, now: 0.099))
-        #expect(start.canRelease(number: 86, time: 3, current: 5))
-        #expect(!start.canRelease(number: 85, time: 3, current: 5))
-        #expect(!start.canRelease(number: 86, time: 3, current: 6))
-        #expect(!start.matches(time: -0.01, current: 5))
-        #expect(!start.matches(time: .nan, current: 5))
-        #expect(!start.matches(time: 0.03, current: 6))
+        #expect(start.canRelease(number: 86, time: 3))
+        #expect(!start.canRelease(number: 85, time: 3))
+        #expect(!start.canRelease(number: 86, time: -0.01))
+        #expect(!start.matches(time: -0.01))
+        #expect(!start.matches(time: .nan))
     }
 
     @Test func queuedPressCannotReuseAnOlderCallbackEvenWithTheSameEventFields() throws {
@@ -67,46 +49,28 @@ struct DragPressTests {
         _ = first.moved(event: tiny, live: tiny)
         let second = try #require(press(2))
         #expect(first.id == before)
-        #expect(first.input == second.input)
         #expect(first.number == second.number)
         #expect(first.timestamp == second.timestamp)
         #expect(first.id != second.id)
         #expect(second.excludesAdjustment(flags: [], modifier: .shift))
     }
 
-    @Test func jitterAllowsOneEarlyReplacement() throws {
-        var start = try #require(press())
-        var recovery = FocusRecovery(anchor: anchor, startedAt: 0)
-        let input = FocusRecovery.Input(now: 0.02, pointer: tiny, leftDown: true, escape: false)
-        let jitter = start.moved(event: tiny, live: anchor)
-        #expect(!jitter)
-        let due = recovery.due(input)
-        #expect(due)
-        let frame = CGRect(x: -100, y: 0, width: 200, height: 100)
-        let acquired = recovery.acquire(2, replacing: 1, same: ==, frame: { _ in frame }, live: { input })
-        #expect(acquired == frame)
-        #expect(!recovery.open)
+    /// The counter once ended every drag within half a second, because it reports the press itself late.
+    @Test func aQuickDropWaitsForTheCounterOnlyUntilItReportsThePress() throws {
+        let start = try #require(press())
+        #expect(start.awaitsCounter(5, now: 0.2))
+        #expect(!start.awaitsCounter(6, now: 0.2))
+        #expect(!start.awaitsCounter(5, now: DragPress.counterDelay))
+        #expect(!start.awaitsCounter(5, now: -0.1))
     }
 
-    @Test func eitherPointerSampleCanFreezeTheHandle() throws {
+    @Test func eitherPointerSampleCanStartTheDrag() throws {
         for (event, live): (CGPoint?, CGPoint) in [
             (away, tiny), (tiny, away), (nil, tiny), (CGPoint(x: -49, y: 31), anchor)
         ] {
             var start = try #require(press())
             let moved = start.moved(event: event, live: live)
             #expect(moved)
-        }
-    }
-
-    @Test func jitterCannotExtendOrReopenRecovery() {
-        for (now, down, escape, point) in [
-            (0.1, true, false, tiny), (0.02, false, false, tiny),
-            (0.02, true, true, tiny), (0.02, true, false, away)
-        ] {
-            var recovery = FocusRecovery(anchor: anchor, startedAt: 0)
-            recovery.valid(.init(now: now, pointer: point, leftDown: down, escape: escape))
-            let due = recovery.due(.init(now: 0.06, pointer: tiny, leftDown: true, escape: false))
-            #expect(!due && !recovery.open)
         }
     }
 
