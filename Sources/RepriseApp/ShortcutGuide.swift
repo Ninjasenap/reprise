@@ -30,6 +30,7 @@ struct ShortcutGuide: Sendable {
             "Klicka på Reprise i menyraden",
             menu("Visa Krans", dialKeys),
             menu("Sök arbetsyta", searchKeys),
+            "Tillbaka till föregående arbetsyta" + suffix(15),
             "Koppla eller lossa fönster" + suffix(7),
             "Fönster här → Fäst på alla arbetsytor" + suffix(12),
             "Placera aktivt fönster → Välj zon…" + suffix(14),

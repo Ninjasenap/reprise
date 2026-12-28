@@ -121,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if zonePicker.active {
             zonePicker.cancel()
-            if id == 14 { return }
+            if id == 14 || id == 15 { return }
         }
         checkPermission()
         if NSEvent.pressedMouseButtons & 1 != 0 {
@@ -144,6 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             switch id {
+            case 15:
+                try returnToPrevious()
             case 14:
                 guard !opening else { inform("Vänta tills öppningen är klar."); return }
                 let input = PlacementInput.capture()
@@ -192,7 +194,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func switchTo(_ id: UUID) throws {
+    func returnToPrevious(expected: UUID? = nil) throws {
+        guard let id = try desktop.returnTarget(expected: expected) else {
+            inform("Byt arbetsyta en gång för att kunna gå tillbaka.")
+            return
+        }
+        try switchTo(id, announce: true)
+    }
+
+    func switchTo(_ id: UUID, announce: Bool = false) throws {
         zonePicker.cancel()
         palette.cancel()
         drag.cancel()
@@ -202,6 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let pending = resourceOpening.id { resourceOpening.cancel(pending) }
         updateLabel()
         if !raised { inform("Arbetsytan byttes. Kontrollera fönsterfokus.") }
+        else if announce { inform("Tillbaka till " + desktop.active.name) }
     }
 
     var guide: ShortcutGuide { ShortcutGuide(failures: failures) }

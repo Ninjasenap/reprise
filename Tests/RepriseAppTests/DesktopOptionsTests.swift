@@ -24,6 +24,29 @@ struct DesktopOptionsTests {
         #expect(desktop.active.options.history.observationCount == 1)
     }
 
+    @Test func previousWorkspaceAlternatesAndRefusesStaleTargets() throws {
+        try isolated { desktop, directory in
+            let a = desktop.active.id, b = desktop.book.projects[1].id
+            #expect(try desktop.returnTarget(expected: nil) == nil)
+            _ = try desktop.select(b)
+            for expected in [a, b, a, b] {
+                let current = desktop.active.id
+                #expect(throws: Desktop.Problem.changed) { try desktop.returnTarget(expected: current) }
+                let destination = try desktop.returnTarget(expected: nil)
+                let target = try #require(destination)
+                #expect(target == expected)
+                #expect(try desktop.returnTarget(expected: expected) == target)
+                _ = try desktop.select(target)
+                #expect(desktop.active.id == expected)
+            }
+            let second = try Desktop(directory: directory)
+            #expect(try second.returnTarget(expected: nil) == nil)
+            try second.configure(b) { $0.highContrast.toggle() }
+            #expect(throws: Desktop.Problem.changed) { try desktop.returnTarget(expected: a) }
+            #expect(desktop.active.id == b)
+        }
+    }
+
     @Test func approvedNamedGridSurvivesRestartAndResolvesFromSearch() throws {
         try isolated { desktop, directory in
             let before = desktop.book

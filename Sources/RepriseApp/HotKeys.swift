@@ -34,7 +34,8 @@ final class HotKeys {
         hyperBinding(11, "6", kVK_ANSI_6),
         hyperBinding(12, "P", kVK_ANSI_P),
         hyperBinding(13, "F", kVK_ANSI_F),
-        hyperBinding(14, "G", kVK_ANSI_G)
+        hyperBinding(14, "G", kVK_ANSI_G),
+        hyperBinding(15, "B", kVK_ANSI_B)
     ]
 
     nonisolated static let names: [UInt32: String] = Dictionary(
@@ -246,6 +247,7 @@ final class HotKeys {
 @MainActor
 final class HotKeyDelivery {
     private var action: ((UInt32, Bool) -> Void)?
+    private var heldToggles: Set<UInt32> = []
     private var generation: UInt64 = 0
 
     func start(_ action: @escaping (UInt32, Bool) -> Void) {
@@ -256,11 +258,20 @@ final class HotKeyDelivery {
     /// Invalidates every event that is still queued.
     func stop() {
         generation &+= 1
+        heldToggles.removeAll()
         action = nil
     }
 
     func send(_ id: UInt32, pressed: Bool) {
         guard action != nil else { return }
+        // A held toggle must not bounce between workspaces or reopen the zone picker.
+        if id == 14 || id == 15 {
+            if pressed {
+                guard heldToggles.insert(id).inserted else { return }
+            } else {
+                heldToggles.remove(id)
+            }
+        }
         let generation = generation
         DispatchQueue.main.async { [weak self] in
             guard let self, self.generation == generation else { return }

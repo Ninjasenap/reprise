@@ -18,6 +18,7 @@ When space permits, Kompass appears beside Krans after a pause of 420 ms by defa
 | --- | --- |
 | Hold Hyper + D | Point and release D to switch. The hub, an unchanged pointer or Escape cancels. |
 | Control + Command + K (⌃⌘K) or Hyper + K | Open Krans, then use arrows and Return or click. |
+| Hyper + B | Return to the previous workspace. Press again to switch back. |
 | Hyper + E or Hyper + F | Search workspaces and preview resources. |
 | Hyper + W | Link or unlink the focused standard window. |
 | Hyper + P | Pin a linked window across workspaces or unpin it from its owning workspace. |

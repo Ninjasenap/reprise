@@ -19,13 +19,14 @@ struct HotKeysTests {
 
     @Test func bindingsAreValidAndOrdered() throws {
         #expect(HotKeys.isValid(HotKeys.bindings))
-        #expect(HotKeys.bindings.map(\.id) == Array(1...14))
-        try #require(HotKeys.count == 14 && HotKeys.names.count == 14)
+        #expect(HotKeys.bindings.map(\.id) == Array(1...15))
+        try #require(HotKeys.count == 15 && HotKeys.names.count == 15)
         let physical = [kVK_ANSI_D, kVK_ANSI_K, kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_Z,
                         kVK_ANSI_W, kVK_ANSI_E, kVK_ANSI_K, kVK_ANSI_4, kVK_ANSI_6, kVK_ANSI_P,
-                        kVK_ANSI_F, kVK_ANSI_G]
-        let labels = ["D", "K", "1", "2", "3", "Z", "W", "E", "K", "4", "6", "P", "F", "G"]
+                        kVK_ANSI_F, kVK_ANSI_G, kVK_ANSI_B]
+        let labels = ["D", "K", "1", "2", "3", "Z", "W", "E", "K", "4", "6", "P", "F", "G", "B"]
         let hyper = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+        #expect(!HotKeys.bindings.contains { $0.keyCode == UInt32(kVK_ANSI_V) && $0.modifiers == hyper })
         for (index, binding) in HotKeys.bindings.enumerated() {
             #expect(binding.keyCode == UInt32(physical[index]))
             #expect(binding.modifiers == (binding.id == 9 ? UInt32(controlKey | cmdKey) : hyper))
@@ -34,26 +35,27 @@ struct HotKeysTests {
         }
     }
 
-    @Test func retryRegistersOnlyTheFailedZonePicker() {
+    @Test(arguments: [(UInt32(14), "Hyper + G"), (15, "Hyper + B")])
+    func retryRegistersOnlyTheFailedBinding(failedID: UInt32, name: String) {
         var installed: [UInt32: UInt32] = [:]
         var attempts: [UInt32] = []
         let failures = HotKeys.registerMissing(HotKeys.bindings, installed: &installed) { binding in
             attempts.append(binding.id)
-            return binding.id == 14 ? nil : binding.id
+            return binding.id == failedID ? nil : binding.id
         }
-        #expect(failures == [14])
+        #expect(failures == [failedID])
         #expect(attempts == HotKeys.bindings.map(\.id))
-        #expect(installed.count == HotKeys.count - 1 && installed[14] == nil)
-        #expect(ShortcutGuide(failures: failures).unavailable == ["Hyper + G"])
+        #expect(installed.count == HotKeys.count - 1 && installed[failedID] == nil)
+        #expect(ShortcutGuide(failures: failures).unavailable == [name])
 
         attempts.removeAll()
         let remaining = HotKeys.registerMissing(HotKeys.bindings, installed: &installed) { binding in
             attempts.append(binding.id)
             return binding.id + 100
         }
-        #expect(remaining.isEmpty && attempts == [14])
+        #expect(remaining.isEmpty && attempts == [failedID])
         for binding in HotKeys.bindings {
-            #expect(installed[binding.id] == (binding.id == 14 ? 114 : binding.id))
+            #expect(installed[binding.id] == (binding.id == failedID ? failedID + 100 : binding.id))
         }
         #expect(ShortcutGuide(failures: remaining).unavailable.isEmpty)
     }
@@ -67,6 +69,29 @@ struct HotKeysTests {
         #expect(!HotKeys.isValid([first, binding(2, kVK_ANSI_K)]))
         #expect(!HotKeys.isValid([binding(1, kVK_ANSI_V)]))
         #expect(HotKeys.isValid([first, binding(2, kVK_ANSI_K, UInt32(controlKey | cmdKey))]))
+    }
+
+    @Test func heldTogglesDeliverOncePerPressAndResetOnRestart() async {
+        let recorder = Recorder()
+        let delivery = HotKeyDelivery()
+        delivery.start { recorder.record($0, $1) }
+        for _ in 0..<4 {
+            delivery.send(15, pressed: true)
+            delivery.send(14, pressed: true)
+        }
+        delivery.send(15, pressed: false)
+        delivery.send(15, pressed: true)
+        delivery.send(14, pressed: true)
+        await drain()
+        #expect(recorder.events == ["15 down", "14 down", "15 up", "15 down"])
+        delivery.start { recorder.record($0, $1) }
+        delivery.send(14, pressed: true)
+        delivery.send(15, pressed: true)
+        await drain()
+        withExtendedLifetime(delivery) {}
+        let end = Array(recorder.events.suffix(2))
+        #expect(end == ["14 down", "15 down"])
+        #expect(recorder.events.count == 6)
     }
 
     @Test func deliversLaterInOrder() async {

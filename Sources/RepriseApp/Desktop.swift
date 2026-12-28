@@ -399,6 +399,15 @@ final class Desktop {
         history.last { id in book.projects.contains { $0.id == id } }
     }
 
+    /// Menu actions must still point to the same previous workspace when delivered.
+    func returnTarget(expected: UUID?) throws -> UUID? {
+        let destination = previousProject
+        if let expected, destination != expected { throw Problem.changed }
+        guard let destination, destination != active.id else { return nil }
+        try confirmCatalogue()
+        return destination
+    }
+
     func linkedDocument(_ file: URL) throws -> Window? {
         prune()
         let matches = group.all.filter { $0.represents(document: file) }

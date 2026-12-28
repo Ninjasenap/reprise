@@ -27,7 +27,10 @@ extension AppDelegate {
             row.image = NSImage(systemSymbolName: "stop.circle", accessibilityDescription: nil)
         }
         if let previous = desktop.previousProject, let last = items.first(where: { $0.id == previous }) {
-            add("Tillbaka till " + last.project.name, to: menu) { try $0.switchTo(previous) }
+            let back = add("Tillbaka till " + last.project.name + shortcuts.suffix(15), to: menu) {
+                try $0.returnToPrevious(expected: previous)
+            }
+            back.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: nil)
         }
         menu.addItem(.separator())
         for project in items {
