@@ -25,8 +25,18 @@ struct ConfigurationDisplay: Equatable {
 
     @MainActor
     func verify(generation: UInt64) throws {
-        guard matches(NSScreen.screens.compactMap({ Self.capture($0, generation: generation) })) else {
+        _ = try verifiedScreen(generation: generation)
+    }
+
+    /// Resolve against one snapshot. A second screen with the same ID disqualifies both.
+    @MainActor
+    func verifiedScreen(generation: UInt64) throws -> NSScreen {
+        let screens = NSScreen.screens.compactMap { screen in
+            Self.capture(screen, generation: generation).map { (screen, $0) }
+        }
+        guard matches(screens.map({ $0.1 })), let screen = screens.first(where: { $0.1 == self })?.0 else {
             throw Desktop.Problem.displayChanged
         }
+        return screen
     }
 }

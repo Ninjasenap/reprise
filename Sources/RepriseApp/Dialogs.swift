@@ -68,19 +68,36 @@ extension AppDelegate {
             "I förslaget betyder ”current” skärmen \(ConfigurationReview.quotedName($0.name))."
         } ?? "Ingen skärm har identifierats. Värdet ”current” kan inte användas."
         var draft = ""
-        var hint = "Klistra in enbart JSON. Nästa steg visar vad som skulle ändras."
+        // Layout requests need the captured display, so they are only offered when it exists.
+        var hint = scope == .active && display != nil
+            ? "Skriv 26/37/37 för arbetsytans standard eller ”Spara layout här 26/37/37” för skärmen ovan. Du kan också klistra in ett JSON-förslag."
+            : "Klistra in enbart JSON. Nästa steg visar vad som skulle ändras."
         let plan: ConfigurationProposal
-        while true {
+        review: while true {
             guard !opening, let input = prompt(title, message: [limits, destination, hint].joined(separator: "\n"),
                         button: "Förhandsvisa", cancel: true, document: draft, editable: true) else { return }
-            guard input.utf8.count <= ConfigurationSchema.maxBytes else { throw Desktop.Problem.invalidProposal }
+            let entry = ConfigurationEntry.classify(input, activeOnly: scope == .active && display != nil)
             guard !opening, desktop.revision == revision, desktop.visit == visit else { throw Desktop.Problem.changed }
-            do {
-                plan = try desktop.previewConfiguration(Data(input.utf8), only: project, currentDisplay: display?.id)
-                break
-            } catch Desktop.Problem.invalidProposal {
+            switch entry {
+            case .invalidProposal:
+                throw Desktop.Problem.invalidProposal
+            case .invalidLayout:
                 draft = input
-                hint = "Inget har sparats. Kontrollera JSON, arbetsytans ID och att förslaget gör en tillåten ändring. Ta bort eventuella kodblock."
+                hint = "Inget har sparats. Ange 2 till 6 kolumner på minst 10 % var, totalt 100 %. Prova 26/37/37 eller ”Spara layout här 26/37/37”."
+            case .layout(let request):
+                // Resolve only the display captured before review, never the pointer or main screen.
+                guard let display else { throw Desktop.Problem.displayChanged }
+                let screen = try display.verifiedScreen(generation: displayGeneration)
+                try previewLayout(request, on: screen, expected: revision)
+                return
+            case .proposal(let data):
+                do {
+                    plan = try desktop.previewConfiguration(data, only: project, currentDisplay: display?.id)
+                    break review
+                } catch Desktop.Problem.invalidProposal {
+                    draft = input
+                    hint = "Inget har sparats. Kontrollera JSON, arbetsytans ID och att förslaget gör en tillåten ändring. Ta bort eventuella kodblock."
+                }
             }
         }
         let geometry = display.flatMap { ConfigurationGeometry(proposal: plan, display: $0.id, name: $0.name) }
