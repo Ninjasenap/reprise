@@ -66,6 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.terminate(nil)
             return
         }
+        // A saved link is confirmed only after a signature check, when the command itself has returned.
+        desktop.linkNotice = { [weak self] in self?.inform($0) }
         // Records which Edge processes were already running.
         _ = profileController
         editMenu()

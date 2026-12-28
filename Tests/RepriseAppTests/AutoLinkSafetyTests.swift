@@ -1,6 +1,5 @@
 import Foundation
 import RepriseCore
-import RepriseMac
 import Testing
 @testable import RepriseApp
 
@@ -13,8 +12,8 @@ struct AutoLinkSafetyTests {
     private let other = UUID()
     private let id = "test.synthetic.one"
 
-    private func app(in workspace: UUID) throws -> ResumeApp {
-        try #require(ResumeApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
+    private func app(in workspace: UUID) throws -> LinkApp {
+        try #require(LinkApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
                                requirement: "identifier \"\(id)\" and anchor apple generic"))
     }
 
@@ -27,10 +26,10 @@ struct AutoLinkSafetyTests {
         try body(AutoLink(store: DurableStore(directory: root)))
     }
 
-    private func commit(_ links: AutoLink, shares: Set<UUID> = [], hadRule: Bool = false,
-                        inherit: Bool = true) throws -> SaveWorkspacePlan.Reason? {
-        try links.commit(app(in: home), name: "One", live: .init(shares: shares, zones: [:]),
-                         hadRule: hadRule, inherit: inherit, ownerName: { _ in "Studio" })
+    private func commit(_ links: AutoLink, shares: Set<UUID> = [], hadRule: Bool = false) throws
+        -> SaveWorkspacePlan.Reason? {
+        try links.commit(app(in: home), live: .init(shares: shares, zones: [:]), hadRule: hadRule, differs: false,
+                         removed: { _ in false }, ownerName: { _ in "Studio" })
     }
 
     @Test func aRuleForgottenDuringTheCheckIsNotRecreated() throws {
@@ -40,16 +39,6 @@ struct AutoLinkSafetyTests {
             #expect(try links.remove(id, owner: home))
             #expect(throws: AutoLinkFailure.forgotten) { try commit(links, hadRule: true) }
             #expect(try links.store.load().isEmpty)
-        }
-    }
-
-    @Test func savedSharingIsInheritedOnlyWithoutAnExplicitRemoval() throws {
-        try withLinks { (links) throws in
-            #expect(try commit(links, shares: [other]) == nil)
-            #expect(try commit(links, hadRule: true) == nil)
-            #expect(try links.rule(for: id, owner: home)?.shares == [other])
-            #expect(try commit(links, hadRule: true, inherit: false) == nil)
-            #expect(try links.rule(for: id, owner: home)?.shares == [])
         }
     }
 
@@ -74,18 +63,5 @@ struct AutoLinkSafetyTests {
         #expect(pending.finish(unrelated, kept))
         #expect(pending.finish(first, renewed))
         #expect(!pending.finish(first, renewed))
-    }
-
-    @Test func onlyAConcealedWindowPassesAnIncompleteRecheck() {
-        func check(_ look: SoleWindow<Int>, others: Bool = false,
-                   concealed: Bool = false) -> SaveWorkspacePlan.Reason? {
-            AutoLink.recheck(look, same: { $0 == 1 }, othersLinked: others, concealed: { concealed })
-        }
-        #expect(check(.ready(1)) == nil)
-        #expect(check(.ready(2)) == .unseen)
-        #expect(check(.waiting) == .unseen)
-        #expect(check(.waiting, concealed: true) == nil)
-        #expect(check(.ambiguous, concealed: true) == .ambiguous)
-        #expect(check(.ready(1), others: true) == .ambiguous)
     }
 }

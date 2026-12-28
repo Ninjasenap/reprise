@@ -8,28 +8,32 @@ enum ResumeFailure: String, LocalizedError {
     case limit = "Du kan välja högst åtta appar per arbetsyta."
     case location = "Appen måste finnas i exakt ett exemplar direkt i mappen Program."
     case identity = "Appens signatur kunde inte bekräftas, eller så är det en app som Reprise inte öppnar automatiskt."
+    case linkLocation = "Appen måste ligga i en av mappar för program: Program, dina egna program eller systemets program."
+    case linkIdentity = "Appens signatur kunde inte bekräftas."
     case launch = "Appen kunde inte öppnas eller bekräftas."
     var errorDescription: String? { rawValue }
 }
 
 /// One explicit approval. No path, name, window title or argument is ever stored.
-struct ResumeApp: Equatable, Sendable {
+struct ResumeApp: SignedApp {
     let workspace: UUID
     let bundleID: String
     let team: String
     let requirement: String
 
     init?(workspace: UUID, bundleID: String, team: String, requirement: String) {
-        guard ResumePolicy.allows(bundleID),
-              team.utf8.count == 10,
-              team.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) }),
-              (1...2_048).contains(requirement.utf8.count),
-              requirement.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil else { return nil }
+        guard Self.allows(bundleID), Self.acceptsIdentity(team: team, requirement: requirement) else { return nil }
         self.workspace = workspace
         self.bundleID = bundleID
         self.team = team
         self.requirement = requirement
     }
+
+    static func allows(_ bundleID: String) -> Bool { ResumePolicy.allows(bundleID) }
+    static func isStandardLocation(_ url: URL) -> Bool { ResumePolicy.isStandardLocation(url) }
+    static func signer(_ bundleID: String) -> String { distributed }
+    static var locationFailure: ResumeFailure { .location }
+    static var identityFailure: ResumeFailure { .identity }
 }
 
 /// A small private database, separate from the project catalogue and its revision.

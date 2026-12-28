@@ -132,10 +132,9 @@ struct LinkElsewhereTests {
     }
 
     @Test func messagesNameTheAppAndEveryWorkspaceAffected() {
-        let joined = Desktop.joinedMessage(app: "Chat", owner: "Alfa", here: "Beta", saved: true)
+        let joined = Desktop.joinedMessage(app: "Chat", owner: "Alfa", here: "Beta")
         #expect(joined == "Chat är nu kopplat till både Alfa och Beta. Det är samma fönster med samma innehåll och konto.")
-        #expect(Desktop.joinedMessage(app: "Chat", owner: "Alfa", here: "Beta", saved: false)
-            == joined + " Delningen gäller tills Reprise avslutas.")
+        #expect(Desktop.listed(["Alfa"]) == "Alfa" && Desktop.listed(["Alfa", "Beta", "Gamma"]) == "Alfa, Beta och Gamma")
         #expect(Desktop.leftMessage(app: "Chat", owner: "Alfa", here: "Beta")
             == "Chat är inte längre kopplat till Beta. Fönstret är fortfarande öppet och tillhör Alfa.")
         #expect(Desktop.unlinkedMessage(app: "Chat", owner: "Alfa", shared: ["Beta", "Gamma"], removed: true)
@@ -149,7 +148,7 @@ struct LinkElsewhereTests {
 
     private func rule(shares: Set<UUID> = []) throws -> DurableLink {
         let id = "test.synthetic.chat"
-        let app = try #require(ResumeApp(workspace: a, bundleID: id, team: "ABCDE12345",
+        let app = try #require(LinkApp(workspace: a, bundleID: id, team: "ABCDE12345",
                                          requirement: "identifier \"\(id)\" and anchor apple generic"))
         return try #require(DurableLink(app: app, shares: shares, zones: [:]))
     }

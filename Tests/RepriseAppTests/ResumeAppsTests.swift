@@ -132,12 +132,12 @@ struct ResumeAppsTests {
     func excludedIdentifiers(_ id: String) {
         #expect(!ResumePolicy.allows(id))
         #expect(ResumeApp(workspace: UUID(), bundleID: id, team: "ABCDE12345", requirement: "anchor apple") == nil)
-        #expect(throws: ResumeFailure.identity) { try ResumeSignature.distribution(id) }
+        #expect(throws: ResumeFailure.identity) { try ResumeSignature.distribution(ResumeApp.self, id) }
     }
 
     @Test func ordinaryIdentityCompiles() throws {
         #expect(ResumePolicy.allows("test.synthetic-app.one"))
-        _ = try ResumeSignature.distribution("test.synthetic-app.one")
+        _ = try ResumeSignature.distribution(ResumeApp.self, "test.synthetic-app.one")
         #expect(ResumeApp(workspace: UUID(), bundleID: "test.synthetic", team: "short", requirement: "x") == nil)
         #expect(ResumeApp(workspace: UUID(), bundleID: "test.synthetic", team: "ABCDE12345", requirement: "a\nb") == nil)
     }

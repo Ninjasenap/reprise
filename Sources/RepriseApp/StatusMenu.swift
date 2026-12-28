@@ -90,7 +90,7 @@ extension AppDelegate {
             try owner.toggleWindowBinding(front)
         }
         binding.isEnabled = front != nil
-        binding.toolTip = "En vanlig signerad app med ett enda tydligt fönster sparas när du kopplar det. "
+        binding.toolTip = "Kopplingen sparas direkt. "
             + "Hör fönstret till en annan arbetsyta visas samma fönster även här. Gör om valet för att sluta visa det här. "
             + "Lossar du fönstret på arbetsytan det hör till försvinner det från alla, och kopplingen och valet att "
             + "öppna appen där glöms."
@@ -129,8 +129,9 @@ extension AppDelegate {
                         [weak owner] target in
                         guard let owner else { return }
                         owner.perform {
-                            try owner.desktop.move(current, from: source, to: target)
-                            owner.inform("Flyttat till " + (items.first { $0.id == target }?.project.name ?? "arbetsytan"))
+                            let note = try owner.desktop.move(current, from: source, to: target)
+                            owner.inform("Flyttat till " + (items.first { $0.id == target }?.project.name ?? "arbetsytan")
+                                + ". " + note)
                         }
                     }
                 }
@@ -139,8 +140,8 @@ extension AppDelegate {
             for destination in items where destination.id != source {
                 let row = add(destination.project.name, to: move) { owner in
                     owner.drag.cancel()
-                    try desktop.move(current, from: source, to: destination.id)
-                    owner.inform("Flyttat till " + destination.project.name)
+                    let note = try desktop.move(current, from: source, to: destination.id)
+                    owner.inform("Flyttat till " + destination.project.name + ". " + note)
                 }
                 row.toolTip = current.appName + " · Du stannar på " + desktop.active.name
                 row.image = NSImage(systemSymbolName: destination.project.symbol, accessibilityDescription: nil)

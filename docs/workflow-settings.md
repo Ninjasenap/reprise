@@ -61,26 +61,26 @@ A pinned window already appears on every workspace. Pinned windows, the project'
 
 ## Saved window links
 
-Linking a window with Hyper + W or **Koppla eller lossa fönster** also saves the link when the app is eligible and has one unambiguous window. There is no extra prompt. Saving a link does not allow Reprise to open the app. Other links last until Reprise quits.
+Linking a window with Hyper + W or **Koppla eller lossa fönster**, sharing it, moving it or choosing its zone saves the link at once. There is no extra prompt, and the message says where it was saved. The number of windows does not matter. Saving a link does not allow Reprise to open the app. If something cannot be saved, the message says why and the link lasts until Reprise quits.
 
 Unlinking the same way in the workspace that owns the window deletes the app's saved link for that workspace. It also withdraws that workspace's choice to open the app under **Arbetsytans appar**. Other workspaces keep theirs. Closing the window or app, or quitting Reprise, keeps the saved link.
 
-Once a link is saved, changes to sharing and zones update it automatically. Moving the window to another workspace moves the saved link too.
+If the app already has a saved link and none of its windows is linked, linking it in another workspace adds that workspace. The window gets the saved sharing and zones, and the owner stays the same.
 
 Use the manual commands for windows that are already linked but not saved, or when Reprise reports that a saved link could not be updated.
 
 - **Spara arbetsytans kopplingar…** reviews every window linked to the active workspace in one step. The dialog lists what will be saved and why any window is skipped. Choose **Spara** to confirm.
 - **Sparade fönsterkopplingar** handles one app at a time. **Kom ihåg [app] på [arbetsyta]…** saves the front app, **Uppdatera regeln för [app]…** replaces its rule and **Använd sparad delning för [app]…** applies the saved sharing now. **Glöm [app-ID] · [arbetsyta]…** removes a rule.
 
-After a restart, Reprise tries the rules that the active workspace owns or shares. This happens at startup, after an ordinary workspace switch and when an app launches. The window keeps its original owner, shares and zones, whichever of its workspaces you start in. Other rules wait until you switch to a workspace they include. Until then their windows are unlinked and can stay visible. Linking such a window by hand first gives it a new owner for the session. The saved rule is unchanged. Reviewed and assistant-planned switches do not trigger saved links.
+After a restart, Reprise tries the rules that the active workspace owns or shares. This happens at startup, after an ordinary workspace switch and when an app launches. The window keeps its original owner, shares and zones, whichever of its workspaces you start in. Other rules wait until you switch to a workspace they include. Until then their windows are unlinked and can stay visible. Linking such a window by hand adds the workspace to the rule. Reviewed and assistant-planned switches do not trigger saved links.
 
 - The app must already be running as a single copy with exactly one ordinary, visible window. Hidden, minimized or multiple windows are not linked.
 - A rule stores the app, not the document, so the window can show different content than when it was saved.
 - Linking does not move or focus the window. Saved zones apply at a later switch, with the same display and layout checks as above.
-- Each app can have one rule, owned by one workspace. Only signed apps directly in `/Applications` qualify. Edge, Apple apps, background apps and pinned windows are excluded. Saved [Edge profiles](#existing-edge-profiles) and document references are separate settings.
-- A rule owned by another workspace is never replaced. The new link then lasts for the session only.
-- A rule is not updated if the app has several linked windows or saving fails. Reprise says so and keeps the earlier rule. After a move or an ended share, that rule is paused until Reprise restarts. To use it again sooner, save the linked window again with **Spara arbetsytans kopplingar…** or under **Sparade fönsterkopplingar**.
-- A rule left by a removed workspace blocks new saves for that app and is never overwritten. Choose **Glöm [app-ID] · Borttagen arbetsyta…** first, then save again.
+- Each app can have one rule, owned by one workspace. Signed apps in `/Applications`, `/System/Applications` and `~/Applications`, including subfolders, qualify, Apple apps too. Edge, background apps and pinned windows are excluded, since Reprise cannot see which profile an Edge window uses. Saved [Edge profiles](#existing-edge-profiles) and document references are separate settings.
+- If two windows of one app are linked with different sharing, the first rule is kept. The other link then lasts for the session only, and Reprise says so.
+- A rule is not updated if other linked windows of the app have different sharing, or if saving fails. Reprise says so and keeps the earlier rule. After a move or an ended share, that rule is paused until Reprise restarts. To use it again sooner, save the linked window again with **Spara arbetsytans kopplingar…** or under **Sparade fönsterkopplingar**.
+- A rule left by a removed workspace is replaced the next time you link the app.
 - If **Arbetsytans appar** opens and links the app first, saved sharing is not applied automatically. Use **Använd sparad delning för [app]…**.
 
 ## Shift during a drag

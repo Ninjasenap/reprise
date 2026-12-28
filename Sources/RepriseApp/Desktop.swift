@@ -74,7 +74,7 @@ final class Desktop {
     private var removedLinks: [UUID: Set<String>] = [:]
     private let autoLink: AutoLink
     private let pendingLinks = AutoLinkPending<Window>()
-    /// Receives the outcome of a save that continues after `toggleBinding` has returned.
+    /// Receives the outcome of a save that continues after the command that started it has returned.
     var linkNotice: (@MainActor (String) -> Void)?
     var canUndo: Bool { placements.canUndo }
     var active: ProjectBook.Project { book.projects.first { $0.id == book.active }! }
@@ -334,8 +334,50 @@ final class Desktop {
             }
             guard current.stillFocused() else { throw Problem.noWindow }
         }
-        group.bind(current, to: book.active)
-        return "\(current.appName) tillhör nu \(active.name). " + startSavingLink(of: current)
+        return try linkHere(current)
+    }
+
+    /// Joins the app's saved rule if no other window of the app is linked. Otherwise the active workspace
+    /// becomes the owner. Every profile and focus check has already passed.
+    private func linkHere(_ window: Window) throws -> String {
+        let here = book.active
+        let note: String
+        do {
+            if let app = process(of: window), let id = app.bundleIdentifier, LinkPolicy.allows(id),
+               app.bundleURL.map(LinkPolicy.isStandardLocation) == true,
+               let rule = try autoLink.adoptable(
+                   id, linked: group.all.contains { !$0.closed && sameApp($0, window) },
+                   known: Set(book.projects.map(\.id)), removed: { self.wasRemoved(id, from: $0) }) {
+                let plan = RestoreRules.joining(rule, active: here, known: Set(book.projects.map(\.id)))
+                let start = (visit: visit, generation: manualGeneration)
+                if !plan.shares.isEmpty { try requireShareable(window) }
+                guard window.stillFocused() else { throw Problem.noWindow }
+                guard visit == start.visit, manualGeneration == start.generation else { throw Problem.changed }
+                try Self.adopt(window, plan: plan, owner: rule.app.workspace, active: here, group: group)
+                return "\(window.appName) är nu kopplat till \(memberNames(of: window)). "
+                    + startSavingLink(of: window)
+            }
+            note = ""
+        } catch Problem.dedicated {
+            // The window shows a workspace's own document and must not appear anywhere else.
+            group.bind(window, to: here)
+            return "\(window.appName) tillhör nu \(active.name). Gäller tills Reprise avslutas. "
+                + "Fönstret visar en arbetsytas sparade dokument, så appens sparade delning används inte."
+        } catch let failure as DurableFailure {
+            note = " " + failure.localizedDescription
+        }
+        group.bind(window, to: here)
+        return "\(window.appName) tillhör nu \(active.name). " + (note.isEmpty ? startSavingLink(of: window)
+            : "Kopplingen sparades inte." + note)
+    }
+
+    /// Links an unlinked window with the sharing of a saved rule. A failure leaves no partial link.
+    static func adopt<Handle: AnyObject>(
+        _ handle: Handle, plan: RestoreRules.Plan, owner: UUID, active: UUID, group: WindowGroup<Handle>
+    ) throws {
+        try recover(handle, plan: plan, owner: owner, active: active, group: group)
+        // The user is looking at the window, so it comes first here.
+        group.touch(handle, in: active)
     }
 
     func pinCandidate(for current: Window?) -> (window: Window, pinned: Bool)? {
@@ -379,7 +421,9 @@ final class Desktop {
 
     /// Capture the exact linked window when the menu opens. A delayed click cannot
     /// silently act on a different foreground window.
-    func move(_ current: Window, from source: UUID, to target: UUID) throws {
+    /// Returns what happened to the saved link.
+    @discardableResult
+    func move(_ current: Window, from source: UUID, to target: UUID) throws -> String {
         manualGeneration &+= 1
         guard source == book.active, source != target, book.projects.contains(where: { $0.id == target }),
               group.owner(of: current) == source else { throw Problem.changed }
@@ -392,7 +436,7 @@ final class Desktop {
         })
         noteRemoval(of: current, from: source)
         placements.remove { $0.same(as: current) }
-        try followSavedLink(of: current, from: source)
+        return try keepSaved(current, from: source)
     }
 
     func canRecoverBrowser(_ candidate: Window) -> Bool {
@@ -727,16 +771,16 @@ extension Desktop {
         try requireShareable(window)
         let owner = try changeMembership(window, joining: true, visit: start.visit, generation: start.generation)
         // A failed save throws its own text, which says that the change applies now.
-        let saved = try followSavedLink(of: window, from: owner) || pendingLinks.contains(window)
+        let note = try keepSaved(window, from: owner)
         return Self.joinedMessage(app: window.appName, owner: workspaceName(owner) ?? "en annan arbetsyta",
-                                  here: active.name, saved: saved)
+                                  here: active.name) + " " + note
     }
 
     private func leaveSharing(_ window: Window) throws -> String {
         let owner = try changeMembership(window, joining: false, visit: visit, generation: manualGeneration)
         noteRemoval(of: window, from: owner)
         placements.remove { $0.same(as: window) }
-        try followSavedLink(of: window, from: owner)
+        try keepSaved(window, from: owner, consent: false)
         return Self.leftMessage(app: window.appName, owner: workspaceName(owner) ?? "en annan arbetsyta",
                                 here: active.name)
     }
@@ -749,9 +793,8 @@ extension Desktop {
         return try leaveSharing(window)
     }
 
-    static func joinedMessage(app: String, owner: String, here: String, saved: Bool) -> String {
+    static func joinedMessage(app: String, owner: String, here: String) -> String {
         "\(app) är nu kopplat till både \(owner) och \(here). Det är samma fönster med samma innehåll och konto."
-            + (saved ? "" : " Delningen gäller tills Reprise avslutas.")
     }
 
     static func leftMessage(app: String, owner: String, here: String) -> String {
@@ -792,7 +835,9 @@ extension Desktop {
         try requireSharingOwner(window, source: source, target: target)
     }
 
-    func setSharing(_ window: Window, with target: UUID, _ enabled: Bool, from source: UUID) throws {
+    /// Returns what happened to the saved link, or nothing if there is none to update.
+    @discardableResult
+    func setSharing(_ window: Window, with target: UUID, _ enabled: Bool, from source: UUID) throws -> String {
         manualGeneration &+= 1
         let start = (visit: visit, generation: manualGeneration)
         try requireSharingOwner(window, source: source, target: target)
@@ -802,18 +847,19 @@ extension Desktop {
                            visit: start.visit, generation: start.generation)
         try group.setShared(window, with: target, enabled, in: source)
         if !enabled { noteRemoval(of: window, from: source) }
-        try followSavedLink(of: window, from: source)
+        return try keepSaved(window, from: source, consent: enabled)
     }
 
     /// Stores a choice for later switches. Never moves the window now.
-    func setSharedZone(_ zone: SharedZone?, for window: Window, in target: UUID, from source: UUID) throws {
+    @discardableResult
+    func setSharedZone(_ zone: SharedZone?, for window: Window, in target: UUID, from source: UUID) throws -> String {
         manualGeneration &+= 1
         let start = (visit: visit, generation: manualGeneration)
         try requireSharingOwner(window, source: source, target: target)
         try confirmSharing(window, source: source, target: target,
                            visit: start.visit, generation: start.generation)
         try group.setZone(zone, for: window, in: target, owner: source)
-        try followSavedLink(of: window, from: source)
+        return try keepSaved(window, from: source, consent: zone != nil)
     }
 
     /// Reads only process-local state.
@@ -906,7 +952,7 @@ extension Desktop {
         var removed = false, failed = false
         if let id = process(of: window)?.bundleIdentifier {
             // Unsupported apps never have a rule, so an unreadable store does not concern them.
-            if ResumePolicy.allows(id) {
+            if LinkPolicy.allows(id) {
                 do { removed = try autoLink.remove(id, owner: owner) } catch { failed = true }
             }
         } else { failed = true }
@@ -917,53 +963,77 @@ extension Desktop {
         return removed
     }
 
-    /// The live change has already succeeded. Without a saved rule there is nothing to update; a
-    /// pending save reads the current state when it commits. Returns whether a rule now matches.
-    @discardableResult
-    private func followSavedLink(of window: Window, from source: UUID) throws -> Bool {
-        guard let live = sharing(for: window), !live.pinned,
-              let id = process(of: window)?.bundleIdentifier, ResumePolicy.allows(id) else { return false }
-        guard try autoLink.followLive(
-            id, from: source, to: live.owner, live: .init(shares: live.workspaces, zones: live.zones),
-            several: { group.all.contains { $0 !== window && $0.sameApplication(as: window) && !$0.closed } }
-        ) else { return false }
-        allowRestoring(id, in: live.owner)
-        return true
+    /// A rule names an app, so a second running copy with the same identifier counts as the same app.
+    private func sameApp(_ first: Window, _ second: Window) -> Bool {
+        if first.sameApplication(as: second) { return true }
+        guard let id = process(of: first)?.bundleIdentifier else { return false }
+        return id.lowercased() == process(of: second)?.bundleIdentifier?.lowercased()
     }
 
-    /// Checks the window now, while it is focused. The signature check runs off the main thread, so the
-    /// user may switch workspace meanwhile. Returns the feedback to show immediately.
+    /// Another window of the same app with the same owner but other sharing. One rule cannot describe both.
+    private func sharedDifferently(_ window: Window, owner: UUID) -> Bool {
+        let shares = group.shares(of: window)
+        let live = group.owner(of: window)
+        return group.all.contains { other in
+            other !== window && group.owner(of: other) == owner && !other.closed && sameApp(other, window)
+                && (live != owner || group.shares(of: other) != shares
+                    || shares.union([owner]).contains { group.zone(of: other, in: $0) != group.zone(of: window, in: $0) })
+        }
+    }
+
+    static func listed(_ names: [String]) -> String {
+        guard let last = names.last, names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " och " + last
+    }
+
+    /// The owner first, then the other workspaces in the user's order.
+    private func memberNames(of window: Window) -> String {
+        guard let live = sharing(for: window) else { return active.name }
+        return Self.listed([workspaceName(live.owner)].compactMap { $0 }
+            + book.projects.filter { live.workspaces.contains($0.id) }.map(\.name))
+    }
+
+    /// The live change has already succeeded. Updates the app's rule. Without one, an explicit link, share,
+    /// move or zone is the consent to create it. `consent` is false for a change that only takes away.
+    @discardableResult
+    private func keepSaved(_ window: Window, from source: UUID, consent: Bool = true) throws -> String {
+        guard let live = sharing(for: window), !live.pinned,
+              let id = process(of: window)?.bundleIdentifier, LinkPolicy.allows(id)
+        else { return consent ? startSavingLink(of: window) : "" }
+        if try autoLink.followLive(
+            id, from: source, to: live.owner, live: .init(shares: live.workspaces, zones: live.zones),
+            several: { sharedDifferently(window, owner: source) }
+        ) {
+            allowRestoring(id, in: live.owner)
+            return "Sparat på \(memberNames(of: window))."
+        }
+        // A pending save reads the current state when it commits.
+        if pendingLinks.contains(window) { return "Sparar kopplingen…" }
+        return consent ? startSavingLink(of: window) : ""
+    }
+
+    /// Saves the window's app with the live owner, shares and zones. Only the app's identity is checked, off
+    /// the main thread, so the user may switch workspace meanwhile. Returns the feedback to show immediately.
     private func startSavingLink(of window: Window) -> String {
         func sessionOnly(_ reason: SaveWorkspacePlan.Reason) -> String {
             "Gäller tills Reprise avslutas. \(reason.text)."
         }
-        guard let state = sharing(for: window), let app = process(of: window) else { return sessionOnly(.unseen) }
-        let bundleID = app.bundleIdentifier
-        let copies = bundleID.map { NSRunningApplication.runningApplications(withBundleIdentifier: $0).count } ?? 0
+        guard let state = sharing(for: window), let app = process(of: window) else { return sessionOnly(.ended) }
         if let reason = SaveWorkspacePlan.refusal(
-            owner: state.owner, active: active.id, pinned: state.pinned, reserved: state.reserved,
-            bundleID: bundleID, regular: app.activationPolicy == .regular,
-            standardLocation: app.bundleURL.map(ResumePolicy.isStandardLocation) == true, copies: copies
+            owner: state.owner, active: state.owner, pinned: state.pinned, reserved: state.reserved,
+            bundleID: app.bundleIdentifier, regular: app.activationPolicy == .regular,
+            standardLocation: app.bundleURL.map(LinkPolicy.isStandardLocation) == true
         ) { return sessionOnly(reason) }
-        guard let id = bundleID, let url = app.bundleURL else { return sessionOnly(.unseen) }
-        switch Window.soleWindow(in: app) {
-        case .ambiguous: return sessionOnly(.ambiguous)
-        case .waiting: return sessionOnly(.unseen)
-        case .ready(let only): guard only.same(as: window) else { return sessionOnly(.unseen) }
-        }
+        guard let id = app.bundleIdentifier, let url = app.bundleURL else { return sessionOnly(.unsupported) }
         let hadRule: Bool
-        do {
-            if let reason = try autoLink.refusal(for: id, owner: state.owner, ownerName: workspaceName) {
-                return sessionOnly(reason)
-            }
-            hadRule = try autoLink.hasRule(for: id)
-        } catch { return "Kopplingen sparades inte. " + error.localizedDescription }
+        do { hadRule = try autoLink.hasRule(for: id) }
+        catch { return "Kopplingen sparades inte. " + error.localizedDescription }
 
         let token = pendingLinks.begin(window)
         let workspace = state.owner, pid = app.processIdentifier
         Task { @MainActor [weak self] in
             let captured = try? await Task.detached(priority: .userInitiated) {
-                try ResumeSignature.capture(workspace: workspace, bundleID: id, at: url, pid: pid)
+                try ResumeSignature.capture(LinkApp.self, workspace: workspace, bundleID: id, at: url, pid: pid)
             }.value
             // An explicit unlink has already given its own feedback.
             guard let self, self.pendingLinks.finish(window, token) else { return }
@@ -975,34 +1045,25 @@ extension Desktop {
     }
 
     /// No suspension from here on, so an unlink or a move comes entirely before or after the save.
-    private func finishSavingLink(of window: Window, process: NSRunningApplication, captured: ResumeApp?,
+    private func finishSavingLink(of window: Window, process: NSRunningApplication, captured: LinkApp?,
                                   hadRule: Bool) -> String {
         let unsaved = "Kopplingen för \(window.appName) sparades inte. "
         guard let captured else { return unsaved + SaveWorkspacePlan.Reason.signature.text + "." }
-        let copies = NSRunningApplication.runningApplications(withBundleIdentifier: captured.bundleID)
-        guard !process.isTerminated, copies.count == 1, copies[0].isEqual(process), !window.closed,
-              let live = sharing(for: window) else { return unsaved + "Appen eller fönstret har ändrats." }
+        guard !process.isTerminated, let live = sharing(for: window)
+        else { return unsaved + "Appen eller fönstret stängdes under kontrollen." }
         guard !live.pinned else { return unsaved + SaveWorkspacePlan.Reason.pinned.text + "." }
-        if let reason = AutoLink.recheck(
-            Window.soleWindow(in: process), same: { $0.same(as: window) },
-            othersLinked: group.all.contains { $0 !== window && $0.sameApplication(as: window) && !$0.closed },
-            // The user may have switched workspace, which minimizes the window or hides the app.
-            concealed: { (try? window.minimized()) == true || (try? window.applicationHidden()) == true }
-        ) { return unsaved + reason.text + "." }
         do {
             try confirmCatalogue()
             // The window may have been moved during the check. The live owner is the user's latest choice.
-            guard let owner = workspaceName(live.owner), let app = captured.owned(by: live.owner)
+            guard workspaceName(live.owner) != nil, let app = captured.owned(by: live.owner)
             else { throw Problem.changed }
-            if let reason = try autoLink.commit(app, name: window.appName,
-                                                live: .init(shares: live.workspaces, zones: live.zones),
-                                                hadRule: hadRule,
-                                                inherit: !wasRemoved(app.bundleID, from: live.owner),
-                                                ownerName: workspaceName) {
-                return unsaved + reason.text + "."
-            }
+            if let reason = try autoLink.commit(
+                app, live: .init(shares: live.workspaces, zones: live.zones), hadRule: hadRule,
+                differs: sharedDifferently(window, owner: live.owner),
+                removed: { wasRemoved(app.bundleID, from: $0) }, ownerName: workspaceName
+            ) { return unsaved + reason.text + "." }
             allowRestoring(app.bundleID, in: live.owner)
-            return "Kopplingen för \(window.appName) är sparad på \(owner)."
+            return "Kopplingen för \(window.appName) är sparad på \(memberNames(of: window))."
         } catch { return unsaved + error.localizedDescription }
     }
 

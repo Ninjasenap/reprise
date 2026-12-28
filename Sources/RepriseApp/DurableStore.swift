@@ -4,6 +4,7 @@ import RepriseCore
 import SQLite3
 
 /// A small private database, separate from the project catalogue and its revision.
+/// `team` is empty for Apple's own apps. Builds before saved links for Apple apps refuse such a list.
 /// Order is not significant. Loaded links are sorted by bundle identifier.
 struct DurableStore: Sendable {
     static let folder = "Durable"
@@ -216,7 +217,7 @@ struct DurableStore: Sendable {
             zones[row[0], default: [:]][workspace] = zone
         }
         let links = try run(db, "SELECT bundle_id, workspace, team, requirement FROM links").map { row in
-            guard let app = ResumeApp(workspace: try identifier(row[1]), bundleID: row[0],
+            guard let app = LinkApp(workspace: try identifier(row[1]), bundleID: row[0],
                                       team: row[2], requirement: row[3]),
                   let link = DurableLink(app: app, shares: shares.removeValue(forKey: row[0]) ?? [],
                                          zones: zones.removeValue(forKey: row[0]) ?? [:])

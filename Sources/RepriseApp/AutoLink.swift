@@ -8,12 +8,12 @@ enum AutoLinkFailure: String, LocalizedError {
     case resumeNotRemoved = "Fönstret är losskopplat, men appens val för att öppnas och kopplas igen kunde inte tas bort. Den kan kopplas igen när Reprise har startats om. Granska appens val i menyn."
     case notRemoved = "Fönstret är losskopplat, men en sparad regel för appen kunde inte tas bort. Den kan användas igen när Reprise har startats om. Granska de sparade reglerna i menyn."
     case notUpdated = "Ändringen gäller nu, men den sparade kopplingen kunde inte uppdateras. Den tidigare regeln kan användas när Reprise har startats om. Granska den under Sparade fönsterkopplingar."
-    case severalWindows = "Ändringen gäller nu, men sparades inte eftersom appen har flera kopplade fönster. Den tidigare regeln finns kvar under Sparade fönsterkopplingar."
+    case severalWindows = "Ändringen gäller nu, men sparades inte eftersom appen har flera kopplade fönster med olika delning. Den tidigare regeln finns kvar under Sparade fönsterkopplingar."
     var errorDescription: String? { rawValue }
 }
 
 /// Saved rules that follow explicit actions in the active workspace. Reads no window or process, and
-/// never changes a rule owned by another workspace.
+/// never replaces a rule owned by another existing workspace.
 @MainActor
 struct AutoLink {
     let store: DurableStore
@@ -26,48 +26,39 @@ struct AutoLink {
         try store.load().first { Self.matches($0, bundleID, owner) }
     }
 
-    /// Why another workspace's rule prevents saving. A removed workspace also keeps its rule.
-    func refusal(for bundleID: String, owner: UUID, ownerName: (UUID) -> String?) throws -> SaveWorkspacePlan.Reason? {
-        guard let other = try store.load().first(where: {
-            $0.key == bundleID.lowercased() && $0.app.workspace != owner
-        }) else { return nil }
-        return ownerName(other.app.workspace).map { .claimed($0) } ?? .removedOwner
+    /// The rule that a newly linked window joins, so that memory and disk agree. Nil if another window of
+    /// the app is linked, or if the rule's owner no longer exists or was unlinked in this run.
+    func adoptable(_ bundleID: String, linked: Bool, known: Set<UUID>, removed: (UUID) -> Bool) throws -> DurableLink? {
+        guard !linked else { return nil }
+        return try store.load().first {
+            $0.key == bundleID.lowercased() && known.contains($0.app.workspace) && !removed($0.app.workspace)
+        }
     }
 
     func hasRule(for bundleID: String) throws -> Bool {
         try store.load().contains { $0.key == bundleID.lowercased() }
     }
 
-    /// Repeats the window check after the signature check. A window concealed by a workspace switch
-    /// cannot be confirmed as visible, so only that case may pass without a complete look.
-    static func recheck<Handle>(_ look: SoleWindow<Handle>, same: (Handle) -> Bool, othersLinked: Bool,
-                                concealed: () -> Bool) -> SaveWorkspacePlan.Reason? {
-        if othersLinked { return .ambiguous }
-        switch look {
-        case .ambiguous: return .ambiguous
-        case .ready(let only): return same(only) ? nil : .unseen
-        case .waiting: return concealed() ? nil : .unseen
-        }
-    }
-
-    /// Returns nil once the rule is on disk, otherwise the reason that nothing was written.
+    /// Returns nil once the rule is on disk, otherwise the reason that nothing was written. The rule names
+    /// an app, so no window is checked here. `live` is the sharing right now and replaces the saved one.
     /// `hadRule` is the state when the save began: a rule forgotten since then is not recreated.
-    /// `inherit` must be false after an explicit unlink, move or ended share in this run.
-    func commit(_ app: ResumeApp, name: String, live: RestoreRules.Plan, hadRule: Bool, inherit: Bool,
-                ownerName: (UUID) -> String?) throws -> SaveWorkspacePlan.Reason? {
+    /// `differs` is true if another window of the app has the same owner but other sharing.
+    /// `removed` tells whether the app was unlinked from a workspace in this run.
+    func commit(_ app: LinkApp, live: RestoreRules.Plan, hadRule: Bool, differs: Bool,
+                removed: (UUID) -> Bool, ownerName: (UUID) -> String?) throws -> SaveWorkspacePlan.Reason? {
         let existing = try store.load()
-        guard !hadRule || existing.contains(where: { $0.key == app.bundleID.lowercased() })
-        else { throw AutoLinkFailure.forgotten }
-        var plan = live
-        // Linking a reopened window is not a request to end the sharing saved earlier.
-        if inherit, live.shares.isEmpty, let prior = existing.first(where: { Self.matches($0, app.bundleID, app.workspace) }) {
-            plan = .init(shares: prior.shares, zones: prior.zones)
+        let index = existing.firstIndex { $0.key == app.bundleID.lowercased() }
+        guard !hadRule || index != nil else { throw AutoLinkFailure.forgotten }
+        if let index {
+            let owner = existing[index].app.workspace
+            if owner == app.workspace {
+                guard !differs else { return .otherWindow }
+            } else if let name = ownerName(owner), !removed(owner) { return .claimed(name) }
         }
-        guard let link = DurableLink(app: app, shares: plan.shares, zones: plan.zones) else { return .invalid }
-        let next = SaveWorkspacePlan(existing: existing, captured: [.init(name: name, link: link)], skipped: [],
-                                     workspace: app.workspace, ownerName: ownerName)
-        if let reason = next.skipped.first?.reason { return reason }
-        if next.links != existing { try store.save(next.links, replacing: existing) }
+        guard let link = DurableLink(app: app, shares: live.shares, zones: live.zones) else { return .invalid }
+        var next = existing
+        if let index { next[index] = link } else { next.append(link) }
+        if next != existing { try store.save(next, replacing: existing) }
         return nil
     }
 
@@ -91,7 +82,7 @@ struct AutoLink {
                     several: () -> Bool) throws -> Bool {
         do {
             guard try rule(for: bundleID, owner: source) != nil else { return false }
-            // The rule describes one window. Do not guess which of several linked windows it means.
+            // One rule cannot describe windows with different sharing. Do not guess which one it means.
             guard !several() else { throw AutoLinkFailure.severalWindows }
             guard try follow(bundleID, from: source, to: owner, live: live) else { throw AutoLinkFailure.notUpdated }
             return true
@@ -108,13 +99,6 @@ struct AutoLink {
         guard next.count != existing.count else { return false }
         try store.save(next, replacing: existing)
         return true
-    }
-}
-
-extension ResumeApp {
-    /// The same verified app identity for another workspace.
-    func owned(by workspace: UUID) -> ResumeApp? {
-        ResumeApp(workspace: workspace, bundleID: bundleID, team: team, requirement: requirement)
     }
 }
 

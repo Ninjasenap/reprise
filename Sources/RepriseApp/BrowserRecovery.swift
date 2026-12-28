@@ -6,7 +6,6 @@ extension AppDelegate {
     /// An Edge process may belong to a reserved project after Reprise restarts.
     /// Check only on an explicit link to a further workspace or a first binding, never while building a menu.
     func toggleWindowBinding(_ candidate: ManagedWindow) throws {
-        desktop.linkNotice = { [weak self] in self?.inform($0) }
         guard desktop.needsBindingConsent(candidate) else {
             inform(try desktop.toggleBinding(candidate))
             return

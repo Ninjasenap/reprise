@@ -30,7 +30,7 @@ struct DurableWorkflowTests {
     /// Owned by A and shared with B: upper middle zone in A, second right zone in B.
     private func sharedLink() throws -> DurableLink {
         let id = "test.synthetic.shared"
-        let app = try #require(ResumeApp(workspace: a, bundleID: id, team: "ABCDE12345",
+        let app = try #require(LinkApp(workspace: a, bundleID: id, team: "ABCDE12345",
                                          requirement: "identifier \"\(id)\" and anchor apple generic"))
         let template = try layout()
         let zoneA = try #require(SharedZone(display: display, template: template, index: 1))

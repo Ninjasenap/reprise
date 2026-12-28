@@ -8,7 +8,7 @@ import Testing
 struct ContextSuggestionTests {
     private func rule(_ id: String = "test.synthetic.one", in workspace: UUID,
                       shares: Set<UUID> = []) throws -> DurableLink {
-        let app = try #require(ResumeApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
+        let app = try #require(LinkApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
                                          requirement: "identifier \"\(id)\" and anchor apple generic"))
         return try #require(DurableLink(app: app, shares: shares, zones: [:]))
     }

@@ -25,7 +25,7 @@ enum RestoreRules {
         let workspace: UUID
         let bundleID: String
 
-        init(_ app: ResumeApp) {
+        init(_ app: LinkApp) {
             workspace = app.workspace
             // LaunchServices compares identifiers without regard to case.
             bundleID = app.bundleID.lowercased()
@@ -53,20 +53,27 @@ enum RestoreRules {
     }
 
     /// The other existing workspace that already has a rule for the same app.
-    static func conflict(_ app: ResumeApp, in rules: [DurableLink], known: Set<UUID>) -> UUID? {
+    static func conflict(_ app: LinkApp, in rules: [DurableLink], known: Set<UUID>) -> UUID? {
         rules.first {
             $0.app.workspace != app.workspace && known.contains($0.app.workspace)
                 && $0.app.bundleID.lowercased() == app.bundleID.lowercased()
         }?.app.workspace
     }
 
-    /// Replaces the same workspace's rule. The store holds one rule per app, so another owner's rule is
-    /// refused, never overwritten. Callers name existing owners through `conflict` first.
-    static func adding(_ rule: DurableLink, to rules: [DurableLink]) throws -> [DurableLink] {
-        let kept = removing(rule, from: rules)
-        guard !kept.contains(where: { $0.app.bundleID.lowercased() == rule.app.bundleID.lowercased() })
-        else { throw RestoreFailure.conflict("en borttagen arbetsyta") }
-        return kept + [rule]
+    /// Replaces the same workspace's rule, or one left by a removed workspace. The store holds one rule per
+    /// app, so another existing owner's rule is refused. Callers name that owner through `conflict` first.
+    static func adding(_ rule: DurableLink, to rules: [DurableLink], known: Set<UUID>) throws -> [DurableLink] {
+        guard conflict(rule.app, in: rules, known: known) == nil
+        else { throw RestoreFailure.conflict("en annan arbetsyta") }
+        return rules.filter { $0.key != rule.key } + [rule]
+    }
+
+    /// What a window gets when it is linked in `active` and the app already has a rule: the saved sharing,
+    /// plus the active workspace unless it owns the rule.
+    static func joining(_ rule: DurableLink, active: UUID, known: Set<UUID>) -> Plan {
+        let saved = plan(rule, known: known)
+        guard rule.app.workspace != active else { return saved }
+        return Plan(shares: saved.shares.union([active]), zones: saved.zones)
     }
 
     static func removing(_ rule: DurableLink, from rules: [DurableLink]) -> [DurableLink] {
@@ -267,20 +274,22 @@ extension AppDelegate {
         return false
     }
 
-    /// The only running copy, from the only installed copy directly in the Applications folder.
+    /// The only running copy, from the only installed copy in the application folders. An app directly in
+    /// the Applications folder is compared only with other copies there.
     func restoreProcess(_ bundleID: String) -> NSRunningApplication? {
         let copies = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
         guard copies.count == 1, let app = copies.first, app.bundleIdentifier == bundleID,
-              ResumePolicy.allows(bundleID), !app.isTerminated, app.launchDate != nil,
+              LinkPolicy.allows(bundleID), !app.isTerminated, app.launchDate != nil,
               app.activationPolicy == .regular, let url = app.bundleURL,
-              ResumePolicy.isStandardLocation(url) else { return nil }
+              LinkPolicy.isStandardLocation(url) else { return nil }
+        let direct = ResumePolicy.isStandardLocation(url)
         let installed = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID)
-            .filter(ResumePolicy.isStandardLocation)
+            .filter { direct ? ResumePolicy.isStandardLocation($0) : LinkPolicy.isStandardLocation($0) }
         return Set(installed.map(\.path)) == [url.path] ? app : nil
     }
 
-    static func verifyRestore(_ app: ResumeApp, process: NSRunningApplication) async throws {
-        guard let url = process.bundleURL else { throw ResumeFailure.location }
+    static func verifyRestore(_ app: LinkApp, process: NSRunningApplication) async throws {
+        guard let url = process.bundleURL else { throw ResumeFailure.linkLocation }
         let pid = process.processIdentifier
         try await Task.detached(priority: .userInitiated) {
             _ = try ResumeSignature.verify(app, at: url)
@@ -357,12 +366,12 @@ extension AppDelegate {
 extension AppDelegate {
     static var restoreLimits: String {
         """
-        När du själv kopplar ett fönster sparas kopplingen automatiskt om fönstret är appens enda och appen inte är \
-        sparad på en annan arbetsyta. Bara signerade appar direkt i mappen Program kan sparas, inte Edge, Apples \
-        appar eller bakgrundsappar. Fästa fönster sparas inte. Du kan också spara redan kopplade fönster från menyn.
+        När du själv kopplar, delar eller flyttar ett fönster, eller väljer en zon för det, sparas det direkt. Det \
+        gäller signerade appar i mapparna för program, också Apples. Edge sparas inte så, eftersom Reprise inte kan se \
+        vilken profil ett fönster har. Fästa fönster sparas inte.
 
-        Ändrar du delning eller zoner, eller flyttar fönstret till en annan arbetsyta, uppdateras den sparade \
-        kopplingen. Det gäller inte om appen har flera kopplade fönster.
+        En app har en sparad koppling. Kopplar du appen på en arbetsyta till läggs den till i samma koppling. Har appen \
+        flera kopplade fönster med olika delning är den första sparade kopplingen kvar.
 
         Kopplar du loss fönstret glöms kopplingen och valet att öppna appen på arbetsytan. Stänger du bara fönstret \
         eller appen finns kopplingen kvar.
@@ -475,10 +484,10 @@ extension AppDelegate {
         let workspace = project.id
         let pid = app.processIdentifier
         Task { @MainActor [weak self] in
-            let captured: Swift.Result<ResumeApp, any Error>
+            let captured: Swift.Result<LinkApp, any Error>
             do {
                 captured = .success(try await Task.detached(priority: .userInitiated) {
-                    try ResumeSignature.capture(workspace: workspace, bundleID: id, at: url, pid: pid)
+                    try ResumeSignature.capture(LinkApp.self, workspace: workspace, bundleID: id, at: url, pid: pid)
                 }.value)
             } catch { captured = .failure(error) }
             guard let self else { return }
@@ -495,10 +504,11 @@ extension AppDelegate {
                 else { throw RestoreFailure.invalid }
                 let projects = self.desktop.book.projects
                 let current = try service.store.load()
-                if let other = RestoreRules.conflict(approved, in: current, known: Set(projects.map(\.id))) {
+                let known = Set(projects.map(\.id))
+                if let other = RestoreRules.conflict(approved, in: current, known: known) {
                     throw RestoreFailure.conflict(projects.first { $0.id == other }?.name ?? "en annan arbetsyta")
                 }
-                try service.store.save(RestoreRules.adding(rule, to: current), replacing: current)
+                try service.store.save(RestoreRules.adding(rule, to: current, known: known), replacing: current)
                 self.desktop.allowRestoring(id, in: workspace)
                 service.settle(rule, app)
                 self.inform("Kopplingen för \(window.appName) är sparad på \(project.name).")

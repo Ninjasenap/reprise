@@ -12,8 +12,8 @@ struct AutoLinkTests {
     private let id = "test.synthetic.one"
     private let none = RestoreRules.Plan(shares: [], zones: [:])
 
-    private func app(_ id: String = "test.synthetic.one", in workspace: UUID) throws -> ResumeApp {
-        try #require(ResumeApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
+    private func app(_ id: String = "test.synthetic.one", in workspace: UUID) throws -> LinkApp {
+        try #require(LinkApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
                                requirement: "identifier \"\(id)\" and anchor apple generic"))
     }
 
@@ -26,6 +26,12 @@ struct AutoLinkTests {
         let zone = try #require(SharedZone(display: "00000000-0000-0000-0000-000000000001",
                                            template: .preset(.halves), index: 1))
         return .init(shares: [target], zones: [owner: zone])
+    }
+
+    private func commit(_ links: AutoLink, in workspace: UUID, _ live: RestoreRules.Plan,
+                        ownerName: String?) throws -> SaveWorkspacePlan.Reason? {
+        try links.commit(app(in: workspace), live: live, hadRule: false, differs: false,
+                         removed: { _ in false }, ownerName: { _ in ownerName })
     }
 
     private func withLinks(_ initial: [DurableLink] = [], _ body: (AutoLink, URL) throws -> Void) throws {
@@ -41,32 +47,19 @@ struct AutoLinkTests {
 
     @Test func aCommittedLinkIsReadBackByANewStore() throws {
         try withLinks { (links, root) throws in
-            #expect(try links.commit(app(in: a), name: "One", live: none, hadRule: false, inherit: true, ownerName: { _ in nil }) == nil)
+            #expect(try commit(links, in: a, none, ownerName: nil) == nil)
             #expect(try DurableStore(directory: root).load() == [link(in: a)])
         }
     }
 
-    @Test func anotherOwnersRuleIsNeverReplacedUpdatedOrRemoved() throws {
+    @Test func anotherExistingOwnersRuleIsNeverReplacedUpdatedOrRemoved() throws {
         let other = try link("test.Synthetic.One", in: b)
         try withLinks([other]) { (links, _) throws in
-            #expect(try links.refusal(for: id, owner: a, ownerName: { _ in "Studio" }) == .claimed("Studio"))
-            #expect(try links.refusal(for: id, owner: a, ownerName: { _ in nil }) == .removedOwner)
-            #expect(try links.refusal(for: id, owner: b, ownerName: { _ in "Studio" }) == nil)
-            #expect(try links.commit(app(in: a), name: "One", live: none, hadRule: false, inherit: true, ownerName: { _ in "Studio" })
+            #expect(try commit(links, in: a, none, ownerName: "Studio")
                 == .claimed("Studio"))
             #expect(try !links.follow(id, from: a, to: c, live: none))
             #expect(try !links.remove(id, owner: a))
             #expect(try links.store.load() == [other])
-        }
-    }
-
-    @Test func linkingAgainKeepsSavedSharingUnlessTheWindowIsShared() throws {
-        let old = try shared(with: b, zoneIn: a), new = try shared(with: c, zoneIn: a)
-        try withLinks([try link(in: a, old)]) { (links, _) throws in
-            #expect(try links.commit(app(in: a), name: "One", live: none, hadRule: false, inherit: true, ownerName: { _ in nil }) == nil)
-            #expect(try links.store.load() == [link(in: a, old)])
-            #expect(try links.commit(app(in: a), name: "One", live: new, hadRule: false, inherit: true, ownerName: { _ in nil }) == nil)
-            #expect(try links.store.load() == [link(in: a, new)])
         }
     }
 
@@ -108,7 +101,7 @@ struct AutoLinkTests {
             let file = root.appendingPathComponent(DurableStore.folder).appendingPathComponent(DurableStore.database)
             try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
             #expect(throws: DurableFailure.storage) {
-                try links.commit(app(in: a), name: "One", live: none, hadRule: false, inherit: true, ownerName: { _ in nil })
+                try commit(links, in: a, none, ownerName: nil)
             }
             #expect(throws: DurableFailure.storage) { try links.remove(id, owner: a) }
             #expect(throws: DurableFailure.storage) { try links.follow(id, from: a, to: b, live: none) }

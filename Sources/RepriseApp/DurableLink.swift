@@ -12,14 +12,14 @@ enum DurableFailure: String, LocalizedError {
 /// One explicit rule for an ordinary app. `app.workspace` owns the link.
 /// Holds no window title, document or executable path.
 struct DurableLink: Equatable, Sendable {
-    let app: ResumeApp
+    let app: LinkApp
     /// Workspaces besides the owner that may also show the app.
     let shares: Set<UUID>
     /// Optional placements, for the owner or a workspace in `shares`.
     let zones: [UUID: SharedZone]
 
     /// Follows the same rules as `WindowGroup`: the owner is never a share, and zones need sharing.
-    init?(app: ResumeApp, shares: Set<UUID>, zones: [UUID: SharedZone]) {
+    init?(app: LinkApp, shares: Set<UUID>, zones: [UUID: SharedZone]) {
         guard shares.count < ProjectBook.maximumProjects, !shares.contains(app.workspace),
               zones.isEmpty || !shares.isEmpty,
               zones.keys.allSatisfy({ $0 == app.workspace || shares.contains($0) }),

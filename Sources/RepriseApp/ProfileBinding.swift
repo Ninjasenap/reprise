@@ -164,7 +164,6 @@ extension AppDelegate {
                 let result: String
                 switch target {
                 case .unlinked:
-                    self.desktop.linkNotice = { [weak self] in self?.inform($0) }
                     result = " " + (try self.desktop.toggleBinding(window, allowProfileCheck: true))
                 case .linked:
                     // The link may be old, so repeat the check for a workspace's own Edge profile.

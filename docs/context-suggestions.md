@@ -44,7 +44,7 @@ Without this line the setting cannot be reached and the feature stays off.
 
 - An app whose window remains minimized after activation gives no suggestion. The same applies to apps with several windows.
 - Activating an app on another Space usually gives no suggestion, because the Space change cancels the check.
-- Edge, Apple apps and other apps that cannot have a saved rule are never suggested.
+- Edge, Apple apps and apps outside `/Applications` itself are never suggested, even if they have a saved rule.
 - Clicking from a Reprise window directly to an app gives no suggestion for that activation.
 - The click relies on the signature check made before the notice for the same running process. It does not repeat it.
 - The assistant cannot propose a switch through this feature. That belongs to the local MCP route in P3.

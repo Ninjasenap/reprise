@@ -7,8 +7,8 @@ import Testing
 struct DurableStoreTests {
     private static let display = "11111111-2222-3333-4444-555555555555"
 
-    private func app(_ id: String = "test.synthetic.one", workspace: UUID = UUID()) throws -> ResumeApp {
-        try #require(ResumeApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
+    private func app(_ id: String = "test.synthetic.one", workspace: UUID = UUID()) throws -> LinkApp {
+        try #require(LinkApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
                                requirement: "identifier \"\(id)\" and anchor apple generic"))
     }
 
@@ -146,7 +146,7 @@ struct DurableStoreTests {
         "UPDATE zones SET zone = 99",
         "UPDATE zones SET template = '{}'",
         "UPDATE links SET workspace = 'unknown'",
-        "UPDATE links SET bundle_id = 'com.apple.finder' WHERE bundle_id = 'test.synthetic.one'",
+        "UPDATE links SET bundle_id = 'com.microsoft.edgemac' WHERE bundle_id = 'test.synthetic.one'",
         "DELETE FROM shares",
         "DELETE FROM links",
         "PRAGMA user_version = 2",

@@ -11,7 +11,7 @@ struct SaveWorkspaceTests {
 
     private func link(_ id: String, in workspace: UUID, team: String = "ABCDE12345", shares: Set<UUID> = [],
                       zones: [UUID: SharedZone] = [:]) throws -> DurableLink {
-        let app = try #require(ResumeApp(workspace: workspace, bundleID: id, team: team,
+        let app = try #require(LinkApp(workspace: workspace, bundleID: id, team: team,
                                          requirement: "identifier \"\(id)\" and anchor apple generic"))
         return try #require(DurableLink(app: app, shares: shares, zones: zones))
     }
@@ -23,24 +23,21 @@ struct SaveWorkspaceTests {
     }
 
     private func refusal(owner: UUID? = nil, pinned: Bool = false, reserved: Bool = false,
-                         id: String? = "test.synthetic.one", regular: Bool = true, standard: Bool = true,
-                         copies: Int = 1) -> SaveWorkspacePlan.Reason? {
+                         id: String? = "test.synthetic.one", regular: Bool = true, standard: Bool = true) -> SaveWorkspacePlan.Reason? {
         SaveWorkspacePlan.refusal(owner: owner ?? home, active: home, pinned: pinned, reserved: reserved,
-                                  bundleID: id, regular: regular, standardLocation: standard, copies: copies)
+                                  bundleID: id, regular: regular, standardLocation: standard)
     }
 
     @Test func onlyOwnedOrdinaryAppsQualify() {
         #expect(refusal() == nil)
         #expect(refusal(owner: other) == .foreign)
         #expect(refusal(pinned: true) == .pinned)
-        #expect(refusal(reserved: true) == .unsupported)
+        #expect(refusal(reserved: true) == .reserved)
         #expect(refusal(id: nil) == .unsupported)
-        #expect(refusal(id: "com.apple.TextEdit") == .unsupported)
-        #expect(refusal(id: "com.microsoft.edgemac") == .unsupported)
+        #expect(refusal(id: "com.apple.TextEdit") == nil)
+        #expect(refusal(id: "com.microsoft.edgemac") == .browser)
         #expect(refusal(regular: false) == .unsupported)
         #expect(refusal(standard: false) == .location)
-        #expect(refusal(copies: 2) == .duplicate)
-        #expect(refusal(copies: 0) == .duplicate)
     }
 
     @Test func savesEveryAppAndPreservesOtherAndMissingRules() throws {
@@ -69,14 +66,11 @@ struct SaveWorkspaceTests {
         #expect(result.skippedText?.contains("One: Appen är redan sparad för Studio") == true)
     }
 
-    @Test func aRemovedOwnersRuleIsKeptAndExplained() throws {
+    @Test func aRemovedOwnersRuleIsReplaced() throws {
         let gone = try link("test.synthetic.One", in: UUID())
         let mine = try link("test.synthetic.one", in: home)
         let result = plan([gone], [.init(name: "One", link: mine)])
-        #expect(result.links == [gone])
-        #expect(result.saved.isEmpty)
-        #expect(result.skipped == [.init(name: "One", reason: .removedOwner)])
-        #expect(result.skippedText?.contains("Glöm den kopplingen under Sparade fönsterkopplingar") == true)
+        #expect(result.links == [mine] && result.saved.count == 1 && result.skipped.isEmpty)
     }
 
     @Test func aCompletedSaveLiftsBlocksOnlyForSavedApps() throws {
@@ -122,14 +116,17 @@ struct SaveWorkspaceTests {
         #expect(try store.load() == [foreign])
     }
 
-    @Test func refusesEveryCopyOfAnAmbiguousAppAndForeignCaptures() throws {
+    @Test func severalWindowsNeedEqualSharing() throws {
         let one = try link("test.synthetic.one", in: home)
+        let shared = try link("test.synthetic.one", in: home, shares: [other])
         let foreign = try link("test.synthetic.two", in: other)
-        let result = plan([], [.init(name: "One", link: one), .init(name: "One", link: one),
-                               .init(name: "Two", link: foreign)])
-        #expect(result.links.isEmpty)
-        #expect(result.saved.isEmpty)
-        #expect(result.skipped.map(\.reason) == [.ambiguous, .ambiguous, .foreign])
+        let same = plan([], [.init(name: "One", link: one), .init(name: "One", link: one),
+                             .init(name: "Two", link: foreign)])
+        #expect(same.links == [one] && same.saved.count == 1)
+        #expect(same.skipped.map(\.reason) == [.foreign])
+        let different = plan([], [.init(name: "One", link: one), .init(name: "One", link: shared)])
+        #expect(different.links.isEmpty && different.saved.isEmpty)
+        #expect(different.skipped.map(\.reason) == [.otherWindow, .otherWindow])
     }
 
     @Test func approvalDisclosesSharesAndGroupsSkippedApps() throws {
@@ -141,7 +138,7 @@ struct SaveWorkspaceTests {
         let text = result.approvalText(workspaceName: { $0 == other ? "Studio" : nil })
         #expect(text.contains("valda zoners skärm-ID och layout på den här datorn."))
         #expect(text.contains("• One (delas med Studio)"))
-        #expect(text.contains("• Two, Four: Fäst på alla arbetsytor"))
+        #expect(text.contains("• Two, Four: Fönstret är fäst på alla arbetsytor"))
         #expect(text.contains("• Three: Appens signatur kunde inte bekräftas"))
         #expect(plan([], []).skippedText == nil)
     }

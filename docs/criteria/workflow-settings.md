@@ -116,9 +116,14 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 
 ## Persistent window links
 
-**LINK-01 Save on explicit link.** Linking a window with the shortcut or menu saves a rule without a prompt when the app is an ordinary signed app with a sole, unambiguous window. Saving never authorizes launching the app.
+**LINK-01 Save on every explicit link.** Linking, sharing, moving or choosing a zone saves the window's app at once, without a prompt, and says where. A rule names an app, so the number and visibility of its windows never prevent saving. Saving never authorizes launching the app.
 
-- Test two windows, a failed signature check, a dedicated Edge window and an app whose rule belongs to another workspace. Each saves nothing and leaves existing rules unchanged. Any resulting link lasts for the session only.
+- Test an app with two windows, a hidden surface, a subfolder of Applications and an Apple app. Each is saved. The policy for launching apps must remain unchanged.
+- Test a failed signature check, an app outside the application folders and an ordinary Edge window. Each says why nothing was saved. Edge points to its profile setting.
+- Share an unsaved window from Alfa with Beta. The rule must name Alfa as owner and Beta as a share.
+- With a rule in Alfa and no linked window, link the app in Beta. Beta must be added to both the rule and the window, and Alfa stays owner. A rule whose owner was removed is replaced.
+- Link two windows of one app with different sharing. The first rule must remain and the message must say so.
+- A database from an earlier version loads unchanged.
 - Pins are not saved. Edge profile assignments and document references stay unchanged.
 - Manual saving still works for windows that are already linked.
 

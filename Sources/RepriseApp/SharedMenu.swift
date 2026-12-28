@@ -43,8 +43,8 @@ extension AppDelegate {
             let shared = state.workspaces.contains(project.id)
             let row = add(project.name, to: sharing) { owner in
                 owner.drag.cancel()
-                try owner.desktop.setSharing(front, with: project.id, !shared, from: source)
-                owner.inform((shared ? "Delas inte längre med " : "Delas nu med ") + project.name)
+                let note = try owner.desktop.setSharing(front, with: project.id, !shared, from: source)
+                owner.inform((shared ? "Delas inte längre med " : "Delas nu med ") + project.name + ". " + note)
             }
             row.state = shared ? .on : .off
             row.image = NSImage(systemSymbolName: project.symbol, accessibilityDescription: nil)
@@ -61,8 +61,8 @@ extension AppDelegate {
             func choose(_ title: String, _ zone: SharedZone?, message: String) -> NSMenuItem {
                 let row = add(title, to: zones) { owner in
                     guard owner.displayGeneration == generation else { throw Desktop.Problem.displayChanged }
-                    try owner.desktop.setSharedZone(zone, for: front, in: project.id, from: source)
-                    owner.inform(message + project.name)
+                    let note = try owner.desktop.setSharedZone(zone, for: front, in: project.id, from: source)
+                    owner.inform(message + project.name + ". " + note)
                 }
                 row.state = zone == selected ? .on : .off
                 return row

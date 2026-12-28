@@ -14,7 +14,7 @@ struct RestoreLinksTests {
 
     private func rule(_ id: String = "test.synthetic.one", in workspace: UUID, shares: Set<UUID> = [],
                       zones: [UUID: SharedZone] = [:]) throws -> DurableLink {
-        let app = try #require(ResumeApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
+        let app = try #require(LinkApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
                                          requirement: "identifier \"\(id)\" and anchor apple generic"))
         return try #require(DurableLink(app: app, shares: shares, zones: zones))
     }
@@ -60,18 +60,18 @@ struct RestoreLinksTests {
     @Test func savingReplacesOnlyTheSameAppAndWorkspace() throws {
         let a = UUID(), b = UUID()
         let old = try rule(in: a), new = try rule(in: a, shares: [b]), other = try rule("test.synthetic.two", in: a)
-        #expect(try RestoreRules.adding(new, to: [old, other]) == [other, new])
+        #expect(try RestoreRules.adding(new, to: [old, other], known: [a, b]) == [other, new])
         #expect(RestoreRules.removing(old, from: [new, other]) == [other])
     }
 
-    @Test func aRemovedWorkspacesRuleMustBeForgottenBeforeSaving() throws {
+    @Test func onlyARemovedWorkspacesRuleIsReplaced() throws {
         let a = UUID(), gone = UUID()
         let old = try rule("test.Synthetic.One", in: gone), new = try rule(in: a)
         #expect(RestoreRules.conflict(new.app, in: [old], known: [a]) == nil)
-        #expect(throws: RestoreFailure.conflict("en borttagen arbetsyta")) {
-            try RestoreRules.adding(new, to: [old])
+        #expect(try RestoreRules.adding(new, to: [old], known: [a]) == [new])
+        #expect(throws: RestoreFailure.conflict("en annan arbetsyta")) {
+            try RestoreRules.adding(new, to: [old], known: [a, gone])
         }
-        #expect(try RestoreRules.adding(new, to: RestoreRules.removing(old, from: [old])) == [new])
     }
 
     // MARK: Links
@@ -127,10 +127,9 @@ struct RestoreLinksTests {
 
     @Test func helpDescribesAutomaticSavingAndRemoval() {
         let text = AppDelegate.restoreLimits
-        #expect(text.contains("sparas kopplingen automatiskt"))
-        #expect(text.contains("uppdateras den sparade kopplingen"))
+        #expect(text.contains("sparas det direkt"))
+        #expect(text.contains("läggs den till i samma koppling"))
         #expect(text.contains("glöms kopplingen och valet att öppna appen"))
-        #expect(text.contains("spara redan kopplade fönster från menyn"))
         #expect(!text.contains("sparas inte automatiskt"))
     }
 
@@ -264,7 +263,7 @@ struct RestoreLinksTests {
             delegate.addSaveWorkspace(to: menu)
             let row = try #require(menu.items.first)
             #expect(row.title == "Spara arbetsytans kopplingar…" && row.isEnabled)
-            #expect(row.toolTip?.contains("sparas automatiskt") == true)
+            #expect(row.toolTip?.contains("sparas direkt") == true)
         }
     }
 

@@ -403,7 +403,7 @@ extension AppDelegate {
             let result: Swift.Result<ResumeApp, any Error>
             do {
                 result = .success(try await Task.detached(priority: .userInitiated) {
-                    try ResumeSignature.capture(workspace: workspace, bundleID: id, at: url, pid: pid)
+                    try ResumeSignature.capture(ResumeApp.self, workspace: workspace, bundleID: id, at: url, pid: pid)
                 }.value)
             } catch { result = .failure(error) }
             guard let self else { return }

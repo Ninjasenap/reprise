@@ -41,7 +41,7 @@ extension AppDelegate {
         guard desktop != nil else { return }
         let row = add("Spara arbetsytans kopplingar…", to: menu) { try $0.reviewSaveWorkspace() }
         row.isEnabled = !opening && !modal
-        row.toolTip = "Nya kopplingar sparas automatiskt när det går. "
+        row.toolTip = "Nya kopplingar sparas direkt. "
             + "Här kan du granska och spara arbetsytans redan kopplade fönster."
     }
 
@@ -73,7 +73,7 @@ extension AppDelegate {
                 let workspace = context.project
                 let id = candidate.bundleID, url = candidate.url, pid = candidate.pid
                 let app = try? await Task.detached(priority: .userInitiated) {
-                    try ResumeSignature.capture(workspace: workspace, bundleID: id, at: url, pid: pid)
+                    try ResumeSignature.capture(LinkApp.self, workspace: workspace, bundleID: id, at: url, pid: pid)
                 }.value
                 let name = candidate.window.appName
                 guard let app else {
@@ -149,25 +149,18 @@ extension AppDelegate {
 
     /// Read-only. Never raises, moves or launches anything, and reads no window title.
     private func inspectForSave(_ window: ManagedWindow, project: UUID) -> SaveWorkspaceInspection {
-        guard let state = desktop.sharing(for: window) else { return .refused(.unseen) }
+        guard let state = desktop.sharing(for: window) else { return .refused(.ended) }
         let app = NSWorkspace.shared.runningApplications.first { window.belongs(to: $0) }
         let id = app?.bundleIdentifier
-        let copies = id.map { NSRunningApplication.runningApplications(withBundleIdentifier: $0).count } ?? 0
         // Ownership and pins are reported first, even if the process has just ended.
-        if state.owner == project, !state.pinned, app == nil { return .refused(.unseen) }
+        if state.owner == project, !state.pinned, app == nil { return .refused(.ended) }
         if let reason = SaveWorkspacePlan.refusal(
             owner: state.owner, active: project, pinned: state.pinned, reserved: state.reserved, bundleID: id,
             regular: app?.activationPolicy == .regular,
-            standardLocation: app?.bundleURL.map(ResumePolicy.isStandardLocation) == true, copies: copies
+            standardLocation: app?.bundleURL.map(LinkPolicy.isStandardLocation) == true
         ) { return .refused(reason) }
-        guard let app, let id, let url = app.bundleURL else { return .refused(.unseen) }
-        switch ManagedWindow.soleWindow(in: app) {
-        case .ambiguous: return .refused(.ambiguous)
-        case .waiting: return .refused(.unseen)
-        case .ready(let current):
-            // The linked handle itself must be the app's only window, not a replacement for it.
-            guard current.same(as: window), !app.isTerminated else { return .refused(.unseen) }
-        }
+        guard let app, let id, let url = app.bundleURL, !app.isTerminated, !window.closed
+        else { return .refused(.ended) }
         return .ready(.init(window: window, bundleID: id, url: url, pid: app.processIdentifier,
                             shares: state.workspaces, zones: state.zones))
     }
