@@ -3,37 +3,6 @@ import RepriseCore
 import RepriseMac
 
 extension AppDelegate {
-    func addLearning(to menu: NSMenu, display: NSScreen?) {
-        let project = desktop.active
-        let section = submenu("Layoutförslag", in: menu)
-        let enabled = project.options.learning
-        let consent = add("Lär av mina justeringar", to: section) { owner in
-            let detail = enabled ? "All inlärningshistorik för arbetsytan raderas."
-                : "Reprise sparar lokalt hur du manuellt fördelar kopplade fönster över skärmen. Efter tre liknande besök kan du välja ett förslag i menyn. Inga titlar eller dokument sparas för inlärning."
-            guard owner.prompt(enabled ? "Avsluta inlärning?" : "Lär av arbetsytan?",
-                               message: detail, button: enabled ? "Stäng av och radera" : "Aktivera",
-                               cancel: true, destructive: enabled) != nil else { return }
-            try owner.desktop.configure(project.id) { $0.learning = !enabled }
-        }
-        consent.state = enabled ? .on : .off
-        guard enabled else { return }
-        if let display, let suggestion = desktop.suggestion(on: display) {
-            add("Använd på den här skärmen · " + suggestion.layout.name, to: section) {
-                try $0.desktop.resolve(suggestion, on: display, accept: true)
-            }
-            add("Avvisa förslaget", to: section) {
-                try $0.desktop.resolve(suggestion, on: display, accept: false)
-            }
-        } else {
-            add("Inget nytt förslag", to: section) { _ in }.isEnabled = false
-        }
-        add("Radera historik…", to: section) { owner in
-            guard owner.prompt("Radera arbetsytans inlärningshistorik?", message: "Sparade layouter finns kvar.",
-                               button: "Radera", cancel: true, destructive: true) != nil else { return }
-            try owner.desktop.configure(project.id) { $0.history = .empty }
-        }.isEnabled = project.options.history.observationCount > 0
-    }
-
     private enum LayoutLimit: String, LocalizedError {
         case saved = "Du kan spara högst 12 layouter per arbetsyta. Ta bort en sparad layout och försök igen."
         case displays = "Högst 8 skärmar kan ha en egen layout. Rensa skärmarnas layouter och försök igen."
@@ -188,7 +157,7 @@ extension AppDelegate {
         // A template removed from the saved list can still be in use.
         if let selected, !builtIn.contains(selected), !saved.contains(selected) {
             menu.addItem(.separator())
-            addRow(selected, title: selected.name + " · Ej sparad")
+            addRow(selected, title: selected.name + " · Egen inställning")
         }
     }
 
@@ -227,7 +196,7 @@ extension AppDelegate {
         inform((target == nil ? "Standard · " : "Skärmens layout · ") + template.name)
     }
 
-    private func checkDisplayCapacity(for key: String) throws {
+    func checkDisplayCapacity(for key: String) throws {
         let overrides = desktop.active.options.byDisplay
         guard overrides[key] != nil || overrides.count < 8 else { throw LayoutLimit.displays }
     }

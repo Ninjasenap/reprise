@@ -87,7 +87,9 @@ Positions stay in memory. Reprise does not open missing windows, move them autom
 
 Enable **Lär av mina justeringar** under **Layoutförslag** separately for each workspace. The default is off. Only a confirmed manual move or resize that leaves two to six unpinned linked windows in contiguous, full-height columns covering one usable display can count. Snaps, automatic arrangements and undo do not count.
 
-The latest adjustment in each visit counts once. After three distinct visits with the same display and ordered window handles, widths within two percentage points of the latest pattern can produce a suggestion. Accept it as a display override or dismiss it. Reprise never applies it automatically. History holds opaque identifiers and percentages for up to eight combinations per workspace. Window identifiers last only as long as their live handles, so relinking after restart starts a new pattern. Clear history separately or disable learning to erase it. Saved layouts remain.
+The latest adjustment in each visit counts once. After three distinct visits with the same display and ordered window handles, widths within two percentage points of the latest pattern can produce a suggestion. **Granska förslag** shows the visits, screen, current layout and proposed zones. Accepting changes that display's preference for the whole workspace, including other window groups. The workspace default, named layouts and current window positions stay intact. **Avvisa förslaget** hides the pattern until a different one is established. Cancelling the review leaves it available.
+
+Use **Granska historik** to see visits oldest first within a group or to erase just that group. History holds opaque identifiers and percentages for up to eight groups per workspace. Window identifiers last only as long as their live handles, so relinking after restart starts a new pattern. **Radera all historik** or disabling learning clears the workspace's observations. Approved display layouts remain. To remove an override, choose **Layout**, **Endast på** and **Följ arbetsytans standard**.
 
 ## Configure with an assistant
 

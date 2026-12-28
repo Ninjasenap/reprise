@@ -11,12 +11,12 @@ public struct ZoneLearning: Codable, Equatable, Sendable {
     /// Largest difference per column, in percentage points, that still counts as the same pattern.
     public static let tolerance = 2
 
-    private struct Observation: Codable, Equatable, Sendable {
+    fileprivate struct Observation: Codable, Equatable, Sendable {
         let visit: UUID
         let widths: [Int]
     }
 
-    private struct Scope: Codable, Equatable, Sendable {
+    fileprivate struct Scope: Codable, Equatable, Sendable {
         let display: UUID
         let roles: [UUID]
         /// The latest distinct visits, oldest first.
@@ -32,6 +32,15 @@ public struct ZoneLearning: Codable, Equatable, Sendable {
             return latest
         }
 
+        /// Whether an earlier dismissal hides the current pattern.
+        var isSuppressed: Bool {
+            guard let dismissed, let pattern else { return false }
+            return ZoneLearning.isComparable(pattern, dismissed)
+        }
+
+        /// The current pattern, unless it is dismissed.
+        var suggested: [Int]? { isSuppressed ? nil : pattern }
+
         func matches(_ display: UUID, _ roles: [UUID]) -> Bool {
             self.display == display && self.roles == roles
         }
@@ -43,6 +52,29 @@ public struct ZoneLearning: Codable, Equatable, Sendable {
             for widths in observations.map(\.widths) + [dismissed].compactMap({ $0 }) {
                 try ZoneLearning.validate(roles: roles, widths: widths)
             }
+        }
+    }
+
+    /// Keep the full scope private so equality catches changes to visit IDs and dismissals.
+    package struct Entry: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible,
+                          CustomReflectable {
+        fileprivate let scope: Scope
+
+        /// Recorded widths, oldest visit first.
+        package var widths: [[Int]] { scope.observations.map(\.widths) }
+        /// True only when an earlier dismissal hides the current pattern.
+        package var suppressed: Bool { scope.isSuppressed }
+        /// The pattern that can be suggested now, if any.
+        package var suggested: [Int]? { scope.suggested }
+
+        package func onDisplay(_ display: UUID) -> Bool { scope.display == display }
+
+        package func matches(display: UUID, roles: [UUID]) -> Bool { scope.matches(display, roles) }
+
+        package var description: String { "ZoneLearning.Entry(visits: \(scope.observations.count))" }
+        package var debugDescription: String { description }
+        package var customMirror: Mirror {
+            Mirror(self, children: ["visits": scope.observations.count])
         }
     }
 
@@ -65,6 +97,17 @@ public struct ZoneLearning: Codable, Equatable, Sendable {
 
     /// Stored observations across all scopes. Each visit counts once per scope.
     public var observationCount: Int { scopes.reduce(0) { $0 + $1.observations.count } }
+
+    /// Snapshots of all scopes, most recently recorded first.
+    package var entries: [Entry] { scopes.reversed().map { Entry(scope: $0) } }
+
+    /// Removes the entry's scope only if it is unchanged since the snapshot was taken.
+    @discardableResult
+    package mutating func forget(_ entry: Entry) -> Bool {
+        guard let index = scopes.firstIndex(of: entry.scope) else { return false }
+        scopes.remove(at: index)
+        return true
+    }
 
     /// Records the final widths of a visit. A later adjustment in the same visit replaces the earlier one.
     /// Invalid input throws and leaves the state unchanged.
@@ -92,8 +135,7 @@ public struct ZoneLearning: Codable, Equatable, Sendable {
 
     /// A proposal for the user to approve. Reading it changes nothing.
     public func suggestion(display: UUID, roles: [UUID]) -> ZoneTemplate? {
-        guard let index = index(display, roles), let widths = scopes[index].pattern else { return nil }
-        if let dismissed = scopes[index].dismissed, Self.isComparable(widths, dismissed) { return nil }
+        guard let index = index(display, roles), let widths = scopes[index].suggested else { return nil }
         // Prefer a built-in preset so that thirds keep their exact geometry.
         let presets: [ZoneTemplate] = [.preset(.focus), .preset(.halves), .preset(.thirds)]
         if let preset = presets.first(where: { $0.widths == widths }) { return preset }
@@ -121,4 +163,11 @@ public struct ZoneLearning: Codable, Equatable, Sendable {
     private static func isComparable(_ first: [Int], _ second: [Int]) -> Bool {
         first.count == second.count && zip(first, second).allSatisfy { abs($0 - $1) <= tolerance }
     }
+}
+
+/// Keep incidental diagnostics free of display, role and visit identifiers.
+extension ZoneLearning: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String { "ZoneLearning(observations: \(observationCount))" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: ["observations": observationCount]) }
 }

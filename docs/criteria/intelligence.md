@@ -25,6 +25,10 @@ For Edge, distinguish a new process, first delivery to an open session, reuse af
 
 **AI-06** With learning enabled, suggest preferences from repeated manual adjustments within the same scope. Show the pattern and scope before asking for approval. Dismissal changes nothing. Users can inspect and erase local observations and preferences or disable learning. Only count completed manual adjustments. Ignore uncertain events. Exclude screenshots, titles, text, URLs, keystrokes and secrets from learning and logs.
 
+List the latest widths per group and show each visit in chronological order without exposing stored identifiers. Deleting a group requires an explicit action on that exact snapshot. It must leave the other groups, layouts and projects intact. Recheck the project, visit, display generation and stored catalogue before any edit.
+
+For a suggestion, review the project, display, contributing visits, current layout and proposed geometry. Approval changes only that display's layout preference and suppresses repeat offers for the pattern. It must work even when the saved list is full or contains a different layout with the proposed name. Declining suppresses the pattern without changing layouts. Cancelling leaves even the suggestion available. Test stale approval, replay, disabled learning and a full set of display preferences.
+
 **AI-07** Local CLI and MCP adapters share a versioned contract for preview, apply, status and undo. Return opaque resource references and geometry by default. Manual controls remain available if the agent disconnects.
 
 For offline layout preview, pass a bounded, single-project request to `--preview-layout`. Return deterministic geometry and an unapproved proposal, with no catalogue reads, UI, network or live window operations. Verify the result against the local parser and test rejection of malformed, duplicate, unexpected, oversized and out-of-scope inputs. Only the native review can validate the current project, revision and permissions. This read-only check does not establish a connected agent or MCP support.

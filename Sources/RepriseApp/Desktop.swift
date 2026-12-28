@@ -481,6 +481,18 @@ extension Desktop {
         let display: UUID
         let roles: [UUID]
         let layout: ZoneTemplate
+
+        /// Approval covers only the display override. A generated ratio name
+        /// must never replace a user-created layout with the same name.
+        func applying(to options: ProjectOptions, accept: Bool) throws -> ProjectOptions {
+            guard options.learning, options.history.suggestion(display: display, roles: roles) == layout
+            else { throw Problem.changed }
+            var next = options
+            if accept { next.byDisplay[display.uuidString] = layout }
+            next.history.dismiss(display: display, roles: roles)
+            try next.validate()
+            return next
+        }
     }
 
     private func columns(on screen: NSScreen) -> ColumnObservation? {
@@ -517,10 +529,7 @@ extension Desktop {
 
     func resolve(_ proposal: Suggestion, on screen: NSScreen, accept: Bool) throws {
         guard NSScreen.screens.contains(screen), suggestion(on: screen) == proposal else { throw Problem.changed }
-        try configure(proposal.project) {
-            if accept { try $0.setTemplate(proposal.layout, display: proposal.display.uuidString) }
-            $0.history.dismiss(display: proposal.display, roles: proposal.roles)
-        }
+        try configure(proposal.project) { $0 = try proposal.applying(to: $0, accept: accept) }
     }
 }
 
