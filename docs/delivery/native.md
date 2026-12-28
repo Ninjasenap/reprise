@@ -69,6 +69,8 @@ Saving a layout changes future placement. **Ordna kopplade fönster** and the qu
 
 **Hög kontrast** changes Krans for the current workspace. The preview delay menu offers 250, 420, 700 and 1000 ms. Configuration proposals accept 150 to 1500 ms.
 
+Reprise checks the window after a placement, including when a position or size is temporarily missing. A match returns immediately. Waiting between reads is limited to 155 ms, with one more such allowance after a correction. The application can take additional time to answer. A new click interrupts further writes in a placement or undo.
+
 If a placement fails partway through, Reprise attempts to reverse the changes. After an incomplete rollback, check the windows and use **Ångra placering** if it is available. It retries only the outstanding changes it can still identify. A new manual adjustment can prevent undo. During a drag, undo uses the first position Reprise could observe. An application can respond after the drag has already started.
 
 ### Create a layout from search

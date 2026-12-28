@@ -19,45 +19,45 @@ enum FrameConfirmation {
 
     /// Call after all AX writes have returned. Frames use the same coordinate space as `target`.
     /// - Parameters:
-    ///   - read: Returns the live frame. Its errors propagate immediately.
+    ///   - read: Returns the live frame, or nil only when a verified window temporarily reports
+    ///     no geometry. A nil reading uses the same pause budget as a mismatch. Errors and
+    ///     malformed frames propagate immediately.
     ///   - reposition: Rewrites the requested origin only. Runs at most once, and only after two
-    ///     equal readings show the requested size at the wrong origin. The caller must revalidate
-    ///     screen and focus inside it and throw if either changed.
+    ///     consecutive equal frames show the requested size at the wrong origin. The caller must
+    ///     revalidate the display, window owner and pointer input before writing.
     static func settle(
         target: CGRect,
-        read: () throws -> CGRect,
+        read: () throws -> CGRect?,
         reposition: (() throws -> Void)?,
         pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     ) throws -> CGRect {
-        guard ManagedWindow.valid(target) else { throw Failure.invalidTarget }
+        guard DragRelease.valid(target) else { throw Failure.invalidTarget }
         var correction = reposition
         var attempt = 0
-        var observed = try validated(read)
+        var previous: CGRect?
 
-        while !ManagedWindow.matches(observed, target) {
+        while true {
+            let observed = try read()
+            if let frame = observed {
+                guard DragRelease.valid(frame) else { throw Failure.invalidReading }
+                if ManagedWindow.matches(frame, target) { return frame }
+
+                if let correct = correction, frame == previous,
+                   ManagedWindow.needsReposition(frame, target: target) {
+                    correction = nil
+                    try correct()
+                    // Sample the corrected origin immediately with a fresh pause budget.
+                    attempt = 0
+                    previous = nil
+                    continue
+                }
+            }
+
+            // Missing geometry uses a retry and breaks the consecutive pair.
+            previous = observed
             guard attempt < backoff.count else { throw Failure.unconfirmed }
             pause(backoff[attempt])
             attempt += 1
-
-            let previous = observed
-            observed = try validated(read)
-
-            // Equal readings at the requested size mean the origin was clamped, not still moving.
-            if let correct = correction, observed == previous,
-               ManagedWindow.needsReposition(observed, target: target) {
-                correction = nil
-                try correct()
-                observed = try validated(read)
-                // The corrected origin may also settle asynchronously.
-                attempt = 0
-            }
         }
-        return observed
-    }
-
-    private static func validated(_ read: () throws -> CGRect) throws -> CGRect {
-        let frame = try read()
-        guard ManagedWindow.valid(frame) else { throw Failure.invalidReading }
-        return frame
     }
 }

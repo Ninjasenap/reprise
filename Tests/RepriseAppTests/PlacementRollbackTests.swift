@@ -1,4 +1,5 @@
 import Foundation
+import RepriseMac
 import Testing
 @testable import RepriseApp
 
@@ -108,6 +109,38 @@ struct PlacementRollbackTests {
         #expect(b.attempts == [bQ, bNew])
         #expect(history.canUndo)
         expectThirdUntouched()
+    }
+
+    @Test func clickBetweenWindowsStopsFurtherWritesAndPreservesOnlyExplicitUndo() throws {
+        var count: UInt32 = 17
+        let input = PlacementInput(press: count, leftDown: false)
+        #expect(throws: Desktop.Problem.incomplete) {
+            try history.apply([(a, aNew), (b, bNew), (c, cNew)], allowed: { _ in true },
+                              reachable: { _ in true },
+                              canWrite: { input.uninterrupted(leftDown: false, current: count) },
+                              verify: { window, _ in
+                                  if window === b { count += 1 }
+                              })
+        }
+        #expect(a.current == aNew)
+        #expect(a.attempts == [aNew])
+        #expect(b.attempts.isEmpty)
+        expectThirdUntouched()
+        #expect(history.canUndo)
+        try undo()
+        #expect(a.current == aOld)
+        #expect(a.attempts == [aNew, aOld])
+        #expect(!history.canUndo)
+    }
+
+    @Test func buttonAndCounterMustBothStayIdle() {
+        for initial in [false, true] {
+            for down in [false, true] {
+                let input = PlacementInput(press: .max, leftDown: initial)
+                #expect(input.uninterrupted(leftDown: down, current: .max) == (!initial && !down))
+                #expect(!input.uninterrupted(leftDown: down, current: 0))
+            }
+        }
     }
 
     @Test func incompleteRollbackLeavesOnlyStrandedWindowRetryable() throws {

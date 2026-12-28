@@ -221,7 +221,7 @@ public final class ManagedWindow {
         return frame
     }
 
-    /// Ask for a single set of attributes during a drag. A delayed call must
+    /// Use one batch for a drag or placement readback. A delayed call must
     /// not authorize a replacement process or a new window owner.
     func dragFrame() throws -> CGRect? {
         try DragFrameRead.read(
@@ -243,7 +243,7 @@ public final class ManagedWindow {
         )
     }
 
-    /// Keep non-drag window operations on their existing individual reads.
+    /// Ordinary window inspection uses individual reads.
     private func readFrame() throws -> CGRect? {
         guard alive else { throw Failure.unavailable }
         let position: AXValue
@@ -270,12 +270,15 @@ public final class ManagedWindow {
     }
 
     /// A nil result means the reviewed frame changed and no write was attempted.
+    /// A new left press, even one already released, stops all further writes and confirmation.
     package func place(_ frame: CGRect, ifUnchanged expected: CGRect?) throws -> CGRect? {
-        guard Self.valid(frame), NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) })
+        let input = PlacementInput.capture()
+        guard DragRelease.valid(frame), NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) })
         else { throw Failure.invalidFrame }
         try requireStandardWindow()
         guard try !minimized() else { throw Failure.unsupported }
         let original = try self.frame()
+        // Decide this before checking for input, so an unwritten change stays nil and not an error.
         if let expected, original != expected { return nil }
         let top = try primaryTop()
         var target = Self.flipped(frame, primaryTop: top)
@@ -284,29 +287,33 @@ public final class ManagedWindow {
         if resize { try requireWritable(kAXSizeAttribute) }
         if move { try requireWritable(kAXPositionAttribute) }
 
+        func requireUndisturbed() throws {
+            guard try self.primaryTop() == top, input.unchanged else { throw Failure.unconfirmed }
+        }
         func setOrigin() throws {
             guard let point = AXValueCreate(.cgPoint, &target.origin) else { throw Failure.invalidFrame }
-            try apply(kAXPositionAttribute, point)
+            try apply(kAXPositionAttribute, point, immediatelyBefore: requireUndisturbed)
         }
+
+        try requireUndisturbed()
         // Move before expanding to avoid clamping a large target to the smaller source display.
-        guard NSEvent.pressedMouseButtons & 1 == 0 else { throw Failure.unconfirmed }
         if move { try setOrigin() }
         if resize {
-            guard NSEvent.pressedMouseButtons & 1 == 0 else { throw Failure.unconfirmed }
             guard let size = AXValueCreate(.cgSize, &target.size) else { throw Failure.invalidFrame }
-            try apply(kAXSizeAttribute, size)
+            try apply(kAXSizeAttribute, size, immediatelyBefore: requireUndisturbed)
         }
-        let correct: (() throws -> Void)? = move && resize ? {
-            guard try self.primaryTop() == top, NSEvent.pressedMouseButtons & 1 == 0 else {
-                throw Failure.unconfirmed
-            }
-            try setOrigin()
-        } : nil
+        let correct: (() throws -> Void)? = move && resize ? { try setOrigin() } : nil
         let confirmed = try FrameConfirmation.settle(target: frame, read: {
-            guard try self.primaryTop() == top else { throw Failure.unconfirmed }
-            return try self.frame()
+            try requireUndisturbed()
+            // Nil is a transient gap in a verified window. Invalid geometry or a lost owner throws.
+            let current = try self.dragFrame()
+            try requireUndisturbed()
+            return current
         }, reposition: correct)
         guard try !minimized() else { throw Failure.unconfirmed }
+        // The minimized read can block, so the owner and input must still hold afterwards.
+        try verifyWindowOwner()
+        try requireUndisturbed()
         return confirmed
     }
 
@@ -395,9 +402,13 @@ public final class ManagedWindow {
               writable.boolValue else { throw Failure.unsupported }
     }
 
-    private func apply(_ key: String, _ value: CFTypeRef) throws {
+    /// Writes at most once. `immediatelyBefore` runs after the last blocking preflight read.
+    private func apply(_ key: String, _ value: CFTypeRef,
+                       immediatelyBefore check: () throws -> Void) throws {
         try requireStandardWindow()
         if try boolean(kAXMinimizedAttribute) { throw Failure.unsupported }
+        try verifyWindowOwner()
+        try check()
         guard AXUIElementSetAttributeValue(element, key as CFString, value) == .success else {
             throw Failure.unconfirmed
         }

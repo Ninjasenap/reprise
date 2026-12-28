@@ -48,6 +48,8 @@ A missing position or size during a drop may be retried on the same focused hand
 
 Use one fresh AX request for the role, position and size during each drag frame sample. Recheck permission, process and window owner after the request. Validate both geometry slots before treating a missing coordinate as retryable. Never mix samples or treat a failed operation as a valid frame. Only an unimplemented batch call without returned data permits a fresh set of individual reads with the same checks. Exercise missing and malformed combinations, late owner loss, coordinate overflow and failure at release.
 
+After writing a frame, a missing position or size may consume the existing placement confirmation budget. Retry on the original verified handle only. A gap breaks the two consecutive readings required for one origin correction. Stop on malformed data or lost ownership. Abort later writes, including rollback, when a new click occurs during a blocking call, even if the button is already up. Test both sides of a correction, last-attempt success, an intervening click between windows and explicit undo.
+
 **ZONE-06** A keyboard-only route can place the focused window in a single zone. VoiceOver announces the zone name or number, display and outcome. Verify a drop in zone 2 and undo with no changes to any other window. Change focus while the menu is open or move the target to a different display. The original command must not redirect to that window or display.
 
 ## Proposed defaults and manual checks

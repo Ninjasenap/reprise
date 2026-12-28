@@ -463,16 +463,14 @@ final class Desktop {
     private func apply(_ targets: [(Window, CGRect)], dragStart: CGRect? = nil,
                        verify: (Window, CGRect) throws -> Void = { _, _ in }) throws {
         manualGeneration &+= 1
+        let input = PlacementInput.capture()
         do {
             try placements.apply(targets, dragStart: dragStart, allowed: allowed,
-                                 reachable: reachable, canWrite: canPlace, verify: verify)
+                                 reachable: reachable, canWrite: { Window.trusted && input.unchanged },
+                                 verify: verify)
         } catch Problem.incomplete {
             throw canUndo ? Problem.retryPlacement : Problem.partialPlacement
         }
-    }
-
-    private func canPlace() -> Bool {
-        Window.trusted && NSEvent.pressedMouseButtons & 1 == 0
     }
 
     private func reachable(_ area: CGRect) -> Bool {
@@ -481,8 +479,10 @@ final class Desktop {
 
     func undoPlacement() throws {
         manualGeneration &+= 1
-        do { try placements.undo(allowed: allowed, reachable: reachable, canWrite: canPlace) }
-        catch Problem.incomplete { throw canUndo ? Problem.retryPlacement : Problem.partialPlacement }
+        let input = PlacementInput.capture()
+        do {
+            try placements.undo(allowed: allowed, reachable: reachable, canWrite: { Window.trusted && input.unchanged })
+        } catch Problem.incomplete { throw canUndo ? Problem.retryPlacement : Problem.partialPlacement }
     }
 }
 
