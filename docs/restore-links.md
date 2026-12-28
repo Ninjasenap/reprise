@@ -20,7 +20,7 @@ A rule identifies an app, not a window. It contains the owner workspace ID, the 
 
 ## When a rule is tried
 
-`restoreLinksIfNeeded()` runs after startup, after a completed workspace change and after the resume feature opens an app. It never opens an app. A new call replaces the pass in progress. Only rules owned by the active workspace are considered. A share does not make another workspace an owner.
+`restoreLinksIfNeeded()` runs after startup, after a completed workspace change and after the resume feature opens an app. It never opens an app. A new call replaces the pass in progress. Only rules that the active workspace owns, or that share with it, are considered. The window always gets the owner in the rule. A share does not make another workspace an owner.
 
 A window is linked only when all of these hold:
 
@@ -36,17 +36,17 @@ Linking does not raise, activate, reveal, move or resize the window. Zones apply
 
 If the app shows several windows, the pass links nothing. Once per rule and process, a notice points to **Koppla valt fönster** under **Sparade fönsterkopplingar**. The rule remains.
 
-1. Go to the workspace that owns the rule and focus the intended window.
+1. Go to the workspace that owns the rule, or one it is shared with, and focus the intended window.
 2. Choose **Koppla valt fönster i …** in the Reprise menu and confirm.
 
 The command acts only on the window that was focused when the menu opened. The process and bundle signature, exact focus and workspace state are checked before the dialog and again after consent. Focus gets about two seconds to return from the dialog. Reprise then links the window with the saved shares and zones, without raising, activating or moving it. The rule on disk is not changed.
 
-The command is not offered without a rule owned by the active workspace, for excluded apps including Edge, or if any window of the app is already linked or pinned. A window showing a document reserved by a workspace is refused after consent. Any change during the checks cancels the link. Titles are never read.
+The command is not offered without a rule that the active workspace owns or shares, for excluded apps including Edge, or if any window of the app is already linked or pinned. A window showing a document reserved by a workspace is refused after consent. Any change during the checks cancels the link. Titles are never read.
 
 ## Existing links and removals
 
-- If the window is already linked, for example by the resume feature, its sharing is left alone. A notice points to **Använd sparad delning**, which requires confirmation and replaces the current sharing and zones.
-- Hyper + W or the menu on a window owned by another workspace shares it with the active workspace instead of creating a rule. An existing rule of the owner gets the new share. Without one, the share lasts for the session only, and the notice says so. The same command again ends only that share and updates the rule.
+- If the window is already linked, for example by the resume feature, its sharing is left alone. In the owner's workspace, a notice points to **Använd sparad delning**, which requires confirmation and replaces the current sharing and zones.
+- Hyper + W or the menu on a window owned by another workspace shares it with the active workspace instead of creating a rule. An existing rule of the owner gets the new share. Without one, the share lasts for the session only, and the notice says so. The same command again ends only that share and updates the rule. An approval under **Arbetsytans appar** is kept.
 - An explicit unlink with Hyper + W or the menu in the owner's workspace deletes the app's saved rule for that workspace. It also deletes that workspace's approval to open and link the app under **Arbetsytans appar**, if there is one. Rules and approvals owned by other workspaces are kept.
 - Closing the window or app, removing stale links and quitting Reprise are not unlinks. They keep the rule.
 - Changing sharing or a zone in the menu updates an existing rule without a prompt. Moving the window to another workspace moves the rule there, but not an approval under **Arbetsytans appar**. Without a saved rule, these changes last for the session only.
@@ -73,5 +73,6 @@ Use a disposable signed app in `/Applications`.
 3. Close the window, quit the app and quit Reprise in turn. The rule must remain each time.
 4. Approve the app under **Arbetsytans appar**, then unlink its window. Both entries for this workspace must be gone, and entries for other workspaces unchanged. Restart and confirm that the app is neither opened nor linked.
 5. Link an app with two windows, and an app with a rule in another workspace. Neither may create or replace a rule.
-6. With a saved rule, restart with two windows, a second workspace active, a changed display and revoked access. A window may be linked only when every condition above holds, for example on a later visit to the owner workspace. Type in another app throughout. Focus must never move.
-7. With a saved rule with a share and zones, open two windows and restart Reprise. Confirm the notice, focus the second window and use **Koppla valt fönster**. Only that window may be linked, with the saved share and zones. Repeat and switch window while the dialog is open or just after consent. Nothing may be linked. The command must be missing on other workspaces and once a window of the app is linked.
+6. With a saved rule, restart with two windows, a second workspace active, a changed display and revoked access. A window may be linked only when every condition above holds, for example on a later visit to a workspace in the rule. Type in another app throughout. Focus must never move.
+7. With a saved rule with a share and zones, open two windows and restart Reprise. Confirm the notice, focus the second window and use **Koppla valt fönster**. Only that window may be linked, with the saved share and zones. Repeat and switch window while the dialog is open or just after consent. Nothing may be linked. The command must be missing on workspaces outside the rule and once a window of the app is linked.
+8. Share a saved app from Alfa with Beta, then quit Reprise with Beta active and start it again. The window must be linked in Beta with Alfa as owner, and Hyper + W in Beta must only end Beta's share.

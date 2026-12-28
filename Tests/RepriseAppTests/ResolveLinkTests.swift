@@ -52,13 +52,14 @@ struct ResolveLinkTests {
 
     // MARK: Rule
 
-    @Test func onlyTheOwnersRuleForTheExactAppResolves() throws {
-        let a = UUID(), b = UUID()
+    @Test func onlyARuleThatIncludesTheWorkspaceResolvesForTheExactApp() throws {
+        let a = UUID(), b = UUID(), c = UUID()
         let own = try rule(in: a, shares: [b]), other = try rule("test.synthetic.two", in: b)
         let rules = [own, other]
         #expect(ResolveLink.rule(for: "test.synthetic.one", in: rules, active: a, known: [a, b]) == own)
-        // A share is not ownership.
-        #expect(ResolveLink.rule(for: "test.synthetic.one", in: rules, active: b, known: [a, b]) == nil)
+        // A share resolves the same rule, which still names its owner.
+        #expect(ResolveLink.rule(for: "test.synthetic.one", in: rules, active: b, known: [a, b]) == own)
+        #expect(ResolveLink.rule(for: "test.synthetic.one", in: rules, active: c, known: [a, b, c]) == nil)
         #expect(ResolveLink.rule(for: "test.synthetic.two", in: rules, active: a, known: [a, b]) == nil)
         #expect(ResolveLink.rule(for: "test.synthetic.absent", in: rules, active: a, known: [a, b]) == nil)
         #expect(ResolveLink.rule(for: "test.synthetic.one", in: rules, active: a, known: [b]) == nil)

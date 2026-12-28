@@ -14,7 +14,7 @@ enum ResolveLink {
     static let attempts = 20
     static let interval = Duration.milliseconds(100)
 
-    /// Only the active workspace's own rule for exactly this app. Competing owners give no rule.
+    /// Only a rule that the active workspace owns or shares, for exactly this app. Competing owners give no rule.
     static func rule(for bundleID: String, in rules: [DurableLink], active: UUID, known: Set<UUID>) -> DurableLink? {
         RestoreRules.eligible(rules, active: active, known: known).first { $0.app.bundleID == bundleID }
     }
@@ -67,8 +67,10 @@ extension AppDelegate {
         guard let context = restoreContext(), let found = resolvableLink(window, in: try service.store.load()),
               found.rule == rule else { throw Desktop.Problem.changed }
         let process = found.app
-        let project = desktop.active
         let projects = desktop.book.projects
+        // The rule's owner, which need not be the active workspace.
+        guard let project = projects.first(where: { $0.id == rule.app.workspace })
+        else { throw Desktop.Problem.changed }
         let plan = RestoreRules.plan(rule, known: Set(projects.map(\.id)))
         let names = projects.filter { plan.shares.contains($0.id) }.map(\.name)
         let current: @MainActor () -> Bool = { [weak self] in
@@ -87,7 +89,7 @@ extension AppDelegate {
                     },
                     pause: { try await Task.sleep(for: ResolveLink.interval) },
                     commit: {
-                        try self.desktop.restoreLink(window, plan: plan, project: project.id) {
+                        try self.desktop.restoreLink(window, plan: plan, owner: project.id) {
                             guard NSEvent.pressedMouseButtons & 1 == 0,
                                   // The rule may have been forgotten or replaced meanwhile.
                                   let last = self.resolvableLink(window, in: try service.store.load()),

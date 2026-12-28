@@ -26,11 +26,17 @@ struct RestoreLinksTests {
 
     // MARK: Rules
 
-    @Test func onlyTheOwnerWorkspaceResolvesItsRules() throws {
+    @Test func theOwnerAndItsSharesResolveARule() throws {
         let a = UUID(), b = UUID()
         let own = try rule(in: a, shares: [b]), other = try rule("test.synthetic.two", in: b)
         #expect(RestoreRules.eligible([own, other], active: a, known: [a, b]) == [own])
-        #expect(RestoreRules.eligible([own, other], active: b, known: [a, b]) == [other])
+        #expect(RestoreRules.eligible([own, other], active: b, known: [a, b]) == [own, other])
+        let c = UUID()
+        #expect(RestoreRules.eligible([own, other], active: c, known: [a, b, c]).isEmpty)
+        // Neither a removed owner nor a competing owner can restore through a share.
+        #expect(RestoreRules.eligible([own], active: b, known: [b]).isEmpty)
+        let rival = try rule(in: c)
+        #expect(RestoreRules.eligible([own, rival], active: b, known: [a, b, c]).isEmpty)
     }
 
     @Test func competingOwnersAreAmbiguousUntilOneIsRemoved() throws {

@@ -127,6 +127,11 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - With the same app approved for launch in Alfa and Beta, unlink it in Alfa. Beta's entry must remain.
 - Closing the window, quitting the app, pruning stale links and quitting Reprise must keep both entries.
 
+**LINK-03 Restore from any member.** After a restart, a saved rule is tried in its owner's workspace and in each workspace it is shared with. The link keeps the original owner, shares and zones.
+
+- Save a window owned by Alfa and shared with Beta, then start in Beta. Alfa must still own it, and both must use their own zones.
+- Start in a workspace outside the rule. Nothing may be linked.
+
 ## Edge profiles
 
 **EDGE-01 Explicit assignment.** Users can assign a pre-existing Edge profile to a project and reuse it in several projects. Reprise never guesses from a name or account, and never creates, copies or deletes such a profile.

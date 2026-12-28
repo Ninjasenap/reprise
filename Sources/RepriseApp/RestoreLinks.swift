@@ -32,12 +32,14 @@ enum RestoreRules {
         }
     }
 
-    /// Rules owned by the active workspace. An app claimed by two existing workspaces is ambiguous.
+    /// Rules owned by the active workspace or shared with it. The owner never changes. An app claimed by two existing workspaces is ambiguous.
     static func eligible(_ rules: [DurableLink], active: UUID, known: Set<UUID>) -> [DurableLink] {
+        guard known.contains(active) else { return [] }
         let live = rules.filter { known.contains($0.app.workspace) }
         let claims = Dictionary(grouping: live) { $0.app.bundleID.lowercased() }
         return live.filter {
-            $0.app.workspace == active && claims[$0.app.bundleID.lowercased()]?.count == 1
+            ($0.app.workspace == active || $0.shares.contains(active))
+                && claims[$0.app.bundleID.lowercased()]?.count == 1
         }
     }
 
@@ -245,7 +247,7 @@ extension AppDelegate {
             for rule in ordered {
                 guard current() else { return }
                 // Nothing to wait for unless exactly one ordinary copy is running.
-                guard !self.desktop.wasRemoved(rule.app.bundleID, from: project),
+                guard !self.desktop.wasRemoved(rule.app.bundleID, from: rule.app.workspace),
                       let process = self.restoreProcess(rule.app.bundleID),
                       !service.isSettled(rule, process) else { continue }
                 guard await self.waitUntilIdle(current) else { return }
@@ -289,14 +291,18 @@ extension AppDelegate {
     private func restore(_ rule: DurableLink, process: NSRunningApplication, service: RestoreService,
                          current: @escaping @MainActor () -> Bool, result: inout RestoreResult) async {
         let id = rule.app.bundleID
-        let project = rule.app.workspace
+        // The rule's owner, which need not be the active workspace.
+        let owner = rule.app.workspace
         let plan = RestoreRules.plan(rule, known: Set(desktop.book.projects.map(\.id)))
         if let window = desktop.linkedWindow(in: process) {
+            let differs = desktop.sharing(for: window).map {
+                $0.owner == owner && !$0.pinned && !plan.shares.isEmpty
+                    && ($0.workspaces != plan.shares || $0.zones != plan.zones)
+            } == true
+            // Only the owner's workspace can review the difference, so leave the notice for it.
+            guard !differs || owner == desktop.active.id else { return }
             service.settle(rule, process)
-            if let live = desktop.sharing(for: window), live.owner == project, !live.pinned,
-               !plan.shares.isEmpty, live.workspaces != plan.shares || live.zones != plan.zones {
-                result.differing.append(window.appName)
-            }
+            if differs { result.differing.append(window.appName) }
             return
         }
         // Skip before the signature check, which can take seconds. The rule is not settled.
@@ -330,9 +336,9 @@ extension AppDelegate {
         }
         // No suspension from here on. A pressed button may be an unfinished move.
         do {
-            try desktop.restoreLink(window, plan: plan, project: project) {
+            try desktop.restoreLink(window, plan: plan, owner: owner) {
                 guard NSEvent.pressedMouseButtons & 1 == 0,
-                      !desktop.wasRemoved(id, from: project),
+                      !desktop.wasRemoved(id, from: owner),
                       // The rule may have been forgotten or replaced meanwhile.
                       try service.store.load().contains(rule),
                       case .ready(let last) = ManagedWindow.soleWindow(in: process), last.same(as: window)
@@ -361,7 +367,7 @@ extension AppDelegate {
         Kopplar du loss fönstret glöms kopplingen och valet att öppna appen på arbetsytan. Stänger du bara fönstret \
         eller appen finns kopplingen kvar.
 
-        När Reprise har startats om och du är på arbetsytan kan fönstret kopplas igen, med sparad delning och valda \
+        När Reprise har startats om och du är på arbetsytan, eller på en som fönstret delas med, kan fönstret kopplas igen, med sparad delning och valda \
         zoner. Appen måste redan vara igång och visa exakt ett vanligt fönster. Det kan visa ett annat dokument än i \
         dag. Om något är oklart kopplas inget, och regeln finns kvar. Har appen flera fönster väljer du rätt fönster \
         och sedan Koppla valt fönster i den här menyn.
@@ -412,7 +418,8 @@ extension AppDelegate {
                 try $0.resolveLink(found.rule, to: front, service: service)
             }
             row.isEnabled = ready && ManagedWindow.trusted
-            row.toolTip = "Kopplar fönstret i fokus till \(project.name) med sparad delning och sparade zoner."
+            let owner = desktop.book.projects.first { $0.id == found.rule.app.workspace }?.name ?? project.name
+            row.toolTip = "Kopplar fönstret i fokus till \(owner) med sparad delning och sparade zoner."
         } else {
             let row = add("Välj en kopplad app för att spara den", to: section) { _ in }
             row.isEnabled = false

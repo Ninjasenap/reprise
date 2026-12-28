@@ -72,7 +72,7 @@ Use the manual commands for windows that are already linked but not saved, or wh
 - **Spara arbetsytans kopplingar…** reviews every window linked to the active workspace in one step. The dialog lists what will be saved and why any window is skipped. Choose **Spara** to confirm.
 - **Sparade fönsterkopplingar** handles one app at a time. **Kom ihåg [app] på [arbetsyta]…** saves the front app, **Uppdatera regeln för [app]…** replaces its rule and **Använd sparad delning för [app]…** applies the saved sharing now. **Glöm [app-ID] · [arbetsyta]…** removes a rule.
 
-After a restart, Reprise tries the active workspace's rules at startup, after an ordinary workspace switch and when an app launches. Rules for other workspaces wait until you switch to each one. Until then their windows are unlinked, can stay visible and are missing from workspaces they were shared with. Reviewed and assistant-planned switches do not trigger saved links.
+After a restart, Reprise tries the rules that the active workspace owns or shares. This happens at startup, after an ordinary workspace switch and when an app launches. The window keeps its original owner, shares and zones, whichever of its workspaces you start in. Other rules wait until you switch to a workspace they include. Until then their windows are unlinked and can stay visible. Linking such a window by hand first gives it a new owner for the session. The saved rule is unchanged. Reviewed and assistant-planned switches do not trigger saved links.
 
 - The app must already be running as a single copy with exactly one ordinary, visible window. Hidden, minimized or multiple windows are not linked.
 - A rule stores the app, not the document, so the window can show different content than when it was saved.

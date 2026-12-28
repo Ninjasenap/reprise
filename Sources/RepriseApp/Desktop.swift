@@ -1022,19 +1022,28 @@ extension Desktop {
     }
 
     /// Links without raising, activating, revealing or moving. `verify` runs after every blocking
-    /// read. A failure leaves no partial link.
-    func restoreLink(_ window: Window, plan: RestoreRules.Plan, project: UUID, verify: () throws -> Void) throws {
+    /// read. A failure leaves no partial link. The active workspace must be the owner or a saved share,
+    /// since the window is visible there.
+    func restoreLink(_ window: Window, plan: RestoreRules.Plan, owner: UUID, verify: () throws -> Void) throws {
         guard Window.trusted, group.owner(of: canonical(window)) == nil else { throw Problem.alreadyLinked }
         try requireRestorable(window)
         try verify()
-        guard active.id == project, unclaimedBrowser(window) else { throw Problem.changed }
-        try group.recover(window, in: project, pin: false)
-        do { try Self.applySharing(plan, to: window, owner: project, group: group) }
+        guard book.projects.contains(where: { $0.id == owner }), unclaimedBrowser(window)
+        else { throw Problem.changed }
+        try Self.recover(window, plan: plan, owner: owner, active: active.id, group: group)
+        manualGeneration &+= 1
+    }
+
+    static func recover<Handle: AnyObject>(
+        _ handle: Handle, plan: RestoreRules.Plan, owner: UUID, active: UUID, group: WindowGroup<Handle>
+    ) throws {
+        guard owner == active || plan.shares.contains(active) else { throw Problem.changed }
+        try group.recover(handle, in: owner, pin: false)
+        do { try applySharing(plan, to: handle, owner: owner, group: group) }
         catch {
-            group.detach(window)
+            group.detach(handle)
             throw error
         }
-        manualGeneration &+= 1
     }
 
     /// Replaces the sharing of an already linked window after a separate confirmation.
