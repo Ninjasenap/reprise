@@ -109,6 +109,8 @@ private enum Ink {
     static let base = Color(red: 0.095, green: 0.101, blue: 0.126)
     static let stroke = Color(white: 0.42)
     static let peach = Color(red: 1, green: 0.82, blue: 0.61)
+    static let current = [Color(red: 0.10, green: 0.40, blue: 0.85),
+                          Color(red: 0.07, green: 0.34, blue: 0.81)]
     static let paper = Color(white: 0.96)
     static let quiet = Color(white: 0.79)
     static let panel = Color(red: 0.166, green: 0.18, blue: 0.216)
@@ -126,6 +128,13 @@ private struct Slice: Shape {
         path.addArc(center: c, radius: rect.width * 0.217, startAngle: end, endAngle: start, clockwise: true)
         path.closeSubpath()
         return path
+    }
+}
+
+/// Keep the current workspace legible even when it is a disabled move destination.
+private struct SectorButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.94 : 1)
     }
 }
 
@@ -197,11 +206,12 @@ struct KransView: View {
         let compact = state.indices.count > 6
         let normal = [Color(red: 0.24, green: 0.26, blue: 0.31), Ink.panel]
         let highlight = [Color(red: 1, green: 0.925, blue: 0.82), Ink.peach]
+        let fill = active ? Ink.current : (hot ? highlight : normal)
         return Button { select(index) } label: {
             ZStack {
-                slice.fill(LinearGradient(colors: hot ? highlight : normal,
+                slice.fill(LinearGradient(colors: fill,
                                           startPoint: .topLeading, endPoint: .bottomTrailing))
-                slice.stroke(hot ? Ink.paper : Ink.stroke, lineWidth: hot ? 2.4 : 0.75)
+                slice.stroke(hot ? Ink.paper : Ink.stroke, lineWidth: hot ? 2.8 : 0.75)
                 VStack(spacing: 6) {
                     Image(systemName: item.project.symbol).font(.system(size: compact ? 20 : 23))
                         .frame(height: 26)
@@ -209,7 +219,7 @@ struct KransView: View {
                             if active {
                                 Image(systemName: "checkmark.circle.fill")
                                     .symbolRenderingMode(.palette)
-                                    .foregroundStyle(hot ? Ink.paper : Ink.base, hot ? Ink.base : Ink.peach)
+                                    .foregroundStyle(Ink.base, Ink.paper)
                                     .font(.system(size: 18, weight: .semibold))
                                     .offset(x: x > 0.55 ? -23 : 23, y: -7)
                             }
@@ -217,7 +227,7 @@ struct KransView: View {
                     Text(label).font(.system(size: compact ? 13 : 15, weight: .semibold))
                         .lineLimit(1).minimumScaleFactor(0.82).truncationMode(.middle)
                 }
-                .foregroundStyle(hot ? Ink.base : Ink.paper)
+                .foregroundStyle(hot && !active ? Ink.base : Ink.paper)
                 .frame(width: d * (compact ? 0.184 : 0.226))
                 .position(x: d * (0.5 + 0.35*x), y: d * (0.5 + 0.35*y))
             }.contentShape(slice)
@@ -226,7 +236,8 @@ struct KransView: View {
         .accessibilityValue(mode.sectorValue(isActive: active, isHot: hot, countLabel: item.countLabel))
         .disabled(!enabled)
         .accessibilityAddTraits(hot ? .isSelected : [])
-        .buttonStyle(.plain)
+        .buttonStyle(SectorButtonStyle())
+        .zIndex(hot ? 1 : 0)
         .focusable(false)
     }
 }

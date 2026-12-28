@@ -6,7 +6,7 @@ Reprise must support these interactions offline, without an AI agent. Key assign
 
 **Selected direction · Krans with Kompass preview.** Keep the active check and the highlighted candidate visually separate. After 420 ms at rest, show the selected project's preferred layout and app names alongside the dial. Keep document titles, addresses and chat content out of the preview. Moving within a sector beyond the jitter allowance restarts the delay. A quick release confirms without waiting. A preview never changes ownership or focus. Mirror it near the screen edge and omit the extra panel if neither side fits. The delay and 5-point tolerance are initial test values.
 
-**DIAL-01** Show only workspaces authorised under AI-01, including in accessibility labels. Each sector has a distinct symbol and readable name. A check mark identifies the current workspace. Outline the candidate and preview its full name in the hub. Preserve sector directions across usage changes.
+**DIAL-01** Show only workspaces authorised under AI-01, including in accessibility labels. Give sectors distinct symbols and readable names. Fill the entire current sector blue with a dark check in a white circular badge. Give the candidate a white outline and preview its full name in the hub. Fill it warm peach, or if current keep it blue with its badge inside the outline. Preserve sector directions across usage changes.
 
 **DIAL-02** Hold the dial shortcut to open the ring at the pointer. Point to a sector and release the trigger key to switch once. Hovering alone never switches. Releasing without choosing, releasing over the neutral hub or pressing Escape cancels. Preserve focus, workspace and layout on cancellation.
 

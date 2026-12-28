@@ -153,11 +153,18 @@
   color:var(--letter);
 }
 #reprise-dials .rp-wedge .rp-hot::before {
-  background:linear-gradient(155deg,var(--snow),var(--peach) 42%);
+  background:linear-gradient(135deg,#ffecd1,#ffd19c);
   clip-path:var(--inset);
 }
-#reprise-dials .rp-wedge .rp-check {background:var(--peach);color:var(--letter)}
-#reprise-dials .rp-wedge .rp-hot .rp-check {background:var(--letter);color:var(--snow)}
+#reprise-dials .rp-wedge .rp-target[aria-pressed=true] {color:var(--snow)}
+#reprise-dials .rp-wedge .rp-target[aria-pressed=true]::before {
+  background:linear-gradient(135deg,#1a66d9,#1257cf);
+}
+#reprise-dials .rp-wedge .rp-check {
+  background:var(--snow);
+  color:var(--letter);
+  border-radius:50%;
+}
 #reprise-dials .rp-wedge .rp-hub {
   background:radial-gradient(circle at 45% 0%,light-dark(#363842,#2b3038),var(--night) 80%);
   box-shadow:0 0 0 1px var(--rim),inset 0 1px 1px var(--rim);
