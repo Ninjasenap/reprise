@@ -298,14 +298,14 @@ public final class ShiftDrag {
             let input = start.input
             recovery?.valid(recoveryInput())
             if let window = frontWindow(), allowed(window) {
-                guard pressCount == input else { return }
+                guard press?.id == start.id else { return }
                 let before = recoveryInput()
                 guard inputCount == input, !before.escape, before.leftDown else { cancel(); return }
                 recovery?.valid(before)
                 if let frame = try? window.dragFrame(), DragSafety.nearFrame(frame, point: point) {
                     // AX focus lookup can finish after the first few points of a drag.
                     // Keep the original anchor and the earliest observed undo frame.
-                    guard pressCount == input else { return }
+                    guard press?.id == start.id else { return }
                     let after = recoveryInput()
                     recovery?.valid(after)
                     let baseline = DragBaseline(press: point, start: frame, before: before.pointer,
@@ -316,12 +316,12 @@ public final class ShiftDrag {
                           baseline: baseline)
                 }
             }
-            guard pressCount == input else { return }
+            guard press?.id == start.id else { return }
             guard inputCount == input, !escapeDown, ManagedWindow.trusted,
                   modifier() == selected else { cancel(); return }
             recovery?.valid(recoveryInput())
-            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sample() }
+            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self, id = start.id] _ in
+                MainActor.assumeIsolated { self?.sample(for: id) }
             }
             self.timer = timer
             RunLoop.main.add(timer, forMode: .common)
@@ -380,7 +380,7 @@ public final class ShiftDrag {
         // an ordinary repeated click unless direct snap intent is present.
         let enabled = press.canProbe(flags: NSEvent.modifierFlags, modifier: selected)
         if attempt.due(recoveryInput(), enabled: enabled),
-           let window = frontWindow(), attempt.valid(recoveryInput()),
+           let window = frontWindow(), self.press?.id == press.id, attempt.valid(recoveryInput()),
            let frame = attempt.acquire(window, replacing: gesture?.window, same: { $0.same(as: $1) },
                                        frame: { window in
                                            guard allowed(window) else { return nil }
@@ -388,13 +388,13 @@ public final class ShiftDrag {
                                        }, live: { recoveryInput() }) {
             // A new press, cancellation, shortcut or actual motion may have
             // invalidated this recovery while AX was blocking.
-            guard pressCount == press.input, recovery?.open == true else { return }
+            guard self.press?.id == press.id, recovery?.open == true else { return }
             guard modifier() == selected, inputCount == press.input, ManagedWindow.trusted
             else { cancel(); return }
             begin(window, frame: frame, anchor: attempt.anchor, modifier: selected,
                   excluded: attempt.excluded || recovery?.excluded == true)
         }
-        guard pressCount == press.input, recovery != nil else { return }
+        guard self.press?.id == press.id, recovery != nil else { return }
         let live = recoveryInput()
         if live.escape || inputCount != press.input { cancel(); return }
         attempt.excluded = attempt.excluded || recovery?.excluded == true
@@ -402,7 +402,8 @@ public final class ShiftDrag {
         if gesture == nil && recovery == nil { cancel() }
     }
 
-    private func sample() {
+    private func sample(for id: UUID) {
+        guard press?.id == id else { return }
         guard gesture != nil || recovery != nil, ManagedWindow.trusted, pressCount == inputCount,
               let selected = pressModifier, modifier() == selected else { cancel(); return }
         let escape = escapeDown
@@ -413,6 +414,7 @@ public final class ShiftDrag {
         }
         if escape { cancel(); return }
         if leftDown { recover() }
+        guard press?.id == id else { return }
         if let current = gesture, current.dragged, !current.window.appIsFrontmost { cancel(); return }
         // A monitor can miss mouse-up. Allow any queued mouse-up to run first.
         guard leftDown else {
@@ -427,7 +429,8 @@ public final class ShiftDrag {
     }
 
     private func refreshPreview() -> Bool {
-        guard var current = gesture, current.dragged, let input = pressCount else { return false }
+        guard var current = gesture, current.dragged, let started = press else { return false }
+        let input = started.input
         // Take the earlier sample. Every exit drops it unless this probe stores a new one.
         let prior = previewPoint
         previewPoint = nil
@@ -456,7 +459,7 @@ public final class ShiftDrag {
             active: DragSafety.matches(NSEvent.modifierFlags, modifier: current.modifier),
             latched: current.shortcut.active != nil, pending: current.shortcut.pending != nil,
             live: {
-                pressCount == input && inputCount == input && !escapeDown && ManagedWindow.trusted
+                press?.id == started.id && inputCount == input && !escapeDown && ManagedWindow.trusted
                     && modifier() == current.modifier && current.window.appIsFrontmost
             },
             held: { leftDown },
@@ -468,7 +471,7 @@ public final class ShiftDrag {
             focused: { stillFocused(current) },
             hint: { supported(at: NSEvent.mouseLocation) }
         )
-        guard pressCount == input else { return false }
+        guard press?.id == started.id else { return false }
         if result == .wait || result == .hint, probe?.frame != nil, leftDown, direct() {
             previewPoint = probe?.before
         }

@@ -4,6 +4,9 @@ import RepriseCore
 /// Short-lived input evidence. The event number pairs down with up, while the
 /// global press counter also catches clicks whose monitor callback is delayed.
 struct DragPress {
+    // Two queued presses can observe the same global input counter. Keep a
+    // separate lifetime for each down callback, including reentrant callbacks.
+    let id = UUID()
     let input: UInt32
     let number: Int64
     let timestamp: TimeInterval

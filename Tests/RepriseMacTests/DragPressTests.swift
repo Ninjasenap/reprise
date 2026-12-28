@@ -61,6 +61,19 @@ struct DragPressTests {
         #expect(!start.matches(time: 0.03, current: 6))
     }
 
+    @Test func queuedPressCannotReuseAnOlderCallbackEvenWithTheSameEventFields() throws {
+        var first = try #require(press())
+        let before = first.id
+        _ = first.moved(event: tiny, live: tiny)
+        let second = try #require(press(2))
+        #expect(first.id == before)
+        #expect(first.input == second.input)
+        #expect(first.number == second.number)
+        #expect(first.timestamp == second.timestamp)
+        #expect(first.id != second.id)
+        #expect(second.excludesAdjustment(flags: [], modifier: .shift))
+    }
+
     @Test func jitterAllowsOneEarlyReplacement() throws {
         var start = try #require(press())
         var recovery = FocusRecovery(anchor: anchor, startedAt: 0)
