@@ -22,7 +22,11 @@ deps=$(swift package show-dependencies --format json)
 direct=$(printf '%s' "$deps" | plutil -extract dependencies json -o - - | tr -d '[:space:]') \
     || fail 'Cannot read the Swift dependency list'
 [[ $direct == '[]' ]] || fail 'Unexpected third-party Swift dependencies'
-swift test -Xswiftc -warnings-as-errors
+# Without the helper, the paired process tests are skipped.
+swift build --product reprise-mcp -Xswiftc -warnings-as-errors
+helper="$(swift build --show-bin-path)/reprise-mcp"
+[[ -x $helper ]] || fail 'Missing MCP helper for the paired tests'
+REPRISE_CONTEXT_TEST_BINARY="$helper" swift test -Xswiftc -warnings-as-errors
 Tests/Scripts/verify-distribution.sh
 Scripts/build-app.sh
 app=artifacts/Reprise.app

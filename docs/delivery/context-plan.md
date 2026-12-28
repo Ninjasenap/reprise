@@ -54,6 +54,9 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
   - Untested: a minimized 500 × 500 window in that exact corner on another Space, Stage Manager, an automatically hidden menu bar and other notched resolutions.
   - The same check chooses between hiding a whole app and minimizing single windows, so the old build could fall back to Dock minimization for ordinary apps. The fixture timings from 12:54 did not cover that. Measure real switches again on the new build.
 - The test app was no longer running after 13:11. The cause is unknown. Next: build one candidate with this fix, get Henrik's approval for the swap, then repeat the link test from the start.
+- 13:20 CET. `Scripts/check-source.sh` passed on a clean `27b2654` worktree, and its release package verified (CDHash `b6a37f7c…d5ce`). Do not install that package for P7: the installed app is a debug build, and only debug builds contain `--check-access` and the other live checks. A debug candidate from the same revision is being prepared.
+- That run skipped five tests, not one, because the script never supplied the MCP helper. All four missing tests passed when run separately. The script now builds the helper and passes its path. This change is awaiting CI.
+- Preflight for the swap: one running instance, zero saved rules, zero launch approvals, installed app unchanged. Live session links cannot be read from outside the app. The swap waits for Henrik.
 
 ## Live checklist and known limits
 
