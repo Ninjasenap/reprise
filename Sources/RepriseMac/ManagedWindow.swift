@@ -354,13 +354,24 @@ public final class ManagedWindow {
         let move = target.origin != Self.flipped(original, primaryTop: top).origin
         if resize { try requireWritable(kAXSizeAttribute) }
         if move { try requireWritable(kAXPositionAttribute) }
+        let resizeOnly = resize && !move
+            ? FrameConfirmation.ResizeCorrection(from: original, to: frame, focused: stillFocused)
+            : nil
 
         func requireUndisturbed() throws {
             guard try self.primaryTop() == top, input.unchanged else { throw Failure.unconfirmed }
         }
         func setOrigin() throws {
             guard let point = AXValueCreate(.cgPoint, &target.origin) else { throw Failure.invalidFrame }
-            try apply(kAXPositionAttribute, point, immediatelyBefore: requireUndisturbed)
+            try apply(kAXPositionAttribute, point) {
+                if let resizeOnly {
+                    try requireUndisturbed()
+                    try resizeOnly.verify(writable: { try self.requireWritable(kAXPositionAttribute) },
+                                          focused: self.stillFocused, read: self.dragFrame)
+                    try self.verifyWindowOwner()
+                }
+                try requireUndisturbed()
+            }
         }
 
         try requireUndisturbed()
@@ -370,14 +381,14 @@ public final class ManagedWindow {
             guard let size = AXValueCreate(.cgSize, &target.size) else { throw Failure.invalidFrame }
             try apply(kAXSizeAttribute, size, immediatelyBefore: requireUndisturbed)
         }
-        let correct: (() throws -> Void)? = move && resize ? { try setOrigin() } : nil
+        let correct: (() throws -> Void)? = (move && resize) || resizeOnly != nil ? { try setOrigin() } : nil
         let confirmed = try FrameConfirmation.settle(target: frame, read: {
             try requireUndisturbed()
             // Nil is a transient gap in a verified window. Invalid geometry or a lost owner throws.
             let current = try self.dragFrame()
             try requireUndisturbed()
             return current
-        }, reposition: correct)
+        }, reposition: correct, resizeOnly: resizeOnly)
         guard try !minimized() else { throw Failure.unconfirmed }
         // The minimized read can block, so the owner and input must still hold afterwards.
         try verifyWindowOwner()
