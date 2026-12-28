@@ -38,6 +38,8 @@ For a manual, session-only checkpoint, save positions on the ultrawide and lapto
 
 Try to save a document reference already saved under another workspace, or choose that URL for a new file. Offer an explicit switch before saving or creating anything. Staying in the editor must keep all draft resources. Explain which edits are discarded by switching. Recheck the originating workspace, owner, saved reference, display generation and catalogue revision. On approval, perform only an ordinary workspace switch. A matching filename in another folder is insufficient.
 
+For a new document, offer **Kom ihåg dokumentet i arbetsytan** with a fresh unchecked box every time. Before replacing a saved reference show the old and new paths and require an explicit choice. Cancellation creates nothing. Refuse uncertain duplicates, including case or Unicode spelling variants of a saved path. Create exclusively, hold the file descriptor through launch and binding and recheck the selected file after blocking calls. Reject a renamed or replaced file, link, stale visit, changed display, lost permission or changed catalogue. Test cancellation at each stage. Do not retry an uncertain save. The created file remains on disk even when the later steps fail.
+
 **WS-07** ChatGPT opens a distinct window for each project and resumes its chosen conversation when supported. Verify both operations independently. If either fails, offer a dedicated browser window with a user-selected conversation link or manual selection. Leave existing chats untouched. Never send a message to establish a session.
 
 ## Closing and recovery

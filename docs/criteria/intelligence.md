@@ -39,6 +39,8 @@ The standalone MCP process must expose only the single-project schema and layout
 
 **AI-08** Users can capture selected windows locally, review restorable references, add, edit or remove project documents, tab lists and conversation links, then verify the next preview. Mark missing or unsupported resources. Forgetting a reference leaves the original file or conversation intact.
 
+When remembering a new Word document, save only its local reference after confirming both the exact Word window and its workspace binding. Reload and verify the new reference alongside the original tabs and conversation link. With the box unchecked, keep the old reference. Preserve the document on disk and keep paths out of AI exports in both cases.
+
 **AI-09** Require explicit agent grants by project and action. Preview access alone cannot apply changes. Revocation blocks pending actions. Reject arbitrary scripts and treat resource content as data. Keep each authorised context separate. Never leak other scopes through search, suggestions, responses, errors or logs. Never log secrets.
 
 **AI-10** Bind each plan to its project, caller, operations and observed state. One apply may have effects at most once. Return the prior result on an authorised retry. If state changes before execution, return a stale result and prepare a fresh preview. Never silently expand the original action set. Recheck before each delayed action. After an interrupted apply, reconcile observed outcomes before doing anything else. If an effect cannot be verified, report uncertainty and never replay it automatically.

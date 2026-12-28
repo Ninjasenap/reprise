@@ -170,13 +170,24 @@ package enum WordDocument {
     }
 
     package static func open(_ document: URL, stillCurrent: @MainActor () -> Bool) async throws -> ManagedWindow {
+        try await open(acquiring: { try LocalFile(document) }, stillCurrent: stillCurrent)
+    }
+
+    /// Use the original pin from creation, even if a different file now has the selected name.
+    package static func open(_ created: Created, stillCurrent: @MainActor () -> Bool) async throws -> ManagedWindow {
+        try await open(acquiring: created.validatedFile, stillCurrent: stillCurrent)
+    }
+
+    private static func open(acquiring acquire: @MainActor () throws -> LocalFile,
+                             stillCurrent: @MainActor () -> Bool) async throws -> ManagedWindow {
         func checkScope() throws {
             guard !Task.isCancelled, stillCurrent() else { throw Failure.changed }
             guard ManagedWindow.trusted else { throw Failure.permission }
         }
 
         try checkScope()
-        let file = try LocalFile(document)
+        let file = try acquire()
+        let document = file.url
         guard pending.insert(file.identity).inserted else { throw Failure.pending }
         defer { pending.remove(file.identity) }
         try await Task.detached(priority: .userInitiated) { try verifyInstallation() }.value
@@ -328,8 +339,25 @@ package enum WordDocument {
         var errorDescription: String? { rawValue }
     }
 
+    /// Retain this token through binding. The closure keeps the original descriptor alive
+    /// and keeps its URL out of diagnostic descriptions and reflection.
+    @MainActor
+    package final class Created {
+        fileprivate let validatedFile: @MainActor () throws -> LocalFile
+
+        fileprivate init(_ file: LocalFile) {
+            validatedFile = {
+                try file.validate()
+                return file
+            }
+        }
+
+        package func validate() throws { _ = try validatedFile() }
+    }
+
     /// Creates a blank document at exactly the path selected by the caller. Never replaces an existing item.
-    package static func createBlank(at file: URL) throws {
+    @discardableResult
+    package static func createBlank(at file: URL) throws -> Created {
         guard (try? ProjectResources(tabs: [], chat: nil, document: file)) != nil else {
             throw CreationFailure.location
         }
@@ -394,6 +422,7 @@ package enum WordDocument {
               let result = try? LocalFile(file), result.identity == identity else {
             throw CreationFailure.uncertain
         }
+        return Created(result)
     }
 
     private static func openFolder(_ path: String) throws -> (Int32, LocalFile.Identity) {

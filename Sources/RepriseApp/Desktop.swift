@@ -35,6 +35,7 @@ final class Desktop {
         case pinned = "Lossa fästet på fönstrets ursprungliga arbetsyta först."
         case consent = "Aktivera inlärning manuellt på arbetsytan."
         case wrongOwner = "Det fönstret hör till en annan arbetsyta."
+        case savedDocument = "En arbetsyta har redan sparat den sökvägen. Välj ett annat filnamn."
         case alreadyLinked = "Dokumentet är redan kopplat. Du kan välja det under Fönster här."
         case protectedProfile = "Projektets Edge-profil hör till sin egen arbetsyta."
         case possibleProfile = "Det kan vara en arbetsytas Edge-profil. Byt till rätt arbetsyta och använd Återkoppla Edge-fönstret. Om profilen är låst av en annan instans behöver du kontrollera den först."
@@ -322,7 +323,7 @@ final class Desktop {
         manualGeneration &+= 1
     }
 
-    func bindProjectWindow(_ handle: Window, to id: UUID) throws {
+    func bindProjectWindow(_ handle: Window, to id: UUID, verify: () throws -> Void = {}) throws {
         guard id == book.active else { throw Problem.wrongOwner }
         let window = canonical(handle)
         guard group.owner(of: window).map({ $0 == id }) ?? true else { throw Problem.wrongOwner }
@@ -330,10 +331,13 @@ final class Desktop {
         do {
             if hidden { try window.setMinimized(false) }
             try window.focus()
+            try verify()
         } catch {
             if hidden { try? window.setMinimized(true) }
             throw error
         }
+        guard book.active == id, group.owner(of: window).map({ $0 == id }) ?? true
+        else { throw Problem.wrongOwner }
         group.bind(window, to: id)
         group.touch(window)
     }

@@ -1,7 +1,6 @@
 import AppKit
 import RepriseCore
 import RepriseMac
-import UniformTypeIdentifiers
 
 extension AppDelegate {
     func recall(initial: String = "", on requestedScreen: NSScreen? = nil) {
@@ -239,44 +238,68 @@ extension AppDelegate {
         let visit = desktop.visit
         let revision = desktop.revision
         let generation = displayGeneration
-        let file = withDialog { () -> URL? in
-            let panel = NSSavePanel()
-            panel.title = "Nytt Word-dokument i " + project.name
-            panel.prompt = "Skapa och öppna"
-            panel.message = "Välj ett nytt namn i en egen lokal mapp. Reprise öppnar filen i Word och kopplar fönstret här. Befintliga filer ersätts aldrig."
-            panel.nameFieldStringValue = "Nytt dokument.docx"
-            panel.allowedContentTypes = [UTType(filenameExtension: "docx")].compactMap { $0 }
-            panel.isExtensionHidden = false
-            return panel.runModal() == .OK ? panel.url : nil
+        let current: @MainActor () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return !Task.isCancelled && !self.modal && !self.dial.visible && !self.palette.visible
+                && !self.zonePicker.active && self.desktop.visit == visit && self.desktop.revision == revision
+                && self.displayGeneration == generation && self.desktop.active.id == project.id && ManagedWindow.trusted
         }
-        guard let file else { return }
-        guard !opening, visit == desktop.visit, revision == desktop.revision,
-              generation == displayGeneration, ManagedWindow.trusted else { throw Desktop.Problem.changed }
+        guard let choice = withDialog({ NewDocumentPanel.run(projectName: project.name) }) else { return }
+        guard !opening, current() else { throw Desktop.Problem.changed }
         try desktop.confirmCatalogue()
+        let file = choice.file
         if let plan = DocumentVisit(file: file, book: desktop.book, revision: revision,
                                     visit: visit, display: generation) {
             if approveVisit(plan, editing: false) { try visitOwner(plan) }
             return
         }
-        // Keep the catalogue's duplicate guard even when no visit is safe.
-        guard !desktop.book.projects.contains(where: {
-            $0.id != project.id && $0.options.resources.document == file
-        }) else { throw Desktop.Problem.wrongOwner }
-        try WordDocument.createBlank(at: file)
-        resourceOpening.start { [weak self] in
-            guard let self else { return }
-            let valid: @MainActor () -> Bool = {
-                !Task.isCancelled && !self.modal && !self.dial.visible && !self.palette.visible && self.desktop.visit == visit &&
-                self.desktop.revision == revision && self.displayGeneration == generation &&
-                self.desktop.active.id == project.id && ManagedWindow.trusted
+        guard !NewDocumentReference.alreadySaved(file, in: desktop.book) else {
+            throw Desktop.Problem.savedDocument
+        }
+        var reference: NewDocumentReference?
+        if choice.remember {
+            guard let plan = NewDocumentReference(file: file, book: desktop.book, revision: revision,
+                                                  visit: visit, generation: generation)
+            else { throw Desktop.Problem.changed }
+            if plan.replacesExisting, let original = project.options.resources.document {
+                guard withDialog({
+                    NewDocumentPanel.replacement(projectName: project.name, original: original, proposed: file)?
+                        .runModal() == .alertSecondButtonReturn
+                }) == true else { return }
             }
-            do {
-                let window = try await WordDocument.open(file, stillCurrent: valid)
-                guard valid() else { throw Desktop.Problem.changed }
-                try desktop.bindProjectWindow(window, to: project.id)
+            reference = plan
+        }
+        guard !opening, current() else { throw Desktop.Problem.changed }
+        try desktop.confirmCatalogue()
+        let created = try WordDocument.createBlank(at: file)
+        resourceOpening.start { [weak self, reference] in
+            guard let self else { return }
+            let result = await NewDocumentFlow.finish(reference: reference, validate: {
+                guard current() else { throw Desktop.Problem.changed }
+                try created.validate()
+            }, open: {
+                try self.desktop.confirmCatalogue()
+                return try await WordDocument.open(created, stillCurrent: current)
+            }, verify: { window in
+                try self.desktop.confirmCatalogue()
+                guard window.represents(document: file) else { throw Desktop.Problem.changed }
+            }, bind: { window, verify in
+                try self.desktop.bindProjectWindow(window, to: project.id, verify: verify)
+            }, save: { plan in
+                guard let resources = plan.resources(in: self.desktop.book, revision: self.desktop.revision,
+                                                     visit: self.desktop.visit, generation: self.displayGeneration)
+                else { throw Desktop.Problem.changed }
+                try self.desktop.configure(plan.project) { $0.resources = resources }
+            })
+            switch result {
+            case .unconfirmed:
+                inform("Dokumentet har skapats. Kopplingen till Word kunde inte bekräftas.")
+            case .bound:
                 inform("Word-fönstret hör nu till " + project.name)
-            } catch {
-                inform("Dokumentet har sparats. Kopplingen till Word kunde inte bekräftas.")
+            case .referenceUnconfirmed:
+                inform("Word-fönstret kopplades. Kontrollera sökvägen under Projektets resurser.")
+            case .remembered:
+                inform("Word-fönstret är kopplat och sökvägen sparad i " + project.name)
             }
         }
     }
