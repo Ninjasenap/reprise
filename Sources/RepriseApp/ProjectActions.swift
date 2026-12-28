@@ -233,7 +233,8 @@ extension AppDelegate {
     }
 
     func newDocument() throws {
-        guard !opening, ManagedWindow.trusted else { throw Desktop.Problem.noPermission }
+        guard !opening else { inform("Vänta tills öppningen är klar."); return }
+        guard ManagedWindow.trusted else { throw Desktop.Problem.noPermission }
         let project = desktop.active
         let visit = desktop.visit
         let revision = desktop.revision

@@ -170,15 +170,15 @@ package enum WordDocument {
     }
 
     package static func open(_ document: URL, stillCurrent: @MainActor () -> Bool) async throws -> ManagedWindow {
-        try await open(acquiring: { try LocalFile(document) }, stillCurrent: stillCurrent)
+        try await open(acquiring: { try LocalFile(document) }, created: false, stillCurrent: stillCurrent)
     }
 
     /// Use the original pin from creation, even if a different file now has the selected name.
     package static func open(_ created: Created, stillCurrent: @MainActor () -> Bool) async throws -> ManagedWindow {
-        try await open(acquiring: created.validatedFile, stillCurrent: stillCurrent)
+        try await open(acquiring: created.validatedFile, created: true, stillCurrent: stillCurrent)
     }
 
-    private static func open(acquiring acquire: @MainActor () throws -> LocalFile,
+    private static func open(acquiring acquire: @MainActor () throws -> LocalFile, created: Bool,
                              stillCurrent: @MainActor () -> Bool) async throws -> ManagedWindow {
         func checkScope() throws {
             guard !Task.isCancelled, stillCurrent() else { throw Failure.changed }
@@ -223,7 +223,9 @@ package enum WordDocument {
             try await pause()
         }
 
-        return try await resolve(validate: validate, lookup: {
+        try validate()
+        let fresh = created ? try ManagedWindow.newDocumentFilter(in: app) : nil
+        return try await resolve(fresh: fresh, validate: validate, lookup: {
             do {
                 guard let window = try ManagedWindow.verifiedDocument(in: app, file: document) else { return nil }
                 guard window.belongs(to: app), window.represents(document: document) else { throw Failure.uncertain }
@@ -257,11 +259,14 @@ package enum WordDocument {
     }
 
     /// An uncertain lookup aborts. Only a confirmed absence permits one open request.
-    static func resolve<Handle>(validate: () throws -> Void, lookup: () throws -> Handle?,
+    /// Created files require absence before the request and a previously unseen handle afterwards.
+    static func resolve<Handle>(fresh: ((Handle) -> Bool)? = nil,
+                                validate: () throws -> Void, lookup: () throws -> Handle?,
                                 request: () async throws -> Void) async throws -> Handle {
         try validate()
         if let existing = try lookup() {
             try validate()
+            guard fresh == nil else { throw Failure.uncertain }
             return existing
         }
         try validate()
@@ -270,6 +275,7 @@ package enum WordDocument {
         while ContinuousClock.now < deadline {
             try validate()
             if let window = try lookup() {
+                if let fresh, !fresh(window) { throw Failure.uncertain }
                 try validate()
                 return window
             }

@@ -101,6 +101,15 @@ public final class ManagedWindow {
         return Self.documentMatches(raw, document) && sameProcess
     }
 
+    /// Snapshot all handles, including windows that do not yet expose a document URL.
+    /// A later label on one of those windows cannot identify a newly created document.
+    static func newDocumentFilter(in app: NSRunningApplication) throws -> (ManagedWindow) -> Bool {
+        let baseline = try elements(in: app)
+        return { candidate in
+            candidate.belongs(to: app) && !baseline.contains { CFEqual($0, candidate.element) }
+        }
+    }
+
     package static func verifiedDocument(in app: NSRunningApplication, file: URL) throws -> ManagedWindow? {
         guard let launched = app.launchDate else { throw Failure.unavailable }
         var matches: [AXUIElement] = []
