@@ -5,9 +5,9 @@ import Testing
 @Suite struct ShortcutGuideTests {
     private let names = [
         "Hyper + D", "Hyper + K", "Hyper + 1", "Hyper + 2", "Hyper + 3", "Hyper + Z", "Hyper + W",
-        "Hyper + E", "Control + Command + K", "Hyper + 4", "Hyper + 6", "Hyper + P", "Hyper + F",
+        "Hyper + E", "Control + Command + K", "Hyper + 4", "Hyper + 6", "Hyper + P", "Hyper + F", "Hyper + G",
     ]
-    private let ids = Array(UInt32(1)...13)
+    private let ids = Array(UInt32(1)...14)
     private let gesture = "Håll Skift medan du drar ett fönster."
     private let inactiveHeading = "\n\nEj aktiva\n"
 
@@ -84,6 +84,19 @@ import Testing
             #expect(help.contains(item))
         }
         #expect(help.hasSuffix(inactiveHeading + names.joined(separator: ", ")))
+    }
+
+    @Test func zonePickerRouteRemainsWhenItsShortcutFails() {
+        let route = "Placera aktivt fönster → Välj zon…"
+        let hint = "Välj zon med siffror eller piltangenter. Retur placerar fönstret."
+        let registered = ShortcutGuide(failures: []).help(gesture: gesture)
+        #expect(registered.contains(route + "    Hyper + G\n"))
+        let failed = ShortcutGuide(failures: [14]).help(gesture: gesture)
+        #expect(failed.contains(route + "\n"))
+        #expect(failed.hasSuffix(inactiveHeading + "Hyper + G"))
+        let allFailed = ShortcutGuide(failures: ids).help(gesture: gesture)
+        #expect(allFailed.contains(route + "\n"))
+        for help in [registered, failed, allFailed] { #expect(help.contains(hint)) }
     }
 
     @Test func searchAndScopeGuidanceRemainAvailableWithoutKeys() {

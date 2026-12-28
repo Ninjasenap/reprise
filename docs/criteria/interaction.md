@@ -58,6 +58,10 @@ After writing a frame, a missing position or size may consume the existing place
 
 **ZONE-06** A keyboard-only route can place the focused window in a single zone. VoiceOver announces the zone name or number, display and outcome. Verify a drop in zone 2 and undo with no changes to any other window. Change focus while the menu is open or move the target to a different display. The original command must not redirect to that window or display.
 
+Press Hyper + G or choose **Välj zon…**. Show the numbered layout on the original window’s display without moving anything. Preview with the number row, keypad or arrows. On a twelve-zone grid type 1 then 2 and expect zone 12. An invalid pair clears the choice. Delete clears, Escape cancels and Return confirms a valid choice once. Repeat on a display left of the primary. Check announcements, labels, the dashed inactive Return key and the outlined chosen zone.
+
+Cancel on key window loss, a new left click or a screen or Space change. Invalidate outdated frames, workspace visits, catalogue revisions and display generations before placement. Confirm the original handle and focus again after reading its starting frame. If the shortcut is taken, keep the menu route and list the unavailable key in help.
+
 ## Proposed defaults and manual checks
 
 Try Hyper + D for hold and point, Hyper + K or Control + Command + K for keyboard mode. Hyper + E and Hyper + F should focus search immediately, filter as the user types, preview on Return and close on Escape without applying anything. Reject duplicate assignments. Preserve Alfred's Hyper + V. Try Shift alone for dragging and Hyper plus 1, 2, 3, 4 or 6 for centred focus, halves, 30/40/30, four columns or a three-column grid with two rows.

@@ -32,12 +32,14 @@ struct ShortcutGuide: Sendable {
             menu("Sök arbetsyta", searchKeys),
             "Koppla eller lossa fönster" + suffix(7),
             "Fönster här → Fäst på alla arbetsytor" + suffix(12),
+            "Placera aktivt fönster → Välj zon…" + suffix(14),
             "Ångra placering" + suffix(6)
         ]
 
         var controls = [
             "I Krans väljer du med pilarna. Retur byter direkt.",
-            "Tryck R för att först granska resurser och layout."
+            "Tryck R för att först granska resurser och layout.",
+            "Välj zon med siffror eller piltangenter. Retur placerar fönstret."
         ]
         if let key = label(1) { controls.append("Håll \(key), peka och släpp för att byta.") }
         if let key = label(3) { controls.append("\(key)  Zon 2 vid tre kolumner, annars zon 1.") }

@@ -33,7 +33,8 @@ final class HotKeys {
         hyperBinding(10, "4", kVK_ANSI_4),
         hyperBinding(11, "6", kVK_ANSI_6),
         hyperBinding(12, "P", kVK_ANSI_P),
-        hyperBinding(13, "F", kVK_ANSI_F)
+        hyperBinding(13, "F", kVK_ANSI_F),
+        hyperBinding(14, "G", kVK_ANSI_G)
     ]
 
     nonisolated static let names: [UInt32: String] = Dictionary(

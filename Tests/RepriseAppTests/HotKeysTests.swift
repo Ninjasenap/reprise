@@ -19,11 +19,12 @@ struct HotKeysTests {
 
     @Test func bindingsAreValidAndOrdered() throws {
         #expect(HotKeys.isValid(HotKeys.bindings))
-        #expect(HotKeys.bindings.map(\.id) == Array(1...13))
-        try #require(HotKeys.count == 13 && HotKeys.names.count == 13)
+        #expect(HotKeys.bindings.map(\.id) == Array(1...14))
+        try #require(HotKeys.count == 14 && HotKeys.names.count == 14)
         let physical = [kVK_ANSI_D, kVK_ANSI_K, kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_Z,
-                        kVK_ANSI_W, kVK_ANSI_E, kVK_ANSI_K, kVK_ANSI_4, kVK_ANSI_6, kVK_ANSI_P, kVK_ANSI_F]
-        let labels = ["D", "K", "1", "2", "3", "Z", "W", "E", "K", "4", "6", "P", "F"]
+                        kVK_ANSI_W, kVK_ANSI_E, kVK_ANSI_K, kVK_ANSI_4, kVK_ANSI_6, kVK_ANSI_P,
+                        kVK_ANSI_F, kVK_ANSI_G]
+        let labels = ["D", "K", "1", "2", "3", "Z", "W", "E", "K", "4", "6", "P", "F", "G"]
         let hyper = UInt32(controlKey | optionKey | shiftKey | cmdKey)
         for (index, binding) in HotKeys.bindings.enumerated() {
             #expect(binding.keyCode == UInt32(physical[index]))
@@ -31,6 +32,30 @@ struct HotKeysTests {
             let prefix = binding.id == 9 ? "Control + Command" : "Hyper"
             #expect(HotKeys.names[binding.id] == "\(prefix) + \(labels[index])")
         }
+    }
+
+    @Test func retryRegistersOnlyTheFailedZonePicker() {
+        var installed: [UInt32: UInt32] = [:]
+        var attempts: [UInt32] = []
+        let failures = HotKeys.registerMissing(HotKeys.bindings, installed: &installed) { binding in
+            attempts.append(binding.id)
+            return binding.id == 14 ? nil : binding.id
+        }
+        #expect(failures == [14])
+        #expect(attempts == HotKeys.bindings.map(\.id))
+        #expect(installed.count == HotKeys.count - 1 && installed[14] == nil)
+        #expect(ShortcutGuide(failures: failures).unavailable == ["Hyper + G"])
+
+        attempts.removeAll()
+        let remaining = HotKeys.registerMissing(HotKeys.bindings, installed: &installed) { binding in
+            attempts.append(binding.id)
+            return binding.id + 100
+        }
+        #expect(remaining.isEmpty && attempts == [14])
+        for binding in HotKeys.bindings {
+            #expect(installed[binding.id] == (binding.id == 14 ? 114 : binding.id))
+        }
+        #expect(ShortcutGuide(failures: remaining).unavailable.isEmpty)
     }
 
     @Test func guardRejectsCollisionsAndReservedChord() {

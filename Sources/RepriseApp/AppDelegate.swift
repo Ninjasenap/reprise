@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var failures: [UInt32] = []
     let notice = StatusNotice()
     let palette = ProjectPalette()
+    let zonePicker = ZonePickerController()
     var menuGeneration: UInt64 = 0
     let resourceOpening = ResourceOpening()
     var opening: Bool { resourceOpening.id != nil }
@@ -23,16 +24,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }, layout: { [weak self] screen in
         self?.desktop.active.template(for: screen.repriseKey) ?? .preset(.focus)
     }, allowed: { [weak self] window in
-        guard let self, !self.modal, !self.dial.visible, !self.palette.visible else { return false }
+        guard let self, !self.modal, !self.dial.visible, !self.palette.visible, !self.zonePicker.active else { return false }
         return self.desktop.allowed(window)
     }, drop: { [weak self] window, placement in
-        guard let self, !self.modal, !self.dial.visible, !self.palette.visible else { return }
+        guard let self, !self.modal, !self.dial.visible, !self.palette.visible, !self.zonePicker.active else { return }
         do { try self.desktop.place(window, in: placement) }
         catch Desktop.Problem.unsupported {
             self.inform("Appen bekräftade inte zonens storlek. Prova en bredare zon.")
         } catch { self.perform { throw error } }
     }, adjusted: { [weak self] window in
-        guard let self, !self.modal, !self.opening, !self.dial.visible, !self.palette.visible else { return }
+        guard let self, !self.modal, !self.opening, !self.dial.visible, !self.palette.visible, !self.zonePicker.active else { return }
         do { try self.desktop.recordAdjustment(window) }
         catch { self.inform("Kunde inte spara den manuella justeringen") }
     })
@@ -97,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func displaysChanged() {
         displayGeneration &+= 1
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
+        zonePicker.cancel()
         palette.cancel()
         notice.hide()
         dial.cancel()
@@ -116,6 +118,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard down else {
             if id == 1 { dial.release() }
             return
+        }
+        if zonePicker.active {
+            zonePicker.cancel()
+            if id == 14 { return }
         }
         checkPermission()
         if NSEvent.pressedMouseButtons & 1 != 0 {
@@ -138,6 +144,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             switch id {
+            case 14:
+                guard !opening else { inform("Vänta tills öppningen är klar."); return }
+                let input = PlacementInput.capture()
+                guard let target = desktop.zoneSelection(for: try desktop.front(), generation: displayGeneration)
+                else { throw Desktop.Problem.noWindow }
+                try showZonePicker(for: target, input: input)
             case 3:
                 guard let target = desktop.zoneSelection(for: try desktop.front(), generation: displayGeneration)
                 else { throw Desktop.Problem.noWindow }
@@ -156,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func showDial(held: Bool, review: Bool = false) {
         guard !review || (!held && !opening) else { return }
+        zonePicker.cancel()
         palette.cancel()
         drag.cancel()
         notice.hide()
@@ -180,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func switchTo(_ id: UUID) throws {
+        zonePicker.cancel()
         palette.cancel()
         drag.cancel()
         let input = PlacementInput.capture()
@@ -249,6 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        zonePicker.cancel()
         palette.cancel()
         notice.hide()
         drag.stop()

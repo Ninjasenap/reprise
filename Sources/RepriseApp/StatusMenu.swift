@@ -5,6 +5,7 @@ import RepriseMac
 extension AppDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let desktop else { return }
+        zonePicker.cancel()
         checkPermission()
         menuGeneration &+= 1
         menu.removeAllItems()

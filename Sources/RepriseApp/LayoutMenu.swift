@@ -131,6 +131,13 @@ extension AppDelegate {
         }
 
         let place = submenu("Placera aktivt fönster", in: menu)
+        let picker = add("Välj zon…" + guide.suffix(14), to: place) { owner in
+            guard let target, target.template == current else { throw Desktop.Problem.changed }
+            try owner.showZonePicker(for: target, input: .capture())
+        }
+        picker.isEnabled = target != nil && !opening
+        picker.toolTip = "Välj med siffror eller piltangenter. Retur placerar fönstret. Esc avbryter."
+        place.addItem(.separator())
         for (index, label) in Self.zoneLabels(for: current).enumerated() {
             add("\(index + 1). \(label)", to: place) { owner in
                 guard let target, target.template == current else { throw Desktop.Problem.changed }
@@ -212,7 +219,7 @@ extension AppDelegate {
     }
 
     /// Labels follow the frame order of a template: left to right, starting with the upper row.
-    private static func zoneLabels(for template: ZoneTemplate) -> [String] {
+    static func zoneLabels(for template: ZoneTemplate) -> [String] {
         let columns: [String]
         switch template.widths.count {
         case 2: columns = ["Vänster", "Höger"]

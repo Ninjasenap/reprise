@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 extension AppDelegate {
     func recall(initial: String = "", on requestedScreen: NSScreen? = nil) {
+        zonePicker.cancel()
         if palette.visible { palette.cancel(); return }
         guard !modal else { return }
         guard !opening else { inform("En arbetsyta öppnas redan."); return }

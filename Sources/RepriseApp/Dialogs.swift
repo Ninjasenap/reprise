@@ -20,6 +20,7 @@ extension AppDelegate {
     func withDialog<T>(_ body: () -> T?) -> T? {
         guard !modal else { return nil }
         return withDialogSequence {
+            zonePicker.cancel()
             drag.cancel()
             dial.cancel()
             palette.cancel()

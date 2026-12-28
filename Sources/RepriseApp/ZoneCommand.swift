@@ -8,13 +8,22 @@ struct ZoneCommand<Window: AnyObject, Display: AnyObject> {
     let window: Window
     let display: Display
     let generation: UInt64
+    let frame: CGRect
+    let visit: UUID
+    let revision: Int64
     let area: CGRect
     let project: UUID
     let template: ZoneTemplate
 
+    func matches(visit: UUID, revision: Int64, generation: UInt64) -> Bool {
+        self.visit == visit && self.revision == revision && self.generation == generation
+    }
+
     func destination(_ index: Int, on current: Display?, generation: UInt64, area: CGRect,
+                     frame: CGRect, visit: UUID, revision: Int64,
                      project: UUID, template: ZoneTemplate, eligible: (Window) -> Bool) -> CGRect? {
-        guard current === display, self.generation == generation, self.area == area,
+        guard matches(visit: visit, revision: revision, generation: generation),
+              current === display, self.area == area, self.frame == frame,
               self.project == project, self.template == template else { return nil }
         let frames = template.frames(in: area)
         guard frames.indices.contains(index), eligible(window) else { return nil }

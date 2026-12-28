@@ -21,11 +21,14 @@ When space permits, Kompass appears beside Krans after a pause of 420 ms by defa
 | Hyper + E or Hyper + F | Search workspaces and preview resources. |
 | Hyper + W | Link or unlink the focused standard window. |
 | Hyper + P | Pin a linked window across workspaces or unpin it from its owning workspace. |
+| Hyper + G | Preview the numbered zones, then move one focused window with Return. |
 | Hyper + 1 | Place the front window in the second zone of a three-column layout, otherwise the first. |
 | Hyper + 2 or Hyper + 3 | Arrange in halves or 30/40/30. |
 | Hyper + 4 or Hyper + 6 | Use four equal columns or two rows of 33/34/33. |
 | Hyper + Z | Undo the last placement in this workspace. Skip windows moved since. |
 | Shift while dragging (default) | Drop in a numbered zone. Release the modifier first to cancel. |
+
+For precise placement without dragging, press **Hyper + G**, release the keys and type a zone number or move with the arrows. The layout belongs to the focused window’s display. Numbering starts at the top left. For zone 12 type 1 then 2. Delete clears, Escape cancels and Return places only the original window. **Hyper + Z** undoes a confirmed placement. You can also use **Placera aktivt fönster** and **Välj zon…**, or select a specific zone from that menu. If the window has changed, select it again before retrying.
 
 In **Layout**, open **Zoner vid dragning** for the current workspace. Select **Skift**, **Alternativ**, **Skift + Alternativ**, **Kontroll + Alternativ** or **Av**. Hold just the selected keys while dragging. **Av** disables direct activation. Placement via the menu and the layout shortcuts below still works.
 

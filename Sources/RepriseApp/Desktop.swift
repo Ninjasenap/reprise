@@ -422,18 +422,29 @@ final class Desktop {
         guard let window, allowed(window), let frame = try? window.frame(),
               let display = screen(for: frame) else { return nil }
         return ZoneSelection(window: window, display: display, generation: generation,
-                             area: display.visibleFrame, project: active.id, template: active.template(for: display.repriseKey))
+                             frame: frame, visit: visit, revision: revision, area: display.visibleFrame,
+                             project: active.id, template: active.template(for: display.repriseKey))
     }
 
-    func place(_ selection: ZoneSelection, zone: Int, generation: UInt64) throws {
+    func place(_ selection: ZoneSelection, zone: Int, generation: UInt64,
+               input: PlacementInput = .capture()) throws {
         let current = selection.window
-        let display = screen(for: try current.frame())
-        guard let display, let destination = selection.destination(
+        guard input.unchanged, selection.matches(visit: visit, revision: revision, generation: generation)
+        else { throw Problem.changed }
+        let frame = try current.frame()
+        guard let display = screen(for: frame), let destination = selection.destination(
             zone, on: display, generation: generation, area: display.visibleFrame,
+            frame: frame, visit: visit, revision: revision,
             project: active.id, template: active.template(for: display.repriseKey),
             eligible: { allowed($0) && $0.stillFocused() }
         ) else { throw Problem.changed }
-        try apply([(current, destination)])
+        try apply([(current, destination)]) { window, prior in
+            // Never adopt a later move as the starting point for the approved command.
+            guard prior == selection.frame, window.stillFocused(), input.unchanged,
+                  self.screen(for: prior) === display, display.visibleFrame == selection.area,
+                  selection.matches(visit: self.visit, revision: self.revision, generation: generation)
+            else { throw Problem.changed }
+        }
         group.touch(current)
     }
 
