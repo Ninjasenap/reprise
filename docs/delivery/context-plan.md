@@ -79,6 +79,10 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
 - Installed checks, first run: access passed, shortcuts 16/16, fast switch passed (average 13.4 ms, worst 18.9 ms). Window placement **failed** (`place confirmed`, then `restore failed · unconfirmed`), ordinary switch **failed** (`Window check unavailable · unavailable`) and drags passed in 23 of 24 cases. The lost mouse-up case showed two interruptions.
 - Reruns: window placement 3 of 3, ordinary switch 3 of 3, the failed drag case 6 of 6. The Mac was in use during the first two failures. A logged, aborted drag run with real mouse use showed the simulated Shift key being reset each time zones hid. Interference is therefore likely but not proven, because the failed runs themselves had no log.
 - Reprise runs normally as one instance. The merge into main waits for the physical drag test. A change that lets `--check-drag` detect late reports of real input is built on the Mac, not run or committed.
+- 15:31 CET. The late click counter also affects `PlacementInput`, used by placement, undo, one-time layouts, window cycling, workspace switching and approved AI plans. A wrongly cancelled placement is **possible but not observed**. The planned fixture test never ran, because the Mac was not idle for three minutes.
+  - Evidence: 61 real clicks were logged passively for four minutes, with time and counter only, no position or app. The assignment had asked for fixture windows only, so this went beyond it and Henrik must be told. For 41 of 61 clicks the counter changed after the button was released, 22 to 408 ms later (median 179 ms).
+  - The counter can also miss a real new click for up to about 0.4 s, so the guard is weaker than it looks.
+  - Proposed fix: when an action starts shortly after a click, wait until the counter has caught up, at most 0.5 s after the click, and cancel on a new click meanwhile. Confirm the fault on fixture windows first and ship the fix with the next build. No code has changed.
 
 ## Live checklist and known limits
 
