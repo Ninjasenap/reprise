@@ -1,6 +1,6 @@
 # Workspace apps
 
-**Arbetsytans appar** in the status menu lets a workspace open selected signed apps after a switch. The confirmation covers both opening the app and linking its sole new window. There is no separate setting. Choosing **Glöm** withdraws both. Edge, Apple apps and background apps are excluded.
+**Arbetsytans appar** in the status menu lets a workspace open selected signed apps after a switch. The confirmation covers both opening the app and linking its sole new window. There is no separate setting. Choosing **Glöm** withdraws both. So does explicitly unlinking the app's window in that workspace with Hyper + W or the menu. Closing the window or app does not. A [saved window link](restore-links.md) is separate and never authorizes opening an app. Edge, Apple apps and background apps are excluded.
 
 ## Automatic linking
 

@@ -117,6 +117,39 @@ struct RestoreLinksTests {
         #expect(text?.hasPrefix("A är redan kopplat utan den sparade delningen.") == true)
     }
 
+    // MARK: Help text
+
+    @Test func helpDescribesAutomaticSavingAndRemoval() {
+        let text = AppDelegate.restoreLimits
+        #expect(text.contains("sparas kopplingen automatiskt"))
+        #expect(text.contains("uppdateras den sparade kopplingen"))
+        #expect(text.contains("glöms kopplingen och valet att öppna appen"))
+        #expect(text.contains("spara redan kopplade fönster från menyn"))
+        #expect(!text.contains("sparas inte automatiskt"))
+    }
+
+    /// The stored behaviour that the help text promises.
+    @Test func aSavedRuleFollowsSharingAndMovesUntilUnlinked() async throws {
+        try await withRoot { root in
+            let store = DurableStore(directory: root)
+            let links = AutoLink(store: store)
+            let a = UUID(), b = UUID(), id = "test.synthetic.one"
+            let other = try rule("test.synthetic.two", in: a)
+            try store.save([try rule(in: a), other], replacing: [])
+
+            let zones = [a: try zone(0), b: try zone()]
+            #expect(try links.follow(id, from: a, to: a, live: .init(shares: [b], zones: zones)))
+            #expect(try store.load() == [try rule(in: a, shares: [b], zones: zones), other])
+
+            #expect(try links.follow(id, from: a, to: b, live: .init(shares: [], zones: [:])))
+            #expect(try store.load() == [try rule(in: b), other])
+
+            #expect(try !links.remove(id, owner: a))
+            #expect(try links.remove(id, owner: b))
+            #expect(try store.load() == [other])
+        }
+    }
+
     // MARK: Service
 
     private func withRoot(_ body: @MainActor (URL) async throws -> Void) async throws {
@@ -213,6 +246,19 @@ struct RestoreLinksTests {
 
             try AppDelegate.forgetRestore(gone, service: service)
             #expect(try service.store.load() == [here])
+        }
+    }
+
+    @Test func theManualSaveRowRemainsAndMentionsAutomaticSaving() async throws {
+        _ = NSApplication.shared
+        try await withRoot { root in
+            let desktop = try Desktop(directory: root.appendingPathComponent("Catalogue", isDirectory: true))
+            let delegate = AppDelegate(testing: desktop)
+            let menu = NSMenu()
+            delegate.addSaveWorkspace(to: menu)
+            let row = try #require(menu.items.first)
+            #expect(row.title == "Spara arbetsytans kopplingar…" && row.isEnabled)
+            #expect(row.toolTip?.contains("sparas automatiskt") == true)
         }
     }
 

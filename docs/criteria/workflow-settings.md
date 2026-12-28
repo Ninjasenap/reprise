@@ -111,6 +111,19 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - Use zone 1 in Alfa and zone 3 in Beta, then switch five times. No duplicate window or cross-project layout change may appear.
 - If a move fails, restore the previous frame where safe and report the result. Removing Beta from the share leaves Alfa's assignment and the open window intact.
 
+## Persistent window links
+
+**LINK-01 Save on explicit link.** Linking a window with the shortcut or menu saves a rule without a prompt when the app is an ordinary signed app with a sole, unambiguous window. Saving never authorizes launching the app.
+
+- Test two windows, a failed signature check, a dedicated Edge window and an app whose rule belongs to another workspace. Each saves nothing and leaves existing rules unchanged. Any resulting link lasts for the session only.
+- Pins are not saved. Edge profile assignments and document references stay unchanged.
+- Manual saving still works for windows that are already linked.
+
+**LINK-02 Forget on explicit unlink.** Unlinking with the shortcut or menu deletes the matching saved rule and any matching launch-and-link approval, for that workspace only.
+
+- With the same app approved for launch in Alfa and Beta, unlink it in Alfa. Beta's entry must remain.
+- Closing the window, quitting the app, pruning stale links and quitting Reprise must keep both entries.
+
 ## Edge profiles
 
 **EDGE-01 Explicit assignment.** Users can assign a pre-existing Edge profile to a project and reuse it in several projects. Reprise never guesses from a name or account, and never creates, copies or deletes such a profile.

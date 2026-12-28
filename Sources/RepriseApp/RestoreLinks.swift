@@ -326,19 +326,23 @@ extension AppDelegate {
 // MARK: - Menu
 
 extension AppDelegate {
-    private static var restoreLimits: String {
+    static var restoreLimits: String {
         """
-        När Reprise har startats om och du är på arbetsytan där regeln sparades kan appens fönster kopplas igen, \
-        med samma delning och valda zoner. Appen måste redan vara igång och visa exakt ett vanligt fönster. \
-        Det kan alltså vara ett annat dokument än i dag. Om något är oklart kopplas inget, och regeln finns kvar.
+        När du själv kopplar ett fönster sparas kopplingen automatiskt om fönstret är appens enda och appen inte är \
+        sparad på en annan arbetsyta. Bara signerade appar direkt i mappen Program kan sparas, inte Edge, Apples \
+        appar eller bakgrundsappar. Fästa fönster sparas inte. Du kan också spara redan kopplade fönster från menyn.
 
-        Fönstret flyttas inte och får inte fokus när det kopplas. Valda zoner används vid nästa byte av arbetsyta. \
-        Fästa fönster sparas inte.
+        Ändrar du delning eller zoner, eller flyttar fönstret till en annan arbetsyta, uppdateras den sparade \
+        kopplingen. Det gäller inte om appen har flera kopplade fönster.
 
-        Om du kopplar loss eller flyttar fönstret, eller slutar dela det, används regeln inte igen förrän Reprise har \
-        startats om eller du sparar den på nytt. Senare ändringar av delning och zoner sparas inte automatiskt.
+        Kopplar du loss fönstret glöms kopplingen och valet att öppna appen på arbetsytan. Stänger du bara fönstret \
+        eller appen finns kopplingen kvar.
 
-        Bara signerade appar direkt i mappen Program kan väljas. Edge, Apples appar och bakgrundsappar ingår inte.
+        När Reprise har startats om och du är på arbetsytan kan fönstret kopplas igen, med sparad delning och valda \
+        zoner. Appen måste redan vara igång och visa exakt ett vanligt fönster. Det kan visa ett annat dokument än i \
+        dag. Om något är oklart kopplas inget, och regeln finns kvar.
+
+        Fönstret flyttas inte och får inte fokus när det kopplas. Valda zoner används vid nästa byte av arbetsyta.
         """
     }
 
@@ -366,7 +370,7 @@ extension AppDelegate {
             let title = same ? "\(front.appName) är redan sparat"
                 : saved == nil ? "Kom ihåg \(front.appName) på \(project.name)…"
                 : "Uppdatera regeln för \(front.appName)…"
-            // A saved rule can still be approved again after an explicit unlink in this run.
+            // A rule that could not follow a move or an ended share can be approved again in this run.
             let blocked = desktop.wasRemoved(id, from: project.id)
             add(same && blocked ? "Spara \(front.appName) på nytt…" : title, to: section) {
                 try $0.saveRestore(front, service: service)

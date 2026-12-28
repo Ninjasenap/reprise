@@ -75,23 +75,25 @@ final class ResumeRunner {
     }
 
     /// `prepare` runs immediately before each request, so it can record the state to compare with.
+    /// `approved` is asked again before opening and linking, since an unlink withdraws the approval.
     func run(_ apps: [ResumeApp], stillCurrent: @MainActor () -> Bool,
+             approved: @MainActor (ResumeApp) -> Bool = { _ in true },
              prepare: @MainActor () -> Link? = { nil }) async -> Result {
         var result = Result()
         for app in apps {
             guard !Task.isCancelled, stillCurrent() else { break }
             let key = app.bundleID.lowercased()
-            guard !running(app.bundleID), pending.insert(key).inserted else { continue }
+            guard !running(app.bundleID), approved(app), pending.insert(key).inserted else { continue }
             defer { pending.remove(key) }
             do {
                 let target = try await verify(app)
                 // Verification can take seconds. Check scope and duplicates again before the request.
                 guard !Task.isCancelled, stillCurrent() else { break }
-                guard !running(app.bundleID) else { continue }
+                guard !running(app.bundleID), approved(app) else { continue }
                 let link = prepare()
                 let process = try await open(app, target)
                 result.opened.append(target.name)
-                guard let link, let process, !Task.isCancelled, stillCurrent() else { continue }
+                guard let link, let process, !Task.isCancelled, stillCurrent(), approved(app) else { continue }
                 if await link(process) { result.linked.append(target.name) }
             } catch {
                 result.failed.append(app.bundleID)
@@ -193,9 +195,8 @@ final class RestoreSchedule {
 @MainActor
 final class ResumeService {
     static let shared = ResumeService(
-        store: ResumeStore(folder: URL.applicationSupportDirectory
-            .appendingPathComponent("Reprise", isDirectory: true)
-            .appendingPathComponent("Resume", isDirectory: true)),
+        store: ResumeStore(directory: URL.applicationSupportDirectory
+            .appendingPathComponent("Reprise", isDirectory: true)),
         runner: .live()
     )
 
@@ -221,11 +222,12 @@ final class ResumeService {
     }
 
     func start(_ apps: [ResumeApp], stillCurrent: @escaping @MainActor () -> Bool,
+               approved: @escaping @MainActor (ResumeApp) -> Bool = { _ in true },
                prepare: @escaping @MainActor () -> ResumeRunner.Link?,
                finished: @escaping @MainActor (ResumeRunner.Result) -> Void) {
         guard !apps.isEmpty else { return }
         task = Task { @MainActor [weak self, runner] in
-            let result = await runner.run(apps, stillCurrent: stillCurrent, prepare: prepare)
+            let result = await runner.run(apps, stillCurrent: stillCurrent, approved: approved, prepare: prepare)
             // A cancelled run may already have been replaced.
             guard !Task.isCancelled else { return }
             self?.task = nil
@@ -313,6 +315,8 @@ extension AppDelegate {
         }
         service.start(apps, stillCurrent: { [weak self] in
             self?.desktop.visit == visit && self?.desktop.active.id == project
+        }, approved: { [store = service.store] app in
+            store.stillApproves(app)
         }, prepare: { [weak self] in
             self?.prepareResumeLink()
         }, finished: { [weak self] result in

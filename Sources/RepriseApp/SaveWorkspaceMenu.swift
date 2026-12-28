@@ -41,7 +41,8 @@ extension AppDelegate {
         guard desktop != nil else { return }
         let row = add("Spara arbetsytans kopplingar…", to: menu) { try $0.reviewSaveWorkspace() }
         row.isEnabled = !opening && !modal
-        row.toolTip = "Granska och spara alla appfönster som hör till arbetsytan, inte bara det främsta."
+        row.toolTip = "Nya kopplingar sparas automatiskt när det går. "
+            + "Här kan du granska och spara arbetsytans redan kopplade fönster."
     }
 
     private func reviewSaveWorkspace() throws {

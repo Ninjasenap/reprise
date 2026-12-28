@@ -1,6 +1,20 @@
 # Saved window links
 
-**Sparade fönsterkopplingar** in the status menu lets the user save the front window's link as a rule for its app. After Reprise restarts, a matching window can be linked again with the saved sharing and per-workspace zones. Nothing is saved without confirmation, and pins are never saved.
+Linking an eligible window with Hyper + W or **Koppla eller lossa fönster** saves a rule for its app without a further prompt. After Reprise restarts, a matching window can be linked again. Saving a rule never authorizes Reprise to open the app. That requires a separate approval under [workspace apps](resume-apps.md).
+
+## What is saved automatically
+
+Only an explicit link by the user is saved, and only when all of these hold:
+
+- The app is an ordinary signed app directly in `/Applications`, running as a single copy. Its signature is verified before saving. Edge, Apple apps and background apps are excluded.
+- The linked window is the app's only window and can be identified without ambiguity.
+- No other workspace has a rule for the app. Another owner's rule is never replaced, including one left by a removed workspace.
+
+Otherwise the link lasts for the current session only. The dedicated project Edge window is always session only. Links created by a saved rule, workspace apps or an assistant plan do not create rules.
+
+**Spara arbetsytans kopplingar…** and **Sparade fönsterkopplingar** remain as a manual fallback for windows that are already linked but not saved, and for rules that could not be updated. Both ask for confirmation and apply the same eligibility rules.
+
+Pins are never saved. [Edge profile links](edge-profiles.md) and a workspace's saved document reference are separate settings. Linking or unlinking a window does not change them.
 
 A rule identifies an app, not a window. It contains the owner workspace ID, the bundle identifier, the signature identity, the IDs of shared workspaces and the chosen zones, including display ID and layout. Titles, documents, paths and window frames are not stored. The restored window may therefore show a different document.
 
@@ -21,10 +35,13 @@ Linking does not raise, activate, reveal, move or resize the window. Zones apply
 ## Existing links and removals
 
 - If the window is already linked, for example by the resume feature, its sharing is left alone. A notice points to **Använd sparad delning**, which requires confirmation and replaces the current sharing and zones.
-- After an explicit unlink, a move or an ended share, the rule is not used again until Reprise restarts or the user approves it again.
+- An explicit unlink with Hyper + W or the menu deletes the app's saved rule for that workspace. It also deletes that workspace's approval to open and link the app under **Arbetsytans appar**, if there is one. Rules and approvals owned by other workspaces are kept.
+- Closing the window or app, removing stale links and quitting Reprise are not unlinks. They keep the rule.
+- Changing sharing or a zone in the menu updates an existing rule without a prompt. Moving the window to another workspace moves the rule there, but not an approval under **Arbetsytans appar**. Without a saved rule, these changes last for the session only.
+- The rule is not updated if the app has several linked windows or saving fails. The live change still applies, a message explains this and the earlier rule remains. After a move or an ended share, that rule is not used again until Reprise restarts or the user approves it again.
+- Linking a reopened window by hand keeps the sharing and zones already in its rule, but does not apply them to the window. **Använd sparad delning** does.
 - Each rule is settled once per app process. Closing the linked window does not make Reprise adopt another window of that process. A relaunched app gets a new attempt.
-- Later changes to sharing or zones are not saved automatically. The menu offers an update.
-- **Glöm** removes a rule and leaves live links alone. Rules of deleted workspaces remain listed as **Borttagen arbetsyta** so they can be removed.
+- **Glöm** under **Sparade fönsterkopplingar** removes only the link rule and leaves live links alone. Rules of deleted workspaces remain listed as **Borttagen arbetsyta** so they can be removed.
 
 ## Limits
 
@@ -34,4 +51,11 @@ Linking does not raise, activate, reveal, move or resize the window. Zones apply
 
 ## Manual check
 
-Use a disposable signed app in `/Applications`. Save it with one share and a zone, restart Reprise and confirm the link, share and zone. Repeat with two windows, a second workspace active, a changed display, revoked access, an explicit unlink followed by switches, and typing in another app throughout. Only the first case and a later visit to the owner workspace may link, and focus must never move.
+Use a disposable signed app in `/Applications`.
+
+1. Link its only window with Hyper + W. Confirm that no prompt appears and one rule is listed. Restart Reprise and confirm the link.
+2. Add a share and a zone. Confirm that no prompt appears, then restart and confirm the link, share and zone.
+3. Close the window, quit the app and quit Reprise in turn. The rule must remain each time.
+4. Approve the app under **Arbetsytans appar**, then unlink its window. Both entries for this workspace must be gone, and entries for other workspaces unchanged. Restart and confirm that the app is neither opened nor linked.
+5. Link an app with two windows, and an app with a rule in another workspace. Neither may create or replace a rule.
+6. With a saved rule, restart with two windows, a second workspace active, a changed display and revoked access. A window may be linked only when every condition above holds, for example on a later visit to the owner workspace. Type in another app throughout. Focus must never move.

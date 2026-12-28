@@ -83,10 +83,13 @@ extension AppDelegate {
             add("Zoner vid dragning fungerar inte. Öppna menyn igen för ett nytt försök.", to: menu) { _ in }
                 .isEnabled = false
         }
-        add("Koppla eller lossa fönster" + shortcuts.suffix(7), to: menu) { owner in
+        let binding = add("Koppla eller lossa fönster" + shortcuts.suffix(7), to: menu) { owner in
             guard let front else { throw Desktop.Problem.noWindow }
             try owner.toggleWindowBinding(front)
-        }.isEnabled = front != nil
+        }
+        binding.isEnabled = front != nil
+        binding.toolTip = "En vanlig signerad app med ett enda tydligt fönster sparas när du kopplar det. "
+            + "Lossar du fönstret glöms kopplingen och valet att öppna appen på den här arbetsytan."
         let local = submenu("Fönster här", in: menu)
         if windows.isEmpty { add("Inga kopplade fönster", to: local) { _ in }.isEnabled = false }
         for window in windows {
