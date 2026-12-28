@@ -3,7 +3,7 @@
 Working checklist, 28 December 2026. Start with this file on every resumption.
 Baseline: `5238df8` on `feat/automatic-window-links`. The installed app at planning time was `7f9f0f4`. Work on `feat/context-workflows`. Keep version and build numbers unchanged.
 
-**Resume here:** The zone fix `79cc410` is installed and Henrik reports that it works with a physical mouse. Merge PR 1 into main once CI passes on this commit. Then finish P7 with two windows, shares, the MCP dialog, the second display and an Edge test profile. Henrik has given standing approval to push, merge and install once verification has passed. See [Claude Code handoff](../../CLAUDE.md) for the working rules. Its installed-app details describe the previous build. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
+**Resume here:** The zone fix `79cc410` is installed and works for Henrik with a physical mouse. Merge PR 1 into main once CI passes. Fix the unlinked Edge window that a workspace switch minimizes, and the switch that fails with a linked Edge window. Then review `2aeef4b` with those fixes, build once and install. Remaining P7 items are listed below. Henrik has given standing approval to push, merge and install once verification has passed. See [Claude Code handoff](../../CLAUDE.md) for the working rules. Its installed-app details describe the previous build. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
 
 ## Delivery order
 
@@ -84,6 +84,19 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
   - The counter can also miss a real new click for up to about 0.4 s, so the guard is weaker than it looks.
   - Proposed fix: when an action starts shortly after a click, wait until the counter has caught up, at most 0.5 s after the click, and cancel on a new click meanwhile. Confirm the fault on fixture windows first and ship the fix with the next build. No code has changed.
 - 16:21 CET. Henrik tried the zones with a physical mouse and reports: "Det verkar fungera nu. jag får inte några fel längre." He did not name the apps or cases, so windows leaving macOS tiling, Stage Manager and an auto-hidden menu bar stay untested. The merge condition is met apart from CI on this commit.
+- 16:22 CET. Henrik permitted a new Edge profile for testing and stated the requirement: "samma profil kan tillhöra flera olika workspaces, eller ingen eller bara en." Two profiles must also be able to stay open with only one linked. The saved model supports this. One gap was found in the source: a workspace profile never opened on a switch if any Edge process was already running.
+- 16:30 CET. The gap is closed by a separate opt-in per workspace in local commit `2aeef4b` (1,611 tests, 1,610 passed, 1 skipped, source check passed). It is not pushed, reviewed, installed or tried in Edge. If the option is used, an older Reprise cannot read `profiles.sqlite`.
+- 16:49 to 16:57 CET. Live checks on the installed `79cc410` build while Henrik left the Mac idle:
+  - **Failed:** an unlinked Edge window was minimized on a workspace switch and did not come back, in both rounds. This was Henrik's own window. It was restored by hand. It contradicts WS-02a and an earlier claim by the lead based on source review. Cause unknown.
+  - **Failed:** a switch with the linked Edge test window did not complete, because its Dock state could not be confirmed.
+  - **Failed:** "Välj bland profiler på datorn…" reports that the Edge folder cannot be read. The same scan works from another process. Cause unknown. Adding a profile by name works.
+  - Passed: 6 of 6 zone drops across both displays, visible 26 to 56 ms after Shift. A seventh attempt was discarded because the test window was covered.
+  - Passed: one Edge profile saved on two, one and no workspaces.
+  - Passed: MCP refused a wrong code and exposed nothing before, during or after a cancelled review. Approval and stale plan rejection need Henrik.
+  - `PlacementInput`: 0 cancelled placements in 36 attempts (12 button, 12 menu, 12 control). The suspected fault is not confirmed, so the code stays unchanged.
+  - Not tested: two windows in one app, since neither test app offers a second window, and a dismissed suggestion, since it needs a saved rule in one of Henrik's workspaces.
+  - Left behind: the empty Edge profile `Profile 90`, not signed in or managed, and an empty profile link file. Henrik now has a saved window link that must survive the next swap.
+- 16:57 CET. CI on `149b60f` was cancelled by GitHub after 15 minutes without a macOS runner. No test ran. The same applies to `1aa5dcf`.
 
 ## Live checklist and known limits
 
