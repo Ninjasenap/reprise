@@ -4,7 +4,7 @@ import Foundation
 /// validation. The read and write closures use true for a minimized window.
 @MainActor
 public final class WindowGroup<Handle: AnyObject> {
-    public enum Failure: Error { case busy, unconfirmedWrite }
+    public enum Failure: Error { case busy, unconfirmedWrite, invalidMove }
 
     private enum Minimization { case unowned, owned, uncertain }
 
@@ -53,6 +53,34 @@ public final class WindowGroup<Handle: AnyObject> {
 
     public func windows(in id: UUID) -> [Handle] {
         entries.filter { $0.workspace == id }.map(\.handle)
+    }
+
+    /// The caller verifies focus and supplies the active source. Transfer only after hiding succeeds.
+    public func move(
+        _ handle: Handle, from source: UUID, to target: UUID,
+        read: (Handle) throws -> Bool, write: (Handle, Bool) throws -> Void
+    ) throws {
+        guard !switching else { throw Failure.busy }
+        guard source != target, let entry = entries.first(where: { $0.handle === handle }),
+              entry.workspace == source else { throw Failure.invalidMove }
+        switching = true
+        defer { switching = false }
+        guard try !read(handle) else { throw Failure.invalidMove }
+
+        entry.state = .uncertain
+        var pendingHide = true
+        do {
+            try write(handle, true)
+            pendingHide = false
+            guard try read(handle) else { throw Failure.unconfirmedWrite }
+        } catch {
+            // A throwing setter may still minimize after the rollback read.
+            recover(entry, to: false, pendingHide: pendingHide, read: read, write: write)
+            throw error
+        }
+        entry.state = .owned
+        entry.workspace = target
+        touch(handle)
     }
 
     public func transition(

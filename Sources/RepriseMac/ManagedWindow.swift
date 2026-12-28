@@ -115,6 +115,10 @@ public final class ManagedWindow {
         return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .invalidUIElement
     }
 
+    func belongs(to candidate: NSRunningApplication) -> Bool {
+        candidate.isEqual(app) && candidate.processIdentifier == pid && candidate.launchDate == launched
+    }
+
     func matches(_ candidate: AXUIElement, owner: pid_t) -> Bool {
         owner == pid && CFEqual(element, candidate) && alive
     }

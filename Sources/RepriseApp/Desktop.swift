@@ -13,6 +13,7 @@ final class Desktop {
     }
 
     private let group = WindowGroup<Window>()
+    let browser = ProjectBrowser()
     private let storage: URL
     private(set) var book: ProjectBook
     private var undo: [Change] = []
@@ -22,6 +23,7 @@ final class Desktop {
     enum Problem: String, LocalizedError {
         case noWindow = "Välj först ett vanligt fönster i en annan app."
         case wrongOwner = "Det fönstret hör till en annan arbetsyta."
+        case protectedProfile = "Projektets Edge-profil hör till sin egen arbetsyta."
         case inUse = "Koppla loss arbetsytans fönster innan du tar bort den."
         case incomplete = "Några fönster kunde inte återställas. Kontrollera Dock."
         case unsupported = "Appen kunde inte bekräfta placeringen. Reprise försökte återställa den."
@@ -92,8 +94,29 @@ final class Desktop {
             group.detach(current)
             return "\(current.appName) har kopplats loss"
         }
+        if let source = browser.sessionOwner(of: current), source != book.active { throw Problem.protectedProfile }
         group.bind(current, to: book.active)
         return "\(current.appName) tillhör nu \(active.name)"
+    }
+
+    /// Capture the exact linked window when the menu opens. A delayed click cannot
+    /// silently act on a different foreground window.
+    func moveCandidate() -> Window? {
+        guard let current = try? front(), group.owner(of: current) == book.active,
+              browser.sessionOwner(of: current) == nil else { return nil }
+        return current
+    }
+
+    func move(_ current: Window, from source: UUID, to target: UUID) throws {
+        guard source == book.active, source != target, book.projects.contains(where: { $0.id == target }),
+              group.owner(of: current) == source else { throw Problem.changed }
+        guard browser.sessionOwner(of: current) == nil else { throw Problem.protectedProfile }
+        guard current.stillFocused() else { throw Problem.noWindow }
+        try group.move(current, from: source, to: target, read: { try $0.minimized() }, write: { window, hide in
+            if hide && !window.stillFocused() { throw Problem.noWindow }
+            try window.setMinimized(hide)
+        })
+        undo.removeAll { $0.handle.same(as: current) }
     }
 
     func bindProjectWindow(_ handle: Window, to id: UUID) throws {

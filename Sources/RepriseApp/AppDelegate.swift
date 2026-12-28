@@ -11,7 +11,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var failures: [UInt32] = []
     private var toast: Task<Void, Never>?
     private var screenBeforeMenu: NSScreen?
-    private let browser = ProjectBrowser()
     private var opening = false
     private var monitoring = false
     private var modal = false
@@ -197,6 +196,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add("Aktivera fönsterstyrning…", to: menu) { $0.explainAccess() }
         }
         add("Koppla eller lossa fönster    Hyper + W", to: menu) { $0.inform(try desktop.toggleBinding()) }
+        let move = submenu("Flytta kopplat fönster till…", in: menu)
+        if let current = desktop.moveCandidate() {
+            let source = desktop.active.id
+            for destination in items where destination.id != source {
+                let row = add(destination.project.name, to: move) { owner in
+                    owner.drag.cancel()
+                    try desktop.move(current, from: source, to: destination.id)
+                    owner.inform("Flyttat till " + destination.project.name)
+                }
+                row.toolTip = current.appName + " · Du stannar på " + desktop.active.name
+                row.image = NSImage(systemSymbolName: destination.project.symbol, accessibilityDescription: nil)
+            }
+            if move.items.isEmpty { add("Skapa först en annan arbetsyta", to: move) { _ in }.isEnabled = false }
+        } else {
+            add("Välj ett kopplat fönster utan projektprofil", to: move) { _ in }.isEnabled = false
+        }
         add("Öppna projektets Edge-fönster", to: menu) { $0.openBrowser() }
             .isEnabled = !opening && ManagedWindow.trusted
         let layout = submenu("Standardlayout", in: menu)
@@ -278,7 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             defer { opening = false }
             do {
-                let window = try await browser.open(project: id)
+                let window = try await desktop.browser.open(project: id)
                 guard !modal, !dial.visible, desktop.active.id == id else {
                     inform("Arbetsytan ändrades. Kontrollera Edge.")
                     return
@@ -321,6 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         D  Håll ned, peka och släpp för att byta.
         K  Öppna Krans. Välj med pilar och Retur.
         W  Koppla eller lossa det främsta fönstret.
+        Flytta ett kopplat fönster i menyn. Du stannar kvar på samma arbetsyta.
         E  Ta fram ett projekt med namn.
         1  Placera i mitten eller första halvan.
         2  Ordna i halvor.

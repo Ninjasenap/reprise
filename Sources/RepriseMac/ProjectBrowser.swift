@@ -33,6 +33,11 @@ public final class ProjectBrowser {
 
     public init() {}
 
+    /// Keep all windows of a known dedicated browser instance with that project's profile.
+    package func sessionOwner(of window: ManagedWindow) -> UUID? {
+        sessions.first { window.belongs(to: $0.value.app) }?.key
+    }
+
     public func open(project: UUID) async throws -> ManagedWindow {
         guard ManagedWindow.trusted else { throw Failure.permission }
         try Task.checkCancellation()

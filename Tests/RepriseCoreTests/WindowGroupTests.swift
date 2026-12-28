@@ -42,6 +42,114 @@ struct WindowGroupTests {
         #expect(group.all.map(\.number) == [2])
     }
 
+    @Test func moveTransfersOnlyOneWindowAfterReadback() throws {
+        let moving = Window(1), other = Window(2), manual = Window(3, minimized: true)
+        group.bind(moving, to: source)
+        group.bind(other, to: source)
+        group.bind(manual, to: target)
+        var writes: [Bool] = []
+        func write(_ window: Window, _ hidden: Bool) {
+            #expect(window === moving)
+            writes.append(hidden)
+            window.minimized = hidden
+        }
+        try group.move(moving, from: source, to: target, read: {
+            #expect($0 === moving && group.owner(of: moving) == source)
+            return $0.minimized
+        }, write: write)
+        #expect(writes == [true])
+        #expect(moving.minimized && !other.minimized && manual.minimized)
+        #expect(group.windows(in: source).map(\.number) == [2])
+        #expect(group.windows(in: target).map(\.number) == [1, 3])
+        #expect(group.releaseAll(read: { $0.minimized }, write: write) == 0)
+        #expect(writes == [true, false])
+        #expect(!moving.minimized && manual.minimized)
+    }
+
+    @Test func invalidMovesHaveNoEffect() throws {
+        let bound = Window(1), missing = Window(2), manual = Window(3, minimized: true)
+        group.bind(bound, to: source)
+        group.bind(manual, to: source)
+        for (window, from, to) in [(missing, source, target), (bound, target, source),
+                                   (bound, source, source), (manual, source, target)] {
+            do {
+                try group.move(window, from: from, to: to, read: {
+                    #expect($0 === manual)
+                    return $0.minimized
+                }, write: { _, _ in Issue.record("Unexpected write") })
+                Issue.record("Expected an invalid move")
+            } catch WindowGroup<Window>.Failure.invalidMove {}
+        }
+        #expect(group.windows(in: source).map(\.number) == [3, 1])
+        #expect(group.windows(in: target).isEmpty)
+        #expect(group.releaseAll(read: { $0.minimized }, write: { _, _ in Issue.record("Unexpected release") }) == 0)
+    }
+
+    @Test func moveBlocksReentryAndRequiresReadback() throws {
+        let window = Window(1)
+        group.bind(window, to: source)
+        do {
+            try group.move(window, from: source, to: target, read: { $0.minimized }, write: { _, _ in
+                do {
+                    try group.move(window, from: source, to: target, read: { $0.minimized },
+                                   write: { _, _ in Issue.record("Unexpected nested write") })
+                    Issue.record("Expected a busy group")
+                } catch WindowGroup<Window>.Failure.busy {}
+            })
+            Issue.record("Expected failed readback")
+        } catch WindowGroup<Window>.Failure.unconfirmedWrite {}
+        #expect(group.owner(of: window) == source && !window.minimized)
+        window.minimized = true
+        #expect(group.releaseAll(read: { $0.minimized }, write: { $0.minimized = $1 }) == 0)
+        #expect(window.minimized)
+    }
+
+    @Test(arguments: [true, false])
+    func partiallyAppliedMoveRestoresNowOrOnRelease(offline: Bool) throws {
+        let window = Window(1)
+        group.bind(window, to: source)
+        var unavailable = false
+        func read(_ handle: Window) throws -> Bool {
+            if unavailable { throw Fault.read }
+            return handle.minimized
+        }
+        do {
+            try group.move(window, from: source, to: target, read: read, write: {
+                $0.minimized = $1
+                if $1 {
+                    unavailable = offline
+                    throw Fault.write
+                }
+            })
+            Issue.record("Expected a failed move")
+        } catch Fault.write {}
+        #expect(group.owner(of: window) == source)
+        #expect(window.minimized == offline)
+        #expect(group.releaseAll(read: read, write: { _, _ in Issue.record("Unexpected write") }) == (offline ? 1 : 0))
+        unavailable = false
+        #expect(group.releaseAll(read: read, write: { $0.minimized = $1 }) == 0)
+        #expect(!window.minimized)
+    }
+
+    @Test func failedMoveCanStillMinimizeLate() throws {
+        let window = Window(1)
+        group.bind(window, to: source)
+        var finish: (() -> Void)?
+        do {
+            try group.move(window, from: source, to: target, read: { $0.minimized }, write: { handle, value in
+                finish = { handle.minimized = value }
+                throw Fault.write
+            })
+            Issue.record("Expected a failed move")
+        } catch Fault.write {}
+        #expect(group.owner(of: window) == source && !window.minimized)
+        let complete = try #require(finish)
+        complete()
+        #expect(window.minimized)
+        try group.transition(to: source, read: { $0.minimized }, write: { $0.minimized = $1 }, commit: {})
+        #expect(!window.minimized && group.owner(of: window) == source)
+    }
+
     @Test func roundTripRestoresMostRecentLastAndRespectsUserMinimization() throws {
         let a = Window(1), b = Window(2), c = Window(3), user = Window(4, minimized: true)
         for window in [a, b, user] { group.bind(window, to: source) }
