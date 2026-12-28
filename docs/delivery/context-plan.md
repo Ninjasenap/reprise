@@ -3,7 +3,7 @@
 Working checklist, 28 December 2026. Start with this file on every resumption.
 Baseline: `5238df8` on `feat/automatic-window-links`. The installed app at planning time was `7f9f0f4`. Work on `feat/context-workflows`. Keep version and build numbers unchanged.
 
-**Resume here:** P7 live persistence and detach. See [Claude Code handoff](../../CLAUDE.md). Start the installed 8bc43f0 normally if stopped. Standalone access and fixture checks passed. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
+**Resume here:** Fix the surface check that blocked automatic saving (13:20 entry), then repeat P7 live persistence and detach. See [Claude Code handoff](../../CLAUDE.md). Start the installed 8bc43f0 normally if stopped. Standalone access and fixture checks passed. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
 
 ## Delivery order
 
@@ -45,6 +45,9 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
 - 13:04 CET. Baseline verified. On the development Mac (macOS 27.4, Xcode 27.0) at `9f00995`, 1,635 tests in total: 1,634 passed, 0 failed and 1 skipped. The skipped test is `unboundInstalledAppsCannotRouteChat()`, which needs `REPRISE_TEST_INSTALLS=1`. The same source checks passed on a clean checkout in GitHub Actions for draft pull request 1.
 - The installed app has the expected CDHash `aca715df…2f11` and passes strict signature verification. Standalone access is available. One normal instance was started at 12:59. There were six workspaces, no saved link rules and no launch approvals before testing.
 - 13:07 CET. P7 link test started with Custom Video Speed for YouTube (`co.eluni.Custom-Video-Speed-for-YouTube`), a disposable Mac App Store app with one window. Hyper + W was sent once. The saved rule and restart have not been checked yet. The computer-use tools cannot resolve Reprise itself, so its menu and dialogs need another route or Henrik.
+- 13:20 CET. **P7 link test failed at its first step.** Hyper + W reached Reprise, but no saved rule was written: neither `links.sqlite` nor `resume.sqlite` exists. The test app still has one visible window. The notice text was not read. Its size and four-second duration fit the message that a sole visible window could not be confirmed, so the live link is inferred, not observed. Reprise was not restarted.
+- Likely cause: `ManagedWindow.verifySurfaces` refuses two kinds of off-screen surface in the test app. One is 500 × 500 points at (0, 940). The other is four menu bar surfaces on the built-in display, 39 points high where Reprise computes 38 and accepts only 37 or 38. The same rule refused all 13 ordinary running apps with surfaces, and 9 of them had the 500-point surface. Some refusals may be correct, for example a real window on another Space.
+- The check also guards restore, workspace apps, suggestions and Edge recovery, so those live rows wait for the fix. `BrowserSurfacesTests` refuses the 500-point surface on purpose. Do not allow it by size and position alone. Next: measure what separates it from a real window on another Space, then fix with failing tests first.
 
 ## Live checklist and known limits
 
