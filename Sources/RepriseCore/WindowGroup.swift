@@ -105,6 +105,27 @@ public final class WindowGroup<Handle: AnyObject> {
         touch(handle)
     }
 
+    /// A keyboard command needs the focused window's screen even for an unlinked
+    /// window. Verify the same handle after the potentially blocking frame read.
+    package func focusedDisplay<Display>(
+        in workspace: UUID, candidate: () -> Handle?, display: (Handle) -> Display?,
+        verified: (Handle) -> Bool, fallback: () -> Display?
+    ) -> Display? {
+        let start = focusRevision
+        guard !switching, let handle = candidate() else { return fallback() }
+        let screen = display(handle)
+        guard let result = screen ?? fallback() else { return nil }
+        // Verify after screen resolution. A failed check can use the fallback,
+        // never the stale candidate's screen or a second window lookup.
+        guard verified(handle) else { return screen == nil ? result : fallback() }
+
+        // Even a detach and reattach of the same handle invalidates promotion.
+        if focusRevision == start, entries.first?.handle !== handle, owner(of: handle) == workspace {
+            touch(handle)
+        }
+        return result
+    }
+
     public func windows(in id: UUID) -> [Handle] {
         entries.filter { $0.workspace == id }.map(\.handle)
     }

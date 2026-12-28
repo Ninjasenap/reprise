@@ -174,9 +174,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         palette.cancel()
         drag.cancel()
         notice.hide()
-        let mouseScreen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
-        guard let display = held ? mouseScreen : currentScreen() else { return }
-        desktop.rememberFocus()
+        let display: NSScreen
+        if held {
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) else { return }
+            display = screen
+            desktop.rememberFocus()
+        } else {
+            guard let screen = desktop.dialScreen() else { return }
+            display = screen
+        }
         let items = desktop.items(display: display.repriseKey)
         let active = desktop.active.id
         dial.isBusy = { [weak self] in

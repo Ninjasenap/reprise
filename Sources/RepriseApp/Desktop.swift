@@ -217,6 +217,21 @@ final class Desktop {
         })
     }
 
+    /// Resolve the keyboard dial and update focus order in this event only.
+    func dialScreen() -> NSScreen? {
+        func fallback() -> NSScreen? { NSScreen.main ?? NSScreen.screens.first }
+        guard Window.trusted, let app = NSWorkspace.shared.frontmostApplication else { return fallback() }
+        let original = visit
+        return group.focusedDisplay(in: book.active, candidate: {
+            guard let window = try? Window.focused(in: app) else { return nil }
+            return self.canonical(window)
+        }, display: { window in
+            (try? window.frame()).flatMap { self.screen(for: $0) }
+        }, verified: { window in
+            window.stillFocused() && window.belongs(to: app) && self.visit == original
+        }, fallback: fallback)
+    }
+
     func needsProfileReview(_ window: Window) -> Bool {
         group.owner(of: canonical(window)) == nil && browser.needsProfileCheck(window)
     }
