@@ -22,9 +22,13 @@ Reprise must support these interactions offline, without an AI agent. Key assign
 
 Choose Shift (default), Option, Shift + Option, Control + Option or off per workspace. The menu must show the current choice with text and a check mark. Ignore Caps Lock and numeric pad flags. Reject other extra modifiers. Test direct drags with all choices and repeat with a latched layout shortcut, including when direct activation is off.
 
+Simulate an unavailable mouse monitor despite current permission. Show a readable status and retry at the next permission check. Never add duplicate monitors. Revoking permission stops monitoring and cancels work.
+
 **ZONE-02** For a modifier-only drag, releasing that modifier cancels the preview. In either mode, Escape cancels the drop, and dropping outside all targets has no snap effect. Ordinary dragging, text selection and file dragging remain unaffected. Changing the setting or workspace mid-drag cancels any pending placement. Escape, a layout shortcut, Shift or any observed part of the selected combination disqualifies a drag from learning. Removing a display during a drag dismisses the overlay and keeps the window reachable.
 
 **ZONE-03** Users can resize boundaries visually, name layouts and set per-display defaults. During a drag, a layout shortcut takes precedence and keeps the selected zones visible after key release until mouse-up or Escape. Outside a drag it arranges recently focused eligible windows on the active display in the active workspace. Leave surplus windows untouched and unused zones empty. Follow AI-03 for temporary overrides.
+
+Press a layout shortcut after the first drag event but before the window reports motion. Keep the latest request for this press only. Show it as soon as motion and focus are verified while the button is down, even if the shortcut keys have been released. An unverified request at mouse-up must produce no placement or learning, including when Shift is held.
 
 **ZONE-04** Respect the usable screen frame, including Dock and menu bar exclusions. With zero gaps and 5120 usable points, a 30/40/30 layout gives widths of 1536, 2048 and 1536. Place the active window centrally, the previous one left and the third right. Rounding on scaled displays must leave no unintended overlap or gap.
 
@@ -35,6 +39,8 @@ For a saved default, enter `Spara layout 26/37/37 som Fördelning`. Check the nu
 **ZONE-05** One undo per drop or arrangement restores affected frames and displays subject to AI-05. Skip incompatible or unavailable windows and report them. Never substitute another project's window. A rounded placement uses the confirmed frame for undo. If a batch fails and rollback is incomplete, replace the previous undo action with only the safely retryable changes from that batch. A complete rollback preserves an earlier undo. Test a transient failure on the first window during rollback of a failed second move, then a later manual adjustment before retry. A delayed frame at a screen edge may enable preview but never qualifies as the sole evidence of a drop.
 
 When the first frame read starts after the pointer has moved, a secondary anchor may confirm motion for that same handle. Require a stable pointer through the initial read, strict subsequent translation and two equal release frames. Reject unrelated changes, resizes and input after mouse-up. Keep the first observed frame for undo. A late initial read cannot reconstruct an earlier unobserved position.
+
+A missing position or size during a drop may be retried on the same focused handle within the existing time and attempt limits. A gap breaks consecutive-frame evidence. A malformed frame, size change, focus loss or new press aborts. A complete intervening click also invalidates a delayed manual learning observation.
 
 **ZONE-06** A keyboard-only route can place the focused window in a single zone. VoiceOver announces the zone name or number, display and outcome. Verify a drop in zone 2 and undo with no changes to any other window. Change focus while the menu is open or move the target to a different display. The original command must not redirect to that window or display.
 

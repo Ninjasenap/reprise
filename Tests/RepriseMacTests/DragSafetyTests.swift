@@ -19,9 +19,11 @@ struct DragSafetyTests {
     }
 
     @Test func escapeOrAnotherPressCancelsEvenAfterSlowWindowChecks() {
-        #expect(DragSafety.canFinish(escape: false, leftDown: false))
-        #expect(!DragSafety.canFinish(escape: true, leftDown: false))
-        #expect(!DragSafety.canFinish(escape: false, leftDown: true))
+        #expect(DragSafety.canFinish(escape: false, leftDown: false, press: 7, current: 7))
+        #expect(!DragSafety.canFinish(escape: true, leftDown: false, press: 7, current: 7))
+        #expect(!DragSafety.canFinish(escape: false, leftDown: true, press: 7, current: 7))
+        #expect(!DragSafety.canFinish(escape: false, leftDown: false, press: 7, current: 8))
+        #expect(!DragSafety.canFinish(escape: false, leftDown: false, press: .max, current: 0))
     }
 
     @Test func translationAcrossDisplaysAllowsSmallRoundingDifferences() {

@@ -15,7 +15,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let resourceOpening = ResourceOpening()
     var opening: Bool { resourceOpening.id != nil }
     private(set) var displayGeneration: UInt64 = 0
-    private var monitoring = false
     var modal = false
     var reviewingDialogs = false
     private let directory = URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
@@ -82,11 +81,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func checkPermission() {
-        let trusted = ManagedWindow.trusted
-        if trusted != monitoring {
-            if trusted { drag.start() } else { drag.stop() }
-            monitoring = trusted
-        }
+        Self.syncDragMonitor(
+            trusted: ManagedWindow.trusted,
+            monitoring: drag.monitoring,
+            start: drag.start,
+            stop: drag.stop
+        )
+    }
+
+    /// Uses the actual monitor state so a failed start is retried on the next check.
+    static func syncDragMonitor(trusted: Bool, monitoring: Bool, start: () -> Void, stop: () -> Void) {
+        guard trusted != monitoring else { return }
+        if trusted { start() } else { stop() }
     }
 
     @objc private func displaysChanged() {

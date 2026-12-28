@@ -217,9 +217,22 @@ public final class ManagedWindow {
     }
 
     public func frame() throws -> CGRect {
+        guard let frame = try readFrame() else { throw Failure.unavailable }
+        return frame
+    }
+
+    /// Only a missing AX reading is retryable. Malformed data remains a hard
+    /// failure even if a later read might produce a plausible rectangle.
+    func readFrame() throws -> CGRect? {
         guard alive else { throw Failure.unavailable }
-        let position = try value(kAXPositionAttribute, .cgPoint)
-        let size = try value(kAXSizeAttribute, .cgSize)
+        let position: AXValue
+        let size: AXValue
+        do {
+            position = try value(kAXPositionAttribute, .cgPoint)
+            size = try value(kAXSizeAttribute, .cgSize)
+        } catch Failure.unavailable {
+            return nil
+        }
         var frame = CGRect.zero
         guard AXValueGetValue(position, .cgPoint, &frame.origin),
               AXValueGetValue(size, .cgSize, &frame.size), Self.valid(frame) else {

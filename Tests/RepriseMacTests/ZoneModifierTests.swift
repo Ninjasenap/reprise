@@ -102,7 +102,7 @@ struct ZoneModifierTests {
         #expect(placement?.destination == CGRect(x: 0, y: 0, width: 500, height: 800))
         #expect(drag.drop(at: point, in: area, modifierOnly: held) == nil)
 
-        #expect(!DragSafety.canFinish(escape: true, leftDown: false))
+        #expect(!DragSafety.canFinish(escape: true, leftDown: false, press: 2, current: 2))
         cancelled.cancel()
         #expect(cancelled.drop(at: point, in: area, modifierOnly: held) == nil)
     }

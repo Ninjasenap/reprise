@@ -58,6 +58,9 @@ extension AppDelegate {
         menu.addItem(.separator())
         if !ManagedWindow.trusted {
             add("Aktivera fönsterstyrning…", to: menu) { $0.explainAccess() }
+        } else if !drag.monitoring {
+            add("Zoner vid dragning fungerar inte. Öppna menyn igen för ett nytt försök.", to: menu) { _ in }
+                .isEnabled = false
         }
         add("Koppla eller lossa fönster    Hyper + W", to: menu) { owner in
             guard let front else { throw Desktop.Problem.noWindow }

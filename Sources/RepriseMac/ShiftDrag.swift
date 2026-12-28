@@ -87,9 +87,9 @@ enum DragSafety {
         moved >= min(0, pointer) - 3 && moved <= max(0, pointer) + 3
     }
 
-    static func canFinish(escape: Bool, leftDown: Bool) -> Bool {
-        // A delayed mouse-up may arrive after the next press.
-        !escape && !leftDown
+    static func canFinish(escape: Bool, leftDown: Bool, press: UInt32, current: UInt32) -> Bool {
+        // A whole click can occur during a delayed AX read.
+        !escape && !leftDown && press == current
     }
 
     /// Shift in any combination, any key of the selected drag modifier, or Escape
@@ -210,9 +210,7 @@ public final class ShiftDrag {
         let baseline: DragBaseline?
         // The setting at mouse-down. A later change cancels the gesture.
         let modifier: ZoneModifier
-        var layout: ZoneTemplate
-        var drag: ZoneDrag
-        var latched = false
+        var shortcut = DragShortcut()
         var dragged = false
         var verified = false
         // Remember snap intent even if the modifier is released before mouse-up.
@@ -229,6 +227,8 @@ public final class ShiftDrag {
     private var recovery: FocusRecovery?
     // Captured once per press, also while no window has been acquired yet.
     private var pressModifier: ZoneModifier?
+    // Never let a delayed AX result cross into a later mouse press.
+    private var pressCount: UInt32?
     private var settling: Task<Void, Never>?
     private var monitor: Any?
     // Keep only an in-memory counter, never the events, positions or app names.
@@ -278,31 +278,24 @@ public final class ShiftDrag {
         settling = nil
         recovery = nil
         pressModifier = nil
+        pressCount = nil
         timer?.invalidate()
         timer = nil
         gesture = nil
         overlay.hide()
     }
 
-    /// The shortcut handler provides the chosen layout. Retain it until mouse-up.
+    /// Return true when the preview is ready now. A shortcut during an observed
+    /// drag may remain pending while the first AX frame catches up.
     public func latch(_ layout: ZoneLayout) -> Bool { latch(.preset(layout)) }
 
     public func latch(_ layout: ZoneTemplate) -> Bool {
         // Even a failed attempt signals snap intent.
         gesture?.excluded = true
         recovery?.excluded = true
-        guard var current = gesture, current.dragged, leftDown else { return false }
-        // Any setting value may latch, but it must not change during the press.
-        guard !escapeDown, modifier() == current.modifier else { cancel(); return false }
-        guard current.verified || previewMoving(current) else { return false }
-        guard stillFocused(current), modifier() == current.modifier else { cancel(); return false }
-        current.verified = true
-        current.layout = layout
-        current.drag.latch(layout)
-        current.latched = true
-        gesture = current
-        preview(current, at: NSEvent.mouseLocation, active: false)
-        return true
+        guard gesture?.dragged == true, leftDown else { return false }
+        gesture?.shortcut.request(layout)
+        return refreshPreview()
     }
 
     private var leftDown: Bool { NSEvent.pressedMouseButtons & 1 != 0 }
@@ -331,6 +324,7 @@ public final class ShiftDrag {
             recovery = FocusRecovery(anchor: point, startedAt: event.timestamp, excluded: excluded)
             // This may still be the previously focused window, so it stays provisional.
             let input = inputCount
+            pressCount = input
             if let window = frontWindow(), allowed(window) {
                 let before = NSEvent.mouseLocation
                 if let frame = try? window.frame(), DragSafety.nearFrame(frame, point: point) {
@@ -370,10 +364,8 @@ public final class ShiftDrag {
 
     private func begin(_ window: ManagedWindow, frame: CGRect, anchor: CGPoint, modifier: ZoneModifier,
                        excluded: Bool, baseline: DragBaseline? = nil) {
-        guard let display = NSScreen.screens.first(where: { $0.frame.contains(anchor) }) else { return }
-        let template = layout(display)
+        guard NSScreen.screens.contains(where: { $0.frame.contains(anchor) }) else { return }
         gesture = Gesture(window: window, frame: frame, anchor: anchor, baseline: baseline, modifier: modifier,
-                          layout: template, drag: ZoneDrag(originalFrame: frame, template: template),
                           excluded: excluded)
     }
 
@@ -401,7 +393,7 @@ public final class ShiftDrag {
     }
 
     private func sample() {
-        guard gesture != nil || recovery != nil, ManagedWindow.trusted,
+        guard gesture != nil || recovery != nil, ManagedWindow.trusted, pressCount == inputCount,
               let selected = pressModifier, modifier() == selected else { cancel(); return }
         let escape = escapeDown
         let flags = NSEvent.modifierFlags
@@ -421,57 +413,81 @@ public final class ShiftDrag {
             }
             return
         }
-        guard let current = gesture, current.dragged else { return }
-        let active = DragSafety.matches(flags, modifier: current.modifier)
-        guard current.latched || active else { overlay.hide(); return }
-        // Avoid AX round trips on every frame once actual motion is confirmed.
-        // The drop always checks the final frame and focus again.
-        if !current.verified {
-            guard previewMoving(current) else { return }
-            guard stillFocused(current) else { cancel(); return }
-            gesture?.verified = true
-        }
-        preview(current, at: NSEvent.mouseLocation, active: active)
+        _ = refreshPreview()
     }
 
-    private func preview(_ current: Gesture, at point: CGPoint, active: Bool) {
+    private func refreshPreview() -> Bool {
+        guard var current = gesture, current.dragged, let input = pressCount else { return false }
+        if !current.verified && current.shortcut.pending != nil {
+            guard current.shortcut.probeDue(at: .now) else { return false }
+            gesture?.shortcut = current.shortcut
+        }
+        let result = DragActivation.evaluate(
+            verified: current.verified,
+            active: DragSafety.matches(NSEvent.modifierFlags, modifier: current.modifier),
+            latched: current.shortcut.active != nil, pending: current.shortcut.pending != nil,
+            live: {
+                pressCount == input && inputCount == input && !escapeDown && ManagedWindow.trusted
+                    && modifier() == current.modifier && current.window.appIsFrontmost
+            },
+            held: { leftDown }, moving: { previewMoving(current) }, focused: { stillFocused(current) }
+        )
+        guard pressCount == input else { return false }
+        switch result {
+        case .cancel: cancel()
+        case .hide: overlay.hide()
+        case .wait: break
+        case .show:
+            current.verified = true
+            _ = current.shortcut.promote()
+            gesture = current
+            // A direct modifier may have been released while waiting on AX.
+            guard current.shortcut.active != nil || DragSafety.matches(NSEvent.modifierFlags, modifier: current.modifier)
+            else { overlay.hide(); return false }
+            preview(current, at: NSEvent.mouseLocation)
+            return true
+        }
+        return false
+    }
+
+    private func preview(_ current: Gesture, at point: CGPoint) {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else {
             overlay.hide()
             return
         }
         let frame = screen.visibleFrame
-        let template = current.latched ? current.layout : layout(screen)
-        let target = current.latched || active ? template.target(at: point, in: frame) : nil
+        let template = current.shortcut.active ?? layout(screen)
+        let target = template.target(at: point, in: frame)
         overlay.show(zones: template.frames(in: frame), selected: target)
     }
 
     private func finish(at point: CGPoint, flags: NSEvent.ModifierFlags) {
-        guard var current = gesture else { cancel(); return }
+        guard let current = gesture, let input = pressCount else { cancel(); return }
         cancel()
-        guard current.dragged, modifier() == current.modifier,
-              DragSafety.canFinish(escape: escapeDown, leftDown: leftDown) else { return }
-        switch DragSafety.completion(flags: flags, latched: current.latched,
+        // Never reinterpret an unverified shortcut as a direct drop or a lesson.
+        guard current.dragged, current.shortcut.pending == nil, modifier() == current.modifier,
+              DragSafety.canFinish(escape: escapeDown, leftDown: leftDown, press: input, current: inputCount)
+        else { return }
+        switch DragSafety.completion(flags: flags, latched: current.shortcut.active != nil,
                                      excluded: current.excluded || current.verified,
                                      modifier: current.modifier) {
         case .ignore: return
         case .adjustment:
-            finishAdjustment(current, at: point)
+            finishAdjustment(current, at: point, input: input)
             return
         case .snap: break
         }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
-        if !current.latched { current.drag = ZoneDrag(originalFrame: current.frame, template: layout(screen)) }
+        var drag = ZoneDrag(originalFrame: current.frame, template: current.shortcut.active ?? layout(screen))
+        if let shortcut = current.shortcut.active { drag.latch(shortcut) }
         // Freeze the target at mouse-up. Settling may only confirm it, never change it.
         let active = DragSafety.matches(flags, modifier: current.modifier)
-        guard let placement = current.drag.drop(at: point, in: screen.visibleFrame,
-                                                modifierOnly: active) else { return }
-        let settled = current
-        let input = inputCount
+        guard let placement = drag.drop(at: point, in: screen.visibleFrame, modifierOnly: active) else { return }
         let deadline = ContinuousClock.now + DragSafety.settleLimit
         var previous: CGRect?
-        switch check(settled, point: point, attempt: 0, input: input, deadline: deadline, previous: &previous) {
+        switch check(current, point: point, attempt: 0, input: input, deadline: deadline, previous: &previous) {
         case .abort: return
-        case .drop: drop(settled.window, placement)
+        case .drop: drop(current.window, placement)
         case .wait:
             let first = previous
             settling = Task { [weak self] in
@@ -479,13 +495,13 @@ public final class ShiftDrag {
                 for attempt in 1...DragSafety.settleAttempts {
                     try? await Task.sleep(for: DragSafety.settleInterval)
                     guard let self, !Task.isCancelled else { return }
-                    switch self.check(settled, point: point, attempt: attempt, input: input,
+                    switch self.check(current, point: point, attempt: attempt, input: input,
                                       deadline: deadline, previous: &previous) {
                     case .wait: continue
                     case .abort: return
                     case .drop:
                         self.settling = nil
-                        self.drop(settled.window, placement)
+                        self.drop(current.window, placement)
                         return
                     }
                 }
@@ -498,16 +514,16 @@ public final class ShiftDrag {
         func live() -> Bool {
             !Task.isCancelled && ContinuousClock.now < deadline && ManagedWindow.trusted && current.window.appIsFrontmost
                 && modifier() == current.modifier
-                && inputCount == input && DragSafety.canFinish(escape: escapeDown, leftDown: leftDown)
+                && DragSafety.canFinish(escape: escapeDown, leftDown: leftDown, press: input, current: inputCount)
         }
-        guard live(), let frame = try? current.window.frame(), frame.size == current.frame.size,
-              stillFocused(current) else { return .abort }
-        let moved = proven(current, frame: frame, at: point)
-            || current.baseline?.confirmed(to: frame, point: point, previous: previous, attempt: attempt) == true
-        previous = frame
-        // An unconfirmed motion may be an AX position that still trails the mouse.
-        // Retry only for the same handle. A stationary file drag cannot prove a move.
-        return DragSafety.settle(attempt: attempt, moved: moved, live: live())
+        return DragRelease.check(
+            attempt: attempt, expectedSize: current.frame.size, previous: &previous, live: live,
+            frame: { try current.window.readFrame() }, focused: { stillFocused(current) },
+            proven: { frame, prior in
+                proven(current, frame: frame, at: point)
+                    || current.baseline?.confirmed(to: frame, point: point, previous: prior, attempt: attempt) == true
+            }
+        )
     }
 
     // A press may have occurred during a blocking AX read, before its
@@ -535,7 +551,7 @@ public final class ShiftDrag {
                                       point: point, visible: screen.visibleFrame)
     }
 
-    private func finishAdjustment(_ current: Gesture, at point: CGPoint) {
+    private func finishAdjustment(_ current: Gesture, at point: CGPoint, input: UInt32) {
         guard ManagedWindow.trusted, let frame = try? current.window.frame(),
               DragSafety.manuallyAdjusted(from: current.frame, to: frame, anchor: current.anchor, point: point),
               stillFocused(current),
@@ -543,7 +559,8 @@ public final class ShiftDrag {
               ManagedWindow.trusted,
               modifier() == current.modifier,
               !DragSafety.excludesAdjustment(NSEvent.modifierFlags, escape: false, modifier: current.modifier),
-              DragSafety.canFinish(escape: escapeDown, leftDown: leftDown) else { return }
+              DragSafety.canFinish(escape: escapeDown, leftDown: leftDown, press: input, current: inputCount)
+        else { return }
         adjusted(current.window)
     }
 
