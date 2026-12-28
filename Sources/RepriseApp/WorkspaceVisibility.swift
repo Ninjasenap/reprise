@@ -7,8 +7,8 @@ protocol WorkspaceAppWindow: AnyObject {
     var applicationEnded: Bool { get }
     func sameApplication(as other: Self) -> Bool
     func applicationHidden() throws -> Bool
-    func canHideTogether(_ candidates: [Self]) -> Bool
-    /// Throws `VisibilityFailure.notAttempted` only if no request was issued.
+    /// A `VisibilityFailure` guarantees no request was issued. Only `.ineligible`
+    /// permits a Dock fallback. A late state change (`.notAttempted`) aborts the switch.
     func setApplicationHidden(_ hidden: Bool, members: [Self]) throws
 }
 
@@ -40,6 +40,7 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
     private var switching = false
 
     func transition(group: WindowGroup<Window>, from source: UUID, to target: UUID,
+                    timing: SwitchTiming = SwitchTiming(),
                     perform: (Set<ObjectIdentifier>) throws -> Void) throws {
         guard !switching else { throw WindowGroup<Window>.Failure.busy }
         switching = true
@@ -49,17 +50,19 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
             hidden.removeAll { $0.first.applicationEnded }
             // Settle hides in doubt first, whatever the app currently reads as.
             for receipt in hidden where receipt.uncertain {
-                try receipt.write(false)
+                try timing.measure(.applications) { try receipt.write(false) }
                 forget(receipt)
             }
             // A manual reveal ends our claim. Never reveal an app hidden by someone else.
-            let retained = try hidden.filter { try $0.first.applicationHidden() }
+            let retained = try timing.measure(.applications) {
+                try hidden.filter { try $0.first.applicationHidden() }
+            }
             hidden = retained
             for receipt in retained where receipt.owner == target || !receipt.members.contains(where: {
                 group.owner(of: $0) == receipt.owner
             }) {
                 changes.append((receipt, false))
-                try receipt.write(false)
+                try timing.measure(.applications) { try receipt.write(false) }
                 forget(receipt)
             }
             if source != target {
@@ -69,11 +72,15 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                     visited.formUnion(members.map(ObjectIdentifier.init))
                     guard !members.isEmpty, members.allSatisfy({
                         group.owner(of: $0) == source && group.unowned($0) && !group.isPinned($0)
-                    }), !hidden.contains(where: { $0.first.sameApplication(as: window) }),
-                        window.canHideTogether(members) else { continue }
+                    }), !hidden.contains(where: { $0.first.sameApplication(as: window) }) else { continue }
                     let receipt = Receipt(owner: source, first: window, members: members)
                     changes.append((receipt, true))
-                    try claimAndHide(receipt)
+                    do {
+                        try timing.measure(.applications) { try claimAndHide(receipt) }
+                    } catch VisibilityFailure.ineligible {
+                        // Nothing was written, so these windows go through the Dock instead.
+                        changes.removeLast()
+                    }
                 }
             }
             let excluded = Set(hidden.flatMap { $0.members.map(ObjectIdentifier.init) })
@@ -87,16 +94,12 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                         // A hide that was never issued left no claim to undo.
                         guard hidden.contains(where: { $0 === receipt }) else { continue }
                         receipt.uncertain = true
-                        try receipt.write(false)
+                        try timing.measure(.applications) { try receipt.write(false) }
                         forget(receipt)
                     } else {
-                        if try receipt.first.applicationHidden() { continue }
+                        if try timing.measure(.applications, { try receipt.first.applicationHidden() }) { continue }
                         forget(receipt)
-                        guard receipt.first.canHideTogether(receipt.members) else {
-                            incomplete = true
-                            continue
-                        }
-                        try claimAndHide(receipt)
+                        try timing.measure(.applications) { try claimAndHide(receipt) }
                     }
                 } catch { incomplete = true }
             }
@@ -105,16 +108,19 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
         }
     }
 
-    /// Only a preflight failure proves that the application never received the request.
+    /// Only a `VisibilityFailure` proves that the application never received the request.
     private func claimAndHide(_ receipt: Receipt) throws {
         receipt.uncertain = true
         hidden.append(receipt)
         do {
             try receipt.write(true)
             receipt.uncertain = false
-        } catch VisibilityFailure.notAttempted {
-            forget(receipt)
-            throw VisibilityFailure.notAttempted
+        } catch let failure as VisibilityFailure {
+            switch failure {
+            case .ineligible, .notAttempted:
+                forget(receipt)
+                throw failure
+            }
         }
     }
 

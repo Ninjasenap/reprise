@@ -375,8 +375,6 @@ extension ManagedWindow {
 
 // MARK: - Application visibility
 
-package enum VisibilityFailure: Error { case notAttempted }
-
 /// Hides or reveals a whole application without the Dock animation. Hiding is allowed only
 /// when every window of the application is in the caller's allowlist. The caller supplies live,
 /// linked, unpinned windows from one workspace and owns the restoration state.
@@ -385,11 +383,6 @@ extension ManagedWindow {
     package func sameApplication(as other: ManagedWindow) -> Bool {
         pid == other.pid && launched == other.launched && app.isEqual(other.app)
             && fixture === other.fixture
-    }
-
-    /// False means the caller must use the per-window path. Any doubt gives false.
-    package func canHideTogether(_ candidates: [ManagedWindow]) -> Bool {
-        (try? requireHideable(candidates)) != nil
     }
 
     /// Reads AX directly. NSRunningApplication.isHidden can be stale until the run loop turns.
@@ -407,16 +400,21 @@ extension ManagedWindow {
     /// `members` is the allowlist for hiding. It is deliberately ignored when revealing, since
     /// windows may have opened or closed meanwhile and must not leave the application hidden.
     package func setApplicationHidden(_ hidden: Bool, members: [ManagedWindow]) throws {
-        // The allowlist is rechecked here, however recently canHideTogether succeeded.
-        // AX has no transaction, so a window opened after this check cannot be excluded.
-        let application: AXUIElement
-        do {
-            if hidden { try requireHideable(members) }
-            application = try verifiedApplication()
-        } catch {
-            if hidden { throw VisibilityFailure.notAttempted }
-            throw error
-        }
+        // AX has no transaction. A window can still open between final validation and the write.
+        let application = try VisibilityPreflight.application(
+            hiding: hidden,
+            candidate: { try hideCandidate(members) },
+            surfaces: {
+                do { try requireKnownSurfaces(members); return true }
+                catch Failure.unsupported { return false }
+            },
+            recheck: {
+                try requireVisibleMembers(members)
+                try requireExactWindows(members)
+                guard try !applicationHidden() else { throw Failure.unavailable }
+            },
+            verified: { try verifiedApplication() }
+        )
 
         // Reveal always writes, even if the application reads as visible. This also
         // supersedes an earlier hide that timed out and has not been applied yet.
@@ -453,27 +451,36 @@ extension ManagedWindow {
         return !path.hasPrefix("/System/Library/")
     }
 
-    private func requireHideable(_ members: [ManagedWindow]) throws {
+    /// False is a known reason to use individual windows. A lost identity, an
+    /// externally hidden app or an inconclusive read must stop the transaction.
+    private func hideCandidate(_ members: [ManagedWindow]) throws -> Bool {
         let application = try verifiedApplication()
-        guard isOrdinaryApplication,
-              members.contains(where: { $0.same(as: self) }),
-              members.allSatisfy({ sameApplication(as: $0) }) else { throw Failure.unsupported }
-
-        // An application that is already hidden was hidden by someone else.
-        guard try !applicationHidden() else { throw Failure.unsupported }
+        guard members.contains(where: { $0.same(as: self) }),
+              members.allSatisfy({ sameApplication(as: $0) }) else { throw Failure.unavailable }
+        guard try !applicationHidden() else { throw Failure.unavailable }
+        guard isOrdinaryApplication else { return false }
         var writable = DarwinBoolean(false)
-        guard AXUIElementIsAttributeSettable(application, kAXHiddenAttribute as CFString, &writable) == .success,
-              writable.boolValue else { throw Failure.unsupported }
+        let status = AXUIElementIsAttributeSettable(application, kAXHiddenAttribute as CFString, &writable)
+        guard status == .success || status == .attributeUnsupported else { throw Failure.unavailable }
+        guard status == .success, writable.boolValue else {
+            guard try !applicationHidden() else { throw Failure.unavailable }
+            return false
+        }
+        do {
+            try requireExactWindows(members)
+            try requireVisibleMembers(members)
+        } catch Failure.unsupported {
+            guard try !applicationHidden() else { throw Failure.unavailable }
+            return false
+        }
+        return true
+    }
 
-        try requireExactWindows(members)
+    private func requireVisibleMembers(_ members: [ManagedWindow]) throws {
         for member in members {
             try member.requireStandardWindow()
             guard try !member.minimized() else { throw Failure.unsupported }
         }
-        try requireKnownSurfaces(members)
-        // The checks above take time. Confirm that the window set is still the same.
-        try requireExactWindows(members)
-        guard try !applicationHidden() else { throw Failure.unsupported }
     }
 
     /// Requires a one-to-one match between the allowlist and the application's AX windows.

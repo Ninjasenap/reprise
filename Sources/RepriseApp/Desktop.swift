@@ -9,6 +9,7 @@ final class Desktop {
 
     private let group = WindowGroup<Window>()
     private let visibility = WorkspaceVisibility<Window>()
+    private(set) var lastSwitch: SwitchReport?
     let browser = ProjectBrowser()
     private let store: ProjectStore
     private(set) var revision: Int64
@@ -305,18 +306,35 @@ final class Desktop {
         return try transition(next)
     }
 
-    // Saving is the commit point. Failure to raise a window afterwards does not undo a switch.
+    // Keep only aggregate timing for the latest attempted workspace change.
     private func transition(_ next: ProjectBook) throws -> Bool {
+        let changed = next.active != book.active
+        let timing = SwitchTiming()
+        do {
+            let focused = try performTransition(next, timing: timing)
+            if changed { lastSwitch = timing.report(focused ? .completed : .focusFailed) }
+            return focused
+        } catch {
+            if changed {
+                lastSwitch = timing.report(error as? Problem == .incomplete ? .incomplete : .failed)
+            }
+            throw error
+        }
+    }
+
+    // Saving is the commit point. Failure to raise a window afterwards does not undo a switch.
+    private func performTransition(_ next: ProjectBook, timing: SwitchTiming) throws -> Bool {
         prune()
         if !group.all.isEmpty && !Window.trusted { throw Problem.noPermission }
         let previous = book.active
-        try visibility.transition(group: group, from: previous, to: next.active) { excluded in
-            try group.transitionBatched(to: next.active, excluding: excluded,
-                                       read: { try $0.minimized() },
-                                       begin: { try $0.beginMinimized($1) },
-                                       write: { try $0.setMinimized($1) }) {
-                try persist(next)
-            }
+        try visibility.transition(group: group, from: previous, to: next.active, timing: timing) { excluded in
+            try group.transitionBatched(
+                to: next.active, excluding: excluded,
+                read: { window in try timing.measure(.dock) { try window.minimized() } },
+                begin: { window, hide in try timing.beginDock { try window.beginMinimized(hide) } },
+                write: { window, hide in try timing.measure(.dock) { try window.setMinimized(hide) } },
+                commit: { try timing.measure(.storage) { try persist(next) } }
+            )
         }
         if previous != next.active {
             visit = UUID()
@@ -324,9 +342,11 @@ final class Desktop {
             if next.projects.contains(where: { $0.id == previous }) { history.append(previous) }
         }
         placements.clear()
-        let first = group.windows(in: next.active).first { (try? $0.minimized()) == false }
-        guard let first else { return true }
-        do { try first.focus(); return true } catch { return false }
+        return timing.measure(.focus) {
+            let first = group.windows(in: next.active).first { (try? $0.minimized()) == false }
+            guard let first else { return true }
+            do { try first.focus(); return true } catch { return false }
+        }
     }
 
     var previousProject: UUID? {
