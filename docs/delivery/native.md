@@ -41,6 +41,10 @@ Krans lists the most recently linked windows without checking every app as it op
 
 ## Search and open resources
 
+To arrange the current workspace once, press **Hyper + E**, type `26/37/37` and press Return. Check the screen, layout and zone order, then choose **Ordna en gång**. Only eligible linked windows on this display move. **Ångra placering** restores the last placement. Escape cancels. No resources are opened or preferences saved. Use **Layout** and **Ordna en gång** to try a saved template the same way. To open a workspace with a matching numeric name, select its row explicitly.
+
+The editor, search and human layout commands also accept `26 % / 37 % / 37 %` or `26%, 37%, 37% i två rader` where row choices are supported. Include percent signs on all columns or none. Use plain percentages without signs in configuration JSON. In the active configuration editor a bare grid still proposes a saved default. Search uses it once.
+
 The local search palette accepts workspace names and a limited set of phrases such as “Ta fram fönster för att jag ska kunna jobba med projekt Studio”. Use arrows and Return or click a row to preview that workspace. For a one-time arrangement, type “Studio 26/37/37”, “Studio halvor” or “Studio tredjedelar” and press Return before choosing a result row. For a saved layout, try “Studio layout Skrivbord”. Names match only within that project. Return submits the complete command, even when it also starts a longer workspace name. If a project is named “Studio halvor” and another is named “Studio”, the same command can mean the literal workspace or a one-time arrangement. Select an interpretation before previewing. No option is preselected and cancellation leaves both workspaces alone.
 
 For two rows this time only, type **Studio 26/37/37 i två rader**. The search footer confirms six zones and the preview shows the top row first. You can also write **i 2 rader**. With no row count, **i en rad** or **i 1 rad**, the widths specify a single row. These commands do not change saved layouts.

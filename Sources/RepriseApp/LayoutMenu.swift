@@ -37,6 +37,18 @@ extension AppDelegate {
         let saved = options.saved.filter { !builtIn.contains($0) }
 
         let layout = submenu("Layout · " + current.name, in: menu)
+        if let display, displayName != nil {
+            let once = submenu("Ordna en gång", in: layout)
+            let preview = oneTimeLayout(on: display)
+            add("Egen fördelning…", to: once) { owner in
+                guard owner.desktop.active.id == id else { throw Desktop.Problem.changed }
+                owner.recall(initial: "26/37/37", on: display)
+            }.toolTip = "Skriv kolumnbredder och förhandsvisa utan att spara."
+            once.addItem(.separator())
+            addTemplates(builtIn, saved: saved, selected: nil, to: once) { _, choice in
+                preview(choice)
+            }
+        }
         add("Skriv en layout…", to: layout) { $0.recall(initial: "Spara layout ") }
             .toolTip = "Spara layout 26/37/37 som Fördelning"
         if let display, displayName != nil {

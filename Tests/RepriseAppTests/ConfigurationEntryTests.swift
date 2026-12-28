@@ -18,7 +18,8 @@ import Testing
         #expect(ConfigurationEntry.classify(text, activeOnly: true) == .layout(request))
     }
 
-    @Test(arguments: ["26/37/37", "  26/37/37  ", "26, 37, 37 i två rader som Planering"])
+    @Test(arguments: ["26/37/37", "  26/37/37  ", "26, 37, 37 i två rader som Planering",
+                      "26 % / 37 % / 37 %", "26%, 37%, 37% i två rader"])
     func bareRatiosMatchSaveCommand(_ text: String) throws {
         let request = try #require(LayoutCommand.request("Spara layout " + text))
         #expect(!request.currentDisplay)

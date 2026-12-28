@@ -90,6 +90,18 @@ struct ZoneEditorTests {
 }
 
 extension ZoneEditorTests {
+    @Test func acceptsCompletePercentageListsAndKeepsPartialEditsUnsaved() {
+        let model = draft()
+        model.percentages = "26 %, 37 %, 37 %"
+        #expect(model.widths == [26, 37, 37])
+        #expect(model.template?.widths == model.widths)
+        model.percentages = "26%, 37%, 37"
+        #expect(model.template == nil)
+        #expect(model.widths == [26, 37, 37])
+        model.restorePercentages()
+        #expect(model.percentages == "26/37/37")
+    }
+
     @Test func typedPercentagesRequireCompleteValidInput() throws {
         let model = draft(.halves)
         model.percentages = "26/37/37"

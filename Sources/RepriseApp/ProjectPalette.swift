@@ -80,7 +80,9 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     private var command = false
     private var temporaryGrid: ZoneTemplate?
     private var onSelect: ((String) -> Void)?
+    private var onTemporary: ((ZoneTemplate) -> Void)?
     private var onLayout: ((LayoutCommand.Request) -> Void)?
+    private var editingTemporary = false
     private var editingLayout = false
     private var focusTask: Task<Void, Never>?
     private var text: String { field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -92,6 +94,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     }
 
     func show(items: [DialItem], screen: NSScreen, initial: String = "",
+              temporary: ((ZoneTemplate) -> Void)? = nil,
               layout: ((LayoutCommand.Request) -> Void)? = nil, selected: @escaping (String) -> Void) {
         if visible { cancel(); return }
         finish(nil)
@@ -103,7 +106,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         panel.setFrame(NSRect(x: area.midX - width / 2, y: y, width: width, height: height), display: false)
         panel.contentView?.layoutSubtreeIfNeeded()
         table.sizeLastColumnToFit()
-        begin(items: items, initial: initial, layout: layout, selected: selected)
+        begin(items: items, initial: initial, temporary: temporary, layout: layout, selected: selected)
         panel.makeKeyAndOrderFront(nil)
         _ = focusField(initial: initial)
         panel.invalidateShadow()
@@ -119,10 +122,11 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
 
     func cancel() { finish(nil) }
 
-    private func begin(items: [DialItem], initial: String, layout: ((LayoutCommand.Request) -> Void)?,
-                       selected: @escaping (String) -> Void) {
+    private func begin(items: [DialItem], initial: String, temporary: ((ZoneTemplate) -> Void)? = nil,
+                       layout: ((LayoutCommand.Request) -> Void)?, selected: @escaping (String) -> Void) {
         self.items = items
         onSelect = selected
+        onTemporary = temporary
         onLayout = layout
         field.stringValue = initial
         filter()
@@ -130,11 +134,12 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
 
     #if DEBUG
     /// Exercise AppKit editing without ordering a panel over the user's applications.
-    func prepareForTesting(items: [DialItem], initial: String = "", layout: ((LayoutCommand.Request) -> Void)? = nil,
+    func prepareForTesting(items: [DialItem], initial: String = "", temporary: ((ZoneTemplate) -> Void)? = nil,
+                           layout: ((LayoutCommand.Request) -> Void)? = nil,
                            selected: @escaping (String) -> Void)
         -> (field: NSTextField, table: NSTableView, panel: NSPanel) {
         finish(nil)
-        begin(items: items, initial: initial, layout: layout, selected: selected)
+        begin(items: items, initial: initial, temporary: temporary, layout: layout, selected: selected)
         return (field, table, panel)
     }
     #endif
@@ -176,7 +181,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         field.font = font
         field.textColor = .labelColor
         field.placeholderAttributedString = NSAttributedString(
-            string: "Sök arbetsyta eller skriv t.ex. Studio 26/37/37",
+            string: "Sök arbetsyta eller ordna fönster med 26/37/37",
             attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
         field.isBordered = false
         field.drawsBackground = false
@@ -250,6 +255,8 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     private func filter() {
         let query = text.lowercased()
         editingLayout = onLayout != nil && LayoutCommand.recognizes(text)
+        editingTemporary = !editingLayout && onTemporary != nil && QuickLayout.recognizes(field.stringValue)
+        let editing = editingLayout || editingTemporary
         let ranked = items.enumerated().compactMap { offset, item -> (rank: Int, offset: Int, item: DialItem)? in
             guard let rank = Self.rank(name: item.project.name.lowercased(), query: query) else { return nil }
             return (rank, offset, item)
@@ -257,18 +264,23 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         rows = ranked.map { $0.item }
         // A longer project name can start with the entire layout request.
         // Pass the original command to the strict parser unless a row is chosen.
-        let reading = !editingLayout && ranked.contains(where: { $0.rank == 3 })
+        let reading = !editing && ranked.contains(where: { $0.rank == 3 })
             ? LocalRecall.interpret(query, projects: items.map(\.project)) : nil
-        command = editingLayout || ranked.first?.rank == 3
+        command = editing || ranked.first?.rank == 3
             || (ranked.first?.rank != 0 && reading?.preserve == true)
         // A literal workspace name may itself end in a valid grid. Never label an ambiguity as a layout.
         temporaryGrid = reading?.requests.count == 1 ? reading?.requests.first?.template : nil
         if editingLayout {
             if let layout = LayoutCommand.request(field.stringValue)?.template {
-                let columns = layout.widths.map { "\($0) %" }.joined(separator: "  ·  ")
-                empty.stringValue = columns + (layout.rows == 2 ? "     Två rader" : "     En rad")
+                empty.stringValue = diagram(layout)
             } else {
                 empty.stringValue = "Spara layout 26/37/37   ·   Spara layout här 26/37/37"
+            }
+        } else if editingTemporary {
+            if let layout = QuickLayout.parse(field.stringValue) {
+                empty.stringValue = diagram(layout)
+            } else {
+                empty.stringValue = "26/37/37   ·   26/37/37 i två rader"
             }
         } else {
             empty.stringValue = "Ingen träff än. Skriv hela namnet på arbetsytan."
@@ -277,6 +289,11 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         table.reloadData()
         if rows.isEmpty || command { table.deselectAll(nil) } else { select(0) }
         updateFooter()
+    }
+
+    private func diagram(_ layout: ZoneTemplate) -> String {
+        let columns = layout.widths.map { "\($0) %" }.joined(separator: "  ·  ")
+        return columns + (layout.rows == 2 ? "     Två rader" : "     En rad")
     }
 
     private func select(_ row: Int) {
@@ -297,6 +314,13 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
                 action = "1 eller 2 rader · 2 till 6 kolumner · Minst 10 % var · Totalt 100 %"
             }
             footer.stringValue = action + (rows.isEmpty ? "  ·  Esc stänger" : "  ·  Pil ned väljer arbetsyta")
+            return
+        }
+        if editingTemporary && table.selectedRow < 0 {
+            let action = QuickLayout.parse(field.stringValue) != nil
+                ? "Placera en gång i aktiv arbetsyta · Retur förhandsvisar"
+                : "2 till 6 kolumner · Minst 10 % var · Totalt 100 %"
+            footer.stringValue = action + (rows.isEmpty ? "" : " · Pil ned väljer rad") + " · Esc stänger"
             return
         }
         if rows.isEmpty {
@@ -339,6 +363,14 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
             }
             finish(nil)
             preview(request)
+        } else if editingTemporary {
+            // A malformed arrangement stays editable and is never sent on as a recall.
+            guard let template = QuickLayout.parse(field.stringValue), let preview = onTemporary else {
+                updateFooter()
+                return
+            }
+            finish(nil)
+            preview(template)
         } else if command { finish(text) } else { NSSound.beep() }
     }
 
@@ -350,7 +382,9 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     private func finish(_ request: String?) {
         guard let action = onSelect else { return }
         onSelect = nil
+        onTemporary = nil
         onLayout = nil
+        editingTemporary = false
         editingLayout = false
         focusTask?.cancel()
         focusTask = nil

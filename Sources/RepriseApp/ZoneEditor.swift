@@ -19,7 +19,7 @@ enum ZoneEditor {
     private static func present(_ draft: Draft) -> Choice? {
         let alert = NSAlert()
         alert.messageText = "Anpassa zoner"
-        alert.informativeText = "Skriv kolumnernas bredd, till exempel 26/37/37. Du kan också dra gränserna i förhandsvisningen eller justera med piltangenterna."
+        alert.informativeText = "Skriv kolumnernas bredd, till exempel 26/37/37 eller 26 %, 37 %, 37 %. Du kan också dra gränserna i förhandsvisningen eller justera med piltangenterna."
         // The default action has the longest title, so the alert reserves enough space.
         let save = alert.addButton(withTitle: draft.saveAction.title)
         save.isEnabled = draft.saveAction.enabled
@@ -210,7 +210,7 @@ enum ZoneEditor {
 
         private static func validWidths(_ raw: String) -> [Int]? {
             guard raw.count <= maximumPercentagesLength,
-                  let parsed = ZoneTemplate.parseWidths(raw),
+                  let parsed = ZoneTemplate.parseHumanWidths(raw),
                   (try? ZoneTemplate(name: "Zoner", widths: parsed, rows: 1)) != nil else { return nil }
             return parsed
         }

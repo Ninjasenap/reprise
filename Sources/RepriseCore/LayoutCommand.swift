@@ -87,11 +87,11 @@ package enum LayoutCommand {
 
     /// Consumes widths and an optional row count, leaving whatever follows for the caller to judge.
     private static func takeGrid(from rest: inout Scalars) -> (widths: [Int], rows: Int)? {
-        let list = rest.prefix(while: { " 0123456789/,".unicodeScalars.contains($0) })
+        let list = rest.prefix(while: { " 0123456789/,%\u{A0}\u{202F}".unicodeScalars.contains($0) })
         rest = rest[list.endIndex...]
         // A space must separate the widths from whatever follows.
         guard rest.isEmpty || list.last == " ",
-              let widths = ZoneTemplate.parseWidths(
+              let widths = ZoneTemplate.parseHumanWidths(
                   String(list).trimmingCharacters(in: CharacterSet(charactersIn: " "))
               ) else { return nil }
 

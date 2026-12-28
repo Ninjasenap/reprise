@@ -21,7 +21,8 @@ extension AppDelegate {
         let visit = desktop.visit
         let generation = displayGeneration
         palette.show(items: desktop.items(display: screen.repriseKey, refresh: false),
-                     screen: screen, initial: initial, layout: { [weak self] request in
+                     screen: screen, initial: initial, temporary: oneTimeLayout(on: screen),
+                     layout: { [weak self] request in
             Task { @MainActor [weak self] in
                 guard let self, !self.palette.visible, !self.dial.visible, !self.modal else { return }
                 self.perform {
