@@ -139,7 +139,44 @@ public final class ManagedWindow {
 
     package func focus() throws {
         try raise()
-        guard sameProcess, app.activate(options: []) else { throw Failure.unconfirmed }
+        guard sameProcess else { throw Failure.unconfirmed }
+        try performActivate()
+    }
+
+    /// The switch has already committed. Never activate a different window after an interruption.
+    package func focusForSwitch(_ input: PlacementInput) throws {
+        try SwitchActivation.perform(
+            verify: verifyWindowOwner, unchanged: { input.unchanged }, sample: readVisibilitySample,
+            raise: performRaise, activate: performActivate)
+    }
+
+    /// The activation return value alone cannot identify which window accepted focus.
+    /// Ask only the original app, without enumerating other windows or reading titles.
+    package func switchFocusConfirmed() -> Bool {
+        do {
+            try verifyWindowOwner()
+            let application = try verifiedApplication()
+            var fields: CFArray?
+            let status = AXUIElementCopyMultipleAttributeValues(
+                application, SwitchActivation.attributes as CFArray,
+                AXCopyMultipleAttributeOptions(rawValue: 0), &fields)
+            try verifyWindowOwner()
+            return SwitchActivation.matches(status: status, values: fields) { focused in
+                CFGetTypeID(focused) == AXUIElementGetTypeID() && CFEqual(focused, element)
+            }
+        } catch { return false }
+    }
+
+    /// Effect only. The caller must validate the window immediately before.
+    private func performRaise() throws {
+        guard AXUIElementPerformAction(element, kAXRaiseAction as CFString) == .success else {
+            throw Failure.unsupported
+        }
+    }
+
+    /// Effect only. The caller must validate the process immediately before.
+    private func performActivate() throws {
+        guard app.activate(options: []) else { throw Failure.unconfirmed }
     }
 
     private static func focusedElement(_ pid: pid_t) throws -> AXUIElement {
@@ -345,9 +382,7 @@ public final class ManagedWindow {
     public func raise() throws {
         try requireStandardWindow()
         guard try !minimized() else { throw Failure.unsupported }
-        guard AXUIElementPerformAction(element, kAXRaiseAction as CFString) == .success else {
-            throw Failure.unsupported
-        }
+        try performRaise()
     }
 
     // AX and AppKit both use points. AX starts at the top left of the menu bar display.

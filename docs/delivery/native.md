@@ -10,6 +10,8 @@ Look for the segmented ring with a compass needle in the menu bar. Hover for the
 
 Open Krans with Control + Command + K or choose **Visa Krans**. Highlight a workspace. Return switches immediately. Press **R** without modifiers to review its resources and layout before switching. Alternatively choose **Granska projekt i Krans…** in the status menu and select a sector to review it, including the active project. Escape cancels. The dial selects the exact project even when its name resembles a command. R is local to the keyboard switch dial and requires an idle Reprise.
 
+Reprise tries to focus the most recently used linked window that is still available and unminimized. A new left click interrupts that attempt. If the app does not immediately confirm the exact foreground window, the switch stays in effect. Check **Fönster här** to choose a window. Reprise never retries that activation in the background.
+
 When space permits, Kompass appears beside Krans after a pause of 420 ms by default. It shows linked app names and the layout for that display. You can select a workspace without waiting. Kompass never shows document titles or web addresses.
 
 | Shortcut | Action |

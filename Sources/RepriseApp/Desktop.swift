@@ -338,18 +338,18 @@ final class Desktop {
         group.touch(window)
     }
 
-    func select(_ id: UUID) throws -> Bool {
+    func select(_ id: UUID, input: PlacementInput? = nil) throws -> Bool {
         var next = book
         try next.select(id)
-        return try transition(next)
+        return try transition(next, input: input)
     }
 
     // Keep only aggregate timing for the latest attempted workspace change.
-    private func transition(_ next: ProjectBook) throws -> Bool {
+    private func transition(_ next: ProjectBook, input: PlacementInput? = nil) throws -> Bool {
         let changed = next.active != book.active
         let timing = SwitchTiming()
         do {
-            let focused = try performTransition(next, timing: timing)
+            let focused = try performTransition(next, timing: timing, input: input ?? .capture())
             if changed { lastSwitch = timing.report(focused ? .completed : .focusFailed) }
             return focused
         } catch {
@@ -361,7 +361,7 @@ final class Desktop {
     }
 
     // Saving is the commit point. Failure to raise a window afterwards does not undo a switch.
-    private func performTransition(_ next: ProjectBook, timing: SwitchTiming) throws -> Bool {
+    private func performTransition(_ next: ProjectBook, timing: SwitchTiming, input: PlacementInput) throws -> Bool {
         prune()
         if !group.all.isEmpty && !Window.trusted { throw Problem.noPermission }
         let previous = book.active
@@ -381,9 +381,13 @@ final class Desktop {
         }
         placements.clear()
         return timing.measure(.focus) {
-            let first = group.windows(in: next.active).first { (try? $0.minimized()) == false }
-            guard let first else { return true }
-            do { try first.focus(); return true } catch { return false }
+            SwitchFocus.restore(
+                group.windows(in: next.active),
+                uninterrupted: { input.unchanged },
+                minimized: { try $0.minimizedForSwitch() },
+                focus: { try $0.focusForSwitch(input) },
+                confirmed: { $0.switchFocusConfirmed() }
+            )
         }
     }
 

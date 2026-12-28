@@ -182,8 +182,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func switchTo(_ id: UUID) throws {
         palette.cancel()
         drag.cancel()
+        let input = PlacementInput.capture()
         desktop.rememberFocus()
-        let raised = try desktop.select(id)
+        let raised = try desktop.select(id, input: input)
         if let pending = resourceOpening.id { resourceOpening.cancel(pending) }
         updateLabel()
         if !raised { inform("Arbetsytan byttes. Kontrollera fönsterfokus.") }
