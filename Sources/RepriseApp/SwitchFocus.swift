@@ -1,3 +1,5 @@
+import RepriseMac
+
 /// Restores focus after a committed switch without silently choosing another window.
 @MainActor
 enum SwitchFocus {
@@ -6,8 +8,7 @@ enum SwitchFocus {
     static func restore<Window>(
         _ windows: [Window],
         uninterrupted: () -> Bool,
-        minimized: (Window) throws -> Bool,
-        focus: (Window) throws -> Void,
+        attempt: (Window) throws -> SwitchAttempt,
         confirmed: (Window) -> Bool
     ) -> Bool {
         // A failing operation still gets its trailing input check.
@@ -18,10 +19,8 @@ enum SwitchFocus {
         }
 
         for window in windows {
-            guard let isMinimized = checked({ try minimized(window) }) else { return false }
-            if isMinimized { continue }
-
-            guard checked({ try focus(window) }) != nil else { return false }
+            guard let result = checked({ try attempt(window) }) else { return false }
+            if result == .minimized { continue }
             return checked({ confirmed(window) }) == true
         }
         return true

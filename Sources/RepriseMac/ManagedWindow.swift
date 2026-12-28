@@ -243,9 +243,12 @@ public final class ManagedWindow {
     }
 
     /// The switch has already committed. Never activate a different window after an interruption.
-    package func focusForSwitch(_ input: PlacementInput) throws {
+    package func focusForSwitch(_ input: PlacementInput) throws -> SwitchAttempt {
         try SwitchActivation.perform(
-            verify: verifyWindowOwner, unchanged: { input.unchanged }, sample: readVisibilitySample,
+            verify: verifyWindowOwner, unchanged: { input.unchanged },
+            candidate: { try SwitchActivation.candidate(copy: copyAttributes) },
+            legacyMinimized: minimizedForSwitch, observe: { dock.observe(minimized: $0) },
+            sample: readVisibilitySample,
             raise: performRaise, activate: performActivate)
     }
 
@@ -712,10 +715,14 @@ extension ManagedWindow {
     }
 
     private func copyVisibility() -> (AXError, CFArray?) {
+        copyAttributes(VisibilitySample.attributes)
+    }
+
+    private func copyAttributes(_ attributes: [String]) -> (AXError, CFArray?) {
         var values: CFArray?
         let status = AXUIElementCopyMultipleAttributeValues(
             element,
-            VisibilitySample.attributes as CFArray,
+            attributes as CFArray,
             AXCopyMultipleAttributeOptions(rawValue: 0),
             &values
         )

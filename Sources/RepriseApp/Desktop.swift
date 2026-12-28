@@ -470,8 +470,7 @@ final class Desktop {
             SwitchFocus.restore(
                 group.windows(in: next.active),
                 uninterrupted: { input.unchanged },
-                minimized: { try $0.minimizedForSwitch() },
-                focus: { try $0.focusForSwitch(input) },
+                attempt: { try $0.focusForSwitch(input) },
                 confirmed: { $0.switchFocusConfirmed() }
             )
         }

@@ -23,10 +23,21 @@ struct SwitchActivationTests {
         func require(_ step: Step) throws {
             guard passes(step) else { throw Failure() }
         }
-        defer { #expect(log == (stop.map { Array(steps[...$0]) } ?? steps)) }
-        try SwitchActivation.perform(
+        defer {
+            let end = stop == 2 ? 4 : (stop ?? steps.count - 1)
+            #expect(log == Array(steps[...end]))
+        }
+        let result = try SwitchActivation.perform(
             verify: { try require(.owner) },
             unchanged: { passes(.input) },
+            candidate: {
+                if passes(.sample) { return false }
+                guard let unsuitable else { throw Failure() }
+                if unsuitable.minimized { return true }
+                throw Failure()
+            },
+            legacyMinimized: { throw Failure() },
+            observe: { _ in },
             sample: {
                 if passes(.sample) {
                     return VisibilitySample(standard: true, fullScreen: false, minimized: false)
@@ -37,6 +48,7 @@ struct SwitchActivationTests {
             raise: { try require(.raise) },
             activate: { try require(.activate) }
         )
+        #expect(result == .activated)
     }
 
     @Test func stopsAtFirstProblemIncludingAfterActivation() throws {
@@ -53,8 +65,81 @@ struct SwitchActivationTests {
                 VisibilitySample(standard: true, fullScreen: true, minimized: false),
                 VisibilitySample(standard: true, fullScreen: false, minimized: true)
             ] {
+                if index == 2 && sample.minimized { continue }
                 #expect(throws: (any Error).self) { try run(stop: index, unsuitable: sample) }
             }
+        }
+    }
+
+    @Test(arguments: [1, 4, 16], [false, true])
+    func combinedObservationCounts(count: Int, lastVisible: Bool) throws {
+        var batches = 0, raises = 0, activations = 0
+        var observations: [Bool] = []
+        for index in 0..<count {
+            let minimized = !lastVisible || index != count - 1
+            let outcome = try SwitchActivation.perform(
+                verify: {}, unchanged: { true },
+                candidate: {
+                    try SwitchActivation.candidate { keys in
+                        batches += 1
+                        #expect(keys == [kAXRoleAttribute, kAXMinimizedAttribute, kAXSubroleAttribute, "AXFullScreen"])
+                        let fields: [AnyObject] = [
+                            kAXWindowRole as NSString, minimized ? kCFBooleanTrue! : kCFBooleanFalse!,
+                            minimized ? NSNull() : kAXStandardWindowSubrole as NSString,
+                            minimized ? NSNull() : kCFBooleanFalse!
+                        ]
+                        return (.success, fields as CFArray)
+                    }
+                },
+                legacyMinimized: { throw Failure() }, observe: { observations.append($0) },
+                sample: {
+                    batches += 1
+                    #expect(raises == 1)
+                    return VisibilitySample(standard: true, fullScreen: false, minimized: false)
+                },
+                raise: { raises += 1 }, activate: { activations += 1 })
+            #expect(outcome == (minimized ? .minimized : .activated))
+        }
+        let visible = lastVisible ? 1 : 0
+        #expect(observations == (0..<count).map { $0 < count - visible })
+        #expect(raises == visible && activations == visible)
+        // The independent final application confirmation is outside this helper.
+        #expect(batches == count + visible)
+    }
+
+    @Test func inconclusiveInitialBatchCannotSkipOrRaise() {
+        let role = kAXWindowRole as NSString
+        let standard = kAXStandardWindowSubrole as NSString
+        let no = kCFBooleanFalse!, yes = kCFBooleanTrue!
+        let bad: [[AnyObject]] = [
+            [], [role, no], [NSNull(), yes, standard, no], [role, NSNumber(value: 2), standard, no],
+            [role, no, kAXDialogSubrole as NSString, no], [role, no, standard, yes],
+            [role, no, NSNull(), no], [role, no, standard, NSNull()]
+        ]
+        for values in bad {
+            #expect(throws: (any Error).self) {
+                try SwitchActivation.candidate { _ in (.success, values as CFArray) }
+            }
+        }
+    }
+
+    @Test func onlyBufferlessUnimplementedCanUseLegacyChecks() {
+        let replies: [(AXError, CFArray?)] = [
+            (.notImplemented, nil), (.notImplemented, [] as CFArray), (.cannotComplete, nil), (.apiDisabled, nil)
+        ]
+        for (index, reply) in replies.enumerated() {
+            var log: [String] = []
+            #expect(throws: (any Error).self) {
+                try SwitchActivation.perform(
+                    verify: {}, unchanged: { true },
+                    candidate: { try SwitchActivation.candidate { _ in reply } },
+                    legacyMinimized: { log.append("legacy"); return false },
+                    observe: { _ in Issue.record("Invalid candidate observation") },
+                    sample: { log.append("strict"); throw Failure() },
+                    raise: { Issue.record("Unexpected raise") },
+                    activate: { Issue.record("Unexpected activation") })
+            }
+            #expect(log == (index == 0 ? ["legacy", "strict"] : []))
         }
     }
 

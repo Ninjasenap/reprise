@@ -35,6 +35,8 @@ In **Layout**, open **Zoner vid dragning** for the current workspace. Select **S
 
 Hyper means Control, Option, Shift and Command together. Keys follow physical ANSI positions. Hyper + V stays free for Alfred. During a verified drag, Hyper + 2, 3, 4 or 6 keeps that layout active until mouse-up, even after key release. Escape cancels. The help menu lists shortcuts that could not be registered.
 
+To investigate a slow switch, choose **Fönsterlägen** and **Senaste byte**. For a completed switch you can see how many entire apps were hidden or shown, how many had pinned or shared windows and how many could not be hidden as a group. Dock requests have a separate count. These figures describe the work Reprise performed. macOS animation can outlast the measurement. The report stays in memory and contains no window or app names.
+
 Krans lists the most recently linked windows without checking every app as it opens. The count can include a recently closed window until the next review or switch. Kompass numbers the same zones as the keyboard picker, starting at the top left. Wider cells show their share of the screen.
 
 **Fönster här** lists accessible linked windows by app. Choose a window to focus it. For a transfer, focus an unpinned linked window, then choose **Flytta kopplat fönster till…** and **Välj i Krans…** or pick a destination directly. The dial identifies the move action and disables the source sector. Escape cancels. A transfer keeps the source workspace active. Reprise excludes known dedicated Edge sessions from pinning and transfers.

@@ -6,8 +6,8 @@ struct SwitchFocusTests {
     private struct Failure: Error {}
 
     private static let fullLog = [
-        "check", "read 0", "check", "check", "read 1", "check",
-        "check", "focus 1", "check", "check", "confirm 1", "check",
+        "check", "read 0", "check", "check", "read 1",
+        "focus 1", "check", "check", "confirm 1", "check",
     ]
 
     /// A nil state makes the minimized read throw. Only the numbered check reports an interruption.
@@ -26,14 +26,13 @@ struct SwitchFocusTests {
                 checks += 1
                 return checks != interruptedCheck
             },
-            minimized: { window in
+            attempt: { window in
                 log.append("read \(window)")
                 guard let state = states[window] else { throw Failure() }
-                return state
-            },
-            focus: { window in
+                if state { return .minimized }
                 log.append("focus \(window)")
                 if focusFails { throw Failure() }
+                return .activated
             },
             confirmed: { window in
                 log.append("confirm \(window)")
@@ -52,7 +51,7 @@ struct SwitchFocusTests {
     @Test func allMinimizedSucceedsWithoutFocus() {
         let outcome = run([true, true])
         #expect(outcome.result)
-        #expect(outcome.log == Array(Self.fullLog.prefix(6)))
+        #expect(outcome.log == ["check", "read 0", "check", "check", "read 1", "check"])
     }
 
     @Test func focusesAndConfirmsOnlyTheFirstVisibleWindow() {
@@ -61,7 +60,7 @@ struct SwitchFocusTests {
         #expect(outcome.log == Self.fullLog)
     }
 
-    @Test(arguments: 1...8)
+    @Test(arguments: 1...6)
     func interruptionStopsAtThatCheck(check: Int) {
         let outcome = run([true, false, false], interruptedCheck: check)
         #expect(!outcome.result)
@@ -72,16 +71,16 @@ struct SwitchFocusTests {
     @Test func readFailureStopsBeforeLaterWindows() {
         let outcome = run([true, nil, false])
         #expect(!outcome.result)
-        #expect(outcome.log == Array(Self.fullLog.prefix(6)))
+        #expect(outcome.log == ["check", "read 0", "check", "check", "read 1", "check"])
     }
 
     @Test func focusFailureNeverFallsBack() {
         let outcome = run([true, false, false], focusFails: true)
         #expect(!outcome.result)
-        #expect(outcome.log == Array(Self.fullLog.prefix(9)))
+        #expect(outcome.log == Array(Self.fullLog.prefix(7)))
     }
 
-    @Test(arguments: [nil, 8] as [Int?])
+    @Test(arguments: [nil, 6] as [Int?])
     func falseConfirmationIsCheckedAndNeverRetried(interruptedCheck: Int?) {
         let outcome = run([true, false, false], interruptedCheck: interruptedCheck, confirms: false)
         #expect(!outcome.result)
