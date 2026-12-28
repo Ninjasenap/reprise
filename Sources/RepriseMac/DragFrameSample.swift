@@ -1,7 +1,7 @@
 import ApplicationServices
 import Foundation
 
-/// Decodes one batched AX read of a window's frame during a drag.
+/// Decodes one batched AX read of a window's frame and role.
 @MainActor
 enum DragFrameSample {
     static let attributes: [String] = [

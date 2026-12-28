@@ -1,7 +1,7 @@
 import ApplicationServices
 import Foundation
 
-/// One fresh frame read for a drag, in AppKit coordinates. No result is cached.
+/// A fresh frame read for movement or surface checks in AppKit coordinates. No result is cached.
 @MainActor
 enum DragFrameRead {
     private enum Failure: Error { case invalidGeometry, invalidAttribute }

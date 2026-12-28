@@ -258,8 +258,8 @@ public final class ManagedWindow {
         return frame
     }
 
-    /// Use one batch for a drag or placement readback. A delayed call must
-    /// not authorize a replacement process or a new window owner.
+    /// One fresh batch for drag, placement and switch surface checks.
+    /// Verify the original owner on both sides of the read.
     func dragFrame() throws -> CGRect? {
         try DragFrameRead.read(
             verify: verifyWindowOwner,
@@ -629,7 +629,18 @@ extension ManagedWindow {
     /// Only owner, level, opacity and bounds are read, never titles. An unexplained off-screen
     /// surface may be a window on another Space and therefore blocks the fast path.
     private func requireKnownSurfaces(_ members: [ManagedWindow]) throws {
-        try Self.verifySurfaces(pid: pid, frames: members.map { try $0.frame() }, primaryTop: primaryTop())
+        let frames = try Self.surfaceFrames(members) { try $0.dragFrame() }
+        try Self.verifySurfaces(pid: pid, frames: frames, primaryTop: primaryTop())
+    }
+
+    /// Missing geometry makes the whole scan inconclusive. Never omit a member.
+    static func surfaceFrames<Member>(
+        _ members: [Member], read: (Member) throws -> CGRect?
+    ) throws -> [CGRect] {
+        try members.map { member in
+            guard let frame = try read(member) else { throw Failure.unavailable }
+            return frame
+        }
     }
 
     package static func verifySurfaces(pid: pid_t, frames expected: [CGRect], primaryTop top: CGFloat) throws {
