@@ -157,7 +157,7 @@ struct SharedVisibilityTests {
         try group.setShared(window, with: book.projects[1].id, true, in: book.active)
         let (items, rows) = group.menuSnapshot(book: book, display: nil, refresh: true)
         #expect(items.map(\.apps) == [["Delat · Chat"], ["Delat · Chat"], []])
-        #expect(rows.map(\.label) == ["1. Chat · Delat"])
+        #expect(rows.map(\.label) == ["Chat · Delas med Beta"])
     }
 
     // MARK: Unlinked windows

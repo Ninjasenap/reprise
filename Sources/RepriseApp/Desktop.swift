@@ -23,10 +23,10 @@ extension WindowGroup where Handle: MenuSnapshotWindow {
     func menuSnapshot(
         book catalogue: @autoclosure () -> ProjectBook, display: String?, refresh: Bool, includeLocal: Bool = true,
         closed: (Handle) -> Bool = { $0.closed }
-    ) -> (items: [DialItem], windows: [(handle: Handle, label: String)]) {
+    ) -> (items: [DialItem], windows: [LocalWindow<Handle>]) {
         if refresh { pruneClosed(where: closed) }
         let book = catalogue()
-        var windows: [(handle: Handle, label: String)] = []
+        var windows: [LocalWindow<Handle>] = []
         let items = book.projects.map { project in
             let apps = visibleWindows(in: project.id).compactMap { window -> String? in
                 guard refresh || !window.applicationEnded else { return nil }
@@ -34,13 +34,52 @@ extension WindowGroup where Handle: MenuSnapshotWindow {
                 // A window is never both pinned and shared.
                 let mark: String? = isPinned(window) ? "Fäst" : shares(of: window).isEmpty ? nil : "Delat"
                 if refresh && includeLocal && project.id == book.active {
-                    windows.append((window, "\(windows.count + 1). \(name)" + (mark.map { " · " + $0 } ?? "")))
+                    let others = book.projects.filter { $0.id != project.id && isMember(window, of: $0.id) }
+                    windows.append(LocalWindow(handle: window, app: name,
+                                               zone: zone(of: window, in: project.id).map { $0.index + 1 },
+                                               pinned: isPinned(window), others: others.map(\.name)))
                 }
                 return (mark.map { $0 + " · " } ?? "") + name
             }
             return DialItem(project: project, apps: apps, display: display, snapshot: !refresh)
         }
-        return (items, windows)
+        return (items, LocalWindow.numbered(windows))
+    }
+}
+
+/// One row in the list of windows linked to the active workspace. Knows no title.
+@MainActor
+struct LocalWindow<Handle: AnyObject> {
+    let handle: Handle
+    let app: String
+    /// As shown to the user, from 1.
+    let zone: Int?
+    let pinned: Bool
+    /// Other workspaces that show the window, for one that is not pinned.
+    let others: [String]
+    /// Set only when the app has several rows.
+    var number: Int?
+
+    var label: String {
+        var parts = [app + (number.map { " (\($0))" } ?? "")]
+        if let zone { parts.append("Zon \(zone)") }
+        if pinned { parts.append("Fäst på alla arbetsytor") }
+        else if !others.isEmpty { parts.append("Delas med " + Desktop.listed(others)) }
+        return parts.joined(separator: " · ")
+    }
+
+    var symbol: String { pinned ? "pin.fill" : others.isEmpty ? "macwindow" : "square.on.square" }
+
+    static func numbered(_ rows: [Self]) -> [Self] {
+        let totals = Dictionary(rows.map { ($0.app, 1) }, uniquingKeysWith: +)
+        var seen: [String: Int] = [:]
+        return rows.map { row in
+            guard totals[row.app, default: 0] > 1 else { return row }
+            seen[row.app, default: 0] += 1
+            var next = row
+            next.number = seen[row.app]
+            return next
+        }
     }
 }
 
@@ -258,7 +297,7 @@ final class Desktop {
 
     func menuSnapshot(
         display: String?, refresh: Bool
-    ) -> (items: [DialItem], windows: [(handle: Window, label: String)]) {
+    ) -> (items: [DialItem], windows: [LocalWindow<Window>]) {
         group.menuSnapshot(book: book, display: display, refresh: refresh, closed: Window.closedCheck())
     }
 
