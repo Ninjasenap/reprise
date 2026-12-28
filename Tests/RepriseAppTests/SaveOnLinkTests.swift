@@ -45,14 +45,15 @@ struct SaveOnLinkTests {
         #expect(RestoreRules.joining(nil, active: c, sole: true, known: known) == .init(workspaces: [c], zones: [:]))
     }
 
-    @Test func anUnlinkedWindowReturnsWhereItWasSeenAndWhereItsAppBelongs() throws {
-        let saved = try rule([b, UUID()], excluded: [a])
-        func places(sole: Bool = true, unlinked: Bool = false, _ rule: DurableLink?) -> Set<UUID> {
-            RestoreRules.remembering(rule, leaving: a, sole: sole, unlinked: unlinked, known: known)
-        }
-        #expect(places(nil) == [a] && places(unlinked: true, nil).isEmpty)
-        #expect(places(saved) == [a, b] && places(sole: false, saved) == [a])
-        #expect(places(unlinked: true, saved) == [b])
+    /// The only window of a saved app gets its saved workspaces and the active one, never one it was just seen on.
+    @Test func linkingNeverAddsAnotherWorkspace() throws {
+        let window = Window(), group = WindowGroup<Window>()
+        group.remember(window, in: [a])
+        let plan = RestoreRules.joining(try rule([b, c]), active: b, sole: true, known: known)
+        #expect(plan.workspaces == [b, c])
+        try Desktop.adopt(window, plan: plan, active: b, group: group)
+        #expect(!group.isMember(window, of: a) && !group.isPresent(window, in: a))
+        #expect(RestoreRules.joining(try rule([b]), active: b, sole: true, known: known).workspaces == [b])
     }
 
     @Test func removedWorkspacesAreNeverJoined() throws {

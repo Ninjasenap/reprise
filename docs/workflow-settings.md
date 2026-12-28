@@ -46,7 +46,7 @@ Workspaces fill themselves as you work. **Koppla fönster automatiskt** in the s
 2. Bring a window forward and use it for a moment. It is linked here, and a short notice says so.
 3. Drag it to a zone. It gets that zone on this workspace only.
 4. Switch to another workspace and repeat, with the same windows or others.
-5. Switch back. The windows return to their zones.
+5. Switch back. The windows return to their zones, and nothing else is in view.
 
 The same window can be on several workspaces with a zone on each. It is one window, with the same content, account and unsaved changes. It is not a separate session.
 
@@ -58,7 +58,7 @@ The same window can be on several workspaces with a zone on each. It is one wind
 
 **Dela mellan arbetsytor** shows and changes all workspaces and zones of the focused window. The project's dedicated Edge window and documents saved as a workspace resource cannot be on several workspaces.
 
-With the setting off, only Hyper + W and the menu link windows, and unlinked windows stay in view when you switch.
+With the setting off, only Hyper + W and the menu link windows, and unlinked windows stay in view when you switch. Turning it off shows the unlinked windows that Reprise had hidden.
 
 ## Saved window links
 

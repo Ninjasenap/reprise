@@ -24,7 +24,7 @@ This choice covers the case where Edge is already open with another profile that
 
 Processes that Reprise started for isolated project profiles are not counted as Edge in the last two rules. One left over from an earlier Reprise run cannot be recognized and is treated as ordinary Edge.
 
-Reprise cannot see which profile an unlinked window uses, and never infers it from a title. A duplicate window is therefore possible, and the prompt says so. Each workspace that shares a profile can get its own window. New windows are not linked automatically.
+Reprise cannot see which profile an unlinked window uses, and never infers it from a title. A duplicate window is therefore possible, and the prompt says so. Each workspace that shares a profile can get its own window. New windows are not linked automatically. With **Koppla fönster automatiskt** on, an unlinked window [follows the workspace](restore-links.md#switching) where it was last brought forward, until Reprise quits.
 
 ## Profile picker
 

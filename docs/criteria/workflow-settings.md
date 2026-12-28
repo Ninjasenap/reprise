@@ -119,7 +119,8 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 
 **AUTO-01 Switch to a clean workspace.** A switch the user starts hides every ordinary window that does not belong to the destination, linked or not.
 
-- With linked, unlinked and pinned windows open in Alfa, switch to an empty Beta. Only the pinned one stays. Switch back. The same windows return.
+- With linked, unlinked and pinned windows open in Alfa, switch to an empty Beta. Only the pinned one stays. Switch back. The linked windows return. The unlinked one stays hidden until it is brought forward or Reprise quits.
+- With linked windows in Alfa, bring another app forward in Beta. It must be hidden on return to Alfa, also after several switches and with an unlinked window from before in view.
 - A window the user minimized, an app the user hid and a full screen window are never changed.
 - An unlinked window that cannot be hidden must not stop the switch. A linked one rolls it back.
 - Quitting Reprise brings back everything it hid.
@@ -127,7 +128,9 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 **AUTO-02 Link what the user brings forward.** A standard window that stays in front for about 1.5 seconds after a click or key press is linked and saved, with a notice and no dialog.
 
 - Test a second window of the same app, a glance under one second, an app that shows itself, a dialog, a drag in progress and the focus change after a switch. Only the first is linked.
-- Turning **Koppla fönster automatiskt** off restores manual linking and leaves unlinked windows alone.
+- Type and click in a window that was already in front when the workspace became active. It must not be linked there.
+- An unlinked Edge window is shown only in the workspace where it was last brought forward.
+- Turning **Koppla fönster automatiskt** off restores manual linking, shows hidden unlinked windows and leaves them alone from then on.
 
 ## Persistent window links
 

@@ -306,7 +306,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func switchTo(_ id: UUID, announce: Bool = false, resume: Bool = true,
                   restoring service: RestoreService = .shared) throws {
         quietFocus()
-        defer { quietFocus() }
+        let visit = desktop.visit
+        defer {
+            quietFocus()
+            if desktop.visit != visit { noteStandingWindow() }
+        }
         zonePicker.cancel()
         palette.cancel()
         drag.cancel()

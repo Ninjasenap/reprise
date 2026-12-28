@@ -84,3 +84,58 @@ struct AutomaticLinkTests {
         #expect(cancelled)
     }
 }
+
+/// Which window counts as brought forward after a switch.
+@MainActor
+struct StandingWindowTests {
+    private func input(_ presses: UInt32) -> InputCount { InputCount(presses: presses, secondsSince: 0) }
+    private func passes(_ standing: inout StandingWindow<Int>, _ window: Int) -> Bool {
+        standing.isPassed(by: window, same: ==)
+    }
+    private func accepts(_ gate: inout AutomaticLinkGate, at now: ContinuousClock.Instant = .now) -> Bool {
+        gate.accepts(pid: 1, activated: true, launching: false, input: input(2), now: now)
+    }
+
+    /// Repeated keys and early typing raise the count before the switch's own focus change arrives.
+    @Test func focusThatMovesRightAfterASwitchIsNotTheUsers() {
+        var gate = AutomaticLinkGate()
+        let start = ContinuousClock.now
+        gate.mark(input(1))
+        gate.switched(now: start)
+        for early in [Duration.zero, .milliseconds(499)] {
+            #expect(!accepts(&gate, at: start + early))
+        }
+        #expect(accepts(&gate, at: start + AutomaticLinkGate.settling))
+    }
+
+    @Test func theWindowInFrontCountsOnlyAfterAnotherOne() {
+        var standing = StandingWindow<Int>()
+        #expect(passes(&standing, 1))
+        standing.set(1, pid: 10)
+        #expect(!passes(&standing, 1))
+        #expect(!passes(&standing, 1))
+        standing.activated(10)
+        #expect(!passes(&standing, 1))
+        #expect(passes(&standing, 2))
+        #expect(passes(&standing, 1))
+        standing.set(1, pid: 10)
+        standing.activated(20)
+        #expect(passes(&standing, 1))
+    }
+
+    @Test func theServiceNotesTheWindowOnceFocusHasSettled() async {
+        let service = AutomaticLinkService()
+        var looks = 0
+        service.switched { looks += 1; return nil }
+        #expect(!accepts(&service.gate))
+        // A new switch replaces the look, and nothing is read before focus has settled.
+        service.switched { looks += 10; return nil }
+        #expect(looks == 0)
+        await service.waitForLook()
+        #expect(looks == 10)
+        service.switched { looks += 100; return nil }
+        service.stop()
+        await service.waitForLook()
+        #expect(looks == 10)
+    }
+}

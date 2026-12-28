@@ -123,12 +123,14 @@ public final class WindowGroup<Handle: AnyObject> {
     private func link(_ entry: Entry, to id: UUID) {
         focusRevision &+= 1
         entry.workspace = id
-        entry.guests.remove(id)
+        // From now on only links decide. A memory of another workspace would keep the window in view there.
+        for guest in entry.guests where guest != id { entry.recency[guest] = nil }
+        entry.guests = []
         if entry.recency[id] == nil { entry.recency[id] = lastRecency() }
     }
 
-    /// Remembers an unlinked window for this run. It is hidden and shown like a linked one, but never
-    /// becomes linked by itself. Without a workspace it is only brought back when Reprise quits.
+    /// Remembers an unlinked window for this run, in these workspaces only. It never becomes linked by itself.
+    /// Without a workspace it is hidden at every switch and only brought back when Reprise quits or lets go of it.
     package func remember(_ handle: Handle, in workspaces: Set<UUID>) {
         guard !switching else { return }
         let entry: Entry
@@ -140,7 +142,20 @@ public final class WindowGroup<Handle: AnyObject> {
             entries.append(entry)
         }
         focusRevision &+= 1
-        for id in workspaces where entry.guests.insert(id).inserted { entry.recency[id] = lastRecency() }
+        for id in entry.guests.subtracting(workspaces) { entry.recency[id] = nil }
+        for id in workspaces.subtracting(entry.guests) {
+            entry.recency[id] = lastRecency()
+            entry.stuck = false
+        }
+        entry.guests = workspaces
+    }
+
+    /// Tracked windows without any link.
+    package var unlinked: [Handle] { entries.filter { $0.workspace == nil }.map(\.handle) }
+
+    /// True for a linked window, or an unlinked one that belongs to some workspace in this run.
+    package func hasPlace(_ handle: Handle) -> Bool {
+        entries.first { $0.handle === handle }.map { $0.workspace != nil || !$0.guests.isEmpty } ?? false
     }
 
     /// Windows remembered in a removed workspace would otherwise stay in the Dock until Reprise quits.

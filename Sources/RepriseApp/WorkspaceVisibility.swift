@@ -77,7 +77,7 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
             var aside: Set<ObjectIdentifier> = []
             if source != target {
                 var visited = Set<ObjectIdentifier>()
-                for window in group.present(in: source) where !visited.contains(ObjectIdentifier(window)) {
+                for window in group.present(in: source) + group.unlinked where !visited.contains(ObjectIdentifier(window)) {
                     let members = group.all.filter { window.sameApplication(as: $0) }
                     visited.formUnion(members.map(ObjectIdentifier.init))
                     let claimed = hidden.contains { $0.first.sameApplication(as: window) }

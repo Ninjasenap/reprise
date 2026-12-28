@@ -18,17 +18,20 @@ A window that comes forward is not linked automatically if:
 - it is pinned, belongs to Edge, or shows the saved document of another workspace
 - the user has unlinked its app here
 
-Closing a Reprise dialog returns focus to the app behind it, and that does not link. Neither does a window that is already in front when Reprise starts. Click another window first, or use one of the other two ways.
+Closing a Reprise dialog returns focus to the app behind it, and that does not link. Neither does a window that is already in front when Reprise starts or when a workspace becomes active, however much the user types or clicks in it. Focus changes during the first half second after a switch count as part of the switch. Click another window first, or use one of the other two ways.
 
 ## Switching
 
-When the user switches workspace with the setting on, every ordinary window on the current Space that does not belong to the destination is hidden, linked or not. Pinned windows stay. An unlinked window returns with each workspace where it was in view when the user left. This memory lasts until Reprise quits and is never saved. A window unlinked in the workspace is hidden too, but does not return there.
+When the user switches workspace with the setting on, every ordinary window on the current Space that does not belong to the destination is hidden, linked or not. Pinned windows stay. Only linked and pinned windows are shown with a workspace. An unlinked window stays hidden until the user brings it forward, for example from the Dock, or until Reprise quits. A window that was merely in view in a workspace never becomes part of it.
+
+Edge windows are never linked automatically. Until Reprise quits, an unlinked one belongs to the workspace where the user last brought it forward, and only there. If that has not happened yet, it belongs to the first workspace that the user leaves with it in view.
+
 
 - Full screen windows, and windows that cannot be minimized, are left alone.
 - Windows that the user minimized stay minimized, and apps that the user hid stay hidden.
-- An unlinked window that cannot be hidden never stops the switch. It is left alone until its workspace is visited again. A linked window that fails still rolls the whole switch back.
-- Quitting Reprise brings back everything it hid. After a crash, look in the Dock.
-- Reviewed and assistant switches hide only linked windows and those already remembered.
+- An unlinked window that cannot be hidden never stops the switch. It is left alone until it is linked or, for Edge, until its workspace is visited again. A linked window that fails still rolls the whole switch back.
+- Quitting Reprise brings back everything it hid. Turning the setting off brings back every unlinked window. After a crash, look in the Dock.
+- Reviewed and assistant switches hide only linked windows and unlinked ones that an earlier switch has already hidden.
 
 After the switch, each linked window with a zone in the destination moves there, also to another display. A window within two points of its zone is not moved. If one window refuses its zone, the others are still placed.
 

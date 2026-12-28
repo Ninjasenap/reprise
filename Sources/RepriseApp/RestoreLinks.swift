@@ -38,13 +38,6 @@ enum RestoreRules {
         Plan(workspaces: rule.workspaces, zones: rule.zones).removing(rule.workspaces.subtracting(known))
     }
 
-    /// Where an unlinked window returns in this run. The only window of a saved app also shows where the app belongs.
-    static func remembering(_ rule: DurableLink?, leaving source: UUID, sole: Bool, unlinked: Bool,
-                            known: Set<UUID>) -> Set<UUID> {
-        let saved = sole ? rule?.workspaces.intersection(known) ?? [] : []
-        return unlinked ? saved.subtracting([source]) : saved.union([source])
-    }
-
     /// What an unlinked window gets when it is linked in `active`. Only the app's sole window can stand for
     /// everything saved. Any other window gets this workspace and its zone.
     static func joining(_ rule: DurableLink?, active: UUID, sole: Bool, known: Set<UUID>) -> Plan {

@@ -188,15 +188,29 @@ struct SharedWindowTests {
         #expect(window.minimized)
     }
 
-    @Test func linkingARememberedWindowKeepsItInOneEntry() throws {
+    @Test func linkingARememberedWindowEndsEveryOtherMemory() throws {
         let window = Window()
         group.remember(window, in: [a, b])
         try group.recover(window, in: a, pin: false)
         #expect(group.owner(of: window) == a && group.shares(of: window).isEmpty && group.all.count == 1)
-        // The memory of the other workspace remains.
-        #expect(group.isPresent(window, in: b) && !group.isMember(window, of: b))
+        // It must not stay in view in a workspace where it was only seen.
+        #expect(!group.isPresent(window, in: b) && group.isPresent(window, in: a))
         group.remember(window, in: [c])
         #expect(!group.isPresent(window, in: c))
+    }
+
+    @Test func anUnlinkedWindowBelongsOnlyWhereItWasLastBroughtForward() throws {
+        let window = Window()
+        #expect(!group.hasPlace(window))
+        group.remember(window, in: [])
+        #expect(!group.hasPlace(window) && group.unlinked.count == 1)
+        group.remember(window, in: [a])
+        group.remember(window, in: [b])
+        #expect(group.hasPlace(window) && group.isPresent(window, in: b) && !group.isPresent(window, in: a))
+        try go(to: b)
+        #expect(!window.minimized)
+        try go(to: a)
+        #expect(window.minimized)
     }
 
     @Test func aRemovedWorkspacesRememberedWindowsFollowToAnother() throws {
@@ -237,9 +251,13 @@ struct SharedWindowTests {
         }, write: { $0.minimized = $1 }, commit: { committed = true })
         #expect(committed && other.minimized && linked.minimized && !stubborn.minimized)
         #expect(group.skipped.count == 1 && group.skipped.first === stubborn)
-        // Not tried again until its workspace has been visited.
+        // Not tried again until its workspace has been visited, or the user has brought it forward elsewhere.
         try go(to: c)
         #expect(!stubborn.minimized && group.skipped.isEmpty)
+        group.remember(stubborn, in: [c])
+        try go(to: b)
+        #expect(stubborn.minimized)
+        group.remember(stubborn, in: [a])
         try go(to: a)
         try go(to: b)
         #expect(stubborn.minimized)

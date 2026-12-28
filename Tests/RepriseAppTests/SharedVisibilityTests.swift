@@ -228,4 +228,142 @@ struct SharedVisibilityTests {
         try go(from: a, to: b)
         #expect(visibility.release() == 0 && !app.hidden)
     }
+
+    // MARK: Windows without a link
+
+    /// What a switch does with each window in view before it hides anything.
+    private func leave(_ source: UUID, for target: UUID, open: [SyntheticWindow], edge: [SyntheticWindow] = [],
+                       session: UUID? = nil) throws {
+        for window in open where !window.minimized && !window.app.hidden {
+            Desktop.remember(window, leaving: source, session: session,
+                             staying: edge.contains { $0 === window }, group: group)
+        }
+        try go(from: source, to: target)
+    }
+
+    /// Brought forward by the user: visible again, and linked unless they leave first.
+    private func bringForward(_ window: SyntheticWindow, in id: UUID, link: Bool) throws {
+        window.app.hidden = false
+        window.minimized = false
+        guard link else { return }
+        try Desktop.adopt(window, plan: RestoreRules.joining(nil, active: id, sole: true, known: [a, b, c]),
+                          active: id, group: group)
+    }
+
+    /// A has linked windows and X in view. X is brought forward in the empty B.
+    @Test(arguments: [true, false])
+    func aWindowBroughtForwardElsewhereIsHiddenOnReturn(_ linked: Bool) throws {
+        let own = SyntheticWindow(SyntheticApp()), x = SyntheticWindow(SyntheticApp())
+        group.bind(own, to: a)
+        try leave(a, for: b, open: [own, x])
+        #expect(own.app.hidden && x.app.hidden)
+        try bringForward(x, in: b, link: linked)
+        try leave(b, for: a, open: [x])
+        #expect(!own.app.hidden && x.app.hidden)
+        for _ in 0..<3 {
+            try leave(a, for: b, open: [own])
+            #expect(x.app.hidden != linked && own.app.hidden)
+            try leave(b, for: a, open: [x])
+            #expect(x.app.hidden && !own.app.hidden)
+        }
+        #expect(!group.isMember(x, of: a) && group.isMember(x, of: b) == linked)
+        #expect(visibility.release() == 0 && !x.app.hidden)
+    }
+
+    /// The whole chain. Presses and focus changes are synthetic.
+    @Test func aWindowIsLinkedOnlyWhereTheUserBringsItForward() throws {
+        let own = SyntheticWindow(SyntheticApp()), x = SyntheticWindow(SyntheticApp())
+        var gate = AutomaticLinkGate(), standing = StandingWindow<SyntheticWindow>()
+        var presses: UInt32 = 0, now = ContinuousClock.now, active = a, saved: [ObjectIdentifier: Set<UUID>] = [:]
+        func pid(_ window: SyntheticWindow) -> pid_t { window === x ? 2 : 1 }
+        func focus(_ window: SyntheticWindow, activated: Bool = true) throws {
+            if activated { standing.activated(pid(window)) }
+            guard gate.accepts(pid: pid(window), activated: activated, launching: false,
+                               input: .init(presses: presses, secondsSince: 0), now: now),
+                  standing.isPassed(by: window, same: { $0 === $1 }), !group.isMember(window, of: active),
+                  !window.app.hidden else { return }
+            try Desktop.adopt(window, plan: RestoreRules.joining(nil, active: active, sole: true, known: [a, b, c]),
+                              active: active, group: group)
+            saved[ObjectIdentifier(window), default: []].insert(active)
+        }
+        func change(to target: UUID, front: SyntheticWindow?) throws {
+            presses += 1
+            try leave(active, for: target, open: [own, x])
+            active = target
+            gate.mark(.init(presses: presses, secondsSince: 0))
+            gate.switched(now: now)
+            // The shortcut repeats, and both apps report focus late.
+            presses += 1
+            for window in [x, own] { try focus(window) }
+            now += .seconds(1)
+            standing.set(front, pid: front.map(pid))
+        }
+        group.bind(own, to: a)
+        try change(to: b, front: nil)
+        presses += 1
+        x.app.hidden = false
+        try focus(x)
+        #expect(saved == [ObjectIdentifier(x): [b]])
+        for _ in 0..<4 {
+            try change(to: a, front: own)
+            // Past the dwell time, with typing and clicks in the window that is there.
+            now += .seconds(5)
+            presses += 3
+            try focus(own, activated: false)
+            #expect(x.app.hidden)
+            try change(to: b, front: x)
+            now += .seconds(5)
+            presses += 1
+            try focus(x, activated: false)
+            #expect(own.app.hidden && !x.app.hidden)
+        }
+        #expect(saved == [ObjectIdentifier(x): [b]] && group.owner(of: x) == b && group.shares(of: x).isEmpty)
+    }
+
+    /// A window that could not be hidden is in front when the workspace becomes active.
+    @Test func typingInAWindowThatWasAlreadyThereLinksNothing() {
+        let x = SyntheticWindow(SyntheticApp()), other = SyntheticWindow(SyntheticApp())
+        var standing = StandingWindow<SyntheticWindow>()
+        standing.set(x, pid: 2)
+        func passes(_ window: SyntheticWindow) -> Bool { standing.isPassed(by: window, same: { $0 === $1 }) }
+        for _ in 0..<3 { #expect(!passes(x)) }
+        #expect(passes(other))
+        #expect(passes(x))
+    }
+
+    @Test func anEdgeWindowBelongsOnlyWhereItWasLastBroughtForward() throws {
+        let edge = SyntheticWindow(SyntheticApp())
+        try leave(a, for: b, open: [edge], edge: [edge])
+        #expect(edge.app.hidden)
+        try leave(b, for: a, open: [])
+        #expect(!edge.app.hidden)
+        try leave(a, for: b, open: [edge], edge: [edge])
+        edge.app.hidden = false
+        group.remember(edge, in: [b])
+        try leave(b, for: a, open: [edge], edge: [edge])
+        #expect(edge.app.hidden)
+        try leave(a, for: b, open: [], edge: [edge])
+        #expect(!edge.app.hidden)
+        // A glance in another workspace is not enough to move it.
+        Desktop.remember(edge, leaving: a, session: nil, staying: true, group: group)
+        #expect(group.isPresent(edge, in: b) && !group.isPresent(edge, in: a))
+        // An isolated project window follows its own project.
+        let isolated = SyntheticWindow(SyntheticApp())
+        Desktop.remember(isolated, leaving: a, session: c, staying: true, group: group)
+        #expect(group.isPresent(isolated, in: c) && !group.isPresent(isolated, in: a))
+    }
+
+    @Test func turningTheSettingOffShowsEveryHiddenWindow() throws {
+        let app = SyntheticApp(), mixed = SyntheticApp()
+        let loose = SyntheticWindow(app), linked = SyntheticWindow(mixed), sibling = SyntheticWindow(mixed)
+        let docked = SyntheticWindow(SyntheticApp())
+        docked.app.refusal = VisibilityFailure.ineligible
+        group.bind(linked, to: c)
+        try leave(a, for: b, open: [loose, linked, sibling, docked])
+        #expect(app.hidden && mixed.hidden && docked.minimized)
+        try Desktop.reveal(in: b, group: group) { try go(from: b, to: b) }
+        group.forgetRemembered()
+        #expect(!app.hidden && !mixed.hidden && !sibling.minimized && !docked.minimized && linked.minimized)
+        #expect(group.all.count == 1 && visibility.release() == 0)
+    }
 }

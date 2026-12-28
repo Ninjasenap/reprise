@@ -378,6 +378,11 @@ final class Desktop {
     func linkAutomatically(_ captured: Window) throws -> String? {
         prune()
         let window = canonical(captured), here = book.active
+        if browser.needsProfileCheck(window), group.owner(of: window) == nil, !isDropped(window, from: here) {
+            // Belongs here for this run, and nowhere else.
+            group.remember(window, in: [here])
+            return nil
+        }
         guard linksAutomatically, !group.isPinned(window), !group.isMember(window, of: here),
               browser.sessionOwner(of: window) == nil, !browser.isEdge(window),
               !dropped.contains(where: { $0.workspace == here && $0.window.same(as: window) }),
@@ -529,7 +534,7 @@ final class Desktop {
         group.touch(window, in: id)
     }
 
-    /// `remembering` also hides unlinked windows, and brings them back with the workspace the user leaves.
+    /// `remembering` also hides unlinked windows.
     /// Use it only for a switch that the user started.
     func select(_ id: UUID, input: PlacementInput? = nil, timing: SwitchTiming = SwitchTiming(),
                 remembering: Bool = false) throws -> Bool {
@@ -538,29 +543,48 @@ final class Desktop {
         return try transition(next, input: input, timing: timing, remembering: remembering)
     }
 
-    /// Nothing here is saved. A window unlinked in this workspace is hidden with the others but does not return.
+    /// Nothing here is saved. An unlinked window is hidden and does not return with any workspace. Edge windows
+    /// are never linked automatically, so each belongs to the workspace where the user last brought it forward.
     private func rememberOpenWindows(leaving source: UUID) {
-        let rules = (try? autoLink.store.load()) ?? []
-        let known = Set(book.projects.map(\.id))
-        for (window, sole) in Window.openWindows() {
-            // A window remembered elsewhere but in view here belongs here as well. A linked one follows its links.
+        for (window, _) in Window.openWindows() {
             let window = canonical(window)
-            guard group.owner(of: window) == nil else { continue }
-            if let owner = browser.sessionOwner(of: window) {
-                group.remember(window, in: [owner])
-                continue
-            }
-            let id = process(of: window)?.bundleIdentifier ?? ""
-            let rule = rules.first { $0.key == id.lowercased() }
-            let unlinked = wasRemoved(id, from: source) || rule?.excluded.contains(source) == true
-                || dropped.contains { $0.workspace == source && $0.window.same(as: window) }
-            group.remember(window, in: RestoreRules.remembering(rule, leaving: source, sole: sole,
-                                                                unlinked: unlinked, known: known))
+            Self.remember(window, leaving: source, session: browser.sessionOwner(of: window),
+                          staying: browser.isEdge(window) && !isDropped(window, from: source), group: group)
         }
     }
 
-    /// Ends the memory of unlinked windows. A window still hidden returns with its workspace, or when Reprise quits.
-    func forgetRemembered() { group.forgetRemembered() }
+    /// `staying` gives a window that has no workspace yet the one the user leaves.
+    static func remember<Handle: AnyObject>(_ window: Handle, leaving source: UUID, session: UUID?, staying: Bool,
+                                            group: WindowGroup<Handle>) {
+        guard group.owner(of: window) == nil else { return }
+        if let session { return group.remember(window, in: [session]) }
+        if group.hasPlace(window) { return }
+        group.remember(window, in: staying ? [source] : [])
+    }
+
+    private func isDropped(_ window: Window, from id: UUID) -> Bool {
+        dropped.contains { $0.workspace == id && $0.window.same(as: window) }
+    }
+
+    /// Shows every unlinked window that Reprise has hidden and stops remembering them. One that cannot be
+    /// shown now returns when Reprise quits.
+    func forgetRemembered() {
+        try? Self.reveal(in: book.active, group: group) {
+            try visibility.transition(group: group, from: book.active, to: book.active) { excluded in
+                try group.transitionBatched(
+                    to: book.active, excluding: excluded, read: { try $0.minimizedForSwitch() },
+                    begin: { try $0.beginMinimized($1) }, write: { try $0.setMinimized($1) }, commit: {})
+            }
+        }
+        group.forgetRemembered()
+    }
+
+    static func reveal<Handle: AnyObject>(in id: UUID, group: WindowGroup<Handle>, apply: () throws -> Void) throws {
+        let windows = group.unlinked
+        guard !windows.isEmpty else { return }
+        for window in windows { group.remember(window, in: [id]) }
+        try apply()
+    }
 
     /// Removal and the following switch share one full closure scan. Refuse a stale
     /// removal after the blocking reads, before touching visibility or switch history.
