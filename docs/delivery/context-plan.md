@@ -3,7 +3,7 @@
 Working checklist, 28 December 2026. Start with this file on every resumption.
 Baseline: `5238df8` on `feat/automatic-window-links`. The installed app at planning time was `7f9f0f4`. Work on `feat/context-workflows`. Keep version and build numbers unchanged.
 
-**Resume here:** P7 installation and standalone access. Candidate 8bc43f0 passed P6. The installed 7f9f0f4 remains in use pending approval. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
+**Resume here:** P7 standalone access and live testing. Installed 8bc43f0 passed P6. Verify access again after macOS authorization. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
 
 ## Delivery order
 
@@ -36,10 +36,13 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
 - 12:46 CET. P6 passed at `8bc43f0`. Clean source checks, Git and source secret scans, all five package checksums and strict signature verification passed. Four process checks passed against the release MCP binary. The local client configuration is opt-in. No client settings changed.
 - P7 preflight found no live links across six workspaces. LaunchServices denied the new ad hoc identity Accessibility access. The existing grant cannot be assumed to transfer.
 
+- 12:47 CET. After approval, rechecked all six workspaces, quit normally and swapped the verified package into place. The installed digest matches the candidate. Strict signature verification passed. Standalone access denied before permission renewal. The previous app is retained locally for rollback.
+
 ## Live checklist and known limits
 
 - [x] Verify the candidate digest, current links and standalone permissions before testing.
-- [ ] Check shortcut registration, Krans, fixture placement and fast/ordinary switching.
+- [x] Installed app registered and released all 16 default shortcuts. Krans, Kompass, selection and cancellation passed with synthetic data.
+- [ ] Check fixture placement and fast/ordinary switching.
 - [ ] Bind, quit and relaunch with a disposable signed app, then detach and verify absence after restart. Verify focus selection with two windows. No arbitrary app session cloning.
 - [ ] Exercise the picker with authorized test profiles. Directory matching cannot authenticate an Edge account.
 - [ ] Try the native MCP approval dialog end to end and reject a stale plan. No unsolicited automation or client configuration changes.
