@@ -147,11 +147,12 @@ struct KransView: View {
         GeometryReader { proxy in
             let d = proxy.size.width
             let spread = 2 * Double.pi / Double(state.indices.count)
+            let labels = SectorName.labels(items.map(\.project.name))
             ZStack {
                 Circle().fill(Ink.base).overlay(Circle().strokeBorder(Ink.stroke, lineWidth: 1))
                 ForEach(Array(state.indices), id: \.self) { i in
                     let angle = Double(i - state.indices.lowerBound) * spread - .pi / 2
-                    sector(i, angle: angle, spread: spread, diameter: d)
+                    sector(i, label: labels[i], angle: angle, spread: spread, diameter: d)
                 }
                 if let target {
                     VStack(spacing: 5) {
@@ -186,7 +187,7 @@ struct KransView: View {
         .accessibilityAction(.escape, cancel)
     }
 
-    private func sector(_ index: Int, angle: Double, spread: Double, diameter d: CGFloat) -> some View {
+    private func sector(_ index: Int, label: String, angle: Double, spread: Double, diameter d: CGFloat) -> some View {
         let item = items[index]
         let active = item.id == active
         let enabled = mode.allows(item.id, active: self.active)
@@ -213,7 +214,7 @@ struct KransView: View {
                                     .offset(x: x > 0.55 ? -23 : 23, y: -7)
                             }
                         }
-                    Text(item.project.name).font(.system(size: compact ? 13 : 15, weight: .semibold))
+                    Text(label).font(.system(size: compact ? 13 : 15, weight: .semibold))
                         .lineLimit(1).minimumScaleFactor(0.82).truncationMode(.middle)
                 }
                 .foregroundStyle(hot ? Ink.base : Ink.paper)
