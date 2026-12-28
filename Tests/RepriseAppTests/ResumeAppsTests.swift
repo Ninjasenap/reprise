@@ -79,7 +79,7 @@ struct ResumeAppsTests {
         let runner = ResumeRunner(running: { $0 == "test.a.running" }, verify: { app in
             if app.bundleID == "test.b.invalid" { throw ResumeFailure.identity }
             return Self.target
-        }, open: { app, _ in probe.opened.append(app.bundleID); return nil })
+        }, open: { app, _, _ in probe.opened.append(app.bundleID); return nil })
         let result = await runner.run(apps, stillCurrent: { true }, link: { _, _ in true })
         #expect(probe.opened == ["test.c.valid"])
         #expect(result == ResumeRunner.Result(opened: ["Synthetic"], failed: ["test.b.invalid"]))
@@ -92,7 +92,7 @@ struct ResumeAppsTests {
         let runner = ResumeRunner(running: { _ in probe.running }, verify: { _ in
             if startedElsewhere { probe.running = true } else { probe.current = false }
             return Self.target
-        }, open: { app, _ in probe.opened.append(app.bundleID); return nil })
+        }, open: { app, _, _ in probe.opened.append(app.bundleID); return nil })
         let result = await runner.run([item], stillCurrent: { probe.current }, link: { _, _ in true })
         #expect(probe.opened.isEmpty)
         #expect(result == ResumeRunner.Result())
@@ -101,7 +101,7 @@ struct ResumeAppsTests {
     @Test func overlappingVisitsRequestAnAppOnce() async throws {
         let item = try app()
         let probe = Probe()
-        let runner = ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { app, _ in
+        let runner = ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { app, _, _ in
             probe.opened.append(app.bundleID)
             // Reenter while the first request is still pending.
             if probe.opened.count == 1 { probe.overlap = await probe.runner?.run([item], stillCurrent: { true }, link: { _, _ in true }) }
@@ -172,7 +172,7 @@ struct ResumeAppsTests {
         let probe = Probe()
         // The test process is only an opaque token here.
         let runner = ResumeRunner(running: { _ in false }, verify: { _ in Self.target },
-                                  open: { _, _ in isNew ? NSRunningApplication.current : nil })
+                                  open: { _, _, _ in isNew ? NSRunningApplication.current : nil })
         let result = await runner.run([item], stillCurrent: { true }, link: { _, _ in
             #expect(runner.isPending("TEST.synthetic.one"))
             probe.offered += 1
@@ -187,7 +187,7 @@ struct ResumeAppsTests {
     @Test func aChangeDuringLaunchStillLinksTheOpenedApp() async throws {
         let item = try app()
         let probe = Probe()
-        let runner = ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { _, _ in
+        let runner = ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { _, _, _ in
             probe.current = false
             return NSRunningApplication.current
         })
@@ -207,7 +207,7 @@ struct ResumeAppsTests {
         let probe = Probe()
         let (stream, continuation) = AsyncStream<Void>.makeStream()
         let service = ResumeService(runner: ResumeRunner(running: { probe.opened.contains($0) },
-                                                         verify: { _ in Self.target }, open: { app, _ in
+                                                         verify: { _ in Self.target }, open: { app, _, _ in
             probe.opened.append(app.bundleID)
             probe.current = false
             return .current
@@ -235,7 +235,7 @@ struct ResumeAppsTests {
         let apps = try ["test.slow", "test.quick"].map { try app($0) }
         let probe = Probe()
         let (stream, continuation) = AsyncStream<Void>.makeStream()
-        let runner = ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { app, _ in
+        let runner = ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { app, _, _ in
             probe.opened.append(app.bundleID)
             if app.bundleID == "test.quick" { continuation.finish() }
             return .current
@@ -257,7 +257,7 @@ struct ResumeAppsTests {
             let runner = ResumeRunner(running: { _ in false }, verify: { _ in
                 if early { probe.current = false }
                 return Self.target
-            }, open: { app, _ in
+            }, open: { app, _, _ in
                 probe.opened.append(app.bundleID)
                 probe.current = false
                 return .current
@@ -376,7 +376,7 @@ struct ResumeAppsTests {
         let item = try app()
         let probe = Probe()
         let service = ResumeService(
-            runner: ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { _, _ in nil }),
+            runner: ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { _, _, _ in nil }),
             delay: .zero)
         #expect(!service.isBusy)
         service.start([item], stillCurrent: { true }, link: { _, _ in true }, finished: { [weak service] _ in
@@ -392,7 +392,7 @@ struct ResumeAppsTests {
         let item = try app()
         let probe = Probe()
         let service = ResumeService(runner: ResumeRunner(
-            running: { _ in false }, verify: { _ in throw ResumeFailure.location }, open: { _, _ in nil }), delay: .zero)
+            running: { _ in false }, verify: { _ in throw ResumeFailure.location }, open: { _, _, _ in nil }), delay: .zero)
         for _ in 0..<2 {
             service.start([item], stillCurrent: { true }, link: { _, _ in true }) { probe.offered += $0.failed.count }
             await service.waitForCurrent()
@@ -400,10 +400,39 @@ struct ResumeAppsTests {
         #expect(probe.offered == 1)
     }
 
+    @Test func argumentsAndRefusalsReachTheRequestAndTheUserOnce() async throws {
+        let apps = try ["test.plain", "test.browser", "test.refused"].map { try app($0) }
+        let probe = Probe()
+        let service = ResumeService(runner: ResumeRunner(running: { _ in false }, verify: { _ in Self.target },
+                                                         open: { app, _, launch in
+            probe.opened.append(([app.bundleID] + (launch?.arguments ?? [])).joined(separator: " "))
+            return nil
+        }), delay: .zero)
+        var notes: [String] = []
+        for (run, current) in [false, true, true].enumerated() {
+            service.start(apps, stillCurrent: { current || probe.opened.count < 2 }, prepare: { app in
+                switch app.bundleID {
+                case "test.browser": return .init(arguments: ["--one"], note: "Not chosen.")
+                case "test.refused": throw ResumeRunner.Refusal(text: "Refused.")
+                default: return nil
+                }
+            }, link: { _, _ in true }) { result in
+                notes += result.notes.map { "\(run): \($0)" }
+                #expect(result.failed.isEmpty)
+            }
+            await service.waitForCurrent()
+        }
+        // The first run ended after a switch, so nothing was shown and nothing counts as shown.
+        #expect(probe.opened == ["test.plain", "test.browser --one", "test.plain", "test.browser --one",
+                                 "test.plain", "test.browser --one"])
+        #expect(notes == ["1: Not chosen.", "1: Refused."])
+        #expect(AppDelegate.resumeSummary(.init(notes: ["Refused."]), automatic: true) == "Refused.")
+    }
+
     @Test func passingThroughAWorkspaceOpensNothing() async throws {
         let item = try app()
         let probe = Probe()
-        let service = ResumeService(runner: ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { app, _ in
+        let service = ResumeService(runner: ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { app, _, _ in
             probe.opened.append(app.bundleID)
             return nil
         }), delay: .seconds(60))
@@ -436,7 +465,7 @@ struct ResumeAppsTests {
             let probe = Probe()
             let service = ResumeService(runner: ResumeRunner(
                 running: { _ in false }, verify: { _ in Self.target },
-                open: { app, _ in probe.opened.append(app.bundleID); return nil }), defaults: defaults, delay: .zero)
+                open: { app, _, _ in probe.opened.append(app.bundleID); return nil }), defaults: defaults, delay: .zero)
 
             // Launching Reprise is not a switch.
             delegate.resumeAppsIfNeeded(service: service, saved: saved)
@@ -458,6 +487,18 @@ struct ResumeAppsTests {
         }
     }
 
+    @Test func onlyEdgeIsLimitedByTheChosenProfiles() async throws {
+        try await withRoot { root in
+            let desktop = try Desktop(directory: root)
+            let first = UUID(), second = UUID()
+            let plan = RestoreRules.Plan(workspaces: [first, second], zones: [:])
+            desktop.profileChoices = { [first: UUID()] }
+            #expect(desktop.compatible(plan, for: "test.synthetic", home: nil) == plan)
+            #expect(desktop.compatible(plan, for: LinkPolicy.browser, home: nil) == nil)
+            #expect(desktop.compatible(plan, for: LinkPolicy.browser, home: second)?.workspaces == [second])
+        }
+    }
+
     @Test func theMenuTurnsOpeningOff() async throws {
         _ = NSApplication.shared
         let (defaults, suite) = try defaults()
@@ -466,7 +507,7 @@ struct ResumeAppsTests {
             let desktop = try Desktop(directory: root.appendingPathComponent("Catalogue", isDirectory: true))
             let delegate = AppDelegate(testing: desktop)
             let service = ResumeService(runner: ResumeRunner(
-                running: { _ in false }, verify: { _ in Self.target }, open: { _, _ in nil }), defaults: defaults)
+                running: { _ in false }, verify: { _ in Self.target }, open: { _, _, _ in nil }), defaults: defaults)
             let menu = NSMenu()
             delegate.addReopenToggle(to: menu, service: service)
             #expect(menu.items.first?.title == "Öppna kopplade appar vid byte" && menu.items.first?.state == .on)

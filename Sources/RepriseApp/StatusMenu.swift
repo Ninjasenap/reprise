@@ -85,7 +85,7 @@ extension AppDelegate {
         }
         let binding = add("Koppla eller lossa fönster" + shortcuts.suffix(7), to: menu) { owner in
             guard let front else { throw Desktop.Problem.noWindow }
-            try owner.toggleWindowBinding(front)
+            owner.inform(try owner.desktop.toggleBinding(front))
         }
         binding.isEnabled = front != nil
         binding.toolTip = "Gäller bara den här arbetsytan och sparas direkt. "

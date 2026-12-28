@@ -119,7 +119,7 @@ package struct ProfileLauncher {
         return .requested
     }
 
-    private static func requirePolicy() throws {
+    package static func requirePolicy() throws {
         // LaunchServices ignores command arguments from a sandboxed caller.
         guard let task = SecTaskCreateFromSelf(nil),
               SecTaskCopyValueForEntitlement(task, "com.apple.security.app-sandbox" as CFString, nil) == nil,

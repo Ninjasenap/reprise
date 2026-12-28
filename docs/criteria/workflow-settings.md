@@ -106,7 +106,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - Share one window between Alfa and Beta, but not a third project, `Gamma`. It must be absent from Gamma's switcher and layout.
 - Linking the window with the shortcut or menu in Beta shares it with Beta, without an error or an extra dialog, and names both projects. Repeating it in either project unlinks the window there only.
 - Repeat after Alfa's window was minimized by a switch and brought back from the Dock in Beta. A hidden or uncertain window must be refused.
-- A pinned window, a dedicated Edge window and a project's saved document are refused with a reason. An ordinary Edge window still requires consent and a profile check.
+- A pinned window, a dedicated Edge window and a project's saved document are refused with a reason. An ordinary Edge window is linked without a dialog, after a check that it is not a project's own.
 - State that content, account and unsaved edits are shared. Never offer sharing where the project requires isolation.
 
 **SHARE-03 Zone per project.** A shared window remembers a separate zone for each project and display. Move it only after rechecking its identity.
@@ -129,7 +129,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 
 - Test a second window of the same app, a glance under one second, an app that shows itself, a dialog, a drag in progress and the focus change after a switch. Only the first is linked.
 - Type and click in a window that was already in front when the workspace became active. It must not be linked there.
-- An unlinked Edge window is shown only in the workspace where it was last brought forward.
+- An ordinary Edge window is linked like any other, with or without a chosen profile. A project's own Edge window never is.
 - Turning **Koppla fönster automatiskt** off restores manual linking, shows hidden unlinked windows and leaves them alone from then on.
 
 **AUTO-03 Open what is linked.** A switch the user starts opens the linked apps that are not running, once per visit, and puts each main window in its saved zone.
@@ -146,7 +146,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 **LINK-01 Save at once.** Linking, moving or choosing a zone saves the window's app without a prompt. A saved link names an app and its workspaces, so the number of windows never prevents saving.
 
 - Test an app with two windows, a hidden surface, a subfolder of Applications and an Apple app. Each is saved.
-- Test a failed signature check, an app outside the application folders and an ordinary Edge window. Each says that nothing was saved.
+- Test a failed signature check, an app outside the application folders and a preview version of Edge. Each says that nothing was saved.
 - Link two windows of one app in Alfa and Beta. Both projects are saved, each with its own zone.
 - A version 1 database loads with its owner and shares as equal projects. The first save converts it and keeps an unchanged copy.
 - Pins are not saved. Edge profile assignments and document references stay unchanged.
@@ -161,13 +161,21 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 
 - With several windows, nothing is linked until the user brings one forward.
 
+**LINK-04 Edge without a known profile.** Edge has the same saved record per project as other apps. Reprise never claims to know a window's profile.
+
+- Choose one profile in Alfa and Beta, another in Gamma and none in Delta, with Edge saved in all four. A window linked in Alfa gets Beta, but neither Gamma nor Delta. After a restart, nothing is linked until a window is brought forward.
+- Quit Edge and switch to each project. Alfa opens its chosen profile. Delta opens Edge as usual, with one notice until Reprise restarts. A missing profile opens nothing and says why.
+- Have two profiles open and link only one. The other is hidden with every switch and never linked by itself.
+- Leave a project's own Edge running and restart Reprise. The ordinary Edge must still be linked again, and opened if it is closed.
+- Unlink or place a project's own Edge window. The ordinary Edge's link and zone must not change.
+
 ## Edge profiles
 
 **EDGE-01 Explicit assignment.** Users can assign a pre-existing Edge profile to a project and reuse it in several projects. Reprise never guesses from a name or account, and never creates, copies or deletes such a profile.
 
 - Ask before reading the profile list. Read only what is needed to tell profiles apart, not history, cookies, passwords or page content.
 - Test two synthetic profiles with the same display name. Require an unambiguous choice.
-- A profile can belong to several projects, one or none. Two profiles can be open at once without either being linked, and unlinked windows stay untouched.
+- A profile can belong to several projects, one or none. Two profiles can be open at once without either being linked, and unlinked windows are never linked by themselves.
 - Opening a project's profile while Edge is already running needs its own consent, off by default. It must state that a duplicate window is possible. Open nothing if the project has a linked Edge window, at most once per project and Edge process, and nothing if Edge was running before Reprise. Say so once per project in that last case.
 
 **EDGE-02 Clear boundaries.** Before assignment, explain that projects using the same profile share logins, cookies, history and extensions. Different windows do not provide account separation.

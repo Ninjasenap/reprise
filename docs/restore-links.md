@@ -15,7 +15,7 @@ A window that comes forward is not linked automatically if:
 - no click or key press has happened since Reprise last acted, or the latest one is more than 10 seconds old. Within 30 seconds of an app's launch, the limit is 30 seconds. Reprise reads only counts and times, never which key or where.
 - it is a dialog, sheet or panel, blocks the rest of its app, is full screen or belongs to Reprise
 - a drag, menu, dialog, dial or zone picker is in use. Reprise waits up to 10 seconds for it to end.
-- it is pinned, belongs to Edge, or shows the saved document of another workspace
+- it is pinned, belongs to a project's own Edge, or shows the saved document of another workspace
 - the user has unlinked its app here
 
 Closing a Reprise dialog returns focus to the app behind it, and that does not link. Neither does a window that is already in front when Reprise starts or when a workspace becomes active, however much the user types or clicks in it. Focus changes during the first half second after a switch count as part of the switch. Click another window first, or use one of the other two ways.
@@ -24,12 +24,11 @@ Closing a Reprise dialog returns focus to the app behind it, and that does not l
 
 When the user switches workspace with the setting on, every ordinary window on the current Space that does not belong to the destination is hidden, linked or not. Pinned windows stay. Only linked and pinned windows are shown with a workspace. An unlinked window stays hidden until the user brings it forward, for example from the Dock, or until Reprise quits. A window that was merely in view in a workspace never becomes part of it.
 
-Edge windows are never linked automatically. Until Reprise quits, an unlinked one belongs to the workspace where the user last brought it forward, and only there. If that has not happened yet, it belongs to the first workspace that the user leaves with it in view.
-
+A project's own Edge window follows its project. One left over from an earlier Reprise run cannot be linked this way. Until Reprise quits, it belongs to the workspace where the user last brought it forward.
 
 - Full screen windows, and windows that cannot be minimized, are left alone.
 - Windows that the user minimized stay minimized, and apps that the user hid stay hidden.
-- An unlinked window that cannot be hidden never stops the switch. It is left alone until it is linked or, for Edge, until its workspace is visited again. A linked window that fails still rolls the whole switch back.
+- An unlinked window that cannot be hidden never stops the switch. It is left alone until it is linked. A linked window that fails still rolls the whole switch back.
 - Quitting Reprise brings back everything it hid. Turning the setting off brings back every unlinked window. After a crash, look in the Dock.
 - Reviewed and assistant switches hide only linked windows and unlinked ones that an earlier switch has already hidden.
 
@@ -53,7 +52,9 @@ A saved link names an app, not a window. Any number of windows can therefore be 
 
 Other windows can still be linked until Reprise quits, and the notice says so. The same policy (`LinkPolicy`) decides which apps Reprise opens.
 
-Edge is not saved this way, since Reprise cannot see which profile a window uses. An ordinary Edge window can be linked with Hyper + W until Reprise quits. See [Edge profiles](edge-profiles.md).
+Edge is saved like any other app, with [some extra rules](edge-profiles.md#saved-links), since Reprise cannot see which profile a window uses. Preview versions of Edge and its web apps are not saved.
+
+Builds without support for Edge refuse a list that contains it. They leave the file unchanged, but link nothing from it. To go back to such a build, restore the list from a backup.
 
 The file holds the bundle identifier, the signature identity, workspace IDs, the workspaces where the app was unlinked, and the zones with display ID and layout. Titles, documents, paths and window frames are not stored. A restored window may show a different document. Pins are never saved.
 

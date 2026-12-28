@@ -6,7 +6,7 @@ import RepriseMac
 @MainActor private var profileControllerKey: UInt8 = 0
 
 extension AppDelegate {
-    static let profileSharingNotice = "Arbetsytor som använder samma Edge-profil delar inloggningar, cookies, historik och tillägg. Före öppning kontrollerar Reprise bara att profilmappen finns, inte vad den innehåller eller om det är rätt profil. Nya Edge-fönster kopplas inte automatiskt, så koppla dem själv med Koppla eller lossa fönster. Projektets separata Edge-profil påverkas inte."
+    static let profileSharingNotice = "Arbetsytor som använder samma Edge-profil delar inloggningar, cookies, historik och tillägg. Före öppning kontrollerar Reprise bara att profilmappen finns, inte vad den innehåller eller om det är rätt profil. Reprise kan inte se vilken profil ett fönster använder. Ta fram ett nytt Edge-fönster för att koppla det, eller använd Koppla eller lossa fönster. Projektets separata Edge-profil påverkas inte."
 
     static let alongsideMessage = "När du själv byter till arbetsytan öppnas ett nytt fönster i profilen, även om Edge redan är igång med en annan profil. Det sker bara om arbetsytan saknar ett kopplat Edge-fönster och högst en gång så länge Edge är igång.\n\nReprise kan inte se vilken profil ett okopplat fönster använder. Därför kan du få ett extra fönster i samma profil. Om Edge var igång innan Reprise startade öppnas inget automatiskt."
 
@@ -174,13 +174,23 @@ extension AppDelegate {
             }
             return
         }
+        holdBrowser()
         profileController.launch(profile.directory, mode: mode, workspace: workspace, isolated: isolated,
                                  stillCurrent: current) { [weak self] result in
+            self?.holdBrowser()
             switch result {
             case .success(.requested): self?.informProfileRequested(profile)
             case .success(.alreadyRunning): break
             case .failure(let error): self?.inform(error.localizedDescription)
             }
+        }
+    }
+
+    /// The requested window comes forward by itself, perhaps after the user has moved on. That is not a choice.
+    private func holdBrowser() {
+        for app in LinkedCopies.running(LinkPolicy.browser) {
+            automaticLinks.reopened.opened(app.processIdentifier)
+            automaticLinks.reopened.finished(app.processIdentifier, linked: true)
         }
     }
 
@@ -201,7 +211,8 @@ extension AppDelegate {
     }
 
     private func informProfileRequested(_ profile: ProfileBook.Profile) {
-        inform("Edge ombads öppna \(profile.label). Koppla fönstret själv.")
+        inform("Edge ombads öppna \(profile.label). "
+            + (desktop.linksAutomatically ? "Ta fram fönstret, så kopplas det." : "Koppla fönstret själv."))
     }
 
     private func profileScope(_ workspace: UUID) -> @MainActor () -> Bool {

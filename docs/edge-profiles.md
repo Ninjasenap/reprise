@@ -9,10 +9,31 @@ A workspace can refer to an ordinary Edge profile that the user already has. Thi
 - **Profiler per arbetsyta** lists every current workspace with its saved profile label, or **Ingen profil**. The rows are read-only.
 - Several workspaces can use one saved profile. They then share logins, cookies, history and extensions. This is not isolation.
 - **Öppna nytt Edge-fönster** requests a new window each time it is chosen.
-- **Öppna vid byte hit om Edge är stängt** is off by default and set per workspace. Choosing a different profile turns it off again. It acts only after a user-initiated switch, and only when no process with Edge's bundle identifier is running. An isolated project window counts as running Edge.
+- **Öppna vid byte hit om Edge är stängt** is off by default and set per workspace. Choosing a different profile turns it off again. If Edge is linked to the workspace, the saved link opens it instead. The choice acts only after a user-initiated switch, and only when no process with Edge's bundle identifier is running. An isolated project window counts as running Edge.
 - **Öppna vid byte hit även om Edge är igång** is a separate choice, also off by default and turned off by a different profile. See [Opening while Edge is running](#opening-while-edge-is-running).
-- A saved profile can belong to several workspaces, one or none. With [automatic linking](restore-links.md) on, Edge windows without a link are hidden with the workspace where they were open and return with it until Reprise quits. With it off, they are left alone.
+- A saved profile can belong to several workspaces, one or none. Edge windows are linked and saved like those of other apps. See [Saved links](#saved-links).
 - After checking the actual profile in Edge, use **Bekräfta Edge-profil för fönster** to associate the focused window with the workspace. The confirmation is local to this session. It records the user’s choice and cannot prove which account Edge is using. Edge's own startup settings decide whether it restores earlier tabs or windows.
+
+## Saved links
+
+An ordinary Edge window is [linked](restore-links.md) when the user brings it forward, places it in a zone or uses Hyper + W, and the link is saved per workspace with its zone. No profile has to be chosen. There is no separate consent. Before each link, Reprise checks the locks of the projects' own Edge profiles in its own folder, and refuses a window that may belong to one of them. Those windows are never saved this way.
+
+Reprise cannot see which profile a window uses. One window therefore gets several saved workspaces by itself only if they have the same choice under **Befintlig Edge-profil**, where no choice counts as one:
+
+| Chosen profiles | The only Edge window |
+| --- | --- |
+| None, in any workspace | Gets every saved workspace, like any other app |
+| The same in some workspaces | Linked in one of them, it gets the others with that choice |
+| Different, after a restart of Reprise | Is not linked until the user brings it forward |
+
+When a switch [opens Edge](resume-apps.md), it uses the workspace's chosen profile, with a new window. If that profile cannot be confirmed, or macOS has not yet been asked about the folder, nothing opens and a notice says why. Without a chosen profile, Edge opens as usual and Edge decides which profile to show. A notice says so once until Reprise restarts. A project's own Edge does not count as Edge being open, also when it has been running since before Reprise restarted. The lock in the project's profile identifies it. If the lock cannot be read with certainty, that Edge counts as the ordinary one, and nothing is opened or restored.
+
+Limits:
+
+- The saved link names Edge, not a profile. If Edge restarts with only a window in another profile, that window can be linked in its place. Unlink it with Hyper + W.
+- With two profiles open, each window is linked where it is brought forward. Unlinking the last linked Edge window in a workspace keeps Edge from being linked there automatically, whatever the profile.
+- Two Edge windows in one workspace share one saved zone. The latest placement counts.
+- Whether accessibility gives a dependable profile name has not been investigated. No title is read for this.
 
 ## Opening while Edge is running
 
@@ -20,11 +41,11 @@ This choice covers the case where Edge is already open with another profile that
 
 - The workspace already has a linked Edge window. Shared windows and the isolated project window count, and so does a window that cannot be read at the moment.
 - A window has already been requested for this workspace while the same Edge process was running. Requests from **Öppna nytt Edge-fönster**, and launches that could not be confirmed, count too. Closing the window does not lead to another request until Edge restarts.
-- Edge has been running since before Reprise started. Links do not survive a restart of Reprise, so a window may already exist. Reprise shows one notice per workspace and opens nothing until that Edge has quit.
+- Edge has been running since before Reprise started. A window may already exist that Reprise could not link again. Reprise shows one notice per workspace and opens nothing until that Edge has quit.
 
 Processes that Reprise started for isolated project profiles are not counted as Edge in the last two rules. One left over from an earlier Reprise run cannot be recognized and is treated as ordinary Edge.
 
-Reprise cannot see which profile an unlinked window uses, and never infers it from a title. A duplicate window is therefore possible, and the prompt says so. Each workspace that shares a profile can get its own window. New windows are not linked automatically. With **Koppla fönster automatiskt** on, an unlinked window [follows the workspace](restore-links.md#switching) where it was last brought forward, until Reprise quits.
+Reprise cannot see which profile an unlinked window uses, and never infers it from a title. A duplicate window is therefore possible, and the prompt says so. Each workspace that shares a profile can get its own window. The new window comes forward by itself, and that does not link it. Bring it forward again after using another app, or after 10 seconds, or use Hyper + W.
 
 ## Profile picker
 

@@ -281,6 +281,71 @@ struct ProfileMenuTests {
         }
     }
 
+    // MARK: Edge as a linked app
+
+    @Test func aLinkedEdgeOpensWithTheChosenProfile() async throws {
+        try await withApp { app, store, edge in
+            let here = app.desktop.active.id
+            @MainActor func launch() throws -> ResumeRunner.Launch {
+                try AppDelegate.browserLaunch(in: here, controller: app.profileController)
+            }
+            #expect(try launch() == .init(arguments: [], note: AppDelegate.profileNotChosen))
+            #expect(edge.checked == 0)
+            try link(app, store, reopen: false)
+            #expect(try launch() == .init(arguments: ["--profile-directory=Profile 2", "--new-window"]))
+            #expect(edge.checked == 1 && edge.opened.isEmpty)
+            #expect(try AppDelegate.browserLaunch(in: UUID(), controller: app.profileController).arguments.isEmpty)
+        }
+    }
+
+    /// Another profile would be worse than no window.
+    @Test func aChosenProfileThatCannotBeConfirmedOpensNothing() async throws {
+        try await withApp { app, store, edge in
+            try link(app, store, reopen: false)
+            edge.refusal = .blocked
+            #expect(throws: ResumeRunner.Refusal.self) {
+                try AppDelegate.browserLaunch(in: app.desktop.active.id, controller: app.profileController)
+            }
+            #expect(app.profileController.access.blocked)
+        }
+        let name = "test.reprise." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        // A switch never makes the first access.
+        try await withApp(access: EdgeFolderAccess(defaults: defaults)) { app, store, edge in
+            try link(app, store, reopen: false)
+            #expect(throws: ResumeRunner.Refusal.self) {
+                try AppDelegate.browserLaunch(in: app.desktop.active.id, controller: app.profileController)
+            }
+            #expect(edge.checked == 0)
+        }
+    }
+
+    @Test func aLinkedEdgeIsNotOpenedTwice() async throws {
+        let name = "test.reprise." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await withApp { app, _, _ in
+            let here = app.desktop.active.id, saved = RestoreService(store: DurableStore(directory: root))
+            let service = ResumeService(runner: ResumeRunner(running: { _ in false }, verify: { _ in throw CancellationError() },
+                                                             open: { _, _, _ in nil }), defaults: defaults)
+            @MainActor func opens(_ id: UUID, running: Bool = false) -> Bool {
+                app.opensLinkedBrowser(in: id, service: service, saved: saved, running: { _ in running })
+            }
+            #expect(!opens(here))
+            let edge = try #require(LinkApp(bundleID: LinkPolicy.browser, team: "ABCDE12345", requirement: "anchor apple"))
+            try saved.store.save([try #require(DurableLink(app: edge, workspaces: [here], zones: [:], excluded: []))],
+                                 replacing: [])
+            #expect(opens(here) && !opens(here, running: true) && !opens(UUID()))
+            service.setEnabled(false)
+            #expect(!opens(here))
+        }
+    }
+
     @Test func aDenialAddsAMenuRowUntilAccessWorks() async throws {
         try await withApp { app, store, edge in
             try link(app, store, reopen: true)

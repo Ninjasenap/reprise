@@ -64,6 +64,11 @@ public final class ProjectBrowser {
     /// Processes that Reprise itself started for isolated project profiles.
     package var isolatedProcesses: Set<pid_t> { Set(sessions.values.map(\.app.processIdentifier)) }
 
+    /// Also finds project browsers left over from an earlier run, through the locks in Reprise's own folder.
+    package func dedicatedProcesses(projects: [UUID]) -> Set<pid_t> {
+        isolatedProcesses.union(Profile.dedicated(projects: projects, root: .applicationSupportDirectory))
+    }
+
     package func needsProfileCheck(_ window: ManagedWindow) -> Bool {
         window.hasBundleIdentifier(Self.bundleID) && sessionOwner(of: window) == nil
     }

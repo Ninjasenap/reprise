@@ -53,7 +53,7 @@ The same window can be on several workspaces with a zone on each. It is one wind
 
 | Hyper + W on a window that is | Result |
 | --- | --- |
-| Not linked here | Linked here too. Other workspaces keep it. Edge asks for consent and a profile check. |
+| Not linked here | Linked here too. Other workspaces keep it. |
 | Linked here | Unlinked here only. It is not linked here again until you use Hyper + W or place it in a zone here. |
 | Pinned | Refused. A pinned window is already on every workspace. |
 
@@ -65,7 +65,7 @@ With the setting off, only Hyper + W and the menu link windows, and unlinked win
 
 Workspaces, zones and unlinks are saved per app as soon as they change. After a restart of Reprise, an app with exactly one ordinary window is linked again. If it has several, bring the right one forward. Starting Reprise never opens an app. A switch does, see [opening linked apps](resume-apps.md).
 
-Edge, background apps, pinned windows and apps outside the application folders are not saved. The notice then says that the link lasts until Reprise quits. **Sparade fönsterkopplingar** lists what is saved and removes it per workspace. See [saved links](restore-links.md) for the exact rules, limits and a manual check.
+Background apps, pinned windows, a project's own Edge window and apps outside the application folders are not saved. The notice then says that the link lasts until Reprise quits. **Sparade fönsterkopplingar** lists what is saved and removes it per workspace. See [saved links](restore-links.md) for the exact rules, limits and a manual check.
 
 ## Shift during a drag
 
@@ -83,7 +83,7 @@ Each column must total 100. A zone needs at least 10%, with up to 6 zones per co
 
 **Befintlig Edge-profil** links a workspace to an ordinary Edge profile by its directory name. Several workspaces can use the same profile, but they then share logins, cookies, history and extensions.
 
-**Öppna nytt Edge-fönster** requests a window in that profile. **Öppna vid byte hit om Edge är stängt** is off by default. **Öppna vid byte hit även om Edge är igång** is a separate choice for when another profile is open. It can open a duplicate window. Link the new window yourself. The dedicated project profile under **Öppna projektets Edge-fönster** is separate and unchanged. See [profile limits and storage](edge-profiles.md).
+**Öppna nytt Edge-fönster** requests a window in that profile. **Öppna vid byte hit om Edge är stängt** is off by default. **Öppna vid byte hit även om Edge är igång** is a separate choice for when another profile is open. It can open a duplicate window. The new window is not linked when it opens. Bring it forward later or use Hyper + W. Edge windows are linked and saved per workspace [like other apps](edge-profiles.md#saved-links), also without a chosen profile. The dedicated project profile under **Öppna projektets Edge-fönster** is separate and unchanged. See [profile limits and storage](edge-profiles.md).
 
 ## Extensions pending
 

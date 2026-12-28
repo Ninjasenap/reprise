@@ -152,7 +152,7 @@ struct DurableStoreTests {
         "UPDATE zones SET fixed = 2",
         "UPDATE places SET workspace = 'unknown' WHERE bundle_id = 'test.synthetic.one'",
         "UPDATE places SET linked = 2",
-        "UPDATE apps SET bundle_id = 'com.microsoft.edgemac' WHERE bundle_id = 'test.synthetic.one'",
+        "UPDATE apps SET bundle_id = 'com.microsoft.edgemac.Beta' WHERE bundle_id = 'test.synthetic.one'",
         "DELETE FROM places",
         "DELETE FROM apps",
         "PRAGMA user_version = 1",
