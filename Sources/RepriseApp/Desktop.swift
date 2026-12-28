@@ -11,17 +11,19 @@ protocol MenuSnapshotWindow: AnyObject {
 
 extension ManagedWindow: MenuSnapshotWindow {}
 
-extension WindowGroup where Handle: MenuSnapshotWindow {
-    func pruneClosed() {
-        for window in all where window.closed { detach(window) }
+extension WindowGroup {
+    func pruneClosed(where closed: (Handle) -> Bool) {
+        for window in all where closed(window) { detach(window) }
     }
+}
 
+extension WindowGroup where Handle: MenuSnapshotWindow {
     /// One closure check per handle, even for pins shared across workspaces.
     /// Read the catalogue after the potentially blocking checks, as in the dial.
     func menuSnapshot(
         book catalogue: @autoclosure () -> ProjectBook, display: String?, refresh: Bool, includeLocal: Bool = true
     ) -> (items: [DialItem], windows: [(handle: Handle, label: String)]) {
-        if refresh { pruneClosed() }
+        if refresh { pruneClosed { $0.closed } }
         let book = catalogue()
         var windows: [(handle: Handle, label: String)] = []
         let items = book.projects.map { project in
@@ -202,16 +204,11 @@ final class Desktop {
 
     func removeActive(expected: UUID) throws -> Bool {
         guard book.active == expected else { throw Problem.changed }
-        prune()
-        guard group.windows(in: book.active).isEmpty else { throw Problem.inUse }
-        let target = book.active
-        var next = book
-        try next.remove(target)
-        return try transition(next)
+        return try transition(book, removing: expected)
     }
 
     private func prune() {
-        group.pruneClosed()
+        group.pruneClosed { $0.closed }
     }
 
     func items(display: String? = nil, refresh: Bool = true) -> [DialItem] {
@@ -410,13 +407,36 @@ final class Desktop {
         return try transition(next, input: input, timing: timing)
     }
 
+    /// Removal and the following switch share one full closure scan. Refuse a stale
+    /// removal after the blocking reads, before touching visibility or switch history.
+    static func prepareTransition<Handle: AnyObject>(
+        _ candidate: ProjectBook, removing: UUID?, group: WindowGroup<Handle>, timing: SwitchTiming,
+        closed: (Handle) -> Bool, current: () -> Bool
+    ) throws -> ProjectBook {
+        timing.measure(.preparation) {
+            group.pruneClosed(where: closed)
+        }
+        guard current() else { throw Problem.changed }
+        guard let removing else { return candidate }
+        guard candidate.active == removing else { throw Problem.changed }
+        guard group.windows(in: removing).isEmpty else { throw Problem.inUse }
+        var next = candidate
+        try next.remove(removing)
+        return next
+    }
+
     // Keep only aggregate timing for the latest attempted workspace change.
     private func transition(
-        _ next: ProjectBook, input: PlacementInput? = nil, timing: SwitchTiming = SwitchTiming()
+        _ candidate: ProjectBook, removing: UUID? = nil,
+        input: PlacementInput? = nil, timing: SwitchTiming = SwitchTiming()
     ) throws -> Bool {
+        let start = (revision, visit)
+        let input = input ?? .capture()
+        let next = try Self.prepareTransition(candidate, removing: removing, group: group, timing: timing,
+                                              closed: { $0.closed }, current: { (revision, visit) == start })
         let changed = next.active != book.active
         do {
-            let focused = try performTransition(next, timing: timing, input: input ?? .capture())
+            let focused = try performTransition(next, timing: timing, input: input)
             if changed { lastSwitch = timing.report(focused ? .completed : .focusFailed) }
             return focused
         } catch {
@@ -429,7 +449,6 @@ final class Desktop {
 
     // Saving is the commit point. Failure to raise a window afterwards does not undo a switch.
     private func performTransition(_ next: ProjectBook, timing: SwitchTiming, input: PlacementInput) throws -> Bool {
-        timing.measure(.preparation) { prune() }
         if !group.all.isEmpty && !Window.trusted { throw Problem.noPermission }
         let previous = book.active
         try visibility.transition(group: group, from: previous, to: next.active, timing: timing) { excluded in
