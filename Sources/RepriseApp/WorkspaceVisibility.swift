@@ -19,14 +19,12 @@ extension ManagedWindow: WorkspaceAppWindow {}
 @MainActor
 final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
     @MainActor private final class Receipt {
-        let owner: UUID
         let first: Window
         let members: [Window]
         /// A hide may still land, so only a successful reveal can end the claim.
         var uncertain = false
 
-        init(owner: UUID, first: Window, members: [Window]) {
-            self.owner = owner
+        init(first: Window, members: [Window]) {
             self.first = first
             self.members = members
         }
@@ -51,7 +49,10 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
             hidden.removeAll { $0.first.applicationEnded }
             // Settle hides in doubt first, whatever the app currently reads as.
             for receipt in hidden where receipt.uncertain {
-                try timing.measure(.applications) { try receipt.write(false) }
+                do { try timing.measure(.applications) { try receipt.write(false) } } catch {
+                    guard isUnlinked(receipt, in: group) else { throw error }
+                    continue
+                }
                 forget(receipt)
             }
             // A manual reveal ends our claim. Never reveal an app hidden by someone else.
@@ -59,33 +60,43 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                 try hidden.filter { try $0.first.applicationHidden() }
             }
             hidden = retained
-            for receipt in retained where receipt.owner == target || !receipt.members.contains(where: {
-                group.owner(of: $0) == receipt.owner
-            }) || receipt.members.contains(where: { group.isMember($0, of: target) }) {
+            for receipt in retained where !receipt.members.contains(where: { group.isTracked($0) })
+                || receipt.members.contains(where: { group.isPresent($0, in: target) }) {
                 // One shared member is enough to reveal the app. Its siblings then use the Dock.
                 changes.append((receipt, false))
-                try timing.measure(.applications) { try receipt.write(false) }
+                do { try timing.measure(.applications) { try receipt.write(false) } } catch {
+                    guard isUnlinked(receipt, in: group) else { throw error }
+                    // Keep the claim, so a later switch or quit tries again.
+                    changes.removeLast()
+                    continue
+                }
                 timing.count(.revealed)
                 forget(receipt)
             }
+            // Windows of an app that the user hid. They are out of view already and stay as they are.
+            var aside: Set<ObjectIdentifier> = []
             if source != target {
                 var visited = Set<ObjectIdentifier>()
-                for window in group.windows(in: source) where !visited.contains(ObjectIdentifier(window)) {
+                for window in group.present(in: source) where !visited.contains(ObjectIdentifier(window)) {
                     let members = group.all.filter { window.sameApplication(as: $0) }
                     visited.formUnion(members.map(ObjectIdentifier.init))
+                    let claimed = hidden.contains { $0.first.sameApplication(as: window) }
+                    if !claimed, (try? timing.measure(.applications) { try window.applicationHidden() }) == true {
+                        aside.formUnion(members.map(ObjectIdentifier.init))
+                        continue
+                    }
                     guard !members.isEmpty, members.allSatisfy({
-                        group.owner(of: $0) == source && !group.isMember($0, of: target)
-                            && group.unowned($0) && !group.isPinned($0)
-                    }), !hidden.contains(where: { $0.first.sameApplication(as: window) }) else {
+                        !group.isPresent($0, in: target) && group.unowned($0) && !group.isPinned($0)
+                    }), !claimed else {
                         // Only the in-memory ownership table is consulted here.
                         if members.contains(where: {
-                            group.owner(of: $0) != source || group.isPinned($0) || group.isMember($0, of: target)
+                            group.isPinned($0) || group.isPresent($0, in: target)
                         }) {
                             timing.count(.shared)
                         }
                         continue
                     }
-                    let receipt = Receipt(owner: source, first: window, members: members)
+                    let receipt = Receipt(first: window, members: members)
                     changes.append((receipt, true))
                     do {
                         try timing.measure(.applications) { try claimAndHide(receipt) }
@@ -94,11 +105,20 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                         timing.count(.ineligible)
                         // Nothing was written, so these windows go through the Dock instead.
                         changes.removeLast()
+                    } catch {
+                        guard isUnlinked(receipt, in: group) else { throw error }
+                        // Take the hide back and try the Dock. If that fails, the claim stays for a later try.
+                        if hidden.contains(where: { $0 === receipt }),
+                           (try? timing.measure(.applications) { try receipt.write(false) }) != nil {
+                            forget(receipt)
+                        }
+                        changes.removeLast()
+                        timing.count(.ineligible)
                     }
                 }
             }
             let excluded = Set(hidden.flatMap { $0.members.map(ObjectIdentifier.init) })
-            try perform(excluded)
+            try perform(excluded.union(aside))
         } catch {
             // The Dock transaction has attempted its rollback already, in both workspaces.
             // Reverse only our own actions, but report windows it could not restore.
@@ -121,6 +141,11 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
             if incomplete { throw Desktop.Problem.incomplete }
             throw error
         }
+    }
+
+    /// Windows that nobody has linked never stop a switch.
+    private func isUnlinked(_ receipt: Receipt, in group: WindowGroup<Window>) -> Bool {
+        receipt.members.allSatisfy { group.owner(of: $0) == nil }
     }
 
     /// Only a `VisibilityFailure` proves that the application never received the request.

@@ -307,12 +307,13 @@ private final class Fixture {
     }
 
     @Test(arguments: [false, true])
-    func alreadyHiddenCandidateDoesNotReachTheDock(supportsHide: Bool) throws {
+    func anAppTheUserHidIsLeftAloneWithoutStoppingTheSwitch(supportsHide: Bool) throws {
         let f = Fixture(), app = FakeApp()
         app.supportsHide = supportsHide
         app.hidden = true
         let window = f.open(app, in: f.a)
-        #expect(throws: VisibilityFailure.notAttempted) { try f.go(from: f.a, to: f.b) }
+        try f.go(from: f.a, to: f.b)
+        try f.go(from: f.b, to: f.a)
         #expect(f.visibility.release() == 0)
         #expect(app.hidden && app.writes.isEmpty && window.dockWrites.isEmpty)
     }

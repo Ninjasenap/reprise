@@ -48,10 +48,10 @@ enum WorkspaceCycle {
 }
 
 extension WindowGroup {
-    /// One window owned by another workspace excludes the app's unlinked windows.
+    /// One window linked only to other workspaces excludes the app's unlinked windows.
     /// Pinned windows belong everywhere and do not make an app mixed.
     func cycleAllowsApplication(in active: UUID, belongs: (Handle) -> Bool) -> Bool {
-        all.allSatisfy { owner(of: $0) == active || isPinned($0) || !belongs($0) }
+        linked.allSatisfy { isMember($0, of: active) || isPinned($0) || !belongs($0) }
     }
 }
 

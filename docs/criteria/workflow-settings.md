@@ -89,7 +89,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 **SWITCH-01 Contents.** The switcher shows windows from the active workspace, pinned or shared windows that include it, and all unassigned apps. Windows belonging only to other workspaces are absent, including from accessibility labels.
 
 - For an app with windows in Alfa, Beta and unassigned, Alfa's switcher shows only the Alfa and unassigned windows.
-- Choosing an unassigned window focuses it without assigning it.
+- Choosing an unassigned window in the switcher focuses it without assigning it.
 
 **SWITCH-02 Cmd+Tab behaviour.** The desired binding is Cmd+Tab: hold to browse, Tab forward, Shift+Tab back, release to select, Escape to cancel. Order by recent use.
 
@@ -104,7 +104,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 **SHARE-02 Selected sharing.** If independence is unavailable, offer to share one exact window among projects the user selects. Never default to all projects.
 
 - Share one window between Alfa and Beta, but not a third project, `Gamma`. It must be absent from Gamma's switcher and layout.
-- Linking the window with the shortcut or menu in Beta shares it with Beta, without an error or an extra dialog, and names both projects. Repeating it ends only Beta's share. In Alfa it unlinks the window everywhere and names the projects affected.
+- Linking the window with the shortcut or menu in Beta shares it with Beta, without an error or an extra dialog, and names both projects. Repeating it in either project unlinks the window there only.
 - Repeat after Alfa's window was minimized by a switch and brought back from the Dock in Beta. A hidden or uncertain window must be refused.
 - A pinned window, a dedicated Edge window and a project's saved document are refused with a reason. An ordinary Edge window still requires consent and a profile check.
 - State that content, account and unsaved edits are shared. Never offer sharing where the project requires isolation.
@@ -112,30 +112,42 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 **SHARE-03 Zone per project.** A shared window remembers a separate zone for each project and display. Move it only after rechecking its identity.
 
 - Use zone 1 in Alfa and zone 3 in Beta, then switch five times. No duplicate window or cross-project layout change may appear.
-- If a move fails, restore the previous frame where safe and report the result. Removing Beta from the share leaves Alfa's assignment and the open window intact.
+- If a move fails, restore the previous frame where safe and report the result. Unlinking in Beta leaves Alfa's assignment and the open window intact.
+- A window on one project has a zone too. Change the layout's widths, and the zone number must remain. Change the number of zones in a column, and the window must stay where it is.
+
+## Automatic workspaces
+
+**AUTO-01 Switch to a clean workspace.** A switch the user starts hides every ordinary window that does not belong to the destination, linked or not.
+
+- With linked, unlinked and pinned windows open in Alfa, switch to an empty Beta. Only the pinned one stays. Switch back. The same windows return.
+- A window the user minimized, an app the user hid and a full screen window are never changed.
+- An unlinked window that cannot be hidden must not stop the switch. A linked one rolls it back.
+- Quitting Reprise brings back everything it hid.
+
+**AUTO-02 Link what the user brings forward.** A standard window that stays in front for about 1.5 seconds after a click or key press is linked and saved, with a notice and no dialog.
+
+- Test a second window of the same app, a glance under one second, an app that shows itself, a dialog, a drag in progress and the focus change after a switch. Only the first is linked.
+- Turning **Koppla fönster automatiskt** off restores manual linking and leaves unlinked windows alone.
 
 ## Persistent window links
 
-**LINK-01 Save on every explicit link.** Linking, sharing, moving or choosing a zone saves the window's app at once, without a prompt, and says where. A rule names an app, so the number and visibility of its windows never prevent saving. Saving never authorizes launching the app.
+**LINK-01 Save at once.** Linking, moving or choosing a zone saves the window's app without a prompt. A saved link names an app and its workspaces, so the number of windows never prevents saving. Saving never authorizes launching the app.
 
 - Test an app with two windows, a hidden surface, a subfolder of Applications and an Apple app. Each is saved. The policy for launching apps must remain unchanged.
-- Test a failed signature check, an app outside the application folders and an ordinary Edge window. Each says why nothing was saved. Edge points to its profile setting.
-- Share an unsaved window from Alfa with Beta. The rule must name Alfa as owner and Beta as a share.
-- With a rule in Alfa and no linked window, link the app in Beta. Beta must be added to both the rule and the window, and Alfa stays owner. A rule whose owner was removed is replaced.
-- Link two windows of one app with different sharing. The first rule must remain and the message must say so.
-- A database from an earlier version loads unchanged.
+- Test a failed signature check, an app outside the application folders and an ordinary Edge window. Each says that nothing was saved.
+- Link two windows of one app in Alfa and Beta. Both projects are saved, each with its own zone.
+- A version 1 database loads with its owner and shares as equal projects. The first save converts it and keeps an unchanged copy.
 - Pins are not saved. Edge profile assignments and document references stay unchanged.
-- Manual saving still works for windows that are already linked.
 
-**LINK-02 Forget on explicit unlink.** Unlinking with the shortcut or menu deletes the matching saved rule and any matching launch-and-link approval, for that workspace only.
+**LINK-02 Unlink one project.** Unlinking with the shortcut or menu affects the active project only, also where the window was first linked. It withdraws that project's launch approval.
 
-- With the same app approved for launch in Alfa and Beta, unlink it in Alfa. Beta's entry must remain.
-- Closing the window, quitting the app, pruning stale links and quitting Reprise must keep both entries.
+- Unlink in Alfa. Beta's link, zone and launch approval must remain.
+- Bring the window forward in Alfa, before and after a restart. It must not be linked until the user links it or places it in a zone there.
+- Closing the window, quitting the app and quitting Reprise must keep the link.
 
-**LINK-03 Restore from any member.** After a restart, a saved rule is tried in its owner's workspace and in each workspace it is shared with. The link keeps the original owner, shares and zones.
+**LINK-03 Restore from any project.** After a restart, the app's only window gets every saved project and zone, wherever Reprise starts.
 
-- Save a window owned by Alfa and shared with Beta, then start in Beta. Alfa must still own it, and both must use their own zones.
-- Start in a workspace outside the rule. Nothing may be linked.
+- With several windows, nothing is linked until the user brings one forward.
 
 ## Edge profiles
 

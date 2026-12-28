@@ -156,8 +156,9 @@ extension AppDelegate {
         for (index, label) in Self.zoneLabels(for: current).enumerated() {
             add("\(index + 1). \(label)", to: place) { owner in
                 guard let target, target.template == current else { throw Desktop.Problem.changed }
-                try owner.desktop.place(target, zone: index, generation: owner.displayGeneration)
-                owner.inform("Placerat i zon \(index + 1) · \(label) · " + target.display.localizedName)
+                let note = try owner.desktop.place(target, zone: index, generation: owner.displayGeneration)
+                owner.inform("Placerat i zon \(index + 1) · \(label) · " + target.display.localizedName
+                    + (note.map { ". " + $0 } ?? ""))
             }.isEnabled = target != nil
         }
 

@@ -4,16 +4,47 @@ import RepriseCore
 import SQLite3
 
 /// A small private database, separate from the project catalogue and its revision.
-/// `team` is empty for Apple's own apps. Builds before saved links for Apple apps refuse such a list.
+/// `team` is empty for Apple's own apps. Version 1 had one owner per app and optional shares. It is read as
+/// it is and rewritten by the first save, which leaves a copy beside it. Older builds refuse version 2.
 /// Order is not significant. Loaded links are sorted by bundle identifier.
 struct DurableStore: Sendable {
     static let folder = "Durable"
     static let database = "links.sqlite"
-    static let maximumLinks = 64
+    /// The unchanged version 1 database, for going back to an older build.
+    static let backup = "links-v1.sqlite"
+    static let maximumLinks = 256
     private static let maximumBytes: Int64 = 2_097_152
     private static let applicationID = "1380992076" // RPDL
-    private static let version = "1"
-    private static let linksTable = """
+    private static let version = "2"
+    private static let appsTable = """
+        CREATE TABLE apps (
+            bundle_id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+            team TEXT NOT NULL,
+            requirement TEXT NOT NULL
+        ) STRICT
+        """
+    private static let placesTable = """
+        CREATE TABLE places (
+            bundle_id TEXT COLLATE NOCASE NOT NULL,
+            workspace TEXT NOT NULL,
+            linked INTEGER NOT NULL,
+            PRIMARY KEY(bundle_id, workspace)
+        ) STRICT
+        """
+    private static let zonesTable = """
+        CREATE TABLE zones (
+            bundle_id TEXT COLLATE NOCASE NOT NULL,
+            workspace TEXT NOT NULL,
+            display TEXT NOT NULL,
+            template TEXT NOT NULL,
+            zone INTEGER NOT NULL,
+            fixed INTEGER NOT NULL,
+            PRIMARY KEY(bundle_id, workspace)
+        ) STRICT
+        """
+
+    // Version 1, only for reading.
+    private static let oldLinksTable = """
         CREATE TABLE links (
             bundle_id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
             workspace TEXT NOT NULL,
@@ -21,14 +52,14 @@ struct DurableStore: Sendable {
             requirement TEXT NOT NULL
         ) STRICT
         """
-    private static let sharesTable = """
+    private static let oldSharesTable = """
         CREATE TABLE shares (
             bundle_id TEXT COLLATE NOCASE NOT NULL,
             workspace TEXT NOT NULL,
             PRIMARY KEY(bundle_id, workspace)
         ) STRICT
         """
-    private static let zonesTable = """
+    private static let oldZonesTable = """
         CREATE TABLE zones (
             bundle_id TEXT COLLATE NOCASE NOT NULL,
             workspace TEXT NOT NULL,
@@ -73,13 +104,25 @@ struct DurableStore: Sendable {
                 close(file)
             }
             guard let before = try inspect(fd) else { throw DurableFailure.storage }
+            // Reading first also settles a journal left by a crash, so the copy is complete.
+            let old = try transaction(writing: false) { db, empty in
+                guard !empty, try Self.isOld(db) else { return false }
+                guard try Self.read(db) == previous else { throw DurableFailure.conflict }
+                return true
+            }
+            if old { try copyOld(fd) }
             try transaction(writing: true) { db, empty in
-                if empty {
+                guard try (!empty && Self.isOld(db)) == old else { throw DurableFailure.conflict }
+                if old {
+                    guard try Self.read(db) == previous else { throw DurableFailure.conflict }
+                    for table in ["zones", "shares", "links"] { try Self.run(db, "DROP TABLE " + table) }
+                }
+                if empty || old {
                     try Self.run(db, "PRAGMA application_id = " + Self.applicationID)
                     try Self.run(db, "PRAGMA user_version = " + Self.version)
-                    for table in [Self.linksTable, Self.sharesTable, Self.zonesTable] { try Self.run(db, table) }
+                    for table in [Self.appsTable, Self.placesTable, Self.zonesTable] { try Self.run(db, table) }
                 }
-                guard try Self.read(db) == previous else { throw DurableFailure.conflict }
+                guard try old || Self.read(db) == previous else { throw DurableFailure.conflict }
                 try Self.write(next, to: db)
                 guard try Self.read(db) == next else { throw DurableFailure.storage }
             }
@@ -151,6 +194,23 @@ struct DurableStore: Sendable {
               current.st_ino == expected.st_ino else { throw DurableFailure.storage }
     }
 
+    /// The caller holds the folder lock, and no journal remains. Replaces an earlier copy in one step.
+    private func copyOld(_ folder: Int32) throws {
+        guard try file(folder, Self.database + "-journal", limit: 0) == nil else { throw DurableFailure.storage }
+        let source = openat(folder, Self.database, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard source >= 0 else { throw DurableFailure.storage }
+        defer { close(source) }
+        let draft = Self.backup + ".new"
+        if unlinkat(folder, draft, 0) != 0, errno != ENOENT { throw DurableFailure.storage }
+        let target = openat(folder, draft, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard target >= 0 else { throw DurableFailure.storage }
+        defer { close(target) }
+        guard fcopyfile(source, target, nil, copyfile_flags_t(COPYFILE_DATA)) == 0,
+              fcntl(target, F_FULLFSYNC) == 0,
+              renameat(folder, draft, folder, Self.backup) == 0, fsync(folder) == 0
+        else { throw DurableFailure.storage }
+    }
+
     // MARK: - SQLite
 
     /// Tells `body` whether the database is still empty, as after an interrupted first save.
@@ -177,55 +237,77 @@ struct DurableStore: Sendable {
     }
 
     private static func write(_ links: [DurableLink], to db: OpaquePointer) throws {
-        for table in ["zones", "shares", "links"] { try run(db, "DELETE FROM " + table) }
+        for table in ["zones", "places", "apps"] { try run(db, "DELETE FROM " + table) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         for link in links {
             let id = link.app.bundleID
-            try run(db, "INSERT INTO links(bundle_id, workspace, team, requirement) VALUES(?, ?, ?, ?)",
-                    [id, link.app.workspace.uuidString, link.app.team, link.app.requirement])
-            for share in link.shares {
-                try run(db, "INSERT INTO shares(bundle_id, workspace) VALUES(?, ?)", [id, share.uuidString])
+            try run(db, "INSERT INTO apps(bundle_id, team, requirement) VALUES(?, ?, ?)",
+                    [id, link.app.team, link.app.requirement])
+            for (places, linked) in [(link.workspaces, "1"), (link.excluded, "0")] {
+                for workspace in places {
+                    try run(db, "INSERT INTO places(bundle_id, workspace, linked) VALUES(?, ?, ?)",
+                            [id, workspace.uuidString, linked])
+                }
             }
             for (workspace, zone) in link.zones {
                 let template = String(decoding: try encoder.encode(zone.template), as: UTF8.self)
-                try run(db, "INSERT INTO zones(bundle_id, workspace, display, template, zone) VALUES(?, ?, ?, ?, ?)",
-                        [id, workspace.uuidString, zone.display, template, String(zone.index)])
+                try run(db, "INSERT INTO zones(bundle_id, workspace, display, template, zone, fixed) VALUES(?, ?, ?, ?, ?, ?)",
+                        [id, workspace.uuidString, zone.display, template, String(zone.index), zone.fixed ? "1" : "0"])
             }
         }
     }
 
-    /// Any unexpected value rejects the whole list. A rule is never partly restored.
+    private static func isOld(_ db: OpaquePointer) throws -> Bool {
+        try run(db, "PRAGMA user_version") == [["1"]]
+    }
+
+    /// Any unexpected value rejects the whole list. A link is never partly restored.
     private static func read(_ db: OpaquePointer) throws -> [DurableLink] {
+        let old = try isOld(db)
         guard try run(db, "PRAGMA application_id") == [[applicationID]],
-              try run(db, "PRAGMA user_version") == [[version]],
+              try old || run(db, "PRAGMA user_version") == [[version]],
               try run(db, "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")
-                == [[linksTable], [sharesTable], [zonesTable]],
+                == (old ? [[oldLinksTable], [oldSharesTable], [oldZonesTable]]
+                    : [[appsTable], [placesTable], [zonesTable]]),
               try run(db, "PRAGMA integrity_check(1)") == [["ok"]] else { throw DurableFailure.storage }
 
-        var shares: [String: Set<UUID>] = [:]
-        for row in try run(db, "SELECT bundle_id, workspace FROM shares") {
-            shares[row[0], default: []].insert(try identifier(row[1]))
+        // Version 1 kept the owner apart from the shares. All of them become equal places.
+        let places = try run(db, old ? """
+            SELECT bundle_id, workspace, 1 FROM links UNION ALL SELECT bundle_id, workspace, 1 FROM shares
+            """ : "SELECT bundle_id, workspace, linked FROM places")
+        var linked: [String: Set<UUID>] = [:], excluded: [String: Set<UUID>] = [:]
+        for row in places {
+            let id = try identifier(row[1]), key = row[0].lowercased()
+            let added = switch row[2] {
+            case "1": linked[key, default: []].insert(id).inserted
+            case "0": excluded[key, default: []].insert(id).inserted
+            default: throw DurableFailure.storage
+            }
+            guard added else { throw DurableFailure.storage }
         }
         var zones: [String: [UUID: SharedZone]] = [:]
-        for row in try run(db, "SELECT bundle_id, workspace, display, template, zone FROM zones") {
+        for row in try run(db, "SELECT bundle_id, workspace, display, template, zone, \(old ? "0" : "fixed") FROM zones") {
             let workspace = try identifier(row[1])
-            guard let template = try? JSONDecoder().decode(ZoneTemplate.self, from: Data(row[3].utf8)),
+            guard ["0", "1"].contains(row[5]),
+                  let template = try? JSONDecoder().decode(ZoneTemplate.self, from: Data(row[3].utf8)),
                   let index = Int(row[4]),
-                  let zone = SharedZone(display: row[2], template: template, index: index)
+                  let zone = SharedZone(display: row[2], template: template, index: index, fixed: row[5] == "1")
             else { throw DurableFailure.storage }
-            zones[row[0], default: [:]][workspace] = zone
+            zones[row[0].lowercased(), default: [:]][workspace] = zone
         }
-        let links = try run(db, "SELECT bundle_id, workspace, team, requirement FROM links").map { row in
-            guard let app = LinkApp(workspace: try identifier(row[1]), bundleID: row[0],
-                                      team: row[2], requirement: row[3]),
-                  let link = DurableLink(app: app, shares: shares.removeValue(forKey: row[0]) ?? [],
-                                         zones: zones.removeValue(forKey: row[0]) ?? [:])
+        let links = try run(db, "SELECT bundle_id, team, requirement FROM \(old ? "links" : "apps")").map { row in
+            let key = row[0].lowercased()
+            guard let app = LinkApp(bundleID: row[0], team: row[1], requirement: row[2]),
+                  let link = DurableLink(app: app, workspaces: linked.removeValue(forKey: key) ?? [],
+                                         zones: zones.removeValue(forKey: key) ?? [:],
+                                         excluded: excluded.removeValue(forKey: key) ?? [])
             else { throw DurableFailure.storage }
             return link
         }
-        // Anything left over belongs to no link.
-        guard shares.isEmpty, zones.isEmpty, links.count <= maximumLinks else { throw DurableFailure.storage }
+        // Anything left over belongs to no app.
+        guard linked.isEmpty, excluded.isEmpty, zones.isEmpty, links.count <= maximumLinks
+        else { throw DurableFailure.storage }
         return sorted(links)
     }
 

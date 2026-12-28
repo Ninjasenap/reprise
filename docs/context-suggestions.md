@@ -6,12 +6,12 @@ An optional local feature that suggests a workspace when the user activates an a
 
 All of the following must hold:
 
-- The setting is on.
+- The setting is on, and **Koppla fönster automatiskt** is off. Automatic linking would connect the window to the active workspace instead.
 - A regular app has stayed frontmost for 1.2 seconds without a drag, display or Space change, manual window command or other change in Reprise.
-- Exactly one saved rule matches the bundle identifier. It belongs to an existing workspace other than the active one and is not shared with the active one. A rule left by a removed workspace counts as a competing claim.
+- The app has a saved link to exactly one existing workspace, and that is not the active one.
 - One copy of the app is running, from the only installed copy directly in `/Applications`.
 - `ResumeSignature` confirms both the bundle and the running process. This runs in a detached task.
-- The app has exactly one window, and it is visible. If that window is already linked, its live owner agrees with the rule and it is neither pinned, shared with the active workspace nor reserved for an Edge profile.
+- The app has exactly one window, and it is visible. If that window is already linked, it belongs to that workspace and is neither pinned, linked to the active workspace nor reserved for an Edge profile.
 - No menu, dialog, dial, palette, zone picker, opening or app resume is active, and the mouse button is up.
 
 State is checked again after the signature check. An uncertain result shows nothing.

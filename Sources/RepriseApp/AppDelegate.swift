@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let palette = ProjectPalette()
     let zonePicker = ZonePickerController()
     let contextSuggestions = ContextSuggestionService()
+    let automaticLinks = AutomaticLinkService()
     var menuGeneration: UInt64 = 0
     var menuOpen = false
     private var wasTrusted = false
@@ -40,10 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return self.desktop.allowed(window)
     }, drop: { [weak self] window, placement in
         guard let self, !self.modal, !self.dial.visible, !self.palette.visible, !self.zonePicker.active else { return }
-        do { try self.desktop.place(window, in: placement) }
+        self.quietFocus()
+        do { if let note = try self.desktop.place(window, in: placement) { self.inform(note) } }
         catch Desktop.Problem.unsupported {
             self.inform("Appen bekräftade inte zonens storlek. Prova en bredare zon.")
         } catch { self.perform { throw error } }
+        self.quietFocus()
     }, adjusted: { [weak self] window in
         guard let self, !self.modal, !self.opening, !self.dial.visible, !self.palette.visible, !self.zonePicker.active else { return }
         do { try self.desktop.recordAdjustment(window) }
@@ -69,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // A saved link is confirmed only after a signature check, when the command itself has returned.
         desktop.linkNotice = { [weak self] in self?.inform($0) }
+        startAutomaticLinks()
         // Records which Edge processes were already running.
         _ = profileController
         editMenu()
@@ -111,7 +115,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             stop: drag.stop
         )
         // Also covers startup, where this is the first check.
-        if trusted, !wasTrusted { requestRestore() }
+        if trusted, !wasTrusted {
+            requestRestore()
+            followFrontmost()
+        }
         wasTrusted = trusted
         if trusted { access.stopWaiting() }
         else if item != nil {
@@ -153,11 +160,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         requestRestore(after: .milliseconds(1500))
     }
 
-    /// Does nothing unless context suggestions are turned on. Never switches workspace.
+    /// Focus changes that Reprise causes must lead neither to a suggestion nor to a link.
+    func quietFocus() {
+        contextSuggestions.quiet()
+        automaticLinks.pause()
+    }
+
+    /// May link the window that comes forward. Never switches workspace.
     @objc private func appActivated(_ notification: Notification) {
         guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         else { return }
         contextAppActivated(app)
+        automaticAppActivated(app)
     }
 
     static func launchNeedsRestore(policy: NSApplication.ActivationPolicy, isCurrent: Bool) -> Bool {
@@ -235,8 +249,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let target = desktop.zoneSelection(for: try desktop.front(), generation: displayGeneration)
                 else { throw Desktop.Problem.noWindow }
                 let zone = target.template.widths.count == 3 ? 1 : 0
-                try desktop.place(target, zone: zone, generation: displayGeneration)
-                inform("Placerat i zon \(zone + 1) · " + target.display.localizedName)
+                let note = try desktop.place(target, zone: zone, generation: displayGeneration)
+                inform("Placerat i zon \(zone + 1) · " + target.display.localizedName + (note.map { ". " + $0 } ?? ""))
             case 6: try desktop.undoPlacement()
             case 7: try toggleWindowBinding(desktop.front())
             case 12:
@@ -291,9 +305,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func switchTo(_ id: UUID, announce: Bool = false, resume: Bool = true,
                   restoring service: RestoreService = .shared) throws {
-        // Focus changes caused by the switch must not lead to a suggestion.
-        contextSuggestions.quiet()
-        defer { contextSuggestions.quiet() }
+        quietFocus()
+        defer { quietFocus() }
         zonePicker.cancel()
         palette.cancel()
         drag.cancel()
@@ -301,16 +314,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let input = PlacementInput.capture()
         timing.measure(.preparation) { desktop.rememberFocus() }
         let before = desktop.active.id
-        let raised = try desktop.select(id, input: input, timing: timing)
+        // A reviewed or AI switch changes only what was approved.
+        let raised = try desktop.select(id, input: input, timing: timing, remembering: resume)
         if let pending = resourceOpening.id { resourceOpening.cancel(pending) }
         updateLabel()
         let changed = desktop.active.id != before
         if changed, !raised, desktop.sharedPlacementFailed {
-            inform("Arbetsytan byttes. Kontrollera fönsterfokus och delade fönster.")
+            inform("Arbetsytan byttes. Kontrollera fönsterfokus och zonerna.")
         }
         else if !raised { inform("Arbetsytan byttes. Kontrollera fönsterfokus.") }
         else if changed, desktop.sharedPlacementFailed {
-            inform("Arbetsytan byttes. Kontrollera delade fönster.")
+            inform("Arbetsytan byttes. Ett fönster kunde inte placeras i sin zon.")
+        }
+        else if changed, desktop.skippedWindows > 0 {
+            inform("Arbetsytan byttes. Ett fönster kunde inte döljas eller visas.")
         }
         else if announce { inform("Tillbaka till " + desktop.active.name) }
         if resume, changed {
@@ -437,8 +454,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func perform(_ action: () throws -> Void) {
         // Menu and shortcut commands can move focus, and the activation arrives afterwards.
-        contextSuggestions.quiet()
-        defer { contextSuggestions.quiet() }
+        quietFocus()
+        defer { quietFocus() }
         do { try action() }
         catch {
             updateLabel()
@@ -470,6 +487,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         restoreSchedule.cancel()
         contextSuggestions.clear()
+        automaticLinks.stop()
         zonePicker.cancel()
         palette.cancel()
         notice.hide()

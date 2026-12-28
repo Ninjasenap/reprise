@@ -10,28 +10,27 @@ struct AutoLinkTests {
 
     private let a = UUID(), b = UUID(), c = UUID()
     private let id = "test.synthetic.one"
-    private let none = RestoreRules.Plan(shares: [], zones: [:])
+    private var known: Set<UUID> { [a, b, c] }
 
-    private func app(_ id: String = "test.synthetic.one", in workspace: UUID) throws -> LinkApp {
-        try #require(LinkApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
-                               requirement: "identifier \"\(id)\" and anchor apple generic"))
+    private func app(_ id: String = "test.synthetic.one") throws -> LinkApp {
+        try #require(LinkApp(bundleID: id, team: "ABCDE12345",
+                             requirement: "identifier \"\(id)\" and anchor apple generic"))
     }
 
-    private func link(_ id: String = "test.synthetic.one", in workspace: UUID,
-                      _ plan: RestoreRules.Plan? = nil) throws -> DurableLink {
-        try #require(DurableLink(app: try app(id, in: workspace), shares: plan?.shares ?? [], zones: plan?.zones ?? [:]))
+    private func link(_ workspaces: Set<UUID>, zones: [UUID: SharedZone] = [:], excluded: Set<UUID> = [],
+                      id: String = "test.synthetic.one") throws -> DurableLink {
+        try #require(DurableLink(app: try app(id), workspaces: workspaces, zones: zones, excluded: excluded))
     }
 
-    private func shared(with target: UUID, zoneIn owner: UUID) throws -> RestoreRules.Plan {
-        let zone = try #require(SharedZone(display: "00000000-0000-0000-0000-000000000001",
-                                           template: .preset(.halves), index: 1))
-        return .init(shares: [target], zones: [owner: zone])
+    private func zone(_ index: Int) throws -> SharedZone {
+        try #require(SharedZone(display: "00000000-0000-0000-0000-000000000001",
+                                template: .preset(.halves), index: index))
     }
 
-    private func commit(_ links: AutoLink, in workspace: UUID, _ live: RestoreRules.Plan,
-                        ownerName: String?) throws -> SaveWorkspacePlan.Reason? {
-        try links.commit(app(in: workspace), live: live, hadRule: false, differs: false,
-                         removed: { _ in false }, ownerName: { _ in ownerName })
+    private func commit(_ links: AutoLink, _ workspaces: Set<UUID>, zones: [UUID: SharedZone] = [:],
+                        removed: Set<UUID> = [], hadRule: Bool = false) throws {
+        try links.commit(app(), live: .init(workspaces: workspaces, zones: zones), removed: removed,
+                         hadRule: hadRule, known: known)
     }
 
     private func withLinks(_ initial: [DurableLink] = [], _ body: (AutoLink, URL) throws -> Void) throws {
@@ -45,79 +44,115 @@ struct AutoLinkTests {
         try body(links, root)
     }
 
-    @Test func aCommittedLinkIsReadBackByANewStore() throws {
+    @Test func aSavedLinkIsReadBackByANewStore() throws {
         try withLinks { (links, root) throws in
-            #expect(try commit(links, in: a, none, ownerName: nil) == nil)
-            #expect(try DurableStore(directory: root).load() == [link(in: a)])
+            try commit(links, [a, b], zones: [b: zone(1)])
+            #expect(try DurableStore(directory: root).load() == [link([a, b], zones: [b: zone(1)])])
         }
     }
 
-    @Test func anotherExistingOwnersRuleIsNeverReplacedUpdatedOrRemoved() throws {
-        let other = try link("test.Synthetic.One", in: b)
+    /// Two windows of one app on different workspaces used to be a conflict.
+    @Test func severalWindowsAreSavedAsTheUnion() throws {
+        let other = try link([a], id: "test.synthetic.two")
         try withLinks([other]) { (links, _) throws in
-            #expect(try commit(links, in: a, none, ownerName: "Studio")
-                == .claimed("Studio"))
-            #expect(try !links.follow(id, from: a, to: c, live: none))
-            #expect(try !links.remove(id, owner: a))
-            #expect(try links.store.load() == [other])
+            try commit(links, [a], zones: [a: zone(0)])
+            try commit(links, [b], zones: [b: zone(1)], hadRule: true)
+            let expected = try link([a, b], zones: [a: zone(0), b: zone(1)])
+            #expect(try links.store.load() == [expected, other])
+            // The latest placement in a workspace counts. A window without a zone keeps the saved one.
+            try commit(links, [a], zones: [a: zone(1)], hadRule: true)
+            try commit(links, [b], hadRule: true)
+            #expect(try links.rule(for: id)?.zones == [a: zone(1), b: zone(1)])
         }
     }
 
-    @Test func sharingZonesAndMovesFollowOnlyAnExistingRule() throws {
-        let other = try link("test.synthetic.two", in: a)
-        let plan = try shared(with: b, zoneIn: a)
-        try withLinks([try link(in: a), other]) { (links, _) throws in
-            #expect(try links.follow("test.Synthetic.One", from: a, to: a, live: plan))
-            #expect(try links.store.load() == [link(in: a, plan), other])
-            #expect(try links.follow(id, from: a, to: a, live: none))
-            #expect(try links.follow(id, from: a, to: c, live: none))
-            #expect(try links.store.load() == [link(in: c), other])
-            #expect(try !links.follow("test.synthetic.three", from: a, to: c, live: none))
-            #expect(try links.store.load() == [link(in: c), other])
+    @Test func unlinkingRemovesOneWorkspaceAndStaysThatWay() throws {
+        try withLinks([try link([a, b], zones: [a: zone(0), b: zone(1)])]) { (links, _) throws in
+            #expect(try links.remove("test.Synthetic.One", from: a, excluding: true))
+            #expect(try links.store.load() == [link([b], zones: [b: zone(1)], excluded: [a])])
+            // Another window of the app elsewhere does not bring it back.
+            try commit(links, [c], hadRule: true)
+            #expect(try links.store.load() == [link([b, c], zones: [b: zone(1)], excluded: [a])])
+            // Only a link in the same workspace does.
+            try commit(links, [a], hadRule: true)
+            #expect(try links.store.load() == [link([a, b, c], zones: [b: zone(1)])])
         }
     }
 
-    @Test func anExplicitUnlinkRemovesOnlyTheMatchingRule() throws {
-        let other = try link("test.synthetic.two", in: a)
-        try withLinks([try link(in: a), other]) { (links, _) throws in
-            #expect(try links.remove("test.Synthetic.One", owner: a))
-            #expect(try links.store.load() == [other])
-            #expect(try !links.remove(id, owner: a))
+    @Test func theLastUnlinkIsRememberedWithoutAnyLink() throws {
+        try withLinks([try link([a])]) { (links, root) throws in
+            #expect(try links.remove(id, from: a, excluding: true))
+            #expect(try DurableStore(directory: root).load() == [link([], excluded: [a])])
+            #expect(try !links.remove(id, from: a, excluding: false))
+            #expect(try links.store.load().isEmpty)
         }
     }
 
-    @Test func closingAWindowLeavesTheRuleOnDisk() throws {
-        try withLinks([try link(in: a)]) { (links, _) throws in
+    @Test func anUnlinkDuringTheCheckIsSavedToo() throws {
+        try withLinks { (links, _) throws in
+            try commit(links, [], removed: [a])
+            #expect(try links.store.load() == [link([], excluded: [a])])
+            try commit(links, [b], removed: [a], hadRule: true)
+            #expect(try links.store.load() == [link([b], excluded: [a])])
+        }
+    }
+
+    @Test func aLinkForgottenDuringTheCheckIsNotRecreated() throws {
+        try withLinks([try link([a])]) { (links, _) throws in
+            #expect(try links.rule(for: id.uppercased()) != nil)
+            try links.remove(id, from: a, excluding: false)
+            #expect(throws: AutoLinkFailure.forgotten) { try commit(links, [a], hadRule: true) }
+            #expect(try links.store.load().isEmpty)
+        }
+    }
+
+    @Test func removedWorkspacesDisappearWithTheNextSave() throws {
+        let gone = UUID()
+        try withLinks([try link([a, gone], zones: [gone: zone(0)])]) { (links, _) throws in
+            try commit(links, [b], hadRule: true)
+            #expect(try links.store.load() == [link([a, b])])
+        }
+    }
+
+    @Test func aZoneIsSavedOnlyWhereTheAppIsLinked() throws {
+        try withLinks([try link([a])]) { (links, _) throws in
+            #expect(try links.setZone(zone(1), for: id, in: a))
+            #expect(try !links.setZone(zone(1), for: id, in: b))
+            #expect(try !links.setZone(zone(1), for: "test.synthetic.two", in: a))
+            #expect(try links.store.load() == [link([a], zones: [a: zone(1)])])
+            #expect(try links.setZone(nil, for: id, in: a))
+            #expect(try links.store.load() == [link([a])])
+        }
+    }
+
+    @Test func closingAWindowLeavesTheLinkOnDisk() throws {
+        try withLinks([try link([a])]) { (links, _) throws in
             let window = Window(), group = WindowGroup<Window>()
             group.bind(window, to: a)
             group.pruneClosed { _ in true }
             #expect(group.all.isEmpty)
-            #expect(try links.store.load() == [link(in: a)])
+            #expect(try links.store.load() == [link([a])])
         }
     }
 
     @Test func anUnreadableStoreThrowsInsteadOfReportingSuccess() throws {
-        try withLinks([try link(in: a)]) { (links, root) throws in
+        try withLinks([try link([a])]) { (links, root) throws in
             let file = root.appendingPathComponent(DurableStore.folder).appendingPathComponent(DurableStore.database)
             try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
-            #expect(throws: DurableFailure.storage) {
-                try commit(links, in: a, none, ownerName: nil)
-            }
-            #expect(throws: DurableFailure.storage) { try links.remove(id, owner: a) }
-            #expect(throws: DurableFailure.storage) { try links.follow(id, from: a, to: b, live: none) }
+            #expect(throws: DurableFailure.storage) { try commit(links, [a]) }
+            #expect(throws: DurableFailure.storage) { try links.remove(id, from: a, excluding: true) }
+            #expect(throws: DurableFailure.storage) { try links.setZone(nil, for: id, in: a) }
         }
     }
 
-    @Test func unlinkingCancelsOnlyItsOwnPendingSave() {
+    @Test func onlyTheLatestSaveForAWindowCounts() {
         let pending = AutoLinkPending<Window>()
         let first = Window(), second = Window()
         let old = pending.begin(first), other = pending.begin(second)
-        pending.cancel { $0 === first }
-        #expect(!pending.finish(first, old))
         let new = pending.begin(first)
-        #expect(!pending.finish(first, old))
+        #expect(pending.contains(first) && !pending.finish(first, old))
         #expect(pending.finish(first, new))
-        #expect(!pending.finish(first, new))
+        #expect(!pending.finish(first, new) && !pending.contains(first))
         #expect(pending.finish(second, other))
     }
 }
