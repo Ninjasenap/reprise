@@ -46,6 +46,7 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
         switching = true
         defer { switching = false }
         var changes: [(receipt: Receipt, hide: Bool)] = []
+        let priorFailures = group.failedRollbacks
         do {
             hidden.removeAll { $0.first.applicationEnded }
             // Settle hides in doubt first, whatever the app currently reads as.
@@ -99,8 +100,9 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
             let excluded = Set(hidden.flatMap { $0.members.map(ObjectIdentifier.init) })
             try perform(excluded)
         } catch {
-            // The Dock transaction has rolled back already. Reverse only our own actions.
-            var incomplete = false
+            // The Dock transaction has attempted its rollback already, in both workspaces.
+            // Reverse only our own actions, but report windows it could not restore.
+            var incomplete = group.failedRollbacks != priorFailures
             for (receipt, hide) in changes.reversed() where !receipt.first.applicationEnded {
                 do {
                     if hide {

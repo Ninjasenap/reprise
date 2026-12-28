@@ -72,6 +72,10 @@ extension AppDelegate {
             row.isEnabled = ready && profile.id != linked?.id
         }
 
+        // The profile directories are listed only after this item is chosen, never while building the menu.
+        let pick = add("Välj bland profiler på datorn…", to: section) { try $0.pickProfile(book, workspace: workspace) }
+        pick.isEnabled = ready
+        pick.toolTip = "Visar namnen på Edges profilmappar när du väljer det här. Reprise läser inte vad de innehåller."
         add("Lägg till profil…", to: section) { try $0.addProfile(book, workspace: workspace) }
             .isEnabled = ready && book.profiles.count < ProfileBook.maximumProfiles
         add("Koppla bort profilen", to: section) { owner in
@@ -144,8 +148,8 @@ extension AppDelegate {
         }
     }
 
-    private func editProfiles(_ expected: ProfileBook, workspace: UUID,
-                              _ change: (inout ProfileBook) throws -> Void) throws {
+    func editProfiles(_ expected: ProfileBook, workspace: UUID,
+                      _ change: (inout ProfileBook) throws -> Void) throws {
         guard !opening, !modal, desktop.active.id == workspace else { throw Desktop.Problem.changed }
         try profileController.edit(expected, change)
     }
@@ -158,7 +162,7 @@ extension AppDelegate {
             let label = input.trimmingCharacters(in: .whitespacesAndNewlines)
             guard book.acceptsLabel(label) else { throw ProfileBook.Failure.label }
             guard let name = prompt("Ange profilmappen för \(label)",
-                                    message: "Öppna edge://version i rätt Edge-profil. Ange bara det sista ledet i profilsökvägen, Default eller till exempel Profile 2. Namnet kontrolleras inte när du sparar. Om mappen saknas när profilen ska öppnas startar Reprise inte Edge. Ett felaktigt nummer kan fortfarande öppna en annan befintlig profil.\n\n" + Self.profileSharingNotice,
+                                    message: Self.profileDirectoryHelp + " Ange bara mappnamnet. Namnet kontrolleras inte när du sparar. Om mappen saknas när profilen ska öppnas startar Reprise inte Edge. Ett felaktigt nummer kan fortfarande öppna en annan befintlig profil.\n\n" + Self.profileSharingNotice,
                                     initial: "", button: "Spara och koppla", cancel: true) else { return }
             try editProfiles(book, workspace: workspace.id) {
                 let profile = try $0.add(label: label, directory: name)

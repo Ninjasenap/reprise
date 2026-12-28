@@ -178,6 +178,8 @@ swift build -c release --product reprise-mcp
 printf '%s\n' "$(swift build -c release --show-bin-path)/reprise-mcp"
 ```
 
+This section describes the default offline mode, without arguments. The separate opt-in `--context` mode adds three tools for a [paired exchange with Reprise](../context-mcp.md). See the [delivery plan](context-plan.md) for its status.
+
 A trusted client can launch that exact path without arguments over [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). Use [initialization](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) for protocol `2025-11-25` and send `notifications/initialized` before `tools/list` or `tools/call`. The app does not register a client, start the helper or connect to a model.
 
 | Tool | Arguments | JSON in `content[0].text` on success |
@@ -191,7 +193,7 @@ For example, pass the following synthetic arguments to `reprise_preview_layout` 
 {"version":1,"project":"ABCDEF01-2345-4678-9ABC-DEF012345678","revision":7,"command":"Spara layout här 26/37/37 i två rader som Planering","width":5120,"height":1415}
 ```
 
-Use only information approved for the client and any model it uses. They can see all supplied arguments and responses. The helper does not read local project data. It has no apply, status or undo operation. To use a result, check `isError` first. Review the nested `proposal` or the full unmodified preview text from `content[0].text` in Reprise. Do not paste the JSON-RPC wrapper. The local review resolves the display and validates the current revision.
+Use only information approved for the client and any model it uses. They can see all supplied arguments and responses. In this mode the helper receives no project data from Reprise. Neither mode has an apply, status or undo operation. To use a result, check `isError` first. Review the nested `proposal` or the full unmodified preview text from `content[0].text` in Reprise. Do not paste the JSON-RPC wrapper. The local review resolves the display and validates the current revision.
 
 Each UTF-8 input line must contain one object of at most 32768 bytes, excluding LF or CRLF. Use unique keys, at most 16 levels of nesting and no NUL characters. Invalid framing closes the process with exit 65. Unparseable or ambiguous objects receive a generic error without a request ID. Use distinct IDs of up to 128 UTF-8 bytes without control characters or safe integers. Both integer IDs and positive revisions have a maximum absolute value of 9007199254740991. Start a new process after 1024 distinct request IDs. The helper exits after sending the last reply or when the client closes its input.
 

@@ -1,14 +1,28 @@
 # Local assistant handoff
 
-A user can ask any chat assistant to choose a workspace and place selected windows. The exchange is copy and paste only. Reprise makes no network request and exposes no command, path or URL field.
+A user can ask a chat assistant to choose a workspace and place selected windows. The text travels by copy and paste, or through an opt-in [local MCP helper](context-mcp.md). Both routes use the same format and local approval. Reprise makes no network request for the exchange, and the format has no command, path or URL field.
 
-## Flow
+## Copy and paste
 
 1. Focus a window, open **Planera fönster med AI** and choose **Välj främsta fönstret…**. Type the label to share. Repeat for up to 12 windows, or skip this step to only switch workspace. Reprise reads no window titles and does not search for other windows.
 2. Check **Arbetsytor som delas**. Only the active workspace is selected by default. Add others if the assistant should be able to switch to them. At least one must remain selected.
 3. Choose **Kopiera underlag…**, review the listed workspaces, labels and exact text, and copy it. Paste it into ChatGPT, Claude or Gemini with the goal.
 4. Within 15 minutes, choose **Klistra in plan…** and paste the JSON reply. Review the workspace, screen, layout, zones and omitted windows. The preview marks a proposed layout as temporary.
 5. Approve. Reprise switches if necessary, places every window in the plan and then links them to the workspace. A plan without windows only switches. If its workspace is already active, Reprise says so and changes nothing.
+
+## Paired local MCP
+
+This route requires a trusted client that runs `reprise-mcp --context`. The helper without arguments stays offline and cannot take part.
+
+1. Select windows and workspaces as in steps 1 and 2 above.
+2. Ask the assistant to call `reprise_pair`. Choose **Dela med lokal MCP-klient…** and enter the 16-character code. The code identifies an endpoint. It does not prove which client or assistant is behind it.
+3. Review the exact text and choose **Dela**. Nothing is shared before this. The client and its AI service can read and keep the text.
+4. The assistant reads the handoff and queues one plan with `reprise_propose`. Queueing changes nothing, and Reprise does not fetch the plan automatically.
+5. Choose **Hämta förslag**, review the plan and choose **Genomför** to apply it. Cancelling keeps the fetched plan available while the share is valid.
+
+The pairing lasts 15 minutes from `reprise_pair`, and the handoff 15 minutes from when Reprise prepares the text. The earlier limit applies until the plan is fetched. **Återkalla MCP-delning** ends the share sooner but cannot recall text already read. An invalid plan also ends it, so a new code is needed. Only one handoff can be outstanding, so a new copy replaces an MCP share and the reverse.
+
+The [delivery plan](delivery/context-plan.md) tracks implementation and acceptance.
 
 ## Version 1 format
 
@@ -33,8 +47,8 @@ Both strings are required and must use this exact form, without spaces. The limi
 ## Safety rules
 
 - The workspace selection is kept in memory only. It resets to the active workspace after a switch or when a selected workspace is removed. New workspaces are never added automatically.
-- Any change to the workspace selection invalidates the previous handoff, even if the change is reversed. Changes from an outdated menu or during a dialog are rejected. Text already copied or shared cannot be recalled.
-- A handoff works once. It is consumed immediately before the first effect, even if a later step fails. Cancelling the preview or pasting malformed JSON does not consume it.
+- Any change to the workspace selection invalidates the previous handoff, even if the change is reversed. Changes from an outdated menu or during a dialog are rejected. Text already copied or read by a client cannot be recalled.
+- A handoff works once. It is consumed immediately before the first effect, even if a later step fails. Cancelling the preview or pasting malformed JSON does not consume it. An invalid plan fetched over MCP ends the share.
 - A changed catalogue, workspace visit, selection, screen or usable area makes the handoff stale. Changing Space between copy and paste is allowed.
 - The saved layout must match the handoff exactly, including heights, at preview, before the first effect and before each placement. This also applies when the plan proposes its own layout.
 - A proposed layout is never saved. Later arrangements, zone choices and shared-window zones keep using the saved layout, so a shared window can overlap a temporary zone. Window cycling depends on links, not on layouts.
@@ -59,3 +73,5 @@ Synthetic tests cover the format, independent splits, switch-only plans, propose
 6. Copy a handoff without selected windows and approve a switch. Verify that the preview comes first and that no new windows are linked.
 7. Approve a proposed layout. Verify the zones, then check that the saved layout of the workspace is unchanged.
 8. Copy with the default selection. Verify that only the active workspace appears in the summary and JSON. Add another workspace and verify that **Klistra in plan…** is disabled until you copy again, and that both names then appear.
+9. Pair a local MCP client, share a handoff and choose **Hämta förslag** before and after a plan is submitted. Cancel the review and verify that nothing changes, then reopen and approve it.
+10. Share again, then revoke, switch workspace, change the selection and quit in separate runs. Verify each time that the client can no longer read the handoff.

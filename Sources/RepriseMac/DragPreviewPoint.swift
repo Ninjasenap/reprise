@@ -50,8 +50,8 @@ struct DragPreviewPoint {
     }
 }
 
-/// Provisional evidence for one gesture: one pointer sample, whether a hint is visible
-/// and when it last matched strictly. Never passed to release or learning.
+/// Provisional evidence for one gesture: one pointer sample, whether the last readable
+/// frame gave a hint and when it last matched strictly. Never passed to release or learning.
 struct DragPreviewEvidence {
     private(set) var prior: DragPreviewPoint?
     /// Time of the pointer sample behind the last strict match, not of the latest read.
@@ -66,6 +66,12 @@ struct DragPreviewEvidence {
         prior = sample
         hinted = result == .hint
         self.matched = hinted ? matched : nil
+    }
+
+    /// A verified window may briefly lack geometry. Keep the same evidence with its original
+    /// times, so a missing read can neither renew a deadline nor supply a new sample.
+    func afterMissingFrame(_ result: DragActivation.Result) -> Self {
+        result == .wait ? self : Self()
     }
 
     /// Only a strict match starts a hint or moves its deadline. Until that deadline,

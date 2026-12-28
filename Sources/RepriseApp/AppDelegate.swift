@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let notice = StatusNotice()
     let palette = ProjectPalette()
     let zonePicker = ZonePickerController()
+    let contextSuggestions = ContextSuggestionService()
     var menuGeneration: UInt64 = 0
     var menuOpen = false
     private var wasTrusted = false
@@ -84,6 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appLaunched(_:)),
             name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         if !CommandLine.arguments.contains("--quiet") { showDial(held: false) }
     }
 
@@ -108,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Does nothing until launch has finished setting up the menu bar item.
     private func requestRestore(after delay: Duration = .milliseconds(300)) {
         guard item != nil else { return }
+        contextSuggestions.quiet(for: delay + ContextSuggestionGate.quiet)
         restoreSchedule.request(after: delay)
     }
 
@@ -135,6 +139,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         requestRestore(after: .milliseconds(1500))
     }
 
+    /// Does nothing unless context suggestions are turned on. Never switches workspace.
+    @objc private func appActivated(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        else { return }
+        contextAppActivated(app)
+    }
+
     static func launchNeedsRestore(policy: NSApplication.ActivationPolicy, isCurrent: Bool) -> Bool {
         !isCurrent && policy == .regular
     }
@@ -147,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func displaysChanged() {
         displayGeneration &+= 1
+        contextSuggestions.clear()
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
         zonePicker.cancel()
         palette.cancel()
@@ -265,6 +277,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func switchTo(_ id: UUID, announce: Bool = false, resume: Bool = true,
                   restoring service: RestoreService = .shared) throws {
+        // Focus changes caused by the switch must not lead to a suggestion.
+        contextSuggestions.quiet()
+        defer { contextSuggestions.quiet() }
         zonePicker.cancel()
         palette.cancel()
         drag.cancel()
@@ -407,6 +422,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func perform(_ action: () throws -> Void) {
+        // Menu and shortcut commands can move focus, and the activation arrives afterwards.
+        contextSuggestions.quiet()
+        defer { contextSuggestions.quiet() }
         do { try action() }
         catch {
             updateLabel()
@@ -437,6 +455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         restoreSchedule.cancel()
+        contextSuggestions.clear()
         zonePicker.cancel()
         palette.cancel()
         notice.hide()

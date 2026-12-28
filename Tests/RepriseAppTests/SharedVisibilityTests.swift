@@ -80,6 +80,53 @@ struct SharedVisibilityTests {
         #expect(!shared.minimized)
     }
 
+    private enum Fault: Error { case commit, restore }
+
+    /// Fails the commit, then every rollback write for the stuck window.
+    private func failSwitch(from source: UUID, to target: UUID, stuck: SyntheticWindow) throws {
+        try visibility.transition(group: group, from: source, to: target) { excluded in
+            try group.transitionBatched(to: target, excluding: excluded, read: { $0.minimized },
+                                        begin: { window, hide in
+                window.minimized = hide
+                return {}
+            }, write: { window, hide in
+                if window === stuck { throw Fault.restore }
+                window.minimized = hide
+            }, commit: { throw Fault.commit })
+        }
+    }
+
+    @Test func failedDockRollbackInTheSourceIsIncomplete() throws {
+        let (_, _, sibling) = try pair()
+        #expect(throws: Desktop.Problem.incomplete) { try failSwitch(from: a, to: b, stuck: sibling) }
+        #expect(sibling.minimized && !group.unowned(sibling))
+        // An earlier failure must not relabel a later, unrelated error.
+        #expect(throws: Fault.commit) {
+            try visibility.transition(group: group, from: a, to: b) { _ in throw Fault.commit }
+        }
+        try go(from: b, to: a)
+        #expect(!sibling.minimized && group.unowned(sibling))
+    }
+
+    @Test func failedDockRollbackInTheDestinationIsIncomplete() throws {
+        let app = SyntheticApp()
+        let first = SyntheticWindow(app), second = SyntheticWindow(app)
+        group.bind(first, to: a)
+        group.bind(second, to: b)
+        try go(from: a, to: b)
+        #expect(first.minimized && !second.minimized)
+        #expect(throws: Desktop.Problem.incomplete) { try failSwitch(from: b, to: a, stuck: first) }
+        #expect(!first.minimized && !second.minimized && group.unowned(second))
+    }
+
+    @Test func completeDockRollbackKeepsTheOriginalError() throws {
+        let (app, _, sibling) = try pair()
+        #expect(throws: Fault.commit) {
+            try failSwitch(from: a, to: b, stuck: SyntheticWindow(app))
+        }
+        #expect(!sibling.minimized && group.unowned(sibling))
+    }
+
     @Test func workspaceWithASharedWindowCannotBeRemoved() throws {
         var book = try ProjectBook(names: ["Alpha", "Beta"])
         let owner = book.projects[0].id, other = book.projects[1].id

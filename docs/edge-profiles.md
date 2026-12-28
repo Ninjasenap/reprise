@@ -4,18 +4,29 @@ A workspace can refer to an ordinary Edge profile that the user already has. Thi
 
 ## Behaviour
 
-- The user enters a local label and the exact directory name, `Default` or `Profile N` (1 to 9999). The name is not checked against the disk when saved. Before each launch, Reprise checks only that the directory exists. A wrong name can still open another existing profile.
+- **Välj bland profiler på datorn…** lists existing profile directories once each time it is chosen. The user picks one and, if it is not already saved, gives it a local label. See [Profile picker](#profile-picker).
+- **Lägg till profil…** is the manual fallback. The user enters a local label and the exact directory name, `Default` or `Profile N` (1 to 9999). The name is not checked against the disk when saved. Before each launch, Reprise checks only that the directory exists. A wrong name can still open another existing profile.
 - **Profiler per arbetsyta** lists every current workspace with its saved profile label, or **Ingen profil**. The rows are read-only.
 - Several workspaces can use one saved profile. They then share logins, cookies, history and extensions. This is not isolation.
 - **Öppna nytt Edge-fönster** requests a new window each time it is chosen.
 - **Öppna vid byte hit om Edge är stängt** is off by default and set per workspace. Choosing a different profile turns it off again. It acts only after a user-initiated switch, and only when no process with Edge's bundle identifier is running. An isolated project window counts as running Edge.
-- Reprise never links the new window. The user must do that with **Koppla eller lossa fönster**. Edge's own startup settings decide whether it restores earlier tabs or windows.
+- After checking the actual profile in Edge, use **Bekräfta Edge-profil för fönster** to associate the focused window with the workspace. The confirmation is local to this session. It records the user’s choice and cannot prove which account Edge is using. Edge's own startup settings decide whether it restores earlier tabs or windows.
+
+## Profile picker
+
+`ProfilePicker` reads entry names directly under `~/Library/Application Support/Microsoft Edge`, only after the user chooses the menu item. Building the menu, starting Reprise and switching workspaces never scan. It does not open files or list the contents of any profile directory, so it cannot show Edge's own profile names or accounts.
+
+Only directories owned by the current user and named exactly `Default` or `Profile N` are listed. Symlinked profiles are skipped, and a symlink anywhere in the root path stops the scan. More than 4096 entries or 128 matching directories is an error, not a shortened list. Scan results are not stored.
+
+Each row shows the directory name, any label saved in Reprise and how many current workspaces use it. Nothing is preselected. Choosing a saved profile reuses its reference. The directory is checked again just before saving.
+
+To identify a directory, the user opens Edge in the intended profile, enters `edge://version` in the address bar and reads the last component of the profile path. The dialog explains this in Swedish.
 
 ## Launch boundary
 
 `ProfileLauncher` checks the fixed `/Applications` bundle against the same signing requirement as `ProjectBrowser`. The only arguments are `--profile-directory=<validated name>` and `--new-window`. Workspace scope and, for automatic reopening, Edge's absence are checked again after verification. An unrelated Edge launch in the short interval between that check and the LaunchServices handoff cannot be excluded.
 
-As the last step before the handoff, the live launcher requires the exact named directory under `~/Library/Application Support/Microsoft Edge`. It opens a descriptor to that directory and compares its stored name, including case. It does not list profiles or read files. A missing directory, a non-directory, a symlink anywhere in the path, or any access error stops the launch. This means a home folder reached through a symlink is unsupported.
+As the last step before the handoff, the live launcher requires the exact named directory under `~/Library/Application Support/Microsoft Edge`. It opens a descriptor to that directory and compares its stored name, including case. This launch check does not list profiles or read files. A missing directory, a non-directory, a symlink anywhere in the path, or any access error stops the launch. This means a home folder reached through a symlink is unsupported.
 
 The check shows existence only, not that Edge still has the profile registered, that it is intact, or that it is the intended one. An empty or leftover directory passes, and Edge may then set up a new profile in it. A directory removed between the check and Edge's startup cannot be excluded.
 
@@ -35,4 +46,4 @@ Removing a workspace leaves its unused reference in this file. Forgetting the sa
 
 ## Live checks still required
 
-Use a disposable profile to check a cold start, a refused launch for an unused profile number without a new directory appearing, an explicit window while ordinary Edge is running, an explicit window while only an isolated project Edge is running, and rapid workspace switching.
+Use a disposable profile to check the picker dialog with keyboard and VoiceOver, saving and reusing a picked profile in two workspaces, a cold start, a refused launch for an unused profile number without a new directory appearing, an explicit window while ordinary Edge is running, an explicit window while only an isolated project Edge is running, and rapid workspace switching.

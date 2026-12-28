@@ -180,7 +180,8 @@ public final class ShiftDrag {
     private let adjusted: (ManagedWindow) -> Void
     private let overlay = ZoneOverlay()
     private var gesture: Gesture?
-    // Only the preceding tick of this gesture. Never passed to release or learning.
+    // Only the preceding tick of this gesture, or an older one within its original
+    // deadline while a verified window lacks geometry. Never passed to release or learning.
     private var evidence = DragPreviewEvidence()
     private var recovery: FocusRecovery?
     // Captured once per press, also while no window has been acquired yet.
@@ -431,7 +432,8 @@ public final class ShiftDrag {
         _ = refreshPreview()
     }
 
-    private typealias Probe = (moved: Bool, frame: CGRect?, before: DragPreviewPoint, after: CGPoint)
+    /// `missing` means a verified window without geometry, never a failed read.
+    private typealias Probe = (moved: Bool, frame: CGRect?, before: DragPreviewPoint, after: CGPoint, missing: Bool)
 
     private func refreshPreview() -> Bool {
         guard var current = gesture, current.dragged, let started = press else { return false }
@@ -503,6 +505,8 @@ public final class ShiftDrag {
                                                           time: ProcessInfo.processInfo.systemUptime))
         } else if let probe, probe.frame != nil, leftDown, direct() {
             evidence = .init(after: result, sample: probe.before, matched: prior.matched)
+        } else if let probe, probe.missing, leftDown, direct() {
+            evidence = prior.afterMissingFrame(result)
         }
         switch result {
         case .cancel: cancel()
@@ -617,20 +621,23 @@ public final class ShiftDrag {
     /// Only `moved` proves motion. The other fields bracket this same AX read.
     private func previewMoving(_ current: Gesture) -> Probe {
         let before = DragPreviewPoint(point: NSEvent.mouseLocation, time: ProcessInfo.processInfo.systemUptime)
-        guard let frame = try? current.window.dragFrame() else { return (false, nil, before, before.point) }
+        let reading: CGRect?
+        do { reading = try current.window.dragFrame() }
+        catch { return (false, nil, before, before.point, false) }
+        guard let frame = reading else { return (false, nil, before, before.point, true) }
         // Read the pointer after AX, so a slow call cannot put the frame ahead of it.
         let point = NSEvent.mouseLocation
         if proven(current, frame: frame, at: point)
             || current.baseline?.translated(to: frame, point: point) == true
             || DragSafety.lagging(from: current.frame, to: frame, anchor: current.anchor, point: point) {
-            return (true, frame, before, point)
+            return (true, frame, before, point, false)
         }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else {
-            return (false, frame, before, point)
+            return (false, frame, before, point, false)
         }
         let moved = DragSafety.edgeLagging(from: current.frame, to: frame, anchor: current.anchor,
                                            point: point, visible: screen.visibleFrame)
-        return (moved, frame, before, point)
+        return (moved, frame, before, point, false)
     }
 
     private func proven(_ current: Gesture, frame: CGRect, at point: CGPoint) -> Bool {

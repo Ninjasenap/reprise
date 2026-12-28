@@ -116,6 +116,58 @@ struct SharedWindowTests {
         #expect(group.shares(of: window).isEmpty && group.zone(of: window, in: b) == nil)
     }
 
+    private func use(_ window: Window, in id: UUID) {
+        group.rememberFocus(in: id, belongs: { _ in true }, focused: { window })
+    }
+
+    @Test func focusInOneWorkspaceKeepsTheOtherWorkspacesOrder() throws {
+        let shared = Window(), last = Window()
+        group.bind(shared, to: a)
+        try group.setShared(shared, with: b, true, in: a)
+        group.bind(last, to: b)
+        try go(to: b)
+        use(last, in: b)
+        try go(to: a)
+        use(shared, in: a)
+        #expect(group.all.first === shared)
+        try go(to: b)
+        #expect(group.members(in: b).first === last)
+        // Already first globally, but not yet in this workspace.
+        use(shared, in: b)
+        #expect(group.members(in: b).first === shared)
+        group.touch(last, in: b)
+        #expect(group.members(in: b).first === last && group.members(in: a).first === shared)
+    }
+
+    @Test func sharingIsNotUseAndResharingForgetsOldFocus() throws {
+        let shared = Window(), last = Window()
+        group.bind(last, to: b)
+        group.bind(shared, to: a)
+        try group.setShared(shared, with: b, true, in: a)
+        #expect(group.members(in: b).first === last)
+        group.touch(shared, in: b)
+        #expect(group.members(in: b).first === shared)
+        try group.setShared(shared, with: b, false, in: a)
+        try group.setShared(shared, with: b, true, in: a)
+        #expect(group.members(in: b).first === last)
+    }
+
+    @Test func membersMatchTheGlobalOrderWithoutSharing() throws {
+        let first = Window(), second = Window(), recovered = Window()
+        group.bind(first, to: a)
+        group.bind(second, to: a)
+        try group.recover(recovered, in: a, pin: false)
+        func matches() -> Bool { group.members(in: a).elementsEqual(group.windows(in: a), by: ===) }
+        #expect(matches())
+        for window in [recovered, first, second] {
+            group.touch(window, in: a)
+            #expect(matches() && group.members(in: a).first === window)
+        }
+        group.bind(first, to: b)
+        group.bind(first, to: a)
+        #expect(matches() && group.members(in: a).first === first)
+    }
+
     @Test func destinationRequiresTheSameDisplayAndLayout() throws {
         let area = CGRect(x: 100, y: 0, width: 1000, height: 800)
         let halves = ZoneTemplate.preset(.halves)

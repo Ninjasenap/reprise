@@ -79,6 +79,8 @@ final class RestorePace {
     /// Inconclusive looks allowed for an app that has been running for a while.
     static let patience = 3
     private var waits = 0
+    /// The app itself showed several windows. An exhausted wait does not count.
+    private(set) var several = false
 
     /// Measured from the launch, so apps that start together share one wait.
     static func launching(_ launched: Date?, now: Date = Date()) -> Bool {
@@ -96,6 +98,7 @@ final class RestorePace {
     /// Ends the wait by reporting an ambiguous look, which is never linked.
     func check<Handle>(_ sight: SoleWindow<Handle>, launching: Bool,
                        concealed: () -> Bool) -> SoleWindow<Handle> {
+        if case .ambiguous = sight { several = true }
         guard case .waiting = sight else { return sight }
         waits += 1
         if concealed() || (!launching && waits >= Self.patience) { return .ambiguous }
@@ -155,6 +158,17 @@ final class RestoreService {
     func settle(_ rule: DurableLink, _ process: NSRunningApplication) {
         settled[.init(rule.app)] = (process, process.launchDate)
     }
+
+    // Ambiguity never settles a rule, so the hint needs its own memory to avoid repeating at every switch.
+    private var hinted: [RestoreRules.Key: (app: NSRunningApplication, launched: Date?)] = [:]
+
+    /// True once per rule and process.
+    func shouldHint(_ rule: DurableLink, _ process: NSRunningApplication) -> Bool {
+        let key = RestoreRules.Key(rule.app)
+        if let entry = hinted[key], entry.app.isEqual(process), entry.launched == process.launchDate { return false }
+        hinted[key] = (process, process.launchDate)
+        return true
+    }
 }
 
 extension AppDelegate {
@@ -163,6 +177,8 @@ extension AppDelegate {
         /// Already linked, but not shared as saved. Sharing is never widened silently.
         var differing: [String] = []
         var failed: [String] = []
+        /// Several windows. Only the user can say which one the rule means.
+        var ambiguous: [String] = []
     }
 
     /// Any difference means that the user, a display or another instance changed something meanwhile.
@@ -190,6 +206,10 @@ extension AppDelegate {
         }
         if !result.failed.isEmpty {
             parts.append("Kunde inte bekräfta \(result.failed.joined(separator: ", ")). Regeln finns kvar.")
+        }
+        if !result.ambiguous.isEmpty {
+            parts.append("Flera fönster är öppna i \(result.ambiguous.joined(separator: ", ")). Välj rätt fönster och "
+                + "sedan Koppla valt fönster under Sparade fönsterkopplingar.")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
@@ -246,7 +266,7 @@ extension AppDelegate {
     }
 
     /// The only running copy, from the only installed copy directly in the Applications folder.
-    private func restoreProcess(_ bundleID: String) -> NSRunningApplication? {
+    func restoreProcess(_ bundleID: String) -> NSRunningApplication? {
         let copies = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
         guard copies.count == 1, let app = copies.first, app.bundleIdentifier == bundleID,
               ResumePolicy.allows(bundleID), !app.isTerminated, app.launchDate != nil,
@@ -257,7 +277,7 @@ extension AppDelegate {
         return Set(installed.map(\.path)) == [url.path] ? app : nil
     }
 
-    private static func verifyRestore(_ app: ResumeApp, process: NSRunningApplication) async throws {
+    static func verifyRestore(_ app: ResumeApp, process: NSRunningApplication) async throws {
         guard let url = process.bundleURL else { throw ResumeFailure.location }
         let pid = process.processIdentifier
         try await Task.detached(priority: .userInitiated) {
@@ -304,7 +324,10 @@ extension AppDelegate {
                            concealed: { RestorePace.concealed(process) })
             },
             same: { $0.same(as: $1) }, pause: { try await Task.sleep(for: ResumeBinding.interval) }
-        ) else { return }
+        ) else {
+            if pace.several, valid(), service.shouldHint(rule, process) { result.ambiguous.append(id) }
+            return
+        }
         // No suspension from here on. A pressed button may be an unfinished move.
         do {
             try desktop.restoreLink(window, plan: plan, project: project) {
@@ -340,7 +363,8 @@ extension AppDelegate {
 
         När Reprise har startats om och du är på arbetsytan kan fönstret kopplas igen, med sparad delning och valda \
         zoner. Appen måste redan vara igång och visa exakt ett vanligt fönster. Det kan visa ett annat dokument än i \
-        dag. Om något är oklart kopplas inget, och regeln finns kvar.
+        dag. Om något är oklart kopplas inget, och regeln finns kvar. Har appen flera fönster väljer du rätt fönster \
+        och sedan Koppla valt fönster i den här menyn.
 
         Fönstret flyttas inte och får inte fokus när det kopplas. Valda zoner används vid nästa byte av arbetsyta.
         """
@@ -383,6 +407,12 @@ extension AppDelegate {
                     }.isEnabled = ready
                 }
             }
+        } else if let front, let found = resolvableLink(front, in: rules) {
+            let row = add("Koppla valt fönster i \(front.appName)…", to: section) {
+                try $0.resolveLink(found.rule, to: front, service: service)
+            }
+            row.isEnabled = ready && ManagedWindow.trusted
+            row.toolTip = "Kopplar fönstret i fokus till \(project.name) med sparad delning och sparade zoner."
         } else {
             let row = add("Välj en kopplad app för att spara den", to: section) { _ in }
             row.isEnabled = false

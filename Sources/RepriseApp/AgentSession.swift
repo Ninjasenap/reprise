@@ -92,6 +92,10 @@ final class AgentSession<Handle: AnyObject> {
     private(set) var captures: [Capture] = []
     private var issue: Issue?
     var hasHandoff: Bool { issue != nil }
+    var token: UUID? { issue?.handoff.token }
+
+    /// Ends the outstanding handoff but keeps the selected windows.
+    func withdraw() { issue = nil }
 
     func capture(_ handle: Handle, label raw: String, same: (Handle, Handle) -> Bool) throws {
         guard captures.count < AgentHandoff.maximumWindows else { throw AgentProblem.full }

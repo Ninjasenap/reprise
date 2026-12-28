@@ -32,6 +32,17 @@ A window is linked only when all of these hold:
 
 Linking does not raise, activate, reveal, move or resize the window. Zones apply at the next switch, and only if the display and layout still match. Shares with removed workspaces are ignored. If anything is unclear, nothing is linked and the rule remains.
 
+## Choosing between several windows
+
+If the app shows several windows, the pass links nothing. Once per rule and process, a notice points to **Koppla valt fönster** under **Sparade fönsterkopplingar**. The rule remains.
+
+1. Go to the workspace that owns the rule and focus the intended window.
+2. Choose **Koppla valt fönster i …** in the Reprise menu and confirm.
+
+The command acts only on the window that was focused when the menu opened. The process and bundle signature, exact focus and workspace state are checked before the dialog and again after consent. Focus gets about two seconds to return from the dialog. Reprise then links the window with the saved shares and zones, without raising, activating or moving it. The rule on disk is not changed.
+
+The command is not offered without a rule owned by the active workspace, for excluded apps including Edge, or if any window of the app is already linked or pinned. A window showing a document reserved by a workspace is refused after consent. Any change during the checks cancels the link. Titles are never read.
+
 ## Existing links and removals
 
 - If the window is already linked, for example by the resume feature, its sharing is left alone. A notice points to **Använd sparad delning**, which requires confirmation and replaces the current sharing and zones.
@@ -45,7 +56,8 @@ Linking does not raise, activate, reveal, move or resize the window. Zones apply
 
 ## Limits
 
-- Apps with several windows, splash windows or unexplained surfaces need manual linking.
+- Apps with several windows need **Koppla valt fönster** after each restart of Reprise or the app. Splash windows and unexplained surfaces, such as windows on another Space, are not linked automatically and give no notice, but the command can still be used.
+- Rules cannot safely cover several windows of one app. Reprise's window handles and role IDs last only for the current process. Titles, frames and window order can change or coincide, and window server numbers do not survive an app restart. Storing any of them could attach the wrong window with the wrong sharing. Expanding the store requires a stable identity, such as a verified local document reference, with its own consent and checks. The store therefore keeps one rule per app.
 - A drag or window action during the check stops that attempt. The next trigger tries again.
 - Accessibility access granted after startup has no effect on rules until the next trigger.
 
@@ -59,3 +71,4 @@ Use a disposable signed app in `/Applications`.
 4. Approve the app under **Arbetsytans appar**, then unlink its window. Both entries for this workspace must be gone, and entries for other workspaces unchanged. Restart and confirm that the app is neither opened nor linked.
 5. Link an app with two windows, and an app with a rule in another workspace. Neither may create or replace a rule.
 6. With a saved rule, restart with two windows, a second workspace active, a changed display and revoked access. A window may be linked only when every condition above holds, for example on a later visit to the owner workspace. Type in another app throughout. Focus must never move.
+7. With a saved rule with a share and zones, open two windows and restart Reprise. Confirm the notice, focus the second window and use **Koppla valt fönster**. Only that window may be linked, with the saved share and zones. Repeat and switch window while the dialog is open or just after consent. Nothing may be linked. The command must be missing on other workspaces and once a window of the app is linked.

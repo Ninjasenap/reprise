@@ -67,7 +67,10 @@ struct AgentScope {
         "Delas (\(names.count) av \(total)): " + names.map(ConfigurationReview.quotedName).joined(separator: ", ")
     }
 
-    static func disclosure(names: [String], total: Int, labels: [String], display: String) -> String {
+    static let clipboardNotice = "Underlaget gäller en gång i 15 minuter. Urklippshistorik och andra enheter kan spara texten. Dela den bara med en AI som du litar på."
+
+    static func disclosure(names: [String], total: Int, labels: [String], display: String,
+                           notice: String = clipboardNotice) -> String {
         let windows = labels.isEmpty ? "inga" : labels.map(ConfigurationReview.quotedName).joined(separator: ", ")
         let omitted = total - names.count
         return """
@@ -76,7 +79,7 @@ struct AgentScope {
 
         För arbetsytorna delas namn och zoner på skärmen \(ConfigurationReview.quotedName(display)). \(omitted == 0 ? "Alla arbetsytor ingår." : "Övriga arbetsytor (\(omitted)) utelämnas.") Appnamn, fönstertitlar, resurser och skärmens namn utelämnas också.
 
-        Underlaget gäller en gång i 15 minuter. Urklippshistorik och andra enheter kan spara texten. Dela den bara med en AI som du litar på.
+        \(notice)
         """
     }
 }

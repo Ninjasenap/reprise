@@ -92,7 +92,7 @@ Each column must total 100. A zone needs at least 10%, with up to 6 zones per co
 
 These areas are still being extended. Do not rely on their details as a stable contract.
 
-- **Agent review.** **Planera fönster med AI** exchanges a window plan with an assistant by copy and paste. The user selects what to share and approves the plan locally. Reprise does not connect to the assistant. See the [handoff notes](agent-handoff.md).
+- **Agent review.** **Planera fönster med AI** exchanges a window plan with an assistant by copy and paste, or through **Dela med lokal MCP-klient…** with a helper started in [`--context` mode](context-mcp.md). The user selects what to share and approves the plan locally in both cases. **Hämta förslag** opens a queued plan for review and does not apply it by itself. Reprise does not contact an AI service. See the [handoff notes](agent-handoff.md).
 - **Optional resume.** Under **Arbetsytans appar**, selected apps can be opened when the user switches to a workspace. This is opt-in. When Reprise can verify a fresh launch with exactly one eligible window, it attempts to link it. It does not restore documents or positions. A saved window link alone never opens an app. See [resume rules](resume-apps.md).
 
 ## Local storage

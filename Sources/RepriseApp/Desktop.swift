@@ -347,7 +347,7 @@ final class Desktop {
         }
         if try handle.minimized() { try handle.setMinimized(false) }
         try handle.focus()
-        group.touch(handle)
+        group.touch(handle, in: book.active)
     }
 
     func requestClose(_ window: Window) throws {
@@ -423,7 +423,7 @@ final class Desktop {
         guard book.active == id, group.owner(of: window).map({ $0 == id }) ?? true
         else { throw Problem.wrongOwner }
         group.bind(window, to: id)
-        group.touch(window)
+        group.touch(window, in: id)
     }
 
     func select(_ id: UUID, input: PlacementInput? = nil, timing: SwitchTiming = SwitchTiming()) throws -> Bool {
@@ -538,7 +538,7 @@ final class Desktop {
         let handle = canonical(window)
         guard allowed(handle) else { throw Problem.wrongOwner }
         try apply([(handle, placement.destination)], dragStart: placement.undoFrame)
-        group.touch(handle)
+        group.touch(handle, in: book.active)
     }
 
     typealias ZoneSelection = ZoneCommand<Window, NSScreen>
@@ -570,7 +570,7 @@ final class Desktop {
                   selection.matches(visit: self.visit, revision: self.revision, generation: generation)
             else { throw Problem.changed }
         }
-        group.touch(current)
+        group.touch(current, in: book.active)
     }
 
     private func screen(for frame: CGRect) -> NSScreen? {

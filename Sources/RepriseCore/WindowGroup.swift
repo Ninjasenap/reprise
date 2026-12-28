@@ -17,10 +17,13 @@ public final class WindowGroup<Handle: AnyObject> {
         var shares: Set<UUID> = []
         /// Zone choices for the owner and the additional workspaces.
         var zones: [UUID: SharedZone] = [:]
+        /// Focus recency for each workspace where the window is a member. Higher is more recent.
+        var recency: [UUID: Int]
 
-        init(_ handle: Handle, in workspace: UUID) {
+        init(_ handle: Handle, in workspace: UUID, recency: Int) {
             self.handle = handle
             self.workspace = workspace
+            self.recency = [workspace: recency]
         }
 
         func isMember(of id: UUID) -> Bool { workspace == id || shares.contains(id) }
@@ -47,8 +50,31 @@ public final class WindowGroup<Handle: AnyObject> {
     private var focusRevision: UInt64 = 0
     private var entries: [Entry] = [] { didSet { focusRevision &+= 1 } }
     private var switching = false { didSet { focusRevision &+= 1 } }
+    private var newest = 0
+    private var oldest = 0
+
+    /// Windows that a transition rollback could not confirm in their previous state.
+    /// Only ever grows, so compare it before and after an attempt.
+    package private(set) var failedRollbacks = 0
 
     public init() {}
+
+    private func nextRecency() -> Int {
+        newest += 1
+        return newest
+    }
+
+    /// Ranks below every existing window.
+    private func lastRecency() -> Int {
+        oldest -= 1
+        return oldest
+    }
+
+    /// Members in the workspace's own focus order.
+    private func ranked(in id: UUID) -> [Entry] {
+        entries.filter { $0.isMember(of: id) }
+            .sorted { ($0.recency[id] ?? .min) > ($1.recency[id] ?? .min) }
+    }
 
     public var all: [Handle] { entries.map(\.handle) }
 
@@ -66,7 +92,7 @@ public final class WindowGroup<Handle: AnyObject> {
     package func recover(_ window: Handle, in project: UUID, pin: Bool) throws {
         guard !switching else { throw Failure.busy }
         guard owner(of: window) == nil else { throw Failure.invalidMove }
-        let entry = Entry(window, in: project)
+        let entry = Entry(window, in: project, recency: lastRecency())
         entry.pinned = pin
         entries.append(entry)
     }
@@ -76,9 +102,10 @@ public final class WindowGroup<Handle: AnyObject> {
         if let entry = entries.first(where: { $0.handle === window }) {
             guard !entry.pinned, entry.shares.isEmpty, entry.workspace != id else { return }
             entry.workspace = id
+            entry.recency = [:]
             touch(window)
         } else {
-            entries.insert(Entry(window, in: id), at: 0)
+            entries.insert(Entry(window, in: id, recency: nextRecency()), at: 0)
         }
     }
 
@@ -88,9 +115,17 @@ public final class WindowGroup<Handle: AnyObject> {
         entries.removeAll { $0.handle === window }
     }
 
-    public func touch(_ window: Handle) {
+    /// Moves the window first in the global order. In a given member workspace, only that
+    /// workspace's focus order changes. Otherwise it moves up in every workspace it belongs to.
+    public func touch(_ window: Handle, in workspace: UUID? = nil) {
         guard let index = entries.firstIndex(where: { $0.handle === window }) else { return }
         let entry = entries.remove(at: index)
+        let value = nextRecency()
+        if let workspace, entry.isMember(of: workspace) {
+            entry.recency[workspace] = value
+        } else {
+            for id in entry.shares.union([entry.workspace]) { entry.recency[id] = value }
+        }
         entries.insert(entry, at: 0)
     }
 
@@ -99,16 +134,24 @@ public final class WindowGroup<Handle: AnyObject> {
     package func rememberFocus(in workspace: UUID, belongs: (Handle) -> Bool, focused: () -> Handle?) {
         guard !switching else { return }
         let start = focusRevision
-        let canPromote = entries.dropFirst().contains { entry in
-            focusRevision == start && entry.isMember(of: workspace) && belongs(entry.handle)
+        let settled = settledFront(in: workspace)
+        let canPromote = entries.contains { entry in
+            focusRevision == start && entry !== settled && entry.isMember(of: workspace) && belongs(entry.handle)
         }
         // Each callback can reenter the group, even detaching and reattaching
         // the very same handle. Discard its result if the group changed.
         guard canPromote, focusRevision == start,
               let handle = focused(), focusRevision == start,
-              entries.first?.handle !== handle, isMember(handle, of: workspace),
+              settled?.handle !== handle, isMember(handle, of: workspace),
               belongs(handle), focusRevision == start else { return }
-        touch(handle)
+        touch(handle, in: workspace)
+    }
+
+    /// The window that is already first both globally and in the workspace, if any.
+    /// A shared window can lead the global order after being used elsewhere.
+    private func settledFront(in id: UUID) -> Entry? {
+        guard let first = entries.first, first === ranked(in: id).first else { return nil }
+        return first
     }
 
     /// A keyboard command needs the focused window's screen even for an unlinked
@@ -126,8 +169,9 @@ public final class WindowGroup<Handle: AnyObject> {
         guard verified(handle) else { return screen == nil ? result : fallback() }
 
         // Even a detach and reattach of the same handle invalidates promotion.
-        if focusRevision == start, entries.first?.handle !== handle, isMember(handle, of: workspace) {
-            touch(handle)
+        if focusRevision == start, isMember(handle, of: workspace),
+           settledFront(in: workspace)?.handle !== handle {
+            touch(handle, in: workspace)
         }
         return result
     }
@@ -137,9 +181,9 @@ public final class WindowGroup<Handle: AnyObject> {
         entries.filter { $0.workspace == id }.map(\.handle)
     }
 
-    /// Owned and shared windows in focus order, each listed once. Excludes foreign pins.
+    /// Owned and shared windows in this workspace's focus order, each listed once. Excludes foreign pins.
     package func members(in id: UUID) -> [Handle] {
-        entries.filter { $0.isMember(of: id) }.map(\.handle)
+        ranked(in: id).map(\.handle)
     }
 
     package func isMember(_ handle: Handle, of id: UUID) -> Bool {
@@ -162,8 +206,11 @@ public final class WindowGroup<Handle: AnyObject> {
         focusRevision &+= 1
         if value {
             entry.shares.insert(target)
+            // Sharing is not use. Keep the target's own most recent window first.
+            entry.recency[target] = lastRecency()
         } else {
             entry.shares.remove(target)
+            entry.recency[target] = nil
             entry.zones[target] = nil
             if entry.shares.isEmpty { entry.zones = [:] }
         }
@@ -226,6 +273,7 @@ public final class WindowGroup<Handle: AnyObject> {
         }
         entry.state = .owned
         entry.workspace = target
+        entry.recency = [:]
         touch(handle)
     }
 
@@ -274,11 +322,11 @@ public final class WindowGroup<Handle: AnyObject> {
         guard excluded.allSatisfy({ $0.state == .unowned }) else { throw Failure.invalidExclusion }
         switching = true
         defer { switching = false }
-        let eligible = entries.filter {
-            !$0.pinned && !excluding.contains(ObjectIdentifier($0.handle))
+        func eligible(_ entry: Entry) -> Bool {
+            !entry.pinned && !excluding.contains(ObjectIdentifier(entry.handle))
         }
-        let outgoing = eligible.filter { !$0.isMember(of: id) }
-        let incoming = eligible.filter { $0.isMember(of: id) && $0.state != .unowned }
+        let outgoing = entries.filter { eligible($0) && !$0.isMember(of: id) }
+        let incoming = ranked(in: id).filter { eligible($0) && $0.state != .unowned }
         var changes: [Change] = []
         do {
             // Restore the most recently used incoming window last.
@@ -308,8 +356,10 @@ public final class WindowGroup<Handle: AnyObject> {
             // Let every started action settle so none can race a rollback write.
             for change in changes { try? settle(change) }
             for change in changes.reversed() {
-                recover(change.entry, to: !change.hide, pendingHide: change.mayHideLater,
-                        read: read, write: write)
+                if !recover(change.entry, to: !change.hide, pendingHide: change.mayHideLater,
+                            read: read, write: write) {
+                    failedRollbacks += 1
+                }
             }
             throw error
         }
@@ -331,13 +381,15 @@ public final class WindowGroup<Handle: AnyObject> {
 
     /// A failed read cannot establish visibility. Retain the obligation for retry.
     /// Two external changes between observations cannot be distinguished here.
+    /// Returns whether the last read confirmed the requested state.
+    @discardableResult
     private func recover(
         _ entry: Entry, to minimized: Bool, pendingHide: Bool = false, read: (Handle) throws -> Bool,
         write: (Handle, Bool) throws -> Void
-    ) {
+    ) -> Bool {
         guard var current = try? read(entry.handle) else {
             entry.state = .uncertain
-            return
+            return false
         }
         // A throwing setter may finish after this rollback read. Keep just
         // that handle eligible for reconciliation on the next visit or exit.
@@ -348,11 +400,12 @@ public final class WindowGroup<Handle: AnyObject> {
             catch { mayHideLater = minimized }
             guard let actual = try? read(entry.handle) else {
                 entry.state = .uncertain
-                return
+                return false
             }
             current = actual
         }
         entry.state = current ? .owned : (mayHideLater ? .uncertain : .unowned)
+        return current == minimized
     }
 
     /// Returns the number of handles still minimized by Reprise or unverified.
