@@ -28,16 +28,32 @@ enum ConfigurationEntry: Equatable {
 }
 
 extension Desktop {
+    struct EditorProposal {
+        let plan: ConfigurationProposal
+        let geometry: ConfigurationGeometry?
+        let reviewDisplay: ConfigurationDisplay?
+    }
+
     /// Accept an entire offline preview only in the active workspace editor.
     /// The regenerated proposal still needs ordinary local validation and approval.
     func previewEditorInput(_ input: Data, only project: UUID?,
-                            display: ConfigurationDisplay?) throws -> ConfigurationProposal {
+                            display: ConfigurationDisplay?) throws -> EditorProposal {
+        let plan: ConfigurationProposal
+        let importedPreview: Bool
         if let project, project == active.id, let display, display.matches([display]),
            let proposal = LayoutPreview.proposal(from: input, project: project, revision: revision,
                                                  width: display.area.size.width, height: display.area.size.height) {
-            return try previewConfiguration(proposal, only: project, currentDisplay: display.id)
+            plan = try previewConfiguration(proposal, only: project, currentDisplay: display.id)
+            importedPreview = true
+        } else {
+            // Preserve the original bytes, including any duplicates, for the strict validator.
+            plan = try previewConfiguration(input, only: project, currentDisplay: display?.id)
+            importedPreview = false
         }
-        // Preserve the original bytes, including any duplicates, for the strict validator.
-        return try previewConfiguration(input, only: project, currentDisplay: display?.id)
+        let geometry = display.flatMap { ConfigurationGeometry(proposal: plan, display: $0.id, name: $0.name) }
+        if plan.boundDisplay != nil, geometry == nil { throw Problem.displayChanged }
+        // Imported previews depend on the display dimensions even if only the saved list changes.
+        return EditorProposal(plan: plan, geometry: geometry,
+                              reviewDisplay: importedPreview || geometry != nil ? display : nil)
     }
 }

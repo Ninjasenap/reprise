@@ -55,7 +55,11 @@ import Testing
             let passed = try desktop.previewEditorInput(strictData, only: project, display: screen)
             let strict = try desktop.previewConfiguration(strictData, only: project, currentDisplay: screen.id)
             let expectedDisplay: UUID? = bound ? screen.id : nil
-            for plan in [full, passed, strict] {
+            #expect(full.reviewDisplay == screen)
+            #expect(passed.reviewDisplay == screen)
+            #expect(full.geometry != nil)
+            #expect(passed.geometry == full.geometry)
+            for plan in [full.plan, passed.plan, strict] {
                 let sameBefore = plan.before == original
                 let sameAfter = plan.after == strict.after
                 #expect(sameBefore)
@@ -77,7 +81,7 @@ import Testing
             let project = desktop.active.id
             let screen = display()
             let data = try layout(project).encoded()
-            let plan = try desktop.previewEditorInput(data, only: project, display: screen)
+            let plan = try desktop.previewEditorInput(data, only: project, display: screen).plan
             #expect(throws: Desktop.Problem.displayChanged) { try desktop.applyConfiguration(plan) }
             #expect(desktop.revision == 1)
 

@@ -77,7 +77,7 @@ extension AppDelegate {
         var hint = scope == .active && display != nil
             ? "Skriv 26/37/37 för arbetsytans standard eller ”Spara layout här 26/37/37” för skärmen ovan. Du kan även klistra in ett JSON-förslag eller hela det oförändrade layoutresultatet från Reprises verktyg."
             : "Klistra in enbart JSON. Nästa steg visar vad som skulle ändras."
-        let plan: ConfigurationProposal
+        let proposal: Desktop.EditorProposal
         review: while true {
             guard !opening, let input = prompt(title, message: [limits, destination, hint].joined(separator: "\n"),
                         button: "Förhandsvisa", cancel: true, document: draft, editable: true) else { return }
@@ -97,7 +97,7 @@ extension AppDelegate {
                 return
             case .proposal(let data):
                 do {
-                    plan = try desktop.previewEditorInput(data, only: project, display: display)
+                    proposal = try desktop.previewEditorInput(data, only: project, display: display)
                     break review
                 } catch Desktop.Problem.invalidProposal {
                     draft = input
@@ -108,12 +108,10 @@ extension AppDelegate {
                 }
             }
         }
-        let geometry = display.flatMap { ConfigurationGeometry(proposal: plan, display: $0.id, name: $0.name) }
-        if plan.boundDisplay != nil, geometry == nil { throw Desktop.Problem.displayChanged }
-        var details = ConfigurationReview.summary(plan)
+        try proposal.reviewDisplay?.verify(generation: displayGeneration)
+        var details = ConfigurationReview.summary(proposal.plan)
         var diagram: LayoutDiagram?
-        if let display, let geometry {
-            try display.verify(generation: displayGeneration)
+        if let display = proposal.reviewDisplay, let geometry = proposal.geometry {
             details = geometry.summary + "\n\n" + details
             if let template = geometry.diagram {
                 guard !template.frames(in: display.area).isEmpty else { throw Desktop.Problem.displayChanged }
@@ -126,9 +124,9 @@ extension AppDelegate {
                      button: "Tillämpa", cancel: true,
                      document: details, diagram: diagram) != nil else { return }
         guard !opening, desktop.revision == revision, desktop.visit == visit else { throw Desktop.Problem.changed }
-        if geometry != nil { try display?.verify(generation: displayGeneration) }
+        try proposal.reviewDisplay?.verify(generation: displayGeneration)
         try desktop.confirmCatalogue()
-        try desktop.applyConfiguration(plan, verifiedDisplay: display?.id)
+        try desktop.applyConfiguration(proposal.plan, verifiedDisplay: proposal.reviewDisplay?.id)
         inform("Inställningarna har sparats")
     }
 
