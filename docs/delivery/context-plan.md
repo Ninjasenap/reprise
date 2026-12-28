@@ -3,7 +3,7 @@
 Working checklist, 28 December 2026. Start with this file on every resumption.
 Baseline: `5238df8` on `feat/automatic-window-links`. The installed app at planning time was `7f9f0f4`. Work on `feat/context-workflows`. Keep version and build numbers unchanged.
 
-**Resume here:** Build and review: unlinking minimizes the window, minimizing a window unlinks it from the active workspace, the menu lists linked windows, and a restart leaves no revealed windows behind. No installation before all four are reviewed. See [Claude Code handoff](../../CLAUDE.md) for the working rules. Its installed-app details describe the previous build. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
+**Resume here:** Build and review: unlinking minimizes the window, minimizing a window unlinks it from the active workspace, the menu lists linked windows, and a restart leaves no revealed windows behind. No installation before all four are reviewed. Then the dial: an outer layer of app icons replaces the Kompass popup. See [Claude Code handoff](../../CLAUDE.md) for the working rules. Its installed-app details describe the previous build. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
 
 ## Delivery order
 
@@ -127,6 +127,7 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
 - Between 23:55 and 00:26 the list went from 9 links, 1 unlinked place and 3 zones to 8 links, 6 unlinked places and 6 zones. In the code an unlinked place is saved only through an explicit command: Hyper + W, the matching menu rows, or moving a window or ending its sharing. A possible explanation is that automatic linking comes first, so that Hyper + W, pressed to link, removes the link instead. This is not confirmed. Edge is not in the list yet.
 - The check of whether Edge exposes a profile name was skipped, since the Mac was in use.
 - 29 December, 00:35 CET. Henrik confirms that one switch minimizes what does not belong. He could not tell which of the five removals were his, so their cause stays open. New requirements from him: unlinking should minimize the window at once, and minimizing should unlink it. He also reports windows lying around after our work. The code reveals all hidden windows at quit and does not tidy up after a restart, so each installation is the likely cause.
+- 29 December, 00:40 CET. New requirement from Henrik for the dial: hovering over a workspace shows all its linked windows at once, as app icons in an outer layer of the ring instead of the Kompass popup. Choosing an icon switches workspace and brings that window forward. This replaces the earlier decision to keep Krans with Kompass preview. Ordered, to be built after the unlinking work.
 
 ## Live checklist and known limits
 
