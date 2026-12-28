@@ -137,6 +137,32 @@ With the same six request fields, `Spara layout här 26/37/37 som Fördelning` a
 
 Input is limited to 4096 bytes including any trailing whitespace. Commands are limited to 512 UTF-8 bytes. Both dimensions are integers from 1 to 65536. Extra or duplicate fields, invalid ratios, invisible controls and cells smaller than one point fail. Invalid input returns `invalid` and exit 65 without echoing input. Extra arguments exit 64. I/O errors exit 74. No connected agent, automatic approval or remote apply endpoint is involved.
 
+### Local MCP helper
+
+Build the separate read-only executable and obtain its absolute path from the repository root.
+
+```sh
+swift build -c release --product reprise-mcp
+printf '%s\n' "$(swift build -c release --show-bin-path)/reprise-mcp"
+```
+
+A trusted client can launch that exact path without arguments over [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). Use [initialization](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) for protocol `2025-11-25` and send `notifications/initialized` before `tools/list` or `tools/call`. The app does not register a client, start the helper or connect to a model.
+
+| Tool | Arguments | JSON in `content[0].text` on success |
+| --- | --- | --- |
+| `reprise_configuration_schema` | `{}` | The single-project settings schema and permitted operations |
+| `reprise_preview_layout` | The six fields in the [CLI example](#offline-layout-planning) | Identical geometry and an unapproved proposal |
+
+For example, pass the following synthetic arguments to `reprise_preview_layout` to preview six zones.
+
+```json
+{"version":1,"project":"ABCDEF01-2345-4678-9ABC-DEF012345678","revision":7,"command":"Spara layout här 26/37/37 i två rader som Planering","width":5120,"height":1415}
+```
+
+Use only information approved for the client and any model it uses. They can see all supplied arguments and responses. The helper does not read local project data. It has no apply, status or undo operation. To use a result, check `isError` first and review only the nested `proposal` in Reprise. The local review resolves the display and validates the current revision.
+
+Each UTF-8 input line must contain one object of at most 32768 bytes, excluding LF or CRLF. Use unique keys, at most 16 levels of nesting and no NUL characters. Invalid framing closes the process with exit 65. Unparseable or ambiguous objects receive a generic error without a request ID. Use distinct IDs of up to 128 UTF-8 bytes without control characters or safe integers. Both integer IDs and positive revisions have a maximum absolute value of 9007199254740991. Start a new process after 1024 distinct request IDs. The helper exits after sending the last reply or when the client closes its input.
+
 ## Local build
 
 Use a Swift 6.2 or newer toolchain on macOS with the macOS SDK. Run these commands from the repository root. An Xcode installation can be selected by setting `DEVELOPER_DIR` just for these commands.

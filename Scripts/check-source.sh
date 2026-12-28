@@ -74,6 +74,7 @@ if "$binary" --configuration-schema unexpected >/dev/null; then
 else
     [[ $? == 64 ]] || fail 'Settings discovery returned an unexpected error'
 fi
+Tests/Scripts/verify-offline-mcp.sh
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 if result=$(Scripts/verify-distribution.sh "$app" "$version" ABCDE12345 2>&1); then
     fail 'Local build accepted by distribution check'
