@@ -6,11 +6,6 @@ import RepriseMac
 @MainActor
 final class Desktop {
     typealias Window = ManagedWindow
-    struct Change {
-        let handle: Window
-        let before: CGRect
-        let after: CGRect
-    }
 
     private let group = WindowGroup<Window>()
     private let visibility = WorkspaceVisibility<Window>()
@@ -19,12 +14,19 @@ final class Desktop {
     private(set) var revision: Int64
     private var undoProposal: (book: ProjectBook, revision: Int64)?
     var canUndoConfiguration: Bool { undoProposal?.revision == revision }
-    private(set) var book: ProjectBook
-    private var undo: [Change] = []
+    private(set) var book: ProjectBook {
+        didSet {
+            let remaining = Set(book.projects.map(\.id))
+            positions = positions.filter { remaining.contains($0.key) }
+        }
+    }
+    private let placements = PlacementHistory<Window>()
+    // Opaque role IDs and geometry live only for this process and project.
+    private var positions: [UUID: SessionArrangement] = [:]
     private(set) var visit = UUID()
     private(set) var manualGeneration: UInt64 = 0
     private var history: [UUID] = []
-    var canUndo: Bool { !undo.isEmpty }
+    var canUndo: Bool { placements.canUndo }
     var active: ProjectBook.Project { book.projects.first { $0.id == book.active }! }
 
     enum Problem: String, LocalizedError {
@@ -38,6 +40,11 @@ final class Desktop {
         case incomplete = "Några fönster kunde inte återställas. Kontrollera Dock."
         case unsupported = "Appen kunde inte bekräfta placeringen. Reprise försökte återställa den."
         case noGroup = "Koppla först ett fönster på den här skärmen med Hyper + W."
+        case noPositions = "Koppla minst ett synligt fönster som inte är fäst på alla arbetsytor."
+        case positionScreen = "Varje fönster behöver rymmas helt på en skärm. Vid återställning behöver du samma skärmar med lika stor tillgänglig yta som när du sparade."
+        case positionMembers = "De synliga, kopplade fönstren har ändrats. Visa samma fönster igen eller spara nya lägen."
+        case partialPlacement = "Alla fönsterlägen kunde inte återställas. Kontrollera fönstren. Reprise hoppar över fönster som har flyttats sedan placeringen."
+        case retryPlacement = "Alla fönsterlägen kunde inte återställas. Välj Ångra placering i menyn för att försöka igen med de fönster som återstår."
         case noPermission = "Fönsterstyrning saknar åtkomst. Öppna Reprises meny för mer information."
         case externalEdit = "Projektlistan har ändrats av en annan instans. Reprise har läst in den sparade versionen. Granska den innan du fortsätter."
         case restart = "Projektlistan har ändrats. Visa alla minimerade projektfönster och starta om Reprise för att läsa in ändringen utan att blanda fönster."
@@ -200,6 +207,7 @@ final class Desktop {
             guard owner == book.active else { throw Problem.wrongOwner }
             guard !group.isPinned(current) else { throw Problem.pinned }
             group.detach(current)
+            placements.remove { $0.same(as: current) }
             return "\(current.appName) har kopplats loss"
         }
         if let source = browser.sessionOwner(of: current), source != book.active { throw Problem.protectedProfile }
@@ -257,7 +265,7 @@ final class Desktop {
             if hide && !window.stillFocused() { throw Problem.noWindow }
             try window.setMinimized(hide)
         })
-        undo.removeAll { $0.handle.same(as: current) }
+        placements.remove { $0.same(as: current) }
     }
 
     /// Relink the reviewed, already visible document. Never launch, reveal or raise a window.
@@ -315,7 +323,7 @@ final class Desktop {
             history.removeAll { $0 == previous || $0 == next.active }
             if next.projects.contains(where: { $0.id == previous }) { history.append(previous) }
         }
-        undo = []
+        placements.clear()
         let first = group.windows(in: next.active).first { (try? $0.minimized()) == false }
         guard let first else { return true }
         do { try first.focus(); return true } catch { return false }
@@ -390,64 +398,29 @@ final class Desktop {
         try apply(zip(current, order).map { ($0, zones[$1]) })
     }
 
-    private func apply(_ targets: [(Window, CGRect)], dragStart: CGRect? = nil) throws {
+    private func apply(_ targets: [(Window, CGRect)], dragStart: CGRect? = nil,
+                       verify: (Window, CGRect) throws -> Void = { _, _ in }) throws {
         manualGeneration &+= 1
-        var changes: [Change] = []
         do {
-            for (window, target) in targets {
-                let prior = try window.frame()
-                let before = dragStart ?? prior
-                let actual: CGRect
-                do { actual = try window.place(target) }
-                catch {
-                    if (try? window.frame()) != prior {
-                        do { try window.place(prior) } catch { throw Problem.incomplete }
-                    }
-                    throw Problem.unsupported
-                }
-                // A later read could capture a manual move and make undo overwrite it.
-                changes.append(Change(handle: window, before: before, after: actual))
-            }
-        } catch {
-            if !restore(changes) { throw Problem.incomplete }
-            throw error
+            try placements.apply(targets, dragStart: dragStart, allowed: allowed,
+                                 reachable: reachable, canWrite: canPlace, verify: verify)
+        } catch Problem.incomplete {
+            throw canUndo ? Problem.retryPlacement : Problem.partialPlacement
         }
-        undo = changes
+    }
+
+    private func canPlace() -> Bool {
+        Window.trusted && NSEvent.pressedMouseButtons & 1 == 0
+    }
+
+    private func reachable(_ area: CGRect) -> Bool {
+        NSScreen.screens.contains { $0.visibleFrame.intersects(area) }
     }
 
     func undoPlacement() throws {
         manualGeneration &+= 1
-        let changes = undo
-        undo = []
-        var retry: [Change] = []
-        if !restore(changes, retain: { retry.append($0) }) {
-            undo = retry.reversed()
-            throw Problem.incomplete
-        }
-    }
-
-    private func restore(_ changes: [Change], retain: (Change) -> Void = { _ in }) -> Bool {
-        var complete = true
-        for change in changes.reversed() {
-            let handle = canonical(change.handle)
-            guard allowed(handle), !handle.closed else { complete = false; continue }
-            // A transient failure can be retried. Never overwrite a later manual correction.
-            guard let current = try? handle.frame() else {
-                retain(change)
-                complete = false
-                continue
-            }
-            if current == change.before { continue }
-            guard current == change.after else { complete = false; continue }
-            guard NSScreen.screens.contains(where: { $0.visibleFrame.intersects(change.before) }) else {
-                retain(change)
-                complete = false
-                continue
-            }
-            do { try handle.place(change.before) }
-            catch { retain(change); complete = false }
-        }
-        return complete
+        do { try placements.undo(allowed: allowed, reachable: reachable, canWrite: canPlace) }
+        catch Problem.incomplete { throw canUndo ? Problem.retryPlacement : Problem.partialPlacement }
     }
 }
 
@@ -497,5 +470,124 @@ extension Desktop {
             if accept { try $0.setTemplate(proposal.layout, display: proposal.display.uuidString) }
             $0.history.dismiss(display: proposal.display, roles: proposal.roles)
         }
+    }
+}
+
+extension Desktop {
+    /// Immutable evidence for one reviewed save or restore. It never carries live handles.
+    struct PositionPlan: Equatable {
+        fileprivate let saving: Bool
+        fileprivate let saved: SessionArrangement?
+        fileprivate let arrangement: SessionArrangement
+        fileprivate let review: PositionReview
+
+        init(saving: Bool, saved: SessionArrangement?, project: UUID,
+             visit: UUID, revision: Int64, generation: UInt64,
+             displays: [UUID: CGRect], frames: [UUID: CGRect]) throws {
+            guard !frames.isEmpty else { throw Problem.noPositions }
+            guard saved == nil || saved?.project == project else { throw Problem.changed }
+            let candidate = saving
+                ? SessionArrangement(project: project, windows: frames, displays: displays)
+                : saved
+            guard let candidate else { throw Problem.positionScreen }
+            let destination = saving ? frames : candidate.targets(for: project, displays: displays)
+            guard let destination else { throw Problem.positionScreen }
+            guard destination.keys == frames.keys else { throw Problem.positionMembers }
+            guard let review = PositionReview(project: project, visit: visit, revision: revision,
+                                              generation: generation, displays: displays,
+                                              current: frames, targets: destination)
+            else { throw Problem.positionScreen }
+            self.saving = saving
+            self.saved = saved
+            self.arrangement = candidate
+            self.review = review
+        }
+
+        var count: Int { arrangement.count }
+        var displayCount: Int { arrangement.displayCount }
+        var changedCount: Int { review.changed.count }
+    }
+
+    /// A dictionary lookup only, so browsing the menu never reads window state.
+    var savedPositions: SessionArrangement? { positions[book.active] }
+
+    func previewPositions(saving: Bool) throws -> PositionPlan {
+        try positionEvidence(saving: saving).plan
+    }
+
+    func commitPositions(_ plan: PositionPlan) throws {
+        guard NSEvent.pressedMouseButtons & 1 == 0 else { throw Problem.changed }
+        try confirmCatalogue()
+        let fresh = try positionEvidence(saving: plan.saving)
+        guard fresh.plan == plan, Window.trusted, NSEvent.pressedMouseButtons & 1 == 0 else { throw Problem.changed }
+
+        let review = plan.review
+        if plan.saving {
+            positions[review.project] = plan.arrangement
+            return
+        }
+
+        let targets = try review.changed.map { role -> (Window, CGRect) in
+            guard let window = fresh.windows[role], let target = review.targets[role] else {
+                throw Problem.changed
+            }
+            return (window, target)
+        }
+        // An empty apply would discard the previous placement undo.
+        guard !targets.isEmpty else { return }
+
+        // apply advances the generation once before its first write.
+        let generation = review.generation &+ 1
+        try apply(targets) { window, prior in
+            guard Window.trusted,
+                  book.active == review.project,
+                  visit == review.visit,
+                  revision == review.revision,
+                  manualGeneration == generation,
+                  review.current[window.roleID] == prior,
+                  (try? positionDisplays()) == review.displays,
+                  group.owner(of: window) == review.project, !group.isPinned(window),
+                  group.unowned(window), allowed(window), window.alive,
+                  (try? window.minimized()) == false, (try? window.applicationHidden()) == false,
+                  NSEvent.pressedMouseButtons & 1 == 0 else { throw Problem.changed }
+        }
+    }
+
+    func forgetPositions() {
+        positions[book.active] = nil
+    }
+
+    /// Read-only: closed handles are skipped here and left for the ordinary prune.
+    private func positionEvidence(saving: Bool) throws -> (plan: PositionPlan, windows: [UUID: Window]) {
+        guard Window.trusted else { throw Problem.noPermission }
+        let project = book.active
+        let saved = savedPositions
+        guard saving || saved != nil else { throw Problem.changed }
+
+        let displays = try positionDisplays()
+        var windows: [UUID: Window] = [:]
+        var frames: [UUID: CGRect] = [:]
+        for window in group.windows(in: project) {
+            if group.isPinned(window) || window.closed { continue }
+            guard group.unowned(window), allowed(window) else { throw Problem.changed }
+            guard let frame = try window.positionFrame() else { continue }
+            guard windows.updateValue(window, forKey: window.roleID) == nil else { throw Problem.changed }
+            frames[window.roleID] = frame
+        }
+        guard try positionDisplays() == displays else { throw Problem.changed }
+        let plan = try PositionPlan(saving: saving, saved: saved, project: project, visit: visit,
+                                    revision: revision, generation: manualGeneration,
+                                    displays: displays, frames: frames)
+        return (plan, windows)
+    }
+
+    /// Every display needs a unique identity. A partial map could hide a layout change.
+    private func positionDisplays() throws -> [UUID: CGRect] {
+        var displays: [UUID: CGRect] = [:]
+        for screen in NSScreen.screens {
+            guard let key = screen.repriseKey.flatMap(UUID.init(uuidString:)),
+                  displays.updateValue(screen.visibleFrame, forKey: key) == nil else { throw Problem.changed }
+        }
+        return displays
     }
 }

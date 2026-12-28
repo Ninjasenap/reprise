@@ -47,6 +47,16 @@ Saving a layout changes future placement. **Ordna kopplade fönster** and the qu
 
 **Hög kontrast** changes Krans for the current workspace. The preview delay menu offers 250, 420, 700 and 1000 ms. Configuration proposals accept 150 to 1500 ms.
 
+If a placement fails partway through, Reprise attempts to reverse the changes. After an incomplete rollback, check the windows and use **Ångra placering** if it is available. It retries only the outstanding changes it can still identify. A new manual adjustment can prevent undo. During a drag, undo uses the first position Reprise could observe. An application can respond after the drag has already started.
+
+### Save and restore window positions
+
+Choose **Fönsterlägen** and **Spara…** to remember one arrangement for the current workspace until Reprise quits. Review the counts before saving. Only linked, visible, unpinned windows take part. Each window must fit entirely inside one usable display. Hidden or minimized windows are skipped. Full-screen windows and ambiguous matches can block the whole operation.
+
+After reconnecting a display, choose **Återställ…** to preview how many windows would move. The same eligible windows and original displays must be available with the same usable sizes. A display can move to the other side of the laptop. Each window keeps its offset on that display. Reprise checks the arrangement again after approval. Use **Ångra placering** to undo a move or **Glöm…** to remove only the active workspace's saved positions without moving any windows.
+
+Positions stay in memory. Reprise does not open missing windows, move them automatically when displays change or switch workspaces independently per display. The menu restores geometry only. Stacking order and focus are outside this action.
+
 ### Optional local learning
 
 Enable **Lär av mina justeringar** under **Layoutförslag** separately for each workspace. The default is off. Only a confirmed manual move or resize that leaves two to six unpinned linked windows in contiguous, full-height columns covering one usable display can count. Snaps, automatic arrangements and undo do not count.

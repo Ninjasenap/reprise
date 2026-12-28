@@ -223,11 +223,18 @@ public final class ManagedWindow {
     /// Return the verified frame, including any rounding the application applied.
     @discardableResult
     public func place(_ frame: CGRect) throws -> CGRect {
+        guard let actual = try place(frame, ifUnchanged: nil) else { throw Failure.unconfirmed }
+        return actual
+    }
+
+    /// A nil result means the reviewed frame changed and no write was attempted.
+    package func place(_ frame: CGRect, ifUnchanged expected: CGRect?) throws -> CGRect? {
         guard Self.valid(frame), NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) })
         else { throw Failure.invalidFrame }
         try requireStandardWindow()
         guard try !minimized() else { throw Failure.unsupported }
         let original = try self.frame()
+        if let expected, original != expected { return nil }
         let top = try primaryTop()
         var target = Self.flipped(frame, primaryTop: top)
         let resize = target.size != original.size
@@ -240,8 +247,10 @@ public final class ManagedWindow {
             try apply(kAXPositionAttribute, point)
         }
         // Move before expanding to avoid clamping a large target to the smaller source display.
+        guard NSEvent.pressedMouseButtons & 1 == 0 else { throw Failure.unconfirmed }
         if move { try setOrigin() }
         if resize {
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { throw Failure.unconfirmed }
             guard let size = AXValueCreate(.cgSize, &target.size) else { throw Failure.invalidFrame }
             try apply(kAXSizeAttribute, size)
         }
@@ -539,6 +548,20 @@ extension ManagedWindow {
 }
 
 extension ManagedWindow {
+    /// Only for an explicit session checkpoint. A hidden or minimized window is excluded.
+    /// An ambiguous surface (including a different Space) stops the review.
+    package func positionFrame() throws -> CGRect? {
+        guard alive else { throw Failure.unavailable }
+        if try minimized() || applicationHidden() { return nil }
+        try requireStandardWindow()
+        let current = try frame()
+        guard let surfaces = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]],
+              try Self.uniquelyVisible(pid: pid, frame: current, primaryTop: primaryTop(), surfaces: surfaces),
+              try !minimized(), try !applicationHidden(), try frame() == current
+        else { throw Failure.unavailable }
+        return current
+    }
+
     /// Strict read-only lookup for recovery. Any doubt about any window refuses the whole lookup.
     package static func recoverableDocument(in app: NSRunningApplication, file: URL) throws -> ManagedWindow {
         guard let launched = app.launchDate, !app.isHidden else { throw Failure.unavailable }

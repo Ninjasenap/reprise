@@ -16,6 +16,8 @@ Bind a delayed window only to its original request and never pull focus back aft
 
 **WS-04** Switch both displays together or each independently. In independent mode, switching the external display leaves laptop windows in place. Keep active windows reachable after disconnection. Restore the saved arrangement on reconnection.
 
+For a manual, session-only checkpoint, save positions on the ultrawide and laptop. Reconnect with the displays on opposite sides. Restore each role to the same usable display and local coordinates. Require a preview and approval before overwriting or restoring a checkpoint. Recheck the same active project, visit, saved checkpoint, unpinned visible roles, display map and frames. No substitution by title or application. Refuse missing screens, changed usable sizes, hidden participants and unreachable undo frames. Skip unchanged positions and retain the prior undo on a no-op. Test undo, manual changes after preview and forgetting one workspace's checkpoint. This check is separate from independent switching and automatic recovery after disconnection.
+
 ## Local windows and app sessions
 
 **WS-05** Edge opens a dedicated window with the project's ordered tabs. Revisiting preserves the selected tab and manual changes. Project links open in the matching window.

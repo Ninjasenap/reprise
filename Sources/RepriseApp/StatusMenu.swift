@@ -128,6 +128,7 @@ extension AppDelegate {
         relink.isEnabled = !opening && ManagedWindow.trusted && desktop.active.options.resources.document != nil
         relink.toolTip = "Välj först ett dokument under Projektets resurser. Word och dokumentet måste vara öppna."
         addLayouts(to: menu, display: screenBeforeMenu, target: target)
+        addPositionMenu(to: menu)
         addLearning(to: menu, display: screenBeforeMenu)
         add("Ångra placering        Hyper + Z", to: menu) { _ in try desktop.undoPlacement() }.isEnabled = desktop.canUndo
         add("Visa alla dolda projektfönster", to: menu) { _ in

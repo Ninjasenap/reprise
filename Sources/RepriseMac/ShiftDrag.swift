@@ -190,6 +190,7 @@ public final class ShiftDrag {
         let window: ManagedWindow
         let frame: CGRect
         let anchor: CGPoint
+        let baseline: DragBaseline?
         var layout: ZoneTemplate
         var drag: ZoneDrag
         var latched = false
@@ -300,9 +301,18 @@ public final class ShiftDrag {
             let excluded = event.modifierFlags.contains(.shift)
             recovery = FocusRecovery(anchor: point, startedAt: event.timestamp, excluded: excluded)
             // This may still be the previously focused window, so it stays provisional.
-            if let window = frontWindow(), allowed(window), let frame = try? window.frame(),
-               DragSafety.nearFrame(frame, point: point) {
-                begin(window, frame: frame, anchor: point, excluded: excluded)
+            let input = inputCount
+            if let window = frontWindow(), allowed(window) {
+                let before = NSEvent.mouseLocation
+                if let frame = try? window.frame(), DragSafety.nearFrame(frame, point: point) {
+                    // AX focus lookup can finish after the first few points of a drag.
+                    // Keep the original anchor and the earliest observed undo frame.
+                    let baseline = DragBaseline(press: point, start: frame, before: before,
+                                                after: NSEvent.mouseLocation,
+                                                held: leftDown && !escapeDown && inputCount == input,
+                                                elapsed: ProcessInfo.processInfo.systemUptime - event.timestamp)
+                    begin(window, frame: frame, anchor: point, excluded: excluded, baseline: baseline)
+                }
             }
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.sample() }
@@ -326,10 +336,11 @@ public final class ShiftDrag {
         }
     }
 
-    private func begin(_ window: ManagedWindow, frame: CGRect, anchor: CGPoint, excluded: Bool) {
+    private func begin(_ window: ManagedWindow, frame: CGRect, anchor: CGPoint, excluded: Bool,
+                       baseline: DragBaseline? = nil) {
         guard let display = NSScreen.screens.first(where: { $0.frame.contains(anchor) }) else { return }
         let template = layout(display)
-        gesture = Gesture(window: window, frame: frame, anchor: anchor, layout: template,
+        gesture = Gesture(window: window, frame: frame, anchor: anchor, baseline: baseline, layout: template,
                           drag: ZoneDrag(originalFrame: frame, template: template), excluded: excluded)
     }
 
@@ -416,7 +427,8 @@ public final class ShiftDrag {
                                                 modifierOnly: DragSafety.shiftOnly(flags)) else { return }
         let input = inputCount
         let deadline = ContinuousClock.now + DragSafety.settleLimit
-        switch check(current, point: point, attempt: 0, input: input, deadline: deadline) {
+        var previous: CGRect?
+        switch check(current, point: point, attempt: 0, input: input, deadline: deadline, previous: &previous) {
         case .abort: return
         case .drop: drop(current.window, placement)
         case .wait:
@@ -424,7 +436,8 @@ public final class ShiftDrag {
                 for attempt in 1...DragSafety.settleAttempts {
                     try? await Task.sleep(for: DragSafety.settleInterval)
                     guard let self, !Task.isCancelled else { return }
-                    switch self.check(current, point: point, attempt: attempt, input: input, deadline: deadline) {
+                    switch self.check(current, point: point, attempt: attempt, input: input,
+                                      deadline: deadline, previous: &previous) {
                     case .wait: continue
                     case .abort: return
                     case .drop:
@@ -438,7 +451,7 @@ public final class ShiftDrag {
     }
 
     private func check(_ current: Gesture, point: CGPoint, attempt: Int, input: UInt32,
-                       deadline: ContinuousClock.Instant) -> DragSafety.SettleStep {
+                       deadline: ContinuousClock.Instant, previous: inout CGRect?) -> DragSafety.SettleStep {
         func live() -> Bool {
             !Task.isCancelled && ContinuousClock.now < deadline && ManagedWindow.trusted && current.window.appIsFrontmost
                 && inputCount == input && DragSafety.canFinish(escape: escapeDown, leftDown: leftDown)
@@ -446,6 +459,8 @@ public final class ShiftDrag {
         guard live(), let frame = try? current.window.frame(), frame.size == current.frame.size,
               stillFocused(current) else { return .abort }
         let moved = proven(current, frame: frame, at: point)
+            || current.baseline?.confirmed(to: frame, point: point, previous: previous, attempt: attempt) == true
+        previous = frame
         // An unconfirmed motion may be an AX position that still trails the mouse.
         // Retry only for the same handle. A stationary file drag cannot prove a move.
         return DragSafety.settle(attempt: attempt, moved: moved, live: live())
@@ -462,6 +477,7 @@ public final class ShiftDrag {
         // Read the pointer after AX, so a slow call cannot put the frame ahead of it.
         let point = NSEvent.mouseLocation
         if proven(current, frame: frame, at: point)
+            || current.baseline?.translated(to: frame, point: point) == true
             || DragSafety.lagging(from: current.frame, to: frame, anchor: current.anchor, point: point) { return true }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return false }
         return DragSafety.edgeLagging(from: current.frame, to: frame, anchor: current.anchor,
