@@ -42,9 +42,26 @@ This does not replace Command + Tab, which still shows every app.
 
 Focus a linked window and choose workspaces under **Dela mellan arbetsytor**. This shows the same window in each of them, including its content, account and unsaved changes. It does not create a separate session.
 
-Each workspace can have its own zone for the window under **Zon på** followed by the workspace name. Reprise uses it at the next switch if the display and layout still match. Otherwise the window keeps its position. Sharing lasts until Reprise quits.
+Each workspace can have its own zone for the window under **Zon på** followed by the workspace name. Reprise uses it at the next switch if the display and layout still match. Otherwise the window keeps its position. Sharing lasts until Reprise quits, unless it is part of a [saved link](#saved-window-links).
 
 Pinned windows, the project's dedicated Edge window and documents saved as a workspace resource cannot be shared.
+
+## Saved window links
+
+Links normally end when Reprise quits. Saving them is opt-in. Nothing is saved automatically, including later changes to sharing or zones.
+
+- **Spara arbetsytans kopplingar…** reviews every window linked to the active workspace in one step. The dialog lists what will be saved and why any window is skipped. Choose **Spara** to confirm.
+- **Sparade fönsterkopplingar** handles one app at a time. **Kom ihåg [app] på [arbetsyta]…** saves the front app, **Uppdatera regeln för [app]…** replaces its rule and **Använd sparad delning för [app]…** applies the saved sharing now. **Glöm [app-ID] · [arbetsyta]…** removes a rule.
+
+After a restart, Reprise tries the active workspace's rules at startup, after an ordinary workspace switch and when an app launches. Rules for other workspaces wait until you switch to each one. Until then their windows are unlinked, can stay visible and are missing from workspaces they were shared with. Reviewed and assistant-planned switches do not trigger saved links.
+
+- The app must already be running as a single copy with exactly one ordinary, visible window. Hidden, minimized or multiple windows are not linked.
+- A rule stores the app, not the document, so the window can show different content than when it was saved.
+- Linking does not move or focus the window. Saved zones apply at a later switch, with the same display and layout checks as above.
+- Each app can have one rule, owned by one workspace. Only signed apps directly in `/Applications` qualify. Edge, Apple apps, background apps and pinned windows are excluded.
+- Unlinking or moving the window, or ending a share, stops its rule until Reprise restarts. To use it again sooner, relink the window and save it again with **Spara arbetsytans kopplingar…** or under **Sparade fönsterkopplingar**.
+- A rule left by a removed workspace blocks new saves for that app and is never overwritten. Choose **Glöm [app-ID] · Borttagen arbetsyta…** first, then save again.
+- If **Arbetsytans appar** opens and links the app first, saved sharing is not applied automatically. Use **Använd sparad delning för [app]…**.
 
 ## Shift during a drag
 
@@ -69,8 +86,8 @@ Each column must total 100. A zone needs at least 10%, with up to 6 zones per co
 These areas are still being extended. Do not rely on their details as a stable contract.
 
 - **Agent review.** **Planera fönster med AI** exchanges a window plan with an assistant by copy and paste. The user selects what to share and approves the plan locally. Reprise does not connect to the assistant. See the [handoff notes](agent-handoff.md).
-- **Optional resume.** Selected apps can be opened when the user switches to a workspace. This is opt-in. When Reprise can verify a fresh launch with exactly one eligible window, it attempts to link it. It does not restore documents or positions. See [resume rules](resume-apps.md).
+- **Optional resume.** Under **Arbetsytans appar**, selected apps can be opened when the user switches to a workspace. This is opt-in. When Reprise can verify a fresh launch with exactly one eligible window, it attempts to link it. It does not restore documents or positions. See [resume rules](resume-apps.md).
 
 ## Local storage
 
-Settings are stored in separate files under `~/Library/Application Support/Reprise/`. [Security and privacy](../SECURITY.md#what-stays-on-disk) lists their contents. The undo action for configuration changes covers the project catalogue only, not shortcuts, themes, profile links, resume choices or the macOS animation setting.
+Settings are stored in separate files under `~/Library/Application Support/Reprise/`. [Security and privacy](../SECURITY.md#what-stays-on-disk) lists their contents. The undo action for configuration changes covers the project catalogue only, not shortcuts, themes, profile links, resume choices, saved window links or the macOS animation setting.

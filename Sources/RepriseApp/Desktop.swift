@@ -70,6 +70,8 @@ final class Desktop {
     private(set) var visit = UUID()
     private(set) var manualGeneration: UInt64 = 0
     private var history: [UUID] = []
+    /// Lowercased bundle identifiers by owner workspace. Lives only for this run.
+    private var removedLinks: [UUID: Set<String>] = [:]
     var canUndo: Bool { placements.canUndo }
     var active: ProjectBook.Project { book.projects.first { $0.id == book.active }! }
 
@@ -287,8 +289,9 @@ final class Desktop {
             guard owner == book.active else { throw Problem.wrongOwner }
             guard !group.isPinned(current) else { throw Problem.pinned }
             group.detach(current)
+            noteRemoval(of: current, from: owner)
             placements.remove { $0.same(as: current) }
-            return "\(current.appName) har kopplats loss"
+            return"\(current.appName) har kopplats loss"
         }
         if let source = browser.sessionOwner(of: current), source != book.active { throw Problem.protectedProfile }
         if browser.needsProfileCheck(current) {
@@ -355,6 +358,7 @@ final class Desktop {
             if hide && !window.stillFocused() { throw Problem.noWindow }
             try window.setMinimized(hide)
         })
+        noteRemoval(of: current, from: source)
         placements.remove { $0.same(as: current) }
     }
 
@@ -665,6 +669,7 @@ extension Desktop {
         try confirmSharing(window, source: source, target: target,
                            visit: start.visit, generation: start.generation)
         try group.setShared(window, with: target, enabled, in: source)
+        if !enabled { noteRemoval(of: window, from: source) }
     }
 
     /// Stores a choice for later switches. Never moves the window now.
@@ -734,6 +739,84 @@ extension Desktop {
         !group.shares(of: window).isEmpty && group.isMember(window, of: project) && !group.isPinned(window)
             && group.unowned(window) && allowed(window)
             && (try? window.minimized()) == false && (try? window.applicationHidden()) == false
+    }
+}
+
+// MARK: - Durable links
+
+extension Desktop {
+    /// An explicit unlink, move or ended share must not be undone by a saved rule in this run.
+    private func noteRemoval(of window: Window, from project: UUID) {
+        guard let id = NSWorkspace.shared.runningApplications.first(where: { window.belongs(to: $0) })?
+            .bundleIdentifier else { return }
+        removedLinks[project, default: []].insert(id.lowercased())
+    }
+
+    func wasRemoved(_ bundleID: String, from project: UUID) -> Bool {
+        removedLinks[project]?.contains(bundleID.lowercased()) == true
+    }
+
+    /// Only a new explicit approval of the rule lifts the block.
+    func allowRestoring(_ bundleID: String, in project: UUID) {
+        removedLinks[project]?.remove(bundleID.lowercased())
+    }
+
+    /// Any workspace counts. A second window of a linked app is never adopted.
+    func linkedWindow(in app: NSRunningApplication) -> Window? {
+        prune()
+        return group.all.first { $0.belongs(to: app) }
+    }
+
+    /// The same exclusions as manual sharing. Document checks can block on another process.
+    private func requireRestorable(_ window: Window) throws {
+        guard browser.sessionOwner(of: window) == nil, !browser.needsProfileCheck(window)
+        else { throw Problem.protectedProfile }
+        guard !book.projects.contains(where: {
+            $0.options.resources.document.map(window.represents) == true
+        }) else { throw Problem.dedicated }
+    }
+
+    /// Links without raising, activating, revealing or moving. `verify` runs after every blocking
+    /// read. A failure leaves no partial link.
+    func restoreLink(_ window: Window, plan: RestoreRules.Plan, project: UUID, verify: () throws -> Void) throws {
+        guard Window.trusted, group.owner(of: canonical(window)) == nil else { throw Problem.alreadyLinked }
+        try requireRestorable(window)
+        try verify()
+        guard active.id == project, unclaimedBrowser(window) else { throw Problem.changed }
+        try group.recover(window, in: project, pin: false)
+        do { try Self.applySharing(plan, to: window, owner: project, group: group) }
+        catch {
+            group.detach(window)
+            throw error
+        }
+        manualGeneration &+= 1
+    }
+
+    /// Replaces the sharing of an already linked window after a separate confirmation.
+    func applySavedSharing(_ plan: RestoreRules.Plan, to window: Window, project: UUID,
+                           verify: () throws -> Void) throws {
+        try requireSharingOwner(window, source: project, target: project)
+        try requireRestorable(window)
+        try verify()
+        try requireSharingOwner(window, source: project, target: project)
+        try Self.applySharing(plan, to: window, owner: project, group: group)
+        manualGeneration &+= 1
+    }
+
+    /// Process-local. Everything that can be refused is checked before the first change.
+    static func applySharing<Handle: AnyObject>(
+        _ plan: RestoreRules.Plan, to handle: Handle, owner: UUID, group: WindowGroup<Handle>
+    ) throws {
+        guard group.owner(of: handle) == owner, group.unowned(handle), !group.isPinned(handle),
+              !plan.shares.contains(owner) else { throw Problem.changed }
+        for id in group.shares(of: handle).subtracting(plan.shares) {
+            try group.setShared(handle, with: id, false, in: owner)
+        }
+        for id in plan.shares { try group.setShared(handle, with: id, true, in: owner) }
+        guard !plan.shares.isEmpty else { return }
+        for id in plan.shares.union([owner]) {
+            try group.setZone(plan.zones[id], for: handle, in: id, owner: owner)
+        }
     }
 }
 

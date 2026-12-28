@@ -16,6 +16,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let palette = ProjectPalette()
     let zonePicker = ZonePickerController()
     var menuGeneration: UInt64 = 0
+    var menuOpen = false
+    private var wasTrusted = false
+    /// A visit started by a reviewed or AI switch keeps exactly what was approved.
+    private(set) var restoreBlockedVisit: UUID?
+    private lazy var restoreSchedule = RestoreSchedule(state: { [weak self] in
+        self?.restoreState ?? .drop
+    }, action: { [weak self] in self?.restoreLinksIfNeeded() })
     let resourceOpening = ResourceOpening()
     var opening: Bool { resourceOpening.id != nil }
     private(set) var displayGeneration: UInt64 = 0
@@ -75,6 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displaysChanged),
             name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appLaunched(_:)),
+            name: NSWorkspace.didLaunchApplicationNotification, object: nil)
         if !CommandLine.arguments.contains("--quiet") { showDial(held: false) }
     }
 
@@ -84,12 +93,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func checkPermission() {
+        let trusted = ManagedWindow.trusted
         Self.syncDragMonitor(
-            trusted: ManagedWindow.trusted,
+            trusted: trusted,
             monitoring: drag.monitoring,
             start: drag.start,
             stop: drag.stop
         )
+        // Also covers startup, where this is the first check.
+        if trusted, !wasTrusted { requestRestore() }
+        wasTrusted = trusted
+    }
+
+    /// Does nothing until launch has finished setting up the menu bar item.
+    private func requestRestore(after delay: Duration = .milliseconds(300)) {
+        guard item != nil else { return }
+        restoreSchedule.request(after: delay)
+    }
+
+    /// Resumed apps link their own windows first. A link made meanwhile would invalidate that work.
+    private var restoreState: RestoreSchedule.State {
+        guard let desktop, ManagedWindow.trusted, restoreBlockedVisit != desktop.visit else { return .drop }
+        let busy = opening || modal || reviewingDialogs || menuOpen || dial.visible || palette.visible
+            || zonePicker.active || ResumeService.shared.isBusy || NSEvent.pressedMouseButtons & 1 != 0
+        return busy ? .wait : .ready
+    }
+
+    /// Stops a pass already in progress and blocks new ones for this visit. The visit keeps its ID when
+    /// the approved workspace was already active, so the ID alone would not stop that pass.
+    func blockRestore(service: RestoreService = .shared) {
+        restoreBlockedVisit = desktop.visit
+        service.cancel()
+    }
+
+    /// Never skipped while Reprise is busy, since the launch is announced only once. The schedule
+    /// waits for an ongoing opening and drops the request if the visit is blocked.
+    @objc private func appLaunched(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              Self.launchNeedsRestore(policy: app.activationPolicy, isCurrent: app == .current) else { return }
+        // Give the app a moment to show its first window.
+        requestRestore(after: .milliseconds(1500))
+    }
+
+    static func launchNeedsRestore(policy: NSApplication.ActivationPolicy, isCurrent: Bool) -> Bool {
+        !isCurrent && policy == .regular
     }
 
     /// Uses the actual monitor state so a failed start is retried on the next check.
@@ -216,7 +263,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         try switchTo(id, announce: true)
     }
 
-    func switchTo(_ id: UUID, announce: Bool = false, resume: Bool = true) throws {
+    func switchTo(_ id: UUID, announce: Bool = false, resume: Bool = true,
+                  restoring service: RestoreService = .shared) throws {
         zonePicker.cancel()
         palette.cancel()
         drag.cancel()
@@ -240,6 +288,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             reopenProfileIfNeeded()
             resumeAppsIfNeeded()
         }
+        guard resume else {
+            blockRestore(service: service)
+            return
+        }
+        restoreBlockedVisit = nil
+        // Waits for resumed apps, so their completion needs no second request.
+        requestRestore()
     }
 
     var guide: ShortcutGuide {
@@ -381,6 +436,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        restoreSchedule.cancel()
         zonePicker.cancel()
         palette.cancel()
         notice.hide()

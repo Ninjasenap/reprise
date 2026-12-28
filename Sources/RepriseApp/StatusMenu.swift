@@ -45,6 +45,8 @@ extension AppDelegate {
             return
         }
         addSharing(to: menu, front: front)
+        addSaveWorkspace(to: menu)
+        addRestoreMenu(to: menu, front: front)
         addAgentMenu(to: menu)
         addProfileMenu(to: menu)
         addResumeMenu(to: menu, front: front)
@@ -234,9 +236,13 @@ extension AppDelegate {
         }
     }
 
+    // A restore changes the revision, which would invalidate every open menu command.
+    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
+
     // AppKit still owns menu tracking during this callback. Release captured
     // handles on a later turn unless another opening already replaced the items.
     func menuDidClose(_ menu: NSMenu) {
+        menuOpen = false
         let generation = menuGeneration
         DispatchQueue.main.async { [weak self, weak menu] in
             guard self?.menuGeneration == generation else { return }

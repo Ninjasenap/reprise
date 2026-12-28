@@ -137,6 +137,59 @@ final class ResumeRunner {
     }
 }
 
+/// Merges requests to restore window links into one attempt after the latest requested delay.
+@MainActor
+final class RestoreSchedule {
+    enum State { case ready, wait, drop }
+
+    private let poll: Duration
+    private let state: @MainActor () -> State
+    private let action: @MainActor () -> Void
+    private var due: ContinuousClock.Instant?
+    private var task: Task<Void, Never>?
+
+    init(poll: Duration = .milliseconds(500), state: @escaping @MainActor () -> State,
+         action: @escaping @MainActor () -> Void) {
+        self.poll = poll
+        self.state = state
+        self.action = action
+    }
+
+    func request(after delay: Duration) {
+        let next = ContinuousClock.now + delay
+        due = due.map { max($0, next) } ?? next
+        guard task == nil else { return }
+        task = Task { @MainActor [weak self] in await self?.run() }
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        due = nil
+    }
+
+    func waitForCurrent() async { await task?.value }
+
+    private func run() async {
+        while !Task.isCancelled, let due {
+            let remaining = ContinuousClock.now.duration(to: due)
+            if remaining > .zero {
+                try? await Task.sleep(for: remaining)
+                continue
+            }
+            let current = state()
+            if current == .wait {
+                try? await Task.sleep(for: poll)
+                continue
+            }
+            self.due = nil
+            if current == .ready { action() }
+        }
+        // A cancelled run must not clear a task that replaced it.
+        if !Task.isCancelled { task = nil }
+    }
+}
+
 @MainActor
 final class ResumeService {
     static let shared = ResumeService(
@@ -150,6 +203,8 @@ final class ResumeService {
     private let runner: ResumeRunner
     private var visit: UUID?
     private var task: Task<Void, Never>?
+    /// True until the current run has opened its apps and finished linking them.
+    var isBusy: Bool { task != nil }
 
     init(store: ResumeStore, runner: ResumeRunner) {
         self.store = store
@@ -169,9 +224,12 @@ final class ResumeService {
                prepare: @escaping @MainActor () -> ResumeRunner.Link?,
                finished: @escaping @MainActor (ResumeRunner.Result) -> Void) {
         guard !apps.isEmpty else { return }
-        task = Task { @MainActor [runner] in
+        task = Task { @MainActor [weak self, runner] in
             let result = await runner.run(apps, stillCurrent: stillCurrent, prepare: prepare)
-            if !Task.isCancelled, stillCurrent() { finished(result) }
+            // A cancelled run may already have been replaced.
+            guard !Task.isCancelled else { return }
+            self?.task = nil
+            if stillCurrent() { finished(result) }
         }
     }
 

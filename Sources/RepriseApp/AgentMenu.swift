@@ -222,7 +222,12 @@ extension AppDelegate {
         }
 
         try agentSession.consume(review, now: Date())
-        if desktop.active.id != review.workspace.id { try switchTo(review.workspace.id, resume: false) }
+        if desktop.active.id != review.workspace.id {
+            try switchTo(review.workspace.id, resume: false)
+        } else {
+            // No switch happens, but the visit must still keep exactly what was approved.
+            blockRestore()
+        }
         // A switch-only plan ends like an ordinary switch, which reports its own focus problems.
         guard !review.targets.isEmpty else { return }
         let moves = zip(review.targets, approval.frames).map { target, frame in

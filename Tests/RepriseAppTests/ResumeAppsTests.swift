@@ -288,6 +288,92 @@ struct ResumeAppsTests {
             == "Öppnade och kopplade A. Öppnade B. Koppla fönstren själv. Kunde inte öppna eller bekräfta test.c.")
     }
 
+    // MARK: Restore scheduling
+
+    @Test func restoreRequestsMergeAndWaitUntilReady() async {
+        let probe = Probe()
+        let schedule = RestoreSchedule(poll: .milliseconds(1), state: {
+            probe.checks += 1
+            return probe.checks < 3 ? .wait : .ready
+        }, action: { probe.offered += 1 })
+        for _ in 0..<3 { schedule.request(after: .milliseconds(1)) }
+        await schedule.waitForCurrent()
+        #expect(probe.offered == 1 && probe.checks == 3)
+
+        schedule.request(after: .zero)
+        await schedule.waitForCurrent()
+        #expect(probe.offered == 2)
+    }
+
+    @Test func aLaunchWhileBusyIsRestoredOnceAfterwards() async {
+        let probe = Probe()
+        let (busy, continuation) = AsyncStream<Void>.makeStream()
+        let schedule = RestoreSchedule(poll: .milliseconds(1), state: {
+            guard probe.running else { return .ready }
+            continuation.yield()
+            return .wait
+        }, action: { probe.offered += 1 })
+        probe.running = true
+        schedule.request(after: .zero)
+        for await _ in busy { break }
+        // The schedule is now waiting. Another launch joins the same attempt.
+        schedule.request(after: .milliseconds(1))
+        #expect(probe.offered == 0)
+        probe.running = false
+        await schedule.waitForCurrent()
+        #expect(probe.offered == 1)
+    }
+
+    @Test func onlyOtherRegularAppsRequestARestore() {
+        #expect(AppDelegate.launchNeedsRestore(policy: .regular, isCurrent: false))
+        #expect(!AppDelegate.launchNeedsRestore(policy: .regular, isCurrent: true))
+        #expect(!AppDelegate.launchNeedsRestore(policy: .accessory, isCurrent: false))
+        #expect(!AppDelegate.launchNeedsRestore(policy: .prohibited, isCurrent: false))
+    }
+
+    @Test func aShorterRequestKeepsTheLongerDelay() async {
+        let probe = Probe()
+        let schedule = RestoreSchedule(state: { .ready }, action: { probe.offered += 1 })
+        let start = ContinuousClock.now
+        schedule.request(after: .milliseconds(60))
+        schedule.request(after: .zero)
+        await schedule.waitForCurrent()
+        #expect(probe.offered == 1)
+        #expect(ContinuousClock.now - start >= .milliseconds(60))
+    }
+
+    @Test func droppedAndCancelledRestoresNeverRun() async {
+        let probe = Probe()
+        let schedule = RestoreSchedule(state: { probe.current ? .drop : .ready },
+                                       action: { probe.offered += 1 })
+        schedule.request(after: .zero)
+        await schedule.waitForCurrent()
+        #expect(probe.offered == 0)
+
+        probe.current = false
+        schedule.request(after: .zero)
+        schedule.cancel()
+        schedule.request(after: .zero)
+        await schedule.waitForCurrent()
+        #expect(probe.offered == 1)
+    }
+
+    @Test func resumeIsBusyUntilItReportsCompletion() async throws {
+        let item = try app()
+        let probe = Probe()
+        let service = ResumeService(
+            store: ResumeStore(folder: URL(fileURLWithPath: "/nonexistent/synthetic")),
+            runner: ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { _, _ in nil }))
+        #expect(!service.isBusy)
+        service.start([item], stillCurrent: { true }, prepare: { nil }, finished: { [weak service] _ in
+            probe.offered += 1
+            #expect(service?.isBusy == false)
+        })
+        #expect(service.isBusy)
+        await service.waitForCurrent()
+        #expect(probe.offered == 1 && !service.isBusy)
+    }
+
     #if DEBUG
     @Test func opensOnlyAfterAChangeAndOncePerVisit() async throws {
         _ = NSApplication.shared
