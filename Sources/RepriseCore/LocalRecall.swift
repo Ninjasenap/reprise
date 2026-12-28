@@ -23,11 +23,7 @@ public struct LocalRecall: Equatable, Sendable {
 
     /// Keep a command intact even when another project's name starts with it.
     /// Plain search prefixes are free to select the best matching row.
-    package static func preserveInput(_ command: String, projects: [ProjectBook.Project]) -> Bool {
-        interpret(command, projects: projects).preserve
-    }
-
-    private static func interpret(_ command: String, projects: [ProjectBook.Project])
+    package static func interpret(_ command: String, projects: [ProjectBook.Project])
         -> (requests: [LocalRecall], preserve: Bool) {
         let input = command.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let phrase = "ta fram fönster för att jag ska kunna jobba med "
@@ -63,20 +59,18 @@ public struct LocalRecall: Equatable, Sendable {
         return (requests, !requests.isEmpty || resemblesLayout)
     }
 
-    /// Reads a lowercased layout word, percentage list or complete saved name from the matched project.
+    /// Reads a layout word, one-time grid or complete saved name from the matched project.
     /// Require "layout" before saved names so "halvor" and explicit widths keep their meaning.
     private static func explicitTemplate(_ suffix: String, saved: [ZoneTemplate]) -> ZoneTemplate? {
         switch suffix {
         case "halvor": return .preset(.halves)
         case "tredjedelar": return .preset(.thirds)
         default:
-            guard let widths = ZoneTemplate.parseWidths(suffix) else {
+            guard let grid = LayoutCommand.temporary(suffix) else {
                 return saved.first { "layout " + $0.name.lowercased() == suffix }
             }
             let focus = ZoneTemplate.preset(.focus)
-            if widths == focus.widths { return focus }
-            let name = widths.map(String.init).joined(separator: "/")
-            return try? ZoneTemplate(name: name, widths: widths, rows: 1)
+            return grid.rows == 1 && grid.widths == focus.widths ? focus : grid
         }
     }
 }

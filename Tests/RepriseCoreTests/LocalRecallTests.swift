@@ -4,12 +4,12 @@ import Testing
 struct LocalRecallTests {
     @Test func commandDetectionPreservesAmbiguityAndInvalidLayoutAttempts() throws {
         let book = try ProjectBook(names: ["Studio", "Studio Nord", "Studio halvor"])
-        #expect(!LocalRecall.preserveInput("Studio n", projects: book.projects))
+        #expect(!LocalRecall.interpret("Studio n", projects: book.projects).preserve)
         for request in ["Studio halvor", "Studio 26/37/38", "Studio layout Saknas"] {
-            #expect(LocalRecall.preserveInput(request, projects: book.projects))
+            #expect(LocalRecall.interpret(request, projects: book.projects).preserve)
             #expect(LocalRecall.parse(request, in: book) == nil)
         }
-        #expect(LocalRecall.preserveInput("Studio 26/37/37", projects: book.projects))
+        #expect(LocalRecall.interpret("Studio 26/37/37", projects: book.projects).preserve)
     }
 
     private let phrase = "Ta fram fönster för att jag ska kunna jobba med "

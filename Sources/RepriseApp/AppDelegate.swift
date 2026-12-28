@@ -256,7 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         K  Öppna Krans. Välj med pilar och Retur.
         W  Koppla eller lossa det främsta fönstret.
         Flytta ett kopplat fönster i menyn. Du stannar kvar på samma arbetsyta.
-        E eller F  Sök arbetsyta, till exempel Studio 26/37/37.
+        E eller F  Sök, till exempel Studio 26/37/37 i två rader.
         Skriv Spara layout 26/37/37 som Fördelning för att skapa en egen layout.
         Skriv Studio layout Fokus för en sparad layout. Avbryt en pågående öppning i menyn.
         P  Fäst eller lossa ett kopplat fönster.

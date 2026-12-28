@@ -78,6 +78,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     private var items: [DialItem] = []
     private var rows: [DialItem] = []
     private var command = false
+    private var temporaryGrid: ZoneTemplate?
     private var onSelect: ((String) -> Void)?
     private var onLayout: ((ZoneTemplate) -> Void)?
     private var editingLayout = false
@@ -256,8 +257,12 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         rows = ranked.map { $0.item }
         // A longer project name can start with the entire layout request.
         // Pass the original command to the strict parser unless a row is chosen.
-        command = editingLayout || ranked.first?.rank == 3 || (ranked.first?.rank != 0 && ranked.contains { $0.rank == 3 }
-            && LocalRecall.preserveInput(query, projects: items.map(\.project)))
+        let reading = !editingLayout && ranked.contains(where: { $0.rank == 3 })
+            ? LocalRecall.interpret(query, projects: items.map(\.project)) : nil
+        command = editingLayout || ranked.first?.rank == 3
+            || (ranked.first?.rank != 0 && reading?.preserve == true)
+        // A literal workspace name may itself end in a valid grid. Never label an ambiguity as a layout.
+        temporaryGrid = reading?.requests.count == 1 ? reading?.requests.first?.template : nil
         if editingLayout {
             if let layout = LayoutCommand.parse(field.stringValue) {
                 let columns = layout.widths.map { "\($0) %" }.joined(separator: "  ·  ")
@@ -289,6 +294,12 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         }
         if rows.isEmpty {
             footer.stringValue = "Prova ett annat namn  ·  Esc stänger"
+            return
+        }
+        if command, table.selectedRow < 0, let grid = temporaryGrid {
+            let rows = grid.rows == 1 ? "1 rad" : "\(grid.rows) rader"
+            let count = grid.rows * grid.widths.count
+            footer.stringValue = "Engångslayout · \(count) zoner i \(rows) · Retur förhandsvisar · Pil ned väljer arbetsyta"
             return
         }
         let action = command && table.selectedRow < 0 ? "Retur förhandsvisar begäran" : "Retur förhandsvisar arbetsytan"
@@ -342,6 +353,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         items = []
         rows = []
         command = false
+        temporaryGrid = nil
         table.reloadData()
         if let request { action(request) }
     }

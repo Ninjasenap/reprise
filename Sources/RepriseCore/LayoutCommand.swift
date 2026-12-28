@@ -1,6 +1,7 @@
 import Foundation
 
-/// Swedish grammar for saving a layout, e.g. "Spara layout 26/37/37 i två rader som Planering".
+/// Swedish grammar for saving a layout, e.g. "Spara layout 26/37/37 i två rader som Planering",
+/// and for the bare grid of a one-time recall, e.g. "26/37/37 i två rader".
 package enum LayoutCommand {
     private typealias Scalars = Substring.UnicodeScalarView
 
@@ -14,10 +15,44 @@ package enum LayoutCommand {
 
     /// Returns a template only when the whole text is a valid command.
     package static func parse(_ text: String) -> ZoneTemplate? {
-        guard text.utf8.count <= maximumBytes,
-              !text.unicodeScalars.contains(where: { forbidden.contains($0) }),
-              var rest = payload(text, gap: { $0 == " " }), rest.first == " " else { return nil }
+        guard isPlainAndBounded(text),
+              var rest = payload(text, gap: { $0 == " " }), rest.first == " ",
+              let (widths, rows) = takeGrid(from: &rest) else { return nil }
 
+        let name: String
+        if take("som", from: &rest) {
+            // Everything after "som" is data. ZoneTemplate trims and validates it.
+            name = String(rest)
+        } else {
+            guard rest.allSatisfy({ $0 == " " }) else { return nil }
+            let label = ratio(widths)
+            name = rows == 2 ? "\(label) · 2" : label
+        }
+        return try? ZoneTemplate(name: name, widths: widths, rows: rows)
+    }
+
+    /// Returns an unsaved template when the whole suffix is widths and optional rows.
+    /// Keep the same strict outer spacing as ZoneTemplate.parseWidths.
+    static func temporary(_ suffix: String) -> ZoneTemplate? {
+        var rest = suffix[...].unicodeScalars
+        guard isPlainAndBounded(suffix),
+              rest.first != " ", rest.last != " ",
+              let (widths, rows) = takeGrid(from: &rest),
+              rest.isEmpty else { return nil }
+        return try? ZoneTemplate(name: ratio(widths), widths: widths, rows: rows)
+    }
+
+    private static func isPlainAndBounded(_ text: String) -> Bool {
+        text.utf8.count <= maximumBytes
+            && !text.unicodeScalars.contains(where: { forbidden.contains($0) })
+    }
+
+    private static func ratio(_ widths: [Int]) -> String {
+        widths.map(String.init).joined(separator: "/")
+    }
+
+    /// Consumes widths and an optional row count, leaving whatever follows for the caller to judge.
+    private static func takeGrid(from rest: inout Scalars) -> (widths: [Int], rows: Int)? {
         let list = rest.prefix(while: { " 0123456789/,".unicodeScalars.contains($0) })
         rest = rest[list.endIndex...]
         // A space must separate the widths from whatever follows.
@@ -26,26 +61,13 @@ package enum LayoutCommand {
                   String(list).trimmingCharacters(in: CharacterSet(charactersIn: " "))
               ) else { return nil }
 
-        var rows = 1
-        if take("i", from: &rest) {
-            if take("två", "2", from: &rest) {
-                guard take("rader", from: &rest) else { return nil }
-                rows = 2
-            } else {
-                guard take("en", "1", from: &rest), take("rad", from: &rest) else { return nil }
-            }
+        guard take("i", from: &rest) else { return (widths, 1) }
+        if take("två", "2", from: &rest) {
+            guard take("rader", from: &rest) else { return nil }
+            return (widths, 2)
         }
-
-        let name: String
-        if take("som", from: &rest) {
-            // Everything after "som" is data. ZoneTemplate trims and validates it.
-            name = String(rest)
-        } else {
-            guard rest.allSatisfy({ $0 == " " }) else { return nil }
-            let ratio = widths.map(String.init).joined(separator: "/")
-            name = rows == 2 ? "\(ratio) · 2" : ratio
-        }
-        return try? ZoneTemplate(name: name, widths: widths, rows: rows)
+        guard take("en", "1", from: &rest), take("rad", from: &rest) else { return nil }
+        return (widths, 1)
     }
 
     /// Consumes the next space-delimited token if it equals one of the words, ignoring case.

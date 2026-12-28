@@ -50,7 +50,7 @@ extension AppDelegate {
         let choices = RecallChoice.choices(candidates, in: desktop.book)
         guard !choices.isEmpty else {
             if prompt("Vilken arbetsyta vill du ta fram?",
-                      message: "Kontrollera namnet och layouten. Du kan till exempel skriva Studio 26/37/37.",
+                      message: "Kontrollera namnet och layouten. Prova Studio 26/37/37 eller Studio 26/37/37 i två rader.",
                       button: "Sök igen", cancel: true) != nil { recall() }
             return
         }
