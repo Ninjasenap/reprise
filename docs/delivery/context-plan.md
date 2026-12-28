@@ -3,7 +3,7 @@
 Working checklist, 28 December 2026. Start with this file on every resumption.
 Baseline: `5238df8` on `feat/automatic-window-links`. The installed app at planning time was `7f9f0f4`. Work on `feat/context-workflows`. Keep version and build numbers unchanged.
 
-**Resume here:** P6 clean packaging and verification. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
+**Resume here:** P7 installation and standalone access. Candidate 8bc43f0 passed P6. The installed 7f9f0f4 remains in use pending approval. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
 
 ## Delivery order
 
@@ -12,7 +12,7 @@ Baseline: `5238df8` on `feat/automatic-window-links`. The installed app at plann
 - [x] **P3. Conversational control.** Add a separate opt-in local MCP route to read a scoped handoff and submit one placement or switch plan without copying JSON. The existing offline server stays offline. Require local review and fresh authorization. Check expiry, replay, revocation, invalid input and changes to scope, screen or windows. Document how a client connects.
 - [x] **P4. Context suggestions.** Use explicit local associations to suggest the relevant workspace when context changes. Do not monitor text or switch silently. Respect ambiguity, dismissal, cooldown and active manual actions. Permit the assistant to propose a switch within P3's scope.
 - [x] **P5. Interaction and reliability.** Review late Shift, preview flicker, release verification, focus and restoration. Cover 26/37/37, independent splits, shared windows, shortcuts and animation limits. Fix verified regressions. Document remaining platform constraints.
-- [ ] **P6. Integrate and verify.** After implementation, run warnings-as-errors tests, synthetic workflow and MCP checks, inspect the diff, scan secrets and verify a clean package. Record failures and rerun after corrections. Build one local candidate. No intermediate installations.
+- [x] **P6. Integrate and verify.** After implementation, run warnings-as-errors tests, synthetic workflow and MCP checks, inspect the diff, scan secrets and verify a clean package. Record failures and rerun after corrections. Build one local candidate. No intermediate installations.
 - [ ] **P7. Live acceptance.** Check existing links before a swap. Verify the exact installed signature and standalone permission, shortcut registration, Krans, window placement and switching with disposable fixtures. Record any manual or hardware checks still needed, including a real delayed Shift drag, real profile selection and restart. Keep distribution and licensing outside this iteration.
 
 ## Working agreement
@@ -33,9 +33,12 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
 - 12:43 CET. P1 to P5 combined developer tests passed with warnings as errors, including the opt-in paired child process (1,635 total). Integration fixes covered Swift isolation, consumed pairing status and separate prompts for clipboard and MCP. The default helper still exposes only offline tools.
 - Two controlled tests used Claude Code with Opus 5.6 as a real local MCP client against a synthetic peer. The second used the production handoff encoder and parser. For Beta and one report in a 26/37/37 layout with heights 100;60/40;25/25/50, the model chose the requested lower-right zone 6. No real window was moved. ChatGPT and Gemini were not tested.
 
+- 12:46 CET. P6 passed at `8bc43f0`. Clean source checks, Git and source secret scans, all five package checksums and strict signature verification passed. Four process checks passed against the release MCP binary. The local client configuration is opt-in. No client settings changed.
+- P7 preflight found no live links across six workspaces. LaunchServices denied the new ad hoc identity Accessibility access. The existing grant cannot be assumed to transfer.
+
 ## Live checklist and known limits
 
-- [ ] Verify the candidate digest, current links and standalone permissions before testing.
+- [x] Verify the candidate digest, current links and standalone permissions before testing.
 - [ ] Check shortcut registration, Krans, fixture placement and fast/ordinary switching.
 - [ ] Bind, quit and relaunch with a disposable signed app, then detach and verify absence after restart. Verify focus selection with two windows. No arbitrary app session cloning.
 - [ ] Exercise the picker with authorized test profiles. Directory matching cannot authenticate an Edge account.
