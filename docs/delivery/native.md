@@ -33,6 +33,8 @@ The local search palette accepts workspace names and a limited set of phrases su
 
 Use **Projektets resurser…** to save up to eight HTTPS links, one ChatGPT conversation link and one local Word document. Links containing credentials, queries, fragments or known authentication path segments are rejected. Saving does not open anything.
 
+If another workspace already lists the same Word document, **Fortsätt redigera** returns to the complete draft. **Byt arbetsyta** discards the draft and switches to the workspace with the saved reference. Choosing that path for a new Word document also offers a switch or cancellation before file creation. Switching resumes linked windows without opening files or links. This comparison uses the exact saved file URL. It cannot identify aliases, a renamed file or a live unsaved document.
+
 With window-control permission, review the document path and any links that could be sent. Choose Word and Edge independently for this run. Tabs and the optional web chat form one ordered batch. **Byt med mina val** switches workspace, opens the selected resources and then applies any requested arrangement. **Byt utan att öppna** skips both resource groups. Neither choice edits the saved list. Switching can still bring back linked windows, including windows of apps you unchecked.
 
 The Edge checkbox says whether Reprise would launch a new process, send links to an existing one or just show its current window. An uncertain handoff disables the Edge choice. If the reviewed session ends or changes, start a new review. A failed Edge step leaves a document already opened in Word in place.

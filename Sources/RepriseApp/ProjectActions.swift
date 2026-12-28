@@ -227,6 +227,13 @@ extension AppDelegate {
         guard let file else { return }
         guard !opening, visit == desktop.visit, revision == desktop.revision,
               generation == displayGeneration, ManagedWindow.trusted else { throw Desktop.Problem.changed }
+        try desktop.confirmCatalogue()
+        if let plan = DocumentVisit(file: file, book: desktop.book, revision: revision,
+                                    visit: visit, display: generation) {
+            if approveVisit(plan, editing: false) { try visitOwner(plan) }
+            return
+        }
+        // Keep the catalogue's duplicate guard even when no visit is safe.
         guard !desktop.book.projects.contains(where: {
             $0.id != project.id && $0.options.resources.document == file
         }) else { throw Desktop.Problem.wrongOwner }
@@ -250,16 +257,69 @@ extension AppDelegate {
     }
 
     func editResources() throws {
-        let project = desktop.active
-        guard !opening, let result = withDialog({ ResourcesEditor.run(initial: project.options.resources) })
-        else { return }
-        if let file = result.document, desktop.book.projects.contains(where: {
-            $0.id != project.id && $0.options.resources.document == file
-        }) {
-            _ = prompt("Dokumentet är redan kopplat", message: "Öppna arbetsytan där dokumentet finns.", button: "OK")
-            return
+        guard !opening, !modal else { return }
+        let revision = desktop.revision
+        let visit = desktop.visit
+        let decision = try withDialogSequence {
+            try reviewResources(edit: { draft in
+                withDialog { ResourcesEditor.run(initial: draft) }
+            }, approve: { approveVisit($0, editing: true) })
         }
-        try desktop.configure(project.id) { $0.resources = result }
-        inform("Sparat lokalt · Sök arbetsytan med Hyper + E för att öppna")
+        // Restore the previous focus before bringing the other workspace forward.
+        switch decision {
+        case .visit(let plan): try visitOwner(plan)
+        case .save(let project, let resources):
+            guard desktop.revision == revision, desktop.visit == visit else { throw Desktop.Problem.changed }
+            try desktop.configure(project) { $0.resources = resources }
+            inform("Sparat lokalt · Sök arbetsytan med Hyper + E för att öppna")
+        case nil: break
+        }
+    }
+
+    enum ResourceDecision {
+        case save(UUID, ProjectResources)
+        case visit(DocumentVisit)
+    }
+
+    /// Keep a rejected draft local, including its tabs and chat. Each decision
+    /// applies only to the project and revision that opened the editor.
+    func reviewResources(edit: (ProjectResources) -> ProjectResources?,
+                         approve: (DocumentVisit) -> Bool) throws -> ResourceDecision? {
+        let project = desktop.active
+        let revision = desktop.revision
+        let visit = desktop.visit
+        let display = displayGeneration
+        func check() throws {
+            guard !opening, !modal, desktop.active.id == project.id,
+                  desktop.revision == revision, desktop.visit == visit,
+                  displayGeneration == display else { throw Desktop.Problem.changed }
+            try desktop.confirmCatalogue()
+        }
+        var draft = project.options.resources
+        while let result = edit(draft) {
+            try check()
+            guard let file = result.document,
+                  let plan = DocumentVisit(file: file, book: desktop.book, revision: revision,
+                                           visit: visit, display: display)
+            else { return .save(project.id, result) }
+            if approve(plan) { return .visit(plan) }
+            try check()
+            draft = result
+        }
+        return nil
+    }
+
+    private func approveVisit(_ plan: DocumentVisit, editing: Bool) -> Bool {
+        withDialog {
+            DocumentVisitPrompt.alert(name: plan.name, editing: editing).runModal() == .alertSecondButtonReturn
+        } == true
+    }
+
+    func visitOwner(_ plan: DocumentVisit) throws {
+        guard !opening, !modal, !palette.visible, !dial.visible,
+              plan.matches(book: desktop.book, revision: desktop.revision, visit: desktop.visit,
+                           display: displayGeneration) else { throw Desktop.Problem.changed }
+        try desktop.confirmCatalogue()
+        try switchTo(plan.destination)
     }
 }

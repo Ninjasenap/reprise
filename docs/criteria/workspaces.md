@@ -28,6 +28,8 @@ For a manual, session-only checkpoint, save positions on the ultrawide and lapto
 
 **WS-06** Word opens a specified document or creates a blank one on request. Returning retains unsaved edits. If another workspace owns that document, offer to visit it. Never overwrite, duplicate or move it implicitly.
 
+Try to save a document reference already saved under another workspace, or choose that URL for a new file. Offer an explicit switch before saving or creating anything. Staying in the editor must keep all draft resources. Explain which edits are discarded by switching. Recheck the originating workspace, owner, saved reference, display generation and catalogue revision. On approval, perform only an ordinary workspace switch. A matching filename in another folder is insufficient.
+
 **WS-07** ChatGPT opens a distinct window for each project and resumes its chosen conversation when supported. Verify both operations independently. If either fails, offer a dedicated browser window with a user-selected conversation link or manual selection. Leave existing chats untouched. Never send a message to establish a session.
 
 ## Closing and recovery
