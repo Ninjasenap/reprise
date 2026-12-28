@@ -154,15 +154,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func showDial(held: Bool) {
+    func showDial(held: Bool, review: Bool = false) {
+        guard !review || (!held && !opening) else { return }
         palette.cancel()
         drag.cancel()
         notice.hide()
         let mouseScreen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
         guard let display = held ? mouseScreen : currentScreen() else { return }
         desktop.rememberFocus()
-        dial.show(desktop.items(display: display.repriseKey), active: desktop.active.id, held: held, screen: display) { [weak self] id in
-            self?.perform { try self?.switchTo(id) }
+        let items = desktop.items(display: display.repriseKey)
+        let active = desktop.active.id
+        dial.isBusy = { [weak self] in
+            guard let self else { return true }
+            return self.opening || self.modal || self.palette.visible
+        }
+        if review {
+            dial.show(items, active: active, held: false, screen: display, mode: .recallProject,
+                      onSelect: reviewFromDial(on: display))
+        } else {
+            let alternative = held || opening ? nil : reviewFromDial(on: display)
+            dial.show(items, active: active, held: held, screen: display, onRecall: alternative) { [weak self] id in
+                self?.perform { try self?.switchTo(id) }
+            }
         }
     }
 

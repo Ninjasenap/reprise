@@ -166,6 +166,11 @@ extension AppDelegate {
             .image = MenuBarMark.make()
         add("Sök arbetsyta…" + shortcuts.searchSuffix, to: menu) { $0.recall() }
             .image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        if !opening {
+            let review = add("Granska projekt i Krans…", to: menu) { $0.showDial(held: false, review: true) }
+            review.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: nil)
+            review.toolTip = "Välj vilka resurser som ska öppnas och om fönster ska ordnas."
+        }
         if !shortcuts.unavailable.isEmpty && !opening {
             let count = shortcuts.unavailable.count
             let title = count == 1 ? "Försök aktivera 1 genväg igen" : "Försök aktivera \(count) genvägar igen"

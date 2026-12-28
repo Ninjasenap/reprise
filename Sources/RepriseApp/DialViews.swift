@@ -2,10 +2,10 @@ import RepriseCore
 import SwiftUI
 
 enum DialMode: Equatable {
-    case switchProject, moveWindow
+    case switchProject, moveWindow, recallProject
 
     func allows(_ id: UUID, active: UUID) -> Bool {
-        self == .switchProject || id != active
+        self != .moveWindow || id != active
     }
 
     /// Index of the item that stays visible but cannot be chosen.
@@ -17,12 +17,19 @@ enum DialMode: Equatable {
         ids.contains { allows($0, active: active) }
     }
 
-    var actionName: String { self == .moveWindow ? "Flytta fönster" : "Byt projekt" }
+    var actionName: String {
+        switch self {
+        case .switchProject: "Byt projekt"
+        case .moveWindow: "Flytta fönster"
+        case .recallProject: "Granska projekt"
+        }
+    }
 
     func hubLabel(isActive: Bool) -> String {
         switch self {
         case .switchProject: isActive ? actionName.uppercased() : "BYT TILL"
         case .moveWindow: isActive ? actionName.uppercased() : "FLYTTA TILL"
+        case .recallProject: "GRANSKA"
         }
     }
 
@@ -31,8 +38,11 @@ enum DialMode: Equatable {
     }
 
     func sectorLabel(name: String, isActive: Bool) -> String {
-        if isActive { return name }
-        return self == .moveWindow ? "Flytta fönstret till \(name)" : "Byt till \(name)"
+        switch self {
+        case .switchProject: isActive ? name : "Byt till \(name)"
+        case .moveWindow: isActive ? name : "Flytta fönstret till \(name)"
+        case .recallProject: "Granska projektet \(name)"
+        }
     }
 
     func sectorValue(isActive: Bool, isHot: Bool, countLabel: String) -> String {
@@ -216,12 +226,26 @@ struct KransView: View {
 struct KompassView: View {
     let item: DialItem
     var mode: DialMode = .switchProject
+    var allowsRecall = false
     private let colors = [Color(red: 0.52, green: 0.73, blue: 1), Ink.peach, Color(red: 0.74, green: 0.7, blue: 0.94)]
+
+    /// The controller supplies availability for this invocation, including held and busy state.
+    var recallHint: String? {
+        mode == .switchProject && allowsRecall ? "R · Granska projekt" : nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("FÖRHANDSVISNING").font(.system(size: 10, weight: .semibold))
-                .tracking(1.45).foregroundStyle(Ink.quiet)
+            HStack(spacing: 8) {
+                Text(mode.actionName.uppercased()).tracking(0.6)
+                if let recallHint {
+                    Spacer(minLength: 0)
+                    Text(recallHint)
+                        .accessibilityLabel("Tryck R för att granska projektet")
+                }
+            }
+            .font(.system(size: 10, weight: .semibold))
+            .lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(Ink.quiet)
             Text(item.project.name).font(.system(size: 21, weight: .semibold))
                 .lineLimit(2).minimumScaleFactor(0.7).truncationMode(.middle)
             GeometryReader { box in
@@ -244,7 +268,9 @@ struct KompassView: View {
             if item.apps.isEmpty {
                 Label("Inga kopplade fönster", systemImage: "macwindow").foregroundStyle(Ink.quiet)
                 if mode == .switchProject {
-                    Text("Koppla med Hyper + W").font(.system(size: 12)).foregroundStyle(Ink.quiet)
+                    Text("Menyn · Koppla eller lossa fönster")
+                        .font(.system(size: 12)).foregroundStyle(Ink.quiet)
+                        .lineLimit(1).minimumScaleFactor(0.9)
                 }
             } else {
                 ForEach(Array(item.apps.prefix(3).indices), id: \.self) { i in

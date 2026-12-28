@@ -18,6 +18,8 @@ The menu bar mark is a monochrome segmented ring and compass with an accessible 
 
 **DIAL-05** The first dial switches workspaces. The hub names the current action and previews its target. Reuse the same control for a future shortcut dial. Test Switch, Move and a sample layout in a model. Cancelling any of the three issues zero actions. Moving a window does not implicitly switch projects.
 
+For the keyboard switch dial, select a sector and press plain R to review that exact project through the same resource and layout review as search. Return keeps its direct switch meaning. Also offer a clearly labelled review dial in the menu, including for the current project. Test active and overflow choices, nested Return, a workspace name that looks like a layout request, changed visit, stale revision, display change and cancellation. Held, busy and move dials must never route R to a review. No switch, launch or placement is allowed before explicit approval.
+
 ## Window zones
 
 **ZONE-01** During a window drag, an exact modifier match reveals numbered zones on the pointer's display. Outline exactly one destination and preview its frame, even on a shared boundary. Crossing displays replaces the preview. Dropping on a valid target with the modifier held places only the dragged window, once.

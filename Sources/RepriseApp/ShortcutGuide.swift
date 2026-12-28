@@ -35,7 +35,10 @@ struct ShortcutGuide: Sendable {
             "Ångra placering" + suffix(6)
         ]
 
-        var controls = ["Välj med pilar och Retur i Krans."]
+        var controls = [
+            "I Krans väljer du med pilarna. Retur byter direkt.",
+            "Tryck R för att först granska resurser och layout."
+        ]
         if let key = label(1) { controls.append("Håll \(key), peka och släpp för att byta.") }
         if let key = label(3) { controls.append("\(key)  Zon 2 vid tre kolumner, annars zon 1.") }
         let layouts: [(UInt32, String)] = [

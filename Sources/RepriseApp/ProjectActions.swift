@@ -45,11 +45,38 @@ extension AppDelegate {
         }
     }
 
+    /// Bind the dial's exact choice to the same review as search, without parsing a workspace name.
+    func reviewFromDial(on screen: NSScreen) -> (UUID) -> Void {
+        let context = DialRecall(book: desktop.book, revision: desktop.revision, visit: desktop.visit,
+                                 generation: displayGeneration)
+        let key = screen.repriseKey
+        let area = screen.visibleFrame
+        return { [weak self] id in
+            // Leave the dial event and close its panels before presenting a modal review.
+            Task { @MainActor [weak self] in
+                guard let self, !self.palette.visible, !self.dial.visible, !self.modal else { return }
+                self.perform {
+                    guard let desktop = self.desktop else { return }
+                    let expected = desktop.revision
+                    guard NSScreen.screens.contains(screen), screen.visibleFrame == area, screen.repriseKey == key,
+                          let plan = context.resolve(id, in: desktop.book, revision: expected, visit: desktop.visit,
+                                                     generation: self.displayGeneration, busy: self.opening)
+                    else { throw Desktop.Problem.changed }
+                    try desktop.confirmCatalogue()
+                    try self.reviewRecall([plan], screen: screen, expected: expected)
+                }
+            }
+        }
+    }
+
     private func previewRecall(_ request: String, screen: NSScreen, expected: Int64) throws {
+        try reviewRecall(LocalRecall.candidates(request, in: desktop.book), screen: screen, expected: expected)
+    }
+
+    private func reviewRecall(_ candidates: [LocalRecall], screen: NSScreen, expected: Int64) throws {
         guard desktop.revision == expected, !opening else { throw Desktop.Problem.changed }
         let visit = desktop.visit
         let generation = displayGeneration
-        let candidates = LocalRecall.candidates(request, in: desktop.book)
         let choices = RecallChoice.choices(candidates, in: desktop.book)
         guard !choices.isEmpty else {
             if prompt("Vilken arbetsyta vill du ta fram?",

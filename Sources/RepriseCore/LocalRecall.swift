@@ -1,12 +1,19 @@
 import Foundation
 
-/// A local command field request. A missing template leaves the saved choice intact.
+/// A local recall request. A missing template leaves the saved choice intact.
 public struct LocalRecall: Equatable, Sendable {
     public let target: UUID
     public let template: ZoneTemplate?
 
     /// The built-in preset, or nil when the request has no grid or a custom one.
     public var layout: ZoneLayout? { template?.presetLayout }
+
+    /// A recall for an exact project in the current book, keeping its saved layout.
+    /// Names are never interpreted, so text ambiguity cannot change the target.
+    package static func forProject(_ id: UUID, in book: ProjectBook) -> LocalRecall? {
+        guard book.projects.contains(where: { $0.id == id }) else { return nil }
+        return LocalRecall(target: id, template: nil)
+    }
 
     /// Match complete commands so a literal project name can contain a prefix or layout word.
     /// Two valid readings require clarification, regardless of project order.

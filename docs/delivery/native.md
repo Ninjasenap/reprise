@@ -8,6 +8,8 @@ This guide covers the source changes after `f1912f4`. The installed diagnostics 
 
 Look for the segmented ring with a compass needle in the menu bar. Hover for the current workspace and registered shortcuts. If a key is unavailable, the menu lists a working alias when available. Choose **Kortkommandon och hjälp…** for details or **Försök aktivera…** to retry only missing shortcuts after resolving a conflict. No relaunch is needed.
 
+Open Krans with Control + Command + K or choose **Visa Krans**. Highlight a workspace. Return switches immediately. Press **R** without modifiers to review its resources and layout before switching. Alternatively choose **Granska projekt i Krans…** in the status menu and select a sector to review it, including the active project. Escape cancels. The dial selects the exact project even when its name resembles a command. R is local to the keyboard switch dial and requires an idle Reprise.
+
 When space permits, Kompass appears beside Krans after a pause of 420 ms by default. It shows linked app names and the layout for that display. You can select a workspace without waiting. Kompass never shows document titles or web addresses.
 
 | Shortcut | Action |
