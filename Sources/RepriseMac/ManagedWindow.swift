@@ -122,8 +122,30 @@ public final class ManagedWindow {
         }
     }
 
-    package static func verifiedDocument(in app: NSRunningApplication, file: URL) throws -> ManagedWindow? {
+    package static func verifiedDocument(in app: NSRunningApplication, file: URL,
+                                         linked: ManagedWindow? = nil) throws -> ManagedWindow? {
         guard let launched = app.launchDate else { throw Failure.unavailable }
+        if let linked {
+            guard linked.belongs(to: app) else { throw Failure.unavailable }
+            let live = try elements(in: app)
+            let documents: [String?] = try live.map { try read(kAXDocumentAttribute, from: $0) as? String }
+            guard let index = recoverableIndex(documents, file: file, sameFile: WordDocument.sameRecoveryFile),
+                  let original = documents[index] else { throw Failure.unavailable }
+            let windows = live.map {
+                ManagedWindow(app: app, pid: app.processIdentifier, launched: launched, element: $0, fixture: nil)
+            }
+            let candidate = windows[index]
+            guard let subrole = try read(kAXSubroleAttribute, from: candidate.element) as? String,
+                  try WordDocument.acceptsLinked(candidate, original: linked, same: { $0.same(as: $1) },
+                                                 subrole: subrole, minimized: candidate.minimized(),
+                                                 fullScreen: candidate.boolean("AXFullScreen"))
+            else { throw Failure.unavailable }
+            try candidate.requireExactWindows(windows)
+            let current: [String?] = try live.map { try read(kAXDocumentAttribute, from: $0) as? String }
+            guard current == documents, let final = current[index], final.utf8.elementsEqual(original.utf8),
+                  candidate.alive else { throw Failure.unavailable }
+            return linked
+        }
         var matches: [AXUIElement] = []
         for element in try elements(in: app) {
             var raw: CFTypeRef?

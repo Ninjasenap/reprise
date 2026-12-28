@@ -55,10 +55,18 @@ enum ResourceRecall {
             },
             showWord: {
                 guard let document = resources.document else { return }
-                if let linked = try desktop.linkedDocument(document) {
-                    // Focusing keeps the existing link and any pin intact.
+                let reused = try await reuseWord(check: {
+                    try check()
+                    try desktop.confirmCatalogue()
+                }, lookup: {
+                    try desktop.linkedDocument(document)
+                }, verify: { linked in
+                    try await WordDocument.verifyLinked(document, window: linked, stillCurrent: stillCurrent)
+                }, focus: { linked in
+                    // Focusing the original handle keeps its existing pin intact.
                     try desktop.focus(linked)
-                } else {
+                })
+                if !reused {
                     let window = try await WordDocument.open(document, stillCurrent: stillCurrent)
                     try check()
                     try desktop.confirmCatalogue()
@@ -83,6 +91,26 @@ enum ResourceRecall {
                 )
             }
         )
+    }
+
+    /// Only absence at the first lookup permits an open request. A failed
+    /// identity check or a replaced link cannot redirect focus to a new window.
+    static func reuseWord<Window: AnyObject>(
+        check: @MainActor () throws -> Void,
+        lookup: @MainActor () throws -> Window?,
+        verify: @MainActor (Window) async throws -> Void,
+        focus: @MainActor (Window) throws -> Void
+    ) async throws -> Bool {
+        try check()
+        let candidate = try lookup()
+        try check()
+        guard let candidate else { return false }
+        try await verify(candidate)
+        try check()
+        guard try lookup() === candidate else { throw Desktop.Problem.changed }
+        try check()
+        try focus(candidate)
+        return true
     }
 
     /// Orders the effects and maps their errors. Contains no app access, so tests can supply fakes.

@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Darwin
 import RepriseCore
 import Security
@@ -100,8 +101,31 @@ package enum WordDocument {
                           after: review.observation, stillCurrent: stillCurrent).handle
     }
 
+    /// Validate the retained link through the signed, read-only path. Loss of
+    /// the original process or handle must never fall back to an open request.
+    package static func verifyLinked(_ document: URL, window: ManagedWindow,
+                                     stillCurrent: @MainActor () -> Bool) async throws {
+        try requireScope(stillCurrent: stillCurrent, trusted: { ManagedWindow.trusted })
+        guard let app = try soleApplication(), window.belongs(to: app) else { throw Failure.identity }
+        let file = try LocalFile(document)
+        _ = try await recover(file: file, app: app, process: processState(of: app),
+                              after: nil, mode: .linked(window), stillCurrent: stillCurrent)
+    }
+
+    private enum Inspection { case recovery, linked(ManagedWindow) }
+
+    /// AXDialog can be a minimized standard window. Only the original
+    /// window's Dock policy can later authorize a reveal.
+    static func acceptsLinked<Handle>(_ candidate: Handle, original: Handle,
+                                      same: (Handle, Handle) -> Bool, subrole: String,
+                                      minimized: Bool, fullScreen: Bool) -> Bool {
+        !fullScreen && same(candidate, original)
+            && (subrole == kAXStandardWindowSubrole || (minimized && subrole == kAXDialogSubrole))
+    }
+
     private static func recover(file: LocalFile, app: NSRunningApplication,
                                 process: ProcessState, after previous: Observation<ManagedWindow>?,
+                                mode: Inspection = .recovery,
                                 stillCurrent: @MainActor () -> Bool) async throws -> Observation<ManagedWindow> {
         try requireScope(stillCurrent: stillCurrent, trusted: { ManagedWindow.trusted })
         // Held per call only, so an abandoned review never blocks the document.
@@ -126,8 +150,14 @@ package enum WordDocument {
             }.value
         }, lookup: {
             do {
-                let window = try ManagedWindow.recoverableDocument(in: app, file: file.url)
-                guard window.belongs(to: app), window.represents(document: file.url) else { throw Failure.uncertain }
+                let window: ManagedWindow?
+                switch mode {
+                case .recovery: window = try ManagedWindow.recoverableDocument(in: app, file: file.url)
+                case .linked(let retained):
+                    window = try ManagedWindow.verifiedDocument(in: app, file: file.url, linked: retained)
+                }
+                guard let window, window.belongs(to: app), window.represents(document: file.url)
+                else { throw Failure.notUnique }
                 return window
             } catch { throw Failure.notUnique }
         }, same: { $0.same(as: $1) })
@@ -253,7 +283,10 @@ package enum WordDocument {
     }
 
     private static func soleApplication() throws -> NSRunningApplication? {
-        let instances = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        try soleInstance(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID))
+    }
+
+    static func soleInstance<Application>(_ instances: [Application]) throws -> Application? {
         guard instances.count <= 1 else { throw Failure.uncertain }
         return instances.first
     }
