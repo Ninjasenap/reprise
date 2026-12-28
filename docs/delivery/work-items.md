@@ -47,6 +47,29 @@ Start with W1 and W2 on an isolated fixture. Then use only disposable project wi
 | A8 | AI-06 | Repeat a reshaping on three separate visits with learning enabled. | One scoped suggestion appears. Dismissal changes no preference. A subsequent reset removes the observations. |
 | M1 | WS-04 | Disconnect the ultrawide, then reconnect with the laptop active. | No inaccessible window or loss of the wide layout. |
 
+## Configuration checks
+
+The [configuration criteria](../criteria/intelligence.md#ai-configuration-of-all-settings) cover every setting. The project operations in version 1 are the first subset under development. Use disposable catalogues and a local proposal fixture for these checks.
+
+| ID | Criteria | One task | Passing observation |
+| --- | --- | --- | --- |
+| G1 | CFG-02, CFG-03 | Preview each version 1 operation offline against a copy of A and B. | The preview shows the same result as a manual edit. The original, revision and desktop are unchanged. |
+| G2 | CFG-02 | Append one malformed or unknown change to a valid batch. | The entire batch is rejected before any write. |
+| G3 | CFG-03 | Cancel a proposed project removal. | The project, linked resources and revision remain intact. |
+| G4 | CFG-03, AI-10 | Approve a batch once and submit it twice. | Only the reviewed changes persist. The revision advances once. |
+| G5 | CFG-03, CFG-05 | Make a manual edit between preview and approval. | The stale proposal cannot overwrite it. A fresh preview is required. |
+| G6 | CFG-05 | Block commit after editing several project rows. | Reopening returns the previous complete catalogue and revision. |
+| G7 | CFG-06 | Import a legacy catalogue, rename a project in Reprise and restart. | IDs, order and active selection survive. The later edit wins. The JSON is byte-identical. |
+| G8 | CFG-06 | Supply corrupt SQLite alongside valid JSON. | Reprise reports an error and leaves both files intact. No defaults or silent fallback appear. |
+| G9 | CFG-07 | Undo one approved removal. | The original project ID, order and values return at a higher revision. Linked files remain untouched. |
+| G10 | CFG-07 | Edit a setting manually after approval, then request the old undo. | Reprise reports a conflict and preserves the edit. |
+| G11 | CFG-01 | Compare the catalogue of manual settings with the agent interface, then add an unregistered fixture setting. | Coverage fails on the missing key. Every released key has a type, scope, constraints, reset policy and sensitivity. |
+| G12 | CFG-01, CFG-02 | Run the same permitted and conflicting value through both routes for each setting. | Both accept the same values and yield the same saved result after approval. |
+| G13 | CFG-04 | Cancel an export containing a synthetic private label. | Review identifies the label locally. No payload reaches the agent or logs. |
+| G14 | CFG-03, CFG-04, AI-09 | Submit a proposal that would give its caller broader access. | No grant takes effect without a separate local consent decision. |
+| G15 | CFG-05 | Restart after an approved global, project and display batch. | All three values retain their scopes and share one committed revision. |
+| G16 | CFG-03, WS-11 | Attach a fixture window to B after previewing its removal. | Applying the proposal now fails. B and its window stay intact. |
+
 ## Integration decision
 
 Run the [two-project test](../criteria/workspaces.md#two-project-acceptance-test) only once the component checks can be repeated safely. Compare A and B before and after each switch, including the first after restarting Reprise. Repeat the same recall through the agent and the local command. Record direct results separately from Dock, agent, profile and web fallbacks.

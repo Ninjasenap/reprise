@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var monitoring = false
     private var modal = false
     private var priorApplication: NSRunningApplication?
-    private let file = URL.applicationSupportDirectory.appendingPathComponent("Reprise/projects.json")
+    private let directory = URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
     private lazy var drag = ShiftDrag(layout: { [weak self] in self?.desktop.active.layout ?? .focus },
                                       allowed: { [weak self] window in
         guard let self, !self.modal, !self.dial.visible else { return false }
@@ -27,10 +27,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        do { desktop = try Desktop(storage: file) }
+        do { desktop = try Desktop(directory: directory) }
         catch {
-            _ = prompt("Det gick inte att läsa eller skapa projektlistan.",
-                       message: "En befintlig lista lämnas orörd.", button: "Avsluta")
+            _ = prompt("Det gick inte att öppna projektlistan.",
+                       message: "Stäng andra kopior av Reprise och försök igen. Om felet kvarstår, behåll hela mappen Reprise i Bibliotek/Application Support, inklusive eventuella journalfiler. Ingen reservlista har lästs in.",
+                       button: "Avsluta")
             NSApp.terminate(nil)
             return
         }
@@ -153,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             updateLabel()
             let detail: String
             if error as? ProjectBook.Failure == .invalidLocation {
-                detail = "Projektlistan är låst eller har osäkra filrättigheter. Kontrollera mappen Reprise i Bibliotek/Application Support."
+                detail = "Reprise kunde inte bekräfta sparningen. Kontrollera projektlistan efter omstart innan du försöker igen. Behåll databas och journalfiler tillsammans."
             } else if error is ProjectBook.Failure {
                 detail = "Välj ett unikt namn med 1 till 40 tecken. Du kan ha upp till 12 arbetsytor."
             } else if error is Desktop.Problem || error is LocalizedError {
@@ -238,6 +239,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if desktop.release() > 0 { throw Desktop.Problem.incomplete }
         }
         menu.addItem(.separator())
+        let ai = submenu("Konfigurera med AI", in: menu)
+        add("Kopiera underlag…", to: ai) { try $0.copyConfiguration() }
+        add("Granska förslag…", to: ai) { try $0.reviewConfiguration() }.isEnabled = !opening
+        add("Ångra AI-ändring…", to: ai) { owner in
+            guard !owner.opening else { throw Desktop.Problem.changed }
+            let revision = desktop.revision
+            let summary = try ConfigurationReview.summary(from: desktop.book, to: desktop.previewUndo())
+            guard owner.prompt("Ångra AI-ändringen?", message: "Fönster och Edge-profiler lämnas orörda.",
+                               button: "Ångra", cancel: true, document: summary) != nil else { return }
+            try desktop.undoConfiguration(expected: revision)
+            owner.inform("Inställningarna har återställts")
+        }.isEnabled = !opening && desktop.canUndoConfiguration
         add("Kortkommandon och hjälp…", to: menu) { $0.help() }
         add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
     }
@@ -372,6 +385,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func copyConfiguration() throws {
+        let text = try ConfigurationReview.prompt(desktop.book, revision: desktop.revision)
+        guard prompt("Kopiera underlag till urklipp?",
+                     message: "Alla arbetsytors namn, ID:n och layouter följer med. Urklippshistorik och andra enheter kan spara texten. Klistra bara in den hos en AI som du vill dela uppgifterna med.",
+                     button: "Kopiera", cancel: true, document: text) != nil else { return }
+        let board = NSPasteboard.general
+        board.clearContents()
+        guard board.setString(text, forType: .string) else { throw Desktop.Problem.clipboard }
+        inform("Kopierat · Lägg till din fråga hos din AI")
+    }
+
+    private func reviewConfiguration() throws {
+        guard !opening, let input = prompt("Granska AI-förslag",
+                    message: "Klistra in enbart JSON från din AI. Nästa steg visar vad som skulle ändras.",
+                    button: "Förhandsvisa", cancel: true, document: "", editable: true) else { return }
+        guard input.utf8.count <= 16 * 1024 else { throw Desktop.Problem.invalidProposal }
+        let plan = try desktop.previewConfiguration(Data(input.utf8))
+        guard prompt("Tillämpa ändringarna?",
+                     message: "Fönster och Edge-profiler lämnas orörda. Du kan ångra tills du ändrar inställningarna, byter arbetsyta eller avslutar Reprise.",
+                     button: "Tillämpa", cancel: true,
+                     document: ConfigurationReview.summary(plan)) != nil else { return }
+        guard !opening else { throw Desktop.Problem.changed }
+        try desktop.applyConfiguration(plan)
+        inform("Inställningarna har sparats")
+    }
+
     private func editMenu() {
         let bar = NSMenu()
         let edit = submenu("Redigera", in: bar)
@@ -383,7 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func prompt(_ title: String, message: String, initial: String? = nil, button: String,
-                        cancel: Bool = false) -> String? {
+                        cancel: Bool = false, document: String? = nil, editable: Bool = false) -> String? {
         guard !modal else { return nil }
         drag.cancel()
         if let app = NSWorkspace.shared.frontmostApplication, app != .current {
@@ -407,8 +446,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             alert.accessoryView = field
             alert.window.initialFirstResponder = field
         }
+        var text: NSTextView?
+        if let document {
+            let scroll = NSTextView.scrollableTextView()
+            scroll.frame = NSRect(x: 0, y: 0, width: 440, height: 236)
+            guard let view = scroll.documentView as? NSTextView else { return nil }
+            view.isRichText = false
+            view.importsGraphics = false
+            view.isAutomaticQuoteSubstitutionEnabled = false
+            view.isAutomaticDashSubstitutionEnabled = false
+            view.isAutomaticSpellingCorrectionEnabled = false
+            view.isAutomaticTextReplacementEnabled = false
+            view.isContinuousSpellCheckingEnabled = false
+            view.isEditable = editable
+            view.isSelectable = true
+            view.font = editable ? .monospacedSystemFont(ofSize: 13, weight: .regular) : .systemFont(ofSize: 14)
+            view.textContainerInset = NSSize(width: 8, height: 8)
+            view.string = document
+            view.setAccessibilityLabel(title)
+            scroll.hasVerticalScroller = true
+            alert.accessoryView = scroll
+            alert.window.initialFirstResponder = view
+            // A pasted return or an accidental keystroke must never approve an edit or export.
+            alert.window.defaultButtonCell = nil
+            alert.buttons.first?.keyEquivalent = ""
+            text = view
+        }
         NSApp.activate()
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return field.stringValue
+        return text?.string ?? field.stringValue
     }
 }

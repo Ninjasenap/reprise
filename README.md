@@ -4,7 +4,7 @@
 
 Reprise is a native macOS project in early development. The aim is to select a project on a dial, drag windows into zones, or ask an agent to restore a workspace. The same local rules should govern all three paths.
 
-**Development build 0.1.1. No supported binary release.** Reprise builds as a menu bar app. Open the Krans dial, pause on a project for the Kompass preview, and select it to switch linked windows. Use Shift during a drag to preview drop zones. This build uses local rules and has no connected AI agent. Read the [native guide and limits](docs/delivery/native.md) and [feasibility results](docs/delivery/phase-zero.md).
+**Development build 0.1.2. No supported binary release.** Reprise builds as a menu bar app. Open the Krans dial, pause on a project for the Kompass preview, and select it to switch linked windows. Use Shift during a drag to preview drop zones. The project catalogue lives in local SQLite. The **Konfigurera med AI** menu lets you review, approve and undo project and layout proposals from an assistant of your choice. Reprise has no connected model. Read the [native guide and limits](docs/delivery/native.md) and [feasibility results](docs/delivery/phase-zero.md).
 
 Read the [security and data handling notes](SECURITY.md) and [release blockers](docs/delivery/release-review.md) before granting any access. A full desktop permission may expose all of your data. Start with the unprivileged dial in a test account.
 

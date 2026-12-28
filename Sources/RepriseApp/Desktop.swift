@@ -14,7 +14,10 @@ final class Desktop {
 
     private let group = WindowGroup<Window>()
     let browser = ProjectBrowser()
-    private let storage: URL
+    private let store: ProjectStore
+    private(set) var revision: Int64
+    private var undoProposal: (book: ProjectBook, revision: Int64)?
+    var canUndoConfiguration: Bool { undoProposal?.revision == revision }
     private(set) var book: ProjectBook
     private var undo: [Change] = []
     var canUndo: Bool { !undo.isEmpty }
@@ -29,20 +32,81 @@ final class Desktop {
         case unsupported = "Appen kunde inte bekräfta placeringen. Reprise försökte återställa den."
         case noGroup = "Koppla först ett fönster på den här skärmen med Hyper + W."
         case noPermission = "Fönsterstyrning saknar åtkomst. Öppna Reprises meny för mer information."
+        case externalEdit = "Projektlistan har ändrats av en annan instans. Reprise har läst in den sparade versionen. Granska den innan du fortsätter."
+        case restart = "Projektlistan har ändrats. Visa alla minimerade projektfönster och starta om Reprise för att läsa in ändringen utan att blanda fönster."
+        case clipboard = "Det gick inte att kopiera underlaget."
+        case invalidProposal = "Förslaget är ogiltigt eller ändrar inget. Kontrollera namn, layout och format."
+        case staleProposal = "Förslaget gäller en äldre version. Kopiera ett nytt underlag och försök igen."
+        case activeRemoval = "Byt först till en annan arbetsyta om du vill ta bort den aktiva."
         case changed = "Arbetsytan har ändrats. Försök igen."
         var errorDescription: String? { rawValue }
     }
 
-    init(storage: URL) throws {
-        self.storage = storage
-        book = try ProjectBook.loadOrCreate(at: storage, names: ["Atlas", "Studio", "Analys", "Skriva", "Kod", "Arkiv"])
+    init(directory: URL) throws {
+        store = ProjectStore(directory: directory)
+        let initial = try store.loadOrMigrate(names: ["Atlas", "Studio", "Analys", "Skriva", "Kod", "Arkiv"])
+        book = initial.book
+        revision = initial.revision
+    }
+
+    private func persist(_ next: ProjectBook) throws {
+        guard next != book else { return }
+        do {
+            revision = try store.save(next, expected: revision)
+        } catch {
+            // A post-commit check can also fail. Never retry a write on an ambiguous result.
+            guard let disk = try? store.reload(), disk.revision != revision || disk.book != book else { throw error }
+            undoProposal = nil
+            guard group.all.isEmpty else { throw Problem.restart }
+            book = disk.book
+            revision = disk.revision
+            throw Problem.externalEdit
+        }
+        book = next
+        undoProposal = nil
+    }
+
+    // Configuration changes have no authority to switch workspaces or disconnect live handles.
+    private func validateConfiguration(_ next: ProjectBook) throws {
+        guard next.active == book.active else { throw Problem.activeRemoval }
+        for item in book.projects where !next.projects.contains(where: { $0.id == item.id }) {
+            guard group.windows(in: item.id).isEmpty else { throw Problem.inUse }
+        }
+    }
+
+    func previewConfiguration(_ data: Data) throws -> ConfigurationProposal {
+        let proposal: ConfigurationProposal
+        do {
+            proposal = try ConfigurationProposal.preview(data, in: book, revision: revision)
+        } catch ConfigurationProposal.Failure.stale { throw Problem.staleProposal }
+        catch { throw Problem.invalidProposal }
+        try validateConfiguration(proposal.after)
+        return proposal
+    }
+
+    func applyConfiguration(_ proposal: ConfigurationProposal) throws {
+        guard proposal.revision == revision, proposal.before == book else { throw Problem.staleProposal }
+        try validateConfiguration(proposal.after)
+        try persist(proposal.after)
+        undoProposal = (proposal.before, revision)
+    }
+
+    func previewUndo() throws -> ProjectBook {
+        guard let prior = undoProposal, prior.revision == revision else { throw Problem.staleProposal }
+        try validateConfiguration(prior.book)
+        return prior.book
+    }
+
+    func undoConfiguration(expected: Int64) throws {
+        guard revision == expected else { throw Problem.staleProposal }
+        try persist(previewUndo())
     }
 
     func edit(_ body: (inout ProjectBook) throws -> Void) throws {
         var next = book
         try body(&next)
-        try next.save(to: storage, replacing: book)
-        book = next
+        try validateConfiguration(next)
+        try persist(next)
     }
 
     func removeActive(expected: UUID) throws -> Bool {
@@ -147,9 +211,8 @@ final class Desktop {
         if !group.all.isEmpty && !Window.trusted { throw Problem.noPermission }
         try group.transition(to: next.active, read: { try $0.minimized() },
                              write: { try $0.setMinimized($1) }) {
-            try next.save(to: storage, replacing: book)
+            try persist(next)
         }
-        book = next
         undo = []
         let first = group.windows(in: next.active).first { (try? $0.minimized()) == false }
         guard let first else { return true }

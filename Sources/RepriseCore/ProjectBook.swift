@@ -8,6 +8,13 @@ public struct ProjectBook: Codable, Equatable, Sendable {
         public fileprivate(set) var name: String
         public let symbol: String
         public fileprivate(set) var layout: ZoneLayout
+
+        package init(id: UUID, name: String, symbol: String, layout: ZoneLayout) {
+            self.id = id
+            self.name = name
+            self.symbol = symbol
+            self.layout = layout
+        }
     }
 
     public enum Failure: Error, Equatable {
@@ -32,6 +39,12 @@ public struct ProjectBook: Codable, Equatable, Sendable {
             Project(id: UUID(), name: Self.trim(name), symbol: symbol, layout: .focus)
         }
         active = projects[0].id
+        try validate()
+    }
+
+    package init(projects: [Project], active: UUID) throws {
+        self.projects = projects
+        self.active = active
         try validate()
     }
 

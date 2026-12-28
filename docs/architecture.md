@@ -1,6 +1,6 @@
 # Proposed architecture
 
-One native Swift app owns project state and macOS window operations. The user can reach the same actions from the menu bar, the dial, a shortcut or an authorised agent. The initial proof should establish feasibility before we select a persistence library, a window hiding technique or an agent transport.
+One native Swift app owns project state and macOS window operations. The user can reach the same actions from the menu bar, the dial, a shortcut or an authorised agent. The prototype uses system SQLite for catalogue persistence, the Dock for linked windows and an explicit text exchange for configuration. A live agent transport remains a proposal.
 
 ## Boundaries
 
@@ -18,6 +18,12 @@ These are proposed responsibilities. Create packages and directories only as act
 | Integrations | A local command line and MCP, then optional platform connectors | Identical contract tests for every entry point |
 
 The domain and planner take values and return decisions. They never import a model SDK, call macOS window services or contact external services. Adapters translate effects to platform operations. Only the coordinator can request a change. A second controller must never fight a drag already in progress.
+
+## Local configuration boundary
+
+`ConfigurationProposal` accepts a bounded version 1 request. It reuses the same `ProjectBook` operations as the menu and produces immutable before and after values. The user reviews the actual difference. `Desktop` prevents changes to active identity or linked window ownership and commits only the revision reviewed. Undo is another checked transaction. A connector must never obtain a database handle, file path, raw AX access or an approval capability.
+
+`ProjectStore` owns the private directory, migration and path checks. `SQLiteCatalog` binds values into the ordered projects table and singleton state table, validates the schema and logical invariants, compares revisions under a write transaction and checks the result before commit. The live window group, undo stack, pasted proposal and browser data are outside this database.
 
 ## How a request travels
 

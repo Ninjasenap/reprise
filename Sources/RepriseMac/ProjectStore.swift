@@ -1,0 +1,258 @@
+import Darwin
+import Foundation
+import RepriseCore
+
+/// SQLite is authoritative once published. Migration leaves the JSON catalogue untouched.
+public struct ProjectStore: Sendable {
+    static let maximumDatabaseBytes: Int64 = 1_048_576
+    private static let database = "reprise.sqlite"
+    private static let legacy = "projects.json"
+    private static let unsafe = ProjectBook.Failure.invalidLocation
+    private let directory: URL
+
+    public init(directory: URL) {
+        self.directory = directory
+    }
+
+    public func loadOrMigrate(names: [String]) throws -> (book: ProjectBook, revision: Int64) {
+        try withDirectory(bootstrap: true) { folder in
+            if let existing = try folder.inspect(Self.database, allowRecovery: true) {
+                let snapshot = try SQLiteCatalog.read(folder.file(Self.database))
+                try folder.confirm(Self.database, matching: existing)
+                return snapshot
+            }
+
+            let book: ProjectBook
+            if let original = try folder.entry(Self.legacy) {
+                // The legacy reader takes a shared directory lock of its own.
+                guard flock(folder.fd, LOCK_SH | LOCK_NB) == 0 else { throw Self.unsafe }
+                book = try ProjectBook.load(from: folder.file(Self.legacy))
+                guard flock(folder.fd, LOCK_EX | LOCK_NB) == 0,
+                      let current = try folder.entry(Self.legacy),
+                      current.st_dev == original.st_dev, current.st_ino == original.st_ino,
+                      current.st_size == original.st_size,
+                      current.st_mtimespec.tv_sec == original.st_mtimespec.tv_sec,
+                      current.st_mtimespec.tv_nsec == original.st_mtimespec.tv_nsec,
+                      try folder.inspect(Self.database) == nil else { throw Self.unsafe }
+            } else {
+                book = try ProjectBook(names: names)
+            }
+            return try folder.publish(book)
+        }
+    }
+
+    /// Conflict checks never migrate a legacy file, create defaults or initiate recovery.
+    package func reload() throws -> (book: ProjectBook, revision: Int64) {
+        try withDirectory(bootstrap: false) { folder in
+            guard let existing = try folder.inspect(Self.database) else { throw Self.unsafe }
+            let snapshot = try SQLiteCatalog.read(folder.file(Self.database))
+            try folder.confirm(Self.database, matching: existing)
+            return snapshot
+        }
+    }
+
+    public func save(_ book: ProjectBook, expected: Int64) throws -> Int64 {
+        try withDirectory(bootstrap: false) { folder in
+            guard let existing = try folder.inspect(Self.database) else { throw Self.unsafe }
+            let revision = try SQLiteCatalog.save(folder.file(Self.database), book: book, expected: expected)
+            try folder.confirm(Self.database, matching: existing)
+            return revision
+        }
+    }
+
+    private func withDirectory<T>(bootstrap: Bool, _ body: (Folder) throws -> T) throws -> T {
+        let path = directory.path
+        guard directory.isFileURL, path.hasPrefix("/"), !path.utf8.contains(0),
+              path.utf8.count < Int(PATH_MAX) - 80,
+              URL(fileURLWithPath: path, isDirectory: directory.hasDirectoryPath).absoluteString == directory.absoluteString
+        else { throw Self.unsafe }
+        // SQLite's NOFOLLOW also rejects the system /var alias for /private/var.
+        let physical = path.hasPrefix("/var/") ? "/private" + path : path
+        let parts = physical.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { throw Self.unsafe }
+
+        let flags = O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW
+        var fd = Darwin.open("/", flags)
+        guard fd >= 0 else { throw Self.unsafe }
+        defer { close(fd) }
+        for part in parts {
+            let name = String(part)
+            var next = openat(fd, name, flags)
+            if next < 0, errno == ENOENT, bootstrap {
+                guard mkdirat(fd, name, 0o700) == 0 || errno == EEXIST else { throw Self.unsafe }
+                next = openat(fd, name, flags)
+            }
+            guard next >= 0 else { throw Self.unsafe }
+            close(fd)
+            fd = next
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_uid == geteuid() || info.st_uid == 0,
+                  info.st_mode & 0o022 == 0, Self.noWritableGrants(fd) else { throw Self.unsafe }
+        }
+        // Serialize inspection too. Closing an unrelated descriptor for a database
+        // can release another SQLite connection's POSIX locks in the same process.
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw Self.unsafe }
+        return try body(Folder(url: URL(fileURLWithPath: physical, isDirectory: true), fd: fd))
+    }
+
+    // Ancestors such as a home directory can have a default deny-delete ACL. Reject
+    // extra write grants there. The private directory and database reject all ACLs.
+    private static func noWritableGrants(_ fd: Int32) -> Bool {
+        guard let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) else { return errno == ENOENT }
+        defer { acl_free(UnsafeMutableRawPointer(acl)) }
+        let writes = [ACL_ADD_FILE, ACL_ADD_SUBDIRECTORY, ACL_DELETE_CHILD, ACL_DELETE,
+                      ACL_WRITE_ATTRIBUTES, ACL_WRITE_EXTATTRIBUTES, ACL_WRITE_SECURITY, ACL_CHANGE_OWNER]
+        var cursor = Int32(ACL_FIRST_ENTRY.rawValue)
+        var item: acl_entry_t?
+        while acl_get_entry(acl, cursor, &item) == 0 {
+            cursor = Int32(ACL_NEXT_ENTRY.rawValue)
+            var tag = ACL_UNDEFINED_TAG
+            guard let item, acl_get_tag_type(item, &tag) == 0 else { return false }
+            if tag == ACL_EXTENDED_DENY { continue }
+            var permissions: acl_permset_t?
+            guard tag == ACL_EXTENDED_ALLOW, acl_get_permset(item, &permissions) == 0, let permissions,
+                  writes.allSatisfy({ acl_get_perm_np(permissions, $0) == 0 }) else { return false }
+        }
+        return true
+    }
+
+    private struct Folder {
+        let url: URL
+        let fd: Int32
+
+        func file(_ name: String) -> URL { url.appendingPathComponent(name, isDirectory: false) }
+
+        func entry(_ name: String) throws -> stat? {
+            var info = stat()
+            if fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 { return info }
+            guard errno == ENOENT else { throw unsafe }
+            return nil
+        }
+
+        private func matches(_ descriptor: Int32, _ entry: stat, mode: mode_t) -> Bool {
+            var info = stat()
+            guard fstat(descriptor, &info) == 0, info.st_dev == entry.st_dev, info.st_ino == entry.st_ino,
+                  info.st_uid == geteuid(), info.st_mode & 0o7777 == mode else { return false }
+            guard let acl = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) else { return errno == ENOENT }
+            acl_free(UnsafeMutableRawPointer(acl))
+            return false
+        }
+
+        /// Only startup may let SQLite process a rollback journal for the published file.
+        func inspect(_ name: String, empty: Bool = false, allowRecovery: Bool = false) throws -> stat? {
+            let current = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
+            guard current >= 0 else { throw unsafe }
+            defer { close(current) }
+            var directory = stat()
+            guard fstat(current, &directory) == 0, matches(fd, directory, mode: 0o700) else { throw unsafe }
+            let journal = name + "-journal"
+            guard try entry(name + "-wal") == nil, try entry(name + "-shm") == nil,
+                  let names = try? FileManager.default.contentsOfDirectory(atPath: url.path),
+                  !names.contains(where: { $0.lowercased().hasPrefix(name.lowercased() + "-") && $0 != journal })
+            else { throw unsafe }
+            let rollback = try entry(journal)
+            guard let info = try entry(name) else {
+                guard rollback == nil else { throw unsafe }
+                return nil
+            }
+            guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, info.st_size <= maximumDatabaseBytes,
+                  empty ? info.st_size == 0 : info.st_size > 0 else { throw unsafe }
+            let file = openat(fd, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+            guard file >= 0 else { throw unsafe }
+            defer { close(file) }
+            guard matches(file, info, mode: 0o600) else { throw unsafe }
+            if let rollback {
+                guard allowRecovery, name == database, rollback.st_mode & S_IFMT == S_IFREG,
+                      rollback.st_nlink == 1, rollback.st_size > 512,
+                      rollback.st_size <= 2 * maximumDatabaseBytes else { throw unsafe }
+                let log = openat(fd, journal, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+                guard log >= 0 else { throw unsafe }
+                defer { close(log) }
+                guard matches(log, rollback, mode: 0o600) else { throw unsafe }
+                try validateJournal(file, size: info.st_size, log: log, bytes: Int(rollback.st_size))
+            }
+            return info
+        }
+
+        // SQLite file format, sections 1.3 and 4. Check framing before SQLite can
+        // discard an invalid journal. SQLite alone owns rollback and cleanup.
+        private func validateJournal(_ db: Int32, size: Int64, log: Int32, bytes: Int) throws {
+            var header = [UInt8](repeating: 0, count: 100)
+            var data = [UInt8](repeating: 0, count: bytes)
+            guard pread(db, &header, 100, 0) == 100, pread(log, &data, bytes, 0) == bytes,
+                  header.starts(with: "SQLite format 3\0".utf8), header[18] == 1, header[19] == 1
+            else { throw unsafe }
+            func word(_ buffer: [UInt8], _ index: Int) -> Int {
+                buffer.withUnsafeBytes { Int(UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: index, as: UInt32.self))) }
+            }
+            let page = word(data, 24), sector = word(data, 20), original = word(data, 16)
+            guard word(header, 60) == SQLiteCatalog.version, word(header, 68) == SQLiteCatalog.applicationID,
+                  (512...65536).contains(page), page.nonzeroBitCount == 1,
+                  (512...65536).contains(sector), sector.nonzeroBitCount == 1,
+                  Int(header[16]) * 256 + Int(header[17]) == (page == 65536 ? 1 : page),
+                  original > 0, original == word(header, 28), original * page <= size, size % Int64(page) == 0
+            else { throw unsafe }
+
+            let magic: [UInt8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]
+            var seen = Set<Int>()
+            var start = 0
+            while start + sector <= bytes {
+                guard data[(start + 16)..<(start + 28)].elementsEqual(data[16..<28]),
+                      data[(start + 28)..<(start + sector)].allSatisfy({ $0 == 0 }) else { throw unsafe }
+                // Cache flush may reserve a final sector for a future, unsynced header.
+                if start > 0, start + sector == bytes,
+                   data[start..<(start + 12)].allSatisfy({ $0 == 0 }) { return }
+                let count = word(data, start + 8)
+                guard data[start...].starts(with: magic), count > 0, count <= original,
+                      start + sector + count * (page + 8) <= bytes else { throw unsafe }
+                let nonce = UInt32(word(data, start + 12))
+                var offset = start + sector
+                for _ in 0..<count {
+                    let number = word(data, offset)
+                    guard (1...original).contains(number), seen.insert(number).inserted else { throw unsafe }
+                    var checksum = nonce
+                    for i in stride(from: page - 200, to: 0, by: -200) {
+                        checksum &+= UInt32(data[offset + 4 + i])
+                    }
+                    guard word(data, offset + page + 4) == checksum else { throw unsafe }
+                    offset += page + 8
+                }
+                if offset == bytes { return }
+                start = ((offset + sector - 1) / sector) * sector
+                guard start <= bytes, data[offset..<start].allSatisfy({ $0 == 0 }) else { throw unsafe }
+            }
+            throw unsafe
+        }
+
+        func confirm(_ name: String, matching expected: stat, empty: Bool = false) throws {
+            guard let current = try inspect(name, empty: empty), current.st_dev == expected.st_dev,
+                  current.st_ino == expected.st_ino else { throw unsafe }
+        }
+
+        func publish(_ book: ProjectBook) throws -> (book: ProjectBook, revision: Int64) {
+            let stage = ".reprise-\(UUID().uuidString).sqlite"
+            let handle = openat(fd, stage, O_RDWR | O_CLOEXEC | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+            guard handle >= 0 else { throw unsafe }
+            defer { close(handle) }
+            var created = stat()
+            guard fstat(handle, &created) == 0 else { throw unsafe }
+            var published = false
+            defer {
+                if !published, let current = try? entry(stage), current.st_dev == created.st_dev,
+                   current.st_ino == created.st_ino { unlinkat(fd, stage, 0) }
+            }
+            try confirm(stage, matching: created, empty: true)
+            try SQLiteCatalog.initialize(file(stage), book: book)
+            try confirm(stage, matching: created)
+            let snapshot = try SQLiteCatalog.read(file(stage))
+            guard snapshot.book == book, snapshot.revision == 1, fsync(handle) == 0 else { throw unsafe }
+            try confirm(stage, matching: created)
+            guard try inspect(database) == nil,
+                  renameatx_np(fd, stage, fd, database, UInt32(RENAME_EXCL)) == 0 else { throw unsafe }
+            published = true
+            if fsync(fd) != 0, errno != EINVAL, errno != ENOTSUP { throw unsafe }
+            try confirm(database, matching: created)
+            return snapshot
+        }
+    }
+}

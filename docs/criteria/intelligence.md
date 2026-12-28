@@ -29,6 +29,24 @@ Layout shortcuts such as Hyper + 3 are one-off overrides. Neither these nor auto
 
 **AI-10** Bind each plan to its project, caller, operations and observed state. One apply may have effects at most once. Return the prior result on an authorised retry. If state changes before execution, return a stale result and prepare a fresh preview. Never silently expand the original action set. Recheck before each delayed action. After an interrupted apply, reconcile observed outcomes before doing anything else. If an effect cannot be verified, report uncertainty and never replay it automatically.
 
+## AI configuration of all settings
+
+**Version 1 is in progress.** It targets project creation, renaming, layout selection and removal, with a local preview, approval and undo. The following criteria apply to every current and future Reprise setting.
+
+**CFG-01** A person or authorised agent can discover and propose changes to every setting through one versioned interface. Each setting declares a stable key, type, scope, permitted values, default or reset behaviour and sensitivity. Cover global, project and display settings, including shortcuts, dial appearance, zones, app routing, learning and privacy. A new setting requires a coverage check before release.
+
+**CFG-02** Manual edits and AI proposals use the same validation, conflict checks and save operation. Accept only declared operations on permitted targets. Reject the entire request on an unknown version, duplicate or unexpected field, invalid value or ambiguous target. Agents receive no database access and cannot supply SQL, scripts or executable instructions.
+
+**CFG-03** Show a local before and after preview with scope, affected projects, conflicts and removal consequences. Preview has no effects. Require explicit human approval of the exact proposal before applying any agent change, including undo. Recheck permissions and revision at apply time under AI-09 and AI-10. Cancellation, changed proposals and revoked grants leave settings unchanged. Configuration cannot switch workspaces or change live windows. Reject removal of an active project or one with attached windows.
+
+**CFG-04** Manual configuration and the entire review, apply and undo flow work offline without a model. By default no private content leaves the Mac. Show exactly what a user would share before exporting any settings, including project names. Use scoped references for sensitive resources. Keep secrets out of proposals, exports and logs. An agent cannot approve its own access, grant macOS permissions or bypass local consent for learning or sharing.
+
+**CFG-05** Store settings in a private local SQLite database with a versioned schema and typed records. Persist project IDs, names, order, symbols, layouts and active selection together. Start at revision 1. Each accepted batch compares its expected revision and advances it exactly once in the same transaction. After a conflict or interruption, reload and verify the committed state. Never silently overwrite a newer edit or report a partial batch as saved.
+
+**CFG-06** When SQLite is absent, validate and import an existing `projects.json` once. Preserve all fields and leave the source untouched. Verify the database before publishing it. Once present, SQLite is authoritative. Fail visibly on unsafe storage, corruption or an unsupported version. Create defaults only when both sources are confirmed absent.
+
+**CFG-07** Undo the last approved settings batch as a new revision. Restore stable IDs and earlier values without overwriting subsequent edits or reinstating revoked access. Refuse stale undo and explain why. Removing or restoring project settings never deletes files, conversations or browser profiles.
+
 ## Proposed defaults and future connections
 
 Start with 30/40/30 for three windows on a wide display. Suggest a preference after three comparable adjustments to the same proportions in separate visits with the same window roles, project and display configuration. Both are tunable proposals. Future optional connectors could resolve project IDs through a project manager and retrieve explicitly linked context from a knowledge base. Neither service is required. No automatic writes to either service.
