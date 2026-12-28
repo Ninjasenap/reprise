@@ -19,8 +19,8 @@ public final class ManagedWindow {
     /// Opaque for the lifetime of this exact handle. Never persist an AX object or a window title.
     package let roleID = UUID()
     private let app: NSRunningApplication
-    private let pid: pid_t
-    private let launched: Date?
+    let pid: pid_t
+    let launched: Date?
     private let fixture: Process?
     private let element: AXUIElement
 
@@ -604,13 +604,13 @@ extension ManagedWindow {
     /// Standard windows on the Spaces shown now, front to back, except Reprise's own. Skips full screen, minimized
     /// and hidden windows and those that cannot be minimized.
     /// `silent` lists apps that timed out. `complete` is false if there was no time to ask them all.
-    /// Titles are never read.
-    package static func openWindows() -> (found: [ManagedWindow], silent: [NSRunningApplication], complete: Bool) {
+    /// Titles are never read. `only` limits the scan to these processes.
+    package static func openWindows(only: Set<pid_t>? = nil) -> (found: [ManagedWindow], silent: [NSRunningApplication], complete: Bool) {
         guard trusted else { return ([], [], true) }
         let surfaces = DragSurface.onscreen()
         var seen: Set<pid_t> = [getpid()]
         var found: [ManagedWindow] = []
-        let apps = surfaces.map(\.pid).filter { seen.insert($0).inserted }.compactMap { pid in
+        let apps = surfaces.map(\.pid).filter { only?.contains($0) != false && seen.insert($0).inserted }.compactMap { pid in
             NSRunningApplication(processIdentifier: pid).flatMap {
                 $0.activationPolicy == .regular && !$0.isHidden && $0.launchDate != nil ? $0 : nil
             }

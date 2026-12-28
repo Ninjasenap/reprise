@@ -532,3 +532,61 @@ extension WorkspaceVisibilityTests {
         }
     }
 }
+
+/// Windows left in view by a restart of Reprise. All windows are synthetic.
+@MainActor
+struct HideAgainTests {
+    private func hide(_ windows: [FakeWindow], _ fixture: Fixture, failing: FakeWindow? = nil) {
+        let group = fixture.group
+        for window in windows { Desktop.remember(window, session: nil, group: group) }
+        for app in Desktop.byApplication(windows) {
+            Desktop.hide(app, in: fixture.a, group: group, visibility: fixture.visibility) { only, excluded in
+                try group.transitionBatched(
+                    to: fixture.a, excluding: excluded, only: only, read: { $0.minimized },
+                    begin: { window, hide in
+                        if window === failing { throw CommitFailure() }
+                        window.minimized = hide
+                        return {}
+                    }, write: { $0.minimized = $1 }, commit: {})
+            }
+        }
+    }
+
+    @Test func onlyTheGivenWindowsAreHiddenAndQuittingBringsThemBack() {
+        let fixture = Fixture(), app = FakeApp(), other = FakeApp()
+        let here = fixture.open(app, in: fixture.a), elsewhere = fixture.open(app, in: fixture.b)
+        let loose = FakeWindow(other, minimized: false), untouched = FakeWindow(FakeApp(), minimized: false)
+        hide([elsewhere, loose, here], fixture)
+        #expect(elsewhere.minimized && !here.minimized && !app.hidden)
+        #expect(other.hidden && !untouched.minimized && !untouched.app.hidden)
+        #expect(!fixture.group.isTracked(untouched) && fixture.group.owner(of: loose) == nil)
+        #expect(fixture.visibility.release() == 0)
+        #expect(fixture.group.releaseAll(read: { $0.minimized }, write: { $0.minimized = $1 }) == 0)
+        #expect(!elsewhere.minimized && !other.hidden)
+    }
+
+    /// The app's other window is linked to Beta too, but the user brought it forward before the quit.
+    @Test func aSiblingThatWasInViewIsNotTakenAlong() {
+        let fixture = Fixture(), app = FakeApp()
+        let hidden = fixture.open(app, in: fixture.b), visible = fixture.open(app, in: fixture.b)
+        hide([hidden], fixture)
+        #expect(hidden.minimized && !visible.minimized && !app.hidden)
+    }
+
+    @Test func nothingHappensWhenAllBelongHere() {
+        let fixture = Fixture(), window = fixture.open(FakeApp(), in: fixture.a)
+        Desktop.hide([window], in: fixture.a, group: fixture.group, visibility: fixture.visibility) { _, _ in
+            Issue.record("No window should be hidden")
+        }
+        #expect(!window.minimized && !window.app.hidden)
+    }
+
+    @Test func anAppThatRefusesDoesNotKeepTheOthersInView() {
+        let fixture = Fixture(), refusing = FakeApp(), other = FakeApp()
+        refusing.supportsHide = false
+        let stuck = fixture.open(refusing, in: fixture.b), fine = fixture.open(other, in: fixture.b)
+        hide([stuck, fine], fixture, failing: stuck)
+        #expect(!stuck.minimized && other.hidden && !fine.minimized)
+        #expect(fixture.visibility.claims(fine) && !fixture.visibility.claims(stuck))
+    }
+}

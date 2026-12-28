@@ -744,6 +744,55 @@ final class Desktop {
         return only
     }
 
+    /// Shows every window that Reprise has hidden, before it quits. Also returns those that came back, so that the
+    /// next start can put them away again.
+    func releaseForQuit() -> (remaining: Int, revealed: [HiddenWindow]) {
+        prune()
+        let before = ManagedWindow.visibleSurfaces()
+        let hidden = group.all.filter {
+            !group.isPinned($0) && (visibility.claims($0) || !group.unowned($0)) && (try? Self.concealed($0)) == true
+        }
+        let remaining = release()
+        return (remaining, ManagedWindow.identify(hidden.filter { (try? Self.concealed($0)) == false }, besides: before))
+    }
+
+    /// Hides windows that were hidden when Reprise last quit, in the same way as a switch would. Windows that
+    /// belong here are left alone, and quitting brings the others back again.
+    func hideAgain(_ captured: [Window]) {
+        prune()
+        let windows = captured.map(canonical).filter { !group.isMember($0, of: active.id) && !group.isPinned($0) }
+        for window in windows { Self.remember(window, session: browser.sessionOwner(of: window), group: group) }
+        // One app that refuses must not keep the others in view.
+        for app in Self.byApplication(windows) {
+            Self.hide(app, in: active.id, group: group, visibility: visibility) { only, excluded in
+                try group.transitionBatched(
+                    to: active.id, excluding: excluded, only: only, read: { try $0.minimizedForSwitch() },
+                    begin: { try $0.beginMinimized($1) }, write: { try $0.setMinimized($1) }, commit: {})
+            }
+        }
+        manualGeneration &+= 1
+    }
+
+    static func byApplication<Handle: WorkspaceAppWindow>(_ windows: [Handle]) -> [[Handle]] {
+        windows.reduce(into: []) { groups, window in
+            if let index = groups.firstIndex(where: { $0[0].sameApplication(as: window) }) { groups[index].append(window) }
+            else { groups.append([window]) }
+        }
+    }
+
+    /// Hides only these windows. One that cannot be hidden stays in view until the next switch.
+    static func hide<Handle: WorkspaceAppWindow>(
+        _ windows: [Handle], in active: UUID, group: WindowGroup<Handle>, visibility: WorkspaceVisibility<Handle>,
+        dock: (Set<ObjectIdentifier>, Set<ObjectIdentifier>) throws -> Void
+    ) {
+        let strays = windows.filter { !group.isPresent($0, in: active) }
+        guard !strays.isEmpty else { return }
+        // They come from no particular workspace.
+        try? visibility.transition(group: group, from: UUID(), to: active, only: strays) { excluded in
+            try dock(Set(strays.map(ObjectIdentifier.init)), excluded)
+        }
+    }
+
     func release() -> Int {
         manualGeneration &+= 1
         prune()
@@ -1348,12 +1397,7 @@ extension Desktop {
         visibility: WorkspaceVisibility<Handle>, dock: (Set<ObjectIdentifier>, Set<ObjectIdentifier>) throws -> Void
     ) throws -> Handle {
         let main = try adoptAll(windows, plan: plan, active: home, group: group)
-        let strays = windows.filter { !group.isMember($0, of: active) }
-        if !strays.isEmpty {
-            try? visibility.transition(group: group, from: home, to: active, only: strays) { excluded in
-                try dock(Set(strays.map(ObjectIdentifier.init)), excluded)
-            }
-        }
+        hide(windows, in: active, group: group, visibility: visibility, dock: dock)
         return main
     }
 

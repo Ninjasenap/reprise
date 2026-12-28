@@ -230,10 +230,11 @@ extension AppDelegate {
                                           known: Set(desktop.book.projects.map(\.id)),
                                           everywhere: desktop.linksAutomatically)
         } catch {
+            leftovers = nil
             inform("Sparade fönsterkopplingar kunde inte läsas säkert. Inga fönster kopplades.")
             return
         }
-        guard !rules.isEmpty else { return }
+        guard !rules.isEmpty || leftovers != nil else { return }
         service.start { [weak self] in
             guard let self else { return }
             let current: @MainActor () -> Bool = {
@@ -254,6 +255,7 @@ extension AppDelegate {
                 guard await self.waitUntilIdle(current) else { return }
                 await self.restore(rule, process: process, service: service, current: current, result: &result)
             }
+            if self.leftovers != nil, await self.waitUntilIdle(current) { self.hideLeftovers() }
             if current(), let text = Self.restoreSummary(result, automatic: self.desktop.linksAutomatically) { self.inform(text) }
         }
     }

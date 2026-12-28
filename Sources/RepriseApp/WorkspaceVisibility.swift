@@ -81,6 +81,8 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                 for window in only ?? (group.present(in: source) + group.unlinked) where !visited.contains(ObjectIdentifier(window)) {
                     let members = group.all.filter { window.sameApplication(as: $0) }
                     visited.formUnion(members.map(ObjectIdentifier.init))
+                    // Hiding the app would take windows along that were not asked for.
+                    if let only, !members.allSatisfy({ member in only.contains { $0 === member } }) { continue }
                     // Their app did not answer just now, so asking again would only delay the switch.
                     guard !members.allSatisfy({ group.isSetAside($0) }) else { continue }
                     let claimed = hidden.contains { $0.first.sameApplication(as: window) }
@@ -145,6 +147,9 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
             throw error
         }
     }
+
+    /// Hidden together with its app, as far as Reprise knows.
+    func claims(_ window: Window) -> Bool { hidden.contains { $0.members.contains { $0 === window } } }
 
     /// Windows that nobody has linked never stop a switch.
     private func isUnlinked(_ receipt: Receipt, in group: WindowGroup<Window>) -> Bool {
