@@ -13,12 +13,8 @@ extension AppDelegate {
         let target = desktop.zoneSelection(for: front, generation: displayGeneration)
         let screenBeforeMenu = target?.display ?? NSScreen.main ?? NSScreen.screens.first
         let items = desktop.items(display: screenBeforeMenu?.repriseKey, refresh: !opening)
-        let shortcut = failures.contains(9) ? (failures.contains(2) ? "" : "    Hyper + K") : "    ⌃⌘K"
-        add("Visa Krans" + shortcut, to: menu) { $0.showDial(held: false) }
-            .image = NSImage(systemSymbolName: "circle.hexagongrid", accessibilityDescription: nil)
-        let search = failures.contains(8) ? (failures.contains(13) ? "" : "    Hyper + F") : "    Hyper + E"
-        add("Sök arbetsyta…" + search, to: menu) { $0.recall() }
-            .image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        let shortcuts = guide
+        addLaunchers(to: menu, shortcuts: shortcuts)
         if let id = resourceOpening.id {
             let cancelling = resourceOpening.isCancelling
             let row = add(cancelling ? "Avbryter öppningen…" : "Avbryt öppningen", to: menu) { owner in
@@ -62,7 +58,7 @@ extension AppDelegate {
             add("Zoner vid dragning fungerar inte. Öppna menyn igen för ett nytt försök.", to: menu) { _ in }
                 .isEnabled = false
         }
-        add("Koppla eller lossa fönster    Hyper + W", to: menu) { owner in
+        add("Koppla eller lossa fönster" + shortcuts.suffix(7), to: menu) { owner in
             guard let front else { throw Desktop.Problem.noWindow }
             try owner.toggleWindowBinding(front)
         }.isEnabled = front != nil
@@ -76,7 +72,7 @@ extension AppDelegate {
         let candidate = desktop.pinCandidate(for: front)
         if let candidate {
             let title = candidate.pinned ? "Lossa fästet" : "Fäst på alla arbetsytor"
-            add(title + "    Hyper + P", to: local) { owner in
+            add(title + shortcuts.suffix(12), to: local) { owner in
                 owner.inform(try owner.desktop.togglePin(candidate.window))
             }
             if !candidate.pinned {
@@ -139,7 +135,7 @@ extension AppDelegate {
         addLayouts(to: menu, display: screenBeforeMenu, target: target)
         addPositionMenu(to: menu)
         addLearning(to: menu, display: screenBeforeMenu)
-        add("Ångra placering        Hyper + Z", to: menu) { _ in try desktop.undoPlacement() }.isEnabled = desktop.canUndo
+        add("Ångra placering" + shortcuts.suffix(6), to: menu) { _ in try desktop.undoPlacement() }.isEnabled = desktop.canUndo
         add("Visa alla dolda projektfönster", to: menu) { _ in
             if desktop.release() > 0 { throw Desktop.Problem.incomplete }
         }
@@ -163,6 +159,20 @@ extension AppDelegate {
         }.isEnabled = !opening && desktop.canUndoConfiguration
         add("Kortkommandon och hjälp…", to: menu) { $0.help() }
         add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
+    }
+
+    func addLaunchers(to menu: NSMenu, shortcuts: ShortcutGuide) {
+        add("Visa Krans" + shortcuts.dialSuffix, to: menu) { $0.showDial(held: false) }
+            .image = MenuBarMark.make()
+        add("Sök arbetsyta…" + shortcuts.searchSuffix, to: menu) { $0.recall() }
+            .image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        if !shortcuts.unavailable.isEmpty && !opening {
+            let count = shortcuts.unavailable.count
+            let title = count == 1 ? "Försök aktivera 1 genväg igen" : "Försök aktivera \(count) genvägar igen"
+            let retry = add(title, to: menu) { $0.retryShortcuts() }
+            retry.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
+            retry.toolTip = "Ej aktiva · " + shortcuts.unavailable.joined(separator: ", ")
+        }
     }
 
     // AppKit still owns menu tracking during this callback. Release captured

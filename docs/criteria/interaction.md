@@ -12,6 +12,8 @@ Reprise must support these interactions offline, without an AI agent. Key assign
 
 **DIAL-03** A separate keyboard command opens the dial centred on the active window's display and leaves it open. Arrow keys reach every workspace, including overflow. Return or a click confirms. Escape cancels. VoiceOver announces names, current state and selection. Reduce Motion suppresses rotation.
 
+The menu bar mark is a monochrome segmented ring and compass with an accessible name. Show only registered shortcuts next to menu actions and in the tooltip. Use a registered alias when the primary key fails. Keep actions reachable by menu and separate inactive keys in Help. Offer an explicit retry of missing registrations. Existing handles and pending deliveries must survive. Never register Alfred's Hyper + V. Test all combinations of failed shortcuts with a synthetic registry.
+
 **DIAL-04** Keep every target inside the usable screen. Repositioning near a corner never preselects a sector under a stationary pointer. Long names with identical prefixes remain distinguishable. Offer an opaque, high-contrast setting. Both dial and zone overlays must communicate selection without colour, including over busy backgrounds.
 
 **DIAL-05** The first dial switches workspaces. The hub names the current action and previews its target. Reuse the same control for a future shortcut dial. Test Switch, Move and a sample layout in a model. Cancelling any of the three issues zero actions. Moving a window does not implicitly switch projects.

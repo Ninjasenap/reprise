@@ -6,6 +6,8 @@ This guide covers the source changes after `f1912f4`. The installed diagnostics 
 
 `Reprise` is a SwiftPM menu bar app for up to twelve workspaces. A new catalogue starts with six empty workspaces. Krans shows up to eight projects on one page. Larger catalogues use two pages with up to six each. An outlined sector previews its name, and a check mark identifies the active workspace. Use **Tillbaka till…** in the status menu to revisit the previous workspace.
 
+Look for the segmented ring with a compass needle in the menu bar. Hover for the current workspace and registered shortcuts. If a key is unavailable, the menu lists a working alias when available. Choose **Kortkommandon och hjälp…** for details or **Försök aktivera…** to retry only missing shortcuts after resolving a conflict. No relaunch is needed.
+
 When space permits, Kompass appears beside Krans after a pause of 420 ms by default. It shows linked app names and the layout for that display. You can select a workspace without waiting. Kompass never shows document titles or web addresses.
 
 | Shortcut | Action |

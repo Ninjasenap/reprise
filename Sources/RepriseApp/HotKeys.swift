@@ -55,6 +55,27 @@ final class HotKeys {
         return ids.count == bindings.count && chords.count == bindings.count && !usesReserved
     }
 
+    /// Registers only bindings without an installed handle. Existing handles are never replaced.
+    /// Returns the IDs that are still missing, in binding order. Invalid bindings register nothing.
+    nonisolated static func registerMissing<Handle>(
+        _ bindings: [Binding],
+        installed: inout [UInt32: Handle],
+        register: (Binding) -> Handle?
+    ) -> [UInt32] {
+        let missing = bindings.filter { installed[$0.id] == nil }
+        guard isValid(bindings) else { return missing.map(\.id) }
+
+        var failures: [UInt32] = []
+        for binding in missing {
+            if let handle = register(binding) {
+                installed[binding.id] = handle
+            } else {
+                failures.append(binding.id)
+            }
+        }
+        return failures
+    }
+
     private nonisolated static func hyperBinding(_ id: UInt32, _ key: String, _ keyCode: Int) -> Binding {
         Binding(id: id, name: "Hyper + \(key)", keyCode: UInt32(keyCode), modifiers: hyper)
     }
@@ -67,6 +88,14 @@ final class HotKeys {
             guard self != nil else { return }
             action(id, down)
         }
+    }
+
+    /// Retries only the missing hot keys and returns the IDs that still could not be registered.
+    /// While the handler is installed, the original action stays in place and `action` is ignored.
+    /// Otherwise this is equivalent to `install(action)`.
+    func retry(_ action: @escaping (UInt32, Bool) -> Void) -> [UInt32] {
+        guard registration.isInstalled else { return install(action) }
+        return registration.registerMissing()
     }
 
     /// Safe to call repeatedly, including from the action. Pending events are dropped.
@@ -93,6 +122,8 @@ final class HotKeys {
         // Holds successful registrations only.
         private var hotKeys: [UInt32: EventHotKeyRef] = [:]
 
+        var isInstalled: Bool { handler != nil }
+
         func install(_ action: @escaping (UInt32, Bool) -> Void) -> [UInt32] {
             tearDown()
 
@@ -101,8 +132,20 @@ final class HotKeys {
             }
             delivery.start(action)
 
-            var failures: [UInt32] = []
-            for binding in HotKeys.bindings {
+            let failures = registerMissing()
+
+            // Nothing can fire, so do not keep the handler or action.
+            if hotKeys.isEmpty {
+                tearDown()
+            }
+            return failures
+        }
+
+        /// Requires an installed handler. Leaves delivery and existing handles untouched.
+        func registerMissing() -> [UInt32] {
+            // Work on a copy so the callback can read `hotKeys` without an overlapping inout access.
+            var installed = hotKeys
+            let failures = HotKeys.registerMissing(HotKeys.bindings, installed: &installed) { binding in
                 var hotKey: EventHotKeyRef?
                 let status = RegisterEventHotKey(
                     binding.keyCode,
@@ -112,17 +155,9 @@ final class HotKeys {
                     0,
                     &hotKey
                 )
-                if status == noErr, let hotKey {
-                    hotKeys[binding.id] = hotKey
-                } else {
-                    failures.append(binding.id)
-                }
+                return status == noErr ? hotKey : nil
             }
-
-            // Nothing can fire, so do not keep the handler or action.
-            if hotKeys.isEmpty {
-                tearDown()
-            }
+            hotKeys = installed
             return failures
         }
 

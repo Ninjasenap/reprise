@@ -56,8 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         editMenu()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "circle.hexagongrid", accessibilityDescription: "Reprise")
-            ?? NSImage(systemSymbolName: "circle.grid.3x3", accessibilityDescription: "Reprise")
+        item.button?.image = MenuBarMark.make()
         item.autosaveName = "Reprise"
         item.button?.imagePosition = .imageOnly
         item.button?.setAccessibilityLabel("Reprise")
@@ -65,8 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         menu.delegate = self
         item.menu = menu
-        updateLabel()
         failures = keys.install { [weak self] id, down in self?.shortcut(id, down: down) }
+        updateLabel()
         checkPermission()
         NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -177,10 +176,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !raised { inform("Arbetsytan byttes. Kontrollera fönsterfokus.") }
     }
 
+    var guide: ShortcutGuide { ShortcutGuide(failures: failures) }
+
+    static func statusDescription(project: String, guide: ShortcutGuide) -> String {
+        var parts = ["Reprise", project]
+        if let dial = guide.dial { parts.append("Krans " + dial) }
+        if let search = guide.search { parts.append("Sök " + search) }
+        if !guide.unavailable.isEmpty { parts.append("Ej aktiva genvägar \(guide.unavailable.count)") }
+        return parts.joined(separator: " · ")
+    }
+
     func updateLabel() {
         notice.hide()
-        item?.button?.toolTip = "Reprise · " + desktop.active.name + " · ⌃⌘K"
+        item?.button?.toolTip = Self.statusDescription(project: desktop.active.name, guide: guide)
         item?.button?.setAccessibilityValue(desktop.active.name)
+        item?.button?.setAccessibilityHelp(item?.button?.toolTip)
+    }
+
+    func retryShortcuts() {
+        guard !failures.isEmpty, !modal, !opening else { return }
+        failures = keys.retry { [weak self] id, down in self?.shortcut(id, down: down) }
+        updateLabel()
+        inform(failures.isEmpty ? "Alla genvägar är aktiva"
+               : "Ej aktiva genvägar \(failures.count). Se Kortkommandon och hjälp.")
     }
 
     func inform(_ message: String) {
@@ -248,32 +266,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func help() {
-        var message = """
-        Öppna Krans med ⌃⌘K eller klicka på Reprises ikon i menyraden.
-        Hyper är ⌃ ⌥ ⇧ ⌘ tillsammans.
-
-        D  Håll ned, peka och släpp för att byta.
-        K  Öppna Krans. Välj med pilar och Retur.
-        W  Koppla eller lossa det främsta fönstret.
-        Flytta ett kopplat fönster i menyn. Du stannar kvar på samma arbetsyta.
-        E eller F  Sök, till exempel Studio 26/37/37 i två rader.
-        Skriv Spara layout 26/37/37 som Fördelning för att skapa en egen layout.
-        Skriv Studio layout Fokus för en sparad layout. Avbryt en pågående öppning i menyn.
-        P  Fäst eller lossa ett kopplat fönster.
-        1  Placera i mitten eller första halvan.
-        2  Ordna i halvor.
-        3  Ordna i 30 / 40 / 30.
-        4 eller 6  Fyra kolumner eller sex zoner.
-        Z  Ångra den senaste placeringen.
-
-        \(desktop.active.options.dragModifier.guidance) Ändra valet i menyn Layout.
-        Reprise döljer kopplade fönster vid byte. Kopplingarna gäller tills du avslutar Reprise.
-        """
-        if !failures.isEmpty {
-            message += "\n\nUpptagna genvägar · " + failures.compactMap { HotKeys.names[$0] }.joined(separator: ", ")
-        }
-        _ = prompt("Reprise", message: message, button: "OK")
+        let modifier = desktop.active.options.dragModifier
+        let gesture = modifier == .disabled ? "Zoner vid dragning är av." : modifier.guidance
+        let hint = failures.isEmpty ? "Välj en arbetsyta i Krans eller sök efter den."
+            : "Alla genvägar är inte aktiva. Försök aktivera dem igen i menyraden."
+        _ = prompt("Kortkommandon och hjälp", message: hint, button: "OK",
+                   document: guide.help(gesture: gesture))
     }
-
-
 }
