@@ -49,6 +49,14 @@ Saving a layout changes future placement. **Ordna kopplade fönster** and the qu
 
 If a placement fails partway through, Reprise attempts to reverse the changes. After an incomplete rollback, check the windows and use **Ångra placering** if it is available. It retries only the outstanding changes it can still identify. A new manual adjustment can prevent undo. During a drag, undo uses the first position Reprise could observe. An application can respond after the drag has already started.
 
+### Create a layout from search
+
+Open search with Hyper + E or Hyper + F and type `Spara layout 26/37/37 som Fördelning`. Alternatively, choose **Skriv en layout…** under **Layout**. Use `Skapa layout 26, 37, 37 i två rader som Planering` for six zones. One and two rows are supported. Omit the name to use the ratio. Everything after `som` is part of the name. This is a fixed local grammar, with no model or network call.
+
+Return opens a numbered preview. Confirm to save the template and set the active workspace's default. Replacing a named layout needs its own explicit choice. Existing display overrides remain in effect. Use **Följ arbetsytans standard** in the display submenu to use the default on a particular screen. Saving moves no windows. Use **Ångra AI-ändring…** under **Konfigurera med AI** before another edit, switch or quit to undo the setting.
+
+An invalid layout stays in the editor. If a workspace name also matches the command, use the arrows to select the workspace explicitly. Typing `Studio 26/37/37` still asks for one-time placement.
+
 ### Save and restore window positions
 
 Choose **Fönsterlägen** and **Spara…** to remember one arrangement for the current workspace until Reprise quits. Review the counts before saving. Only linked, visible, unpinned windows take part. Each window must fit entirely inside one usable display. Hidden or minimized windows are skipped. Full-screen windows and ambiguous matches can block the whole operation.
@@ -75,6 +83,19 @@ Use the separate **Alla arbetsytor** submenu for creation, removal or a batch sp
 Run `swift run Reprise --configuration-schema` for the public schema without local values or write access. Proposal format 1 accepts up to 24 operations in 16 KiB against the current revision. It covers creation, renaming, removal, preset and percentage layouts, custom and display-specific zones, contrast, preview delay, disabling learning, and replacing web links. A resources operation replaces the entire tab list and can set or clear the chat link. It preserves the document reference.
 
 Proposals cannot remove the active workspace or a workspace with linked windows. They cannot enable learning, grant permissions, switch workspaces, open resources, execute commands or run SQL.
+
+### Offline layout planning
+
+The CLI can turn a local layout command into proposed configuration JSON and numbered zone geometry. It reads a single UTF-8 JSON object from standard input until EOF. This preview uses only the supplied fields. It neither looks up a project nor checks the revision against an installed catalogue.
+
+```sh
+printf '%s\n' '{"version":1,"project":"ABCDEF01-2345-4678-9ABC-DEF012345678","revision":7,"command":"Spara layout 26/37/37 som Fördelning","width":5120,"height":1415}' \
+  | swift run Reprise --preview-layout
+```
+
+The example UUID is synthetic. For a real proposal, use only a project ID and revision shared for that purpose. Keep private data out of shell history. Use the actual usable width and height in points. The response has status `preview`, requires approval and numbers zones from the top left. The middle zone in the example starts at x = 1331 and is 1895 points wide. Only the nested `proposal` object belongs in **Granska förslag för aktiv arbetsyta…**. The app validates it again, including revision, scope and template capacity, before local approval. A preview grants no access to the app.
+
+Input is limited to 4096 bytes including any trailing whitespace. Commands are limited to 512 UTF-8 bytes. Both dimensions are integers from 1 to 65536. Extra or duplicate fields, invalid ratios, invisible controls and cells smaller than one point fail. Invalid input returns `invalid` and exit 65 without echoing input. Extra arguments exit 64. I/O errors exit 74. No connected agent, automatic approval or remote apply endpoint is involved.
 
 ## Local build
 

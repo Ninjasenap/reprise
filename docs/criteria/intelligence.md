@@ -23,6 +23,8 @@ Layout shortcuts such as Hyper + 3 are one-off overrides. Neither these nor auto
 
 **AI-07** Local CLI and MCP adapters share a versioned contract for preview, apply, status and undo. Return opaque resource references and geometry by default. Manual controls remain available if the agent disconnects.
 
+For offline layout preview, pass a bounded, single-project request to `--preview-layout`. Return deterministic geometry and an unapproved proposal, with no catalogue reads, UI, network or live window operations. Verify the result against the local parser and test rejection of malformed, duplicate, unexpected, oversized and out-of-scope inputs. Only the native review can validate the current project, revision and permissions. This read-only check does not establish a connected agent or MCP support.
+
 **AI-08** Users can capture selected windows locally, review restorable references, add, edit or remove project documents, tab lists and conversation links, then verify the next preview. Mark missing or unsupported resources. Forgetting a reference leaves the original file or conversation intact.
 
 **AI-09** Require explicit agent grants by project and action. Preview access alone cannot apply changes. Revocation blocks pending actions. Reject arbitrary scripts and treat resource content as data. Keep each authorised context separate. Never leak other scopes through search, suggestions, responses, errors or logs. Never log secrets.

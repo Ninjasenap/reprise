@@ -4,7 +4,7 @@ import RepriseMac
 import UniformTypeIdentifiers
 
 extension AppDelegate {
-    func recall() {
+    func recall(initial: String = "") {
         if palette.visible { palette.cancel(); return }
         guard !modal else { return }
         guard !opening else { inform("En arbetsyta öppnas redan."); return }
@@ -15,7 +15,20 @@ extension AppDelegate {
         dial.cancel()
         notice.hide()
         let revision = desktop.revision
-        palette.show(items: desktop.items(display: screen.repriseKey, refresh: false), screen: screen) { [weak self] request in
+        let visit = desktop.visit
+        let generation = displayGeneration
+        palette.show(items: desktop.items(display: screen.repriseKey, refresh: false),
+                     screen: screen, initial: initial, layout: { [weak self] template in
+            Task { @MainActor [weak self] in
+                guard let self, !self.palette.visible, !self.dial.visible, !self.modal else { return }
+                self.perform {
+                    guard self.desktop.visit == visit, self.displayGeneration == generation else {
+                        throw Desktop.Problem.changed
+                    }
+                    try self.previewLayout(template, on: screen, expected: revision)
+                }
+            }
+        }) { [weak self] request in
             // Leave AppKit's field editor and the hotkey callback before starting any modal preview.
             Task { @MainActor [weak self] in
                 guard let self, !self.palette.visible, !self.dial.visible, !self.modal else { return }

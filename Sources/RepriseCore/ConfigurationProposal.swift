@@ -228,7 +228,7 @@ public struct ConfigurationProposal: Sendable {
 
     /// JSONDecoder discards unknown envelope keys and collapses duplicate keys.
     /// Count all separators outside strings so neither can pass as a reviewed field.
-    private static func fieldCount(_ data: Data) throws -> Int {
+    static func fieldCount(_ data: Data) throws -> Int {
         var count = 0, quoted = false, escaped = false, comma = false
         for byte in data {
             if quoted {

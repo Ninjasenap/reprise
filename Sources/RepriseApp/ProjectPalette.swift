@@ -79,6 +79,8 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     private var rows: [DialItem] = []
     private var command = false
     private var onSelect: ((String) -> Void)?
+    private var onLayout: ((ZoneTemplate) -> Void)?
+    private var editingLayout = false
     private var focusTask: Task<Void, Never>?
     private var text: String { field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
     var visible: Bool { onSelect != nil && panel.isVisible }
@@ -88,7 +90,8 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         build()
     }
 
-    func show(items: [DialItem], screen: NSScreen, selected: @escaping (String) -> Void) {
+    func show(items: [DialItem], screen: NSScreen, initial: String = "",
+              layout: ((ZoneTemplate) -> Void)? = nil, selected: @escaping (String) -> Void) {
         if visible { cancel(); return }
         finish(nil)
         guard !items.isEmpty else { NSSound.beep(); return }
@@ -99,14 +102,14 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         panel.setFrame(NSRect(x: area.midX - width / 2, y: y, width: width, height: height), display: false)
         panel.contentView?.layoutSubtreeIfNeeded()
         table.sizeLastColumnToFit()
-        begin(items: items, selected: selected)
+        begin(items: items, initial: initial, layout: layout, selected: selected)
         panel.makeKeyAndOrderFront(nil)
-        _ = focusField()
+        _ = focusField(initial: initial)
         panel.invalidateShadow()
         focusTask = Task { [weak self] in
             for _ in 0..<25 {
                 guard let self, !Task.isCancelled, self.visible else { return }
-                if self.focusField() { return }
+                if self.focusField(initial: initial) { return }
                 try? await Task.sleep(for: .milliseconds(20))
             }
             if !Task.isCancelled { self?.cancel() }
@@ -115,18 +118,22 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
 
     func cancel() { finish(nil) }
 
-    private func begin(items: [DialItem], selected: @escaping (String) -> Void) {
+    private func begin(items: [DialItem], initial: String, layout: ((ZoneTemplate) -> Void)?,
+                       selected: @escaping (String) -> Void) {
         self.items = items
         onSelect = selected
+        onLayout = layout
+        field.stringValue = initial
         filter()
     }
 
     #if DEBUG
     /// Exercise AppKit editing without ordering a panel over the user's applications.
-    func prepareForTesting(items: [DialItem], selected: @escaping (String) -> Void)
+    func prepareForTesting(items: [DialItem], initial: String = "", layout: ((ZoneTemplate) -> Void)? = nil,
+                           selected: @escaping (String) -> Void)
         -> (field: NSTextField, table: NSTableView, panel: NSPanel) {
         finish(nil)
-        begin(items: items, selected: selected)
+        begin(items: items, initial: initial, layout: layout, selected: selected)
         return (field, table, panel)
     }
     #endif
@@ -227,17 +234,21 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     }
 
     /// Leaves an active editor alone, so early keystrokes are never selected and overwritten.
-    private func focusField() -> Bool {
+    private func focusField(initial: String) -> Bool {
         if !panel.isKeyWindow { panel.makeKey() }
         if field.currentEditor() == nil {
             guard panel.makeFirstResponder(field), let editor = field.currentEditor() else { return false }
             editor.selectedRange = NSRange(location: editor.string.utf16.count, length: 0)
+        } else if !initial.isEmpty, let editor = field.currentEditor(), editor.string == initial {
+            // AppKit sometimes selects the supplied command prefix while becoming key.
+            editor.selectedRange = NSRange(location: initial.utf16.count, length: 0)
         }
         return panel.isKeyWindow
     }
 
     private func filter() {
         let query = text.lowercased()
+        editingLayout = onLayout != nil && LayoutCommand.recognizes(text)
         let ranked = items.enumerated().compactMap { offset, item -> (rank: Int, offset: Int, item: DialItem)? in
             guard let rank = Self.rank(name: item.project.name.lowercased(), query: query) else { return nil }
             return (rank, offset, item)
@@ -245,8 +256,18 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         rows = ranked.map { $0.item }
         // A longer project name can start with the entire layout request.
         // Pass the original command to the strict parser unless a row is chosen.
-        command = ranked.first?.rank == 3 || (ranked.first?.rank != 0 && ranked.contains { $0.rank == 3 }
+        command = editingLayout || ranked.first?.rank == 3 || (ranked.first?.rank != 0 && ranked.contains { $0.rank == 3 }
             && LocalRecall.preserveInput(query, projects: items.map(\.project)))
+        if editingLayout {
+            if let layout = LayoutCommand.parse(field.stringValue) {
+                let columns = layout.widths.map { "\($0) %" }.joined(separator: "  ·  ")
+                empty.stringValue = columns + (layout.rows == 2 ? "     Två rader" : "     En rad")
+            } else {
+                empty.stringValue = "Prova Spara layout 26/37/37 som Fördelning"
+            }
+        } else {
+            empty.stringValue = "Ingen träff än. Skriv hela namnet på arbetsytan."
+        }
         empty.isHidden = !rows.isEmpty
         table.reloadData()
         if rows.isEmpty || command { table.deselectAll(nil) } else { select(0) }
@@ -259,6 +280,13 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     }
 
     private func updateFooter() {
+        if editingLayout && table.selectedRow < 0 {
+            let ready = LayoutCommand.parse(field.stringValue) != nil
+            let action = ready ? "Retur förhandsvisar layouten"
+                : "1 eller 2 rader · 2 till 6 kolumner · Minst 10 % var · Totalt 100 %"
+            footer.stringValue = action + (rows.isEmpty ? "  ·  Esc stänger" : "  ·  Pil ned väljer arbetsyta")
+            return
+        }
         if rows.isEmpty {
             footer.stringValue = "Prova ett annat namn  ·  Esc stänger"
             return
@@ -285,6 +313,14 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     private func submit() {
         if rows.indices.contains(table.selectedRow) {
             finish(rows[table.selectedRow].project.name)
+        } else if editingLayout {
+            // A malformed layout must never fall back to opening a matching project.
+            guard let template = LayoutCommand.parse(field.stringValue), let preview = onLayout else {
+                updateFooter()
+                return
+            }
+            finish(nil)
+            preview(template)
         } else if command { finish(text) } else { NSSound.beep() }
     }
 
@@ -296,6 +332,8 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     private func finish(_ request: String?) {
         guard let action = onSelect else { return }
         onSelect = nil
+        onLayout = nil
+        editingLayout = false
         focusTask?.cancel()
         focusTask = nil
         panel.makeFirstResponder(nil)

@@ -6,9 +6,15 @@ import SwiftUI
 @main
 struct Launch {
     @MainActor static func main() {
-        // Discovery is available without starting AppKit or opening a user's catalogue.
-        if CommandLine.arguments.dropFirst().first == "--configuration-schema" {
-            guard CommandLine.arguments.count == 2 else { exit(64) }
+        // Never start AppKit or read a catalogue for an offline command, even when malformed.
+        let flags = CommandLine.arguments.dropFirst()
+        if flags.contains(where: { $0.hasPrefix("--preview-layout") || $0.hasPrefix("--configuration-schema") }) {
+            guard flags.count == 1 else { exit(64) }
+            if flags.first == "--preview-layout" {
+                signal(SIGPIPE, SIG_IGN)
+                exit(LayoutPreviewCLI.run(input: .standardInput, output: .standardOutput))
+            }
+            guard flags.first == "--configuration-schema" else { exit(64) }
             do {
                 let schema = try ConfigurationSchema.encoded()
                 try FileHandle.standardOutput.write(contentsOf: schema + Data([10]))

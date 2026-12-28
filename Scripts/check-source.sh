@@ -52,6 +52,23 @@ fi
 schema=$("$binary" --configuration-schema) || fail 'Cannot discover the settings schema'
 [[ $(plutil -extract version raw -o - - <<< "$schema") == 1 ]] || fail 'Unexpected settings schema'
 [[ $(plutil -extract approvalRequired raw -o - - <<< "$schema") == true ]] || fail 'Missing approval rule'
+[[ $(plutil -extract layoutPreview.flag raw -o - - <<< "$schema") == --preview-layout ]] || fail 'Missing layout preview'
+request='{"version":1,"project":"ABCDEF01-2345-4678-9ABC-DEF012345678","revision":7,"command":"Spara layout 26/37/37 som Studio","width":5120,"height":1415}'
+preview=$("$binary" --preview-layout <<< "$request") || fail 'Offline layout preview failed'
+[[ $(plutil -extract status raw -o - - <<< "$preview") == preview ]] || fail 'Invalid preview result'
+[[ $(plutil -extract approvalRequired raw -o - - <<< "$preview") == true ]] || fail 'Approval rule lost'
+[[ $(plutil -extract proposal.changes.0.widths raw -o - - <<< "$preview") == 26/37/37 ]] || fail 'Incorrect ratio'
+[[ $(plutil -extract zones.1.width raw -o - - <<< "$preview") == 1895 ]] || fail 'Wrong middle width'
+if rejected=$("$binary" --preview-layout <<< '{"unexpected":"do not echo"}'); then
+    fail 'Layout preview accepted invalid input'
+else
+    [[ $? == 65 && $rejected == '{"version":1,"status":"invalid"}' ]] || fail 'Unexpected error output'
+fi
+if "$binary" unexpected --preview-layout </dev/null >/dev/null; then
+    fail 'Layout preview accepted unexpected arguments'
+else
+    [[ $? == 64 ]] || fail 'Wrong exit code for layout arguments'
+fi
 if "$binary" --configuration-schema unexpected >/dev/null; then
     fail 'Settings discovery accepted unexpected arguments'
 else

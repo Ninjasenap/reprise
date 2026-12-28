@@ -169,7 +169,24 @@ public enum ConfigurationSchema {
             && operation.optional.filter { change[$0] != nil }.count >= operation.minOptional
     }
 
+    /// Advisory geometry for a single proposed layout. No catalogue or authority is implied.
+    private struct LayoutPreviewFormat: Encodable {
+        let flag = "--preview-layout"
+        let version = 1
+        let input = "One UTF-8 JSON object on stdin, terminated by EOF."
+        let maxBytes = LayoutPreviewRequest.maxBytes
+        let required = ["version", "project", "revision", "command", "width", "height"]
+        let project = "One UUID in uppercase or lowercase from an approved snapshot."
+        let revision = "Positive Int64 from that snapshot. Rechecked only in the app."
+        let command = "Spara layout 26/37/37 i två rader som Planering"
+        let maxCommandBytes = 512
+        let dimensions = "Usable width and height in integer points, 1 to 65536. Each cell needs at least one point on each axis."
+        let result = "Numbered zones from the top left. Submit only the proposal object for separate local approval."
+        let appliesChanges = false
+    }
+
     private struct Document: Encodable {
+        let layoutPreview = LayoutPreviewFormat()
         let version = ConfigurationSchema.version
         let maxBytes = ConfigurationSchema.maxBytes
         let minOperations = 1

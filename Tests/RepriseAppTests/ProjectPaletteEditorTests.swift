@@ -215,4 +215,115 @@ struct ProjectPaletteEditorTests {
         expectClosed(reopened)
     }
 }
+
+extension ProjectPaletteEditorTests {
+    @Test func unsupportedRowsLeaveInputEditableAndExplainTheLimit() throws {
+        let palette = ProjectPalette()
+        defer { palette.cancel() }
+        var responses = 0
+        let session = palette.prepareForTesting(items: try makeItems(), layout: { _ in responses += 1 },
+                                                selected: { _ in responses += 1 })
+        let editor = try focus(session)
+        let unsupported = "Spara layout 26/37/37 i tre rader"
+        type(unsupported, into: editor)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(responses == 0)
+        #expect(editor.string == unsupported)
+        let root = try #require(session.panel.contentView)
+        #expect(labels(in: root).contains { $0.contains("1 eller 2 rader") })
+    }
+
+    @Test func layoutCommandCommitsOnceAfterClosingAndPreservesCase() throws {
+        let palette = ProjectPalette()
+        defer { palette.cancel() }
+        let items = try ProjectBook(names: ["Planering Å", "Kvartal"]).projects.map { DialItem(project: $0, apps: []) }
+        let cases: [(request: String, name: String, columns: Int, rows: Int)] = [
+            ("Spara layout 26/37/37 i två rader som Planering Å", "Planering Å", 3, 2),
+            ("Skapa layout 50/50 som Kvartal", "Kvartal", 2, 1)
+        ]
+        for example in cases {
+            var selected: [String] = []
+            var layouts: [ZoneTemplate] = []
+            var current: Session?
+            let session = palette.prepareForTesting(items: items, layout: { template in
+                // The session must already be torn down when the callback runs.
+                if let current { self.expectClosed(current) } else { Issue.record("Layout committed before Return") }
+                layouts.append(template)
+            }, selected: { selected.append($0) })
+            current = session
+            let editor = try focus(session)
+            type(example.request, into: editor)
+            #expect(session.field.stringValue == example.request)
+            #expect(session.table.selectedRow == -1)
+            #expect(layouts.isEmpty)
+
+            editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            try #require(layouts.count == 1)
+            #expect(layouts[0].name == example.name)
+            #expect(layouts[0].widths.count == example.columns)
+            #expect(layouts[0].rows == example.rows)
+            #expect(selected.isEmpty)
+            expectClosed(session)
+        }
+    }
+
+    @Test func malformedLayoutCommandStaysEditableUntilCorrected() throws {
+        let palette = ProjectPalette()
+        defer { palette.cancel() }
+        let items = try ProjectBook(names: ["Planering"]).projects.map { DialItem(project: $0, apps: []) }
+        var selected: [String] = []
+        var layouts: [ZoneTemplate] = []
+        let session = palette.prepareForTesting(items: items, layout: { layouts.append($0) },
+                                                selected: { selected.append($0) })
+        let editor = try focus(session)
+        let malformed = "Spara layout 26/37/30 som Planering"
+        type(malformed, into: editor)
+        #expect(session.table.selectedRow == -1)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(selected.isEmpty)
+        #expect(layouts.isEmpty)
+        #expect(session.field.stringValue == malformed)
+        #expect(session.field.currentEditor() === editor)
+
+        editor.selectAll(nil)
+        type("Spara layout 26/37/37 som Planering", into: editor)
+        #expect(session.table.selectedRow == -1)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(layouts.map { $0.name } == ["Planering"])
+        #expect(selected.isEmpty)
+        expectClosed(session)
+    }
+
+    @Test func arrowSelectionWinsOverLayoutCommandAndReopenIsClean() throws {
+        let palette = ProjectPalette()
+        defer { palette.cancel() }
+        let name = "Spara layout 26/37/37"
+        let items = try ProjectBook(names: [name, "Beta"]).projects.map { DialItem(project: $0, apps: []) }
+        var stale = 0
+        let original = palette.prepareForTesting(items: items, layout: { _ in stale += 1 }, selected: { _ in stale += 1 })
+        let oldEditor = try focus(original)
+        type("Spara layout 26/37/37 som Utkast", into: oldEditor)
+        oldEditor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        expectClosed(original)
+
+        var selected: [String] = []
+        var layouts: [ZoneTemplate] = []
+        let reopened = palette.prepareForTesting(items: items, layout: { layouts.append($0) },
+                                                 selected: { selected.append($0) })
+        let editor = try focus(reopened)
+        #expect(editor.string.isEmpty)
+        try expectRows([name, "Beta"], in: reopened.table)
+        #expect(reopened.table.selectedRow == 0)
+
+        type(name, into: editor)
+        #expect(reopened.table.selectedRow == -1)
+        editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        #expect(reopened.table.selectedRow == 0)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(selected == [name])
+        #expect(layouts.isEmpty)
+        #expect(stale == 0)
+        expectClosed(reopened)
+    }
+}
 #endif

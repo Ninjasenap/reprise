@@ -68,6 +68,8 @@ extension AppDelegate {
         let saved = options.saved.filter { !builtIn.contains($0) }
 
         let layout = submenu("Layout · " + current.name, in: menu)
+        add("Skriv en layout…", to: layout) { $0.recall(initial: "Spara layout ") }
+            .toolTip = "Spara layout 26/37/37 som Fördelning"
         add("Anpassa zoner…", to: layout) { owner in
             try owner.editLayout(current, for: id, key: key, displayName: displayName, displayOnly: hasOverride)
         }
