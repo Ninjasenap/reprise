@@ -177,35 +177,17 @@ public final class ManagedWindow {
 
     public func minimized() throws -> Bool {
         guard alive else { throw Failure.unavailable }
-        return try boolean(kAXMinimizedAttribute)
+        let hidden = try boolean(kAXMinimizedAttribute)
+        dock.observe(minimized: hidden)
+        return hidden
     }
 
+    private lazy var dock = WindowDock(element: element, pid: pid)
+
     public func setMinimized(_ value: Bool) throws {
-        try requireStandardWindow()
-        guard try minimized() != value else { return }
-        try requireWritable(kAXMinimizedAttribute)
-        try requireStandardWindow()
-        try DockConfirmation.change(to: value, verifyOwner: {
+        try dock.setMinimized(value, verifyOwner: {
             guard Self.trusted else { throw Failure.permission }
-            var owner: pid_t = 0
-            guard sameProcess, AXUIElementGetPid(element, &owner) == .success,
-                  owner == pid else { throw Failure.unavailable }
-        }, write: {
-            AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString,
-                                         value ? kCFBooleanTrue : kCFBooleanFalse)
-        }, read: {
-            @MainActor func sample(_ key: String) throws -> CFTypeRef? {
-                var raw: CFTypeRef?
-                let result = AXUIElementCopyAttributeValue(element, key as CFString, &raw)
-                return try DockConfirmation.sample(result, raw)
-            }
-            guard let role = try sample(kAXRoleAttribute) else { return nil }
-            guard role as? String == kAXWindowRole else { throw Failure.unavailable }
-            guard let raw = try sample(kAXMinimizedAttribute) else { return nil }
-            guard CFGetTypeID(raw) == CFBooleanGetTypeID(), let flag = raw as? Bool else {
-                throw DockConfirmation.Failure.invalidValue
-            }
-            return flag
+            guard sameProcess else { throw Failure.unavailable }
         })
     }
 
