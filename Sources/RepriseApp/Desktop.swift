@@ -22,6 +22,7 @@ final class Desktop {
     private(set) var book: ProjectBook
     private var undo: [Change] = []
     private(set) var visit = UUID()
+    private(set) var manualGeneration: UInt64 = 0
     private var history: [UUID] = []
     var canUndo: Bool { !undo.isEmpty }
     var active: ProjectBook.Project { book.projects.first { $0.id == book.active }! }
@@ -159,6 +160,7 @@ final class Desktop {
     }
 
     func allowed(_ window: Window) -> Bool {
+        if let source = browser.sessionOwner(of: window), source != book.active { return false }
         guard let owner = group.owner(of: canonical(window)) else { return true }
         return owner == book.active || group.isPinned(canonical(window))
     }
@@ -176,9 +178,11 @@ final class Desktop {
         group.touch(current)
     }
 
-    func toggleBinding() throws -> String {
+    func toggleBinding(_ captured: Window? = nil) throws -> String {
+        manualGeneration &+= 1
         prune()
-        let current = try front()
+        let current = try captured.map { canonical($0) } ?? front()
+        guard current.stillFocused() else { throw Problem.noWindow }
         if let owner = group.owner(of: current) {
             guard owner == book.active else { throw Problem.wrongOwner }
             guard !group.isPinned(current) else { throw Problem.pinned }
@@ -190,13 +194,14 @@ final class Desktop {
         return "\(current.appName) tillhör nu \(active.name)"
     }
 
-    func pinCandidate() -> (window: Window, pinned: Bool)? {
-        guard let current = try? front(), group.owner(of: current) == book.active,
+    func pinCandidate(for current: Window?) -> (window: Window, pinned: Bool)? {
+        guard let current, group.owner(of: current) == book.active,
               browser.sessionOwner(of: current) == nil else { return nil }
         return (current, group.isPinned(current))
     }
 
     func togglePin(_ window: Window) throws -> String {
+        manualGeneration &+= 1
         guard group.owner(of: window) == book.active else { throw Problem.wrongOwner }
         guard browser.sessionOwner(of: window) == nil else { throw Problem.protectedProfile }
         guard window.stillFocused() else { throw Problem.noWindow }
@@ -222,18 +227,15 @@ final class Desktop {
     }
 
     func requestClose(_ window: Window) throws {
+        manualGeneration &+= 1
         guard group.owner(of: window) == book.active, !group.isPinned(window) else { throw Problem.pinned }
         try window.requestClose()
     }
 
     /// Capture the exact linked window when the menu opens. A delayed click cannot
     /// silently act on a different foreground window.
-    func moveCandidate() -> Window? {
-        guard let candidate = pinCandidate(), !candidate.pinned else { return nil }
-        return candidate.window
-    }
-
     func move(_ current: Window, from source: UUID, to target: UUID) throws {
+        manualGeneration &+= 1
         guard source == book.active, source != target, book.projects.contains(where: { $0.id == target }),
               group.owner(of: current) == source else { throw Problem.changed }
         guard browser.sessionOwner(of: current) == nil else { throw Problem.protectedProfile }
@@ -304,6 +306,7 @@ final class Desktop {
     }
 
     func release() -> Int {
+        manualGeneration &+= 1
         prune()
         return visibility.release() + group.releaseAll(read: { try $0.minimized() }, write: { try $0.setMinimized($1) })
     }
@@ -315,14 +318,24 @@ final class Desktop {
         group.touch(handle)
     }
 
-    func placeFront(zone: Int) throws {
-        let current = try front()
-        guard allowed(current) else { throw Problem.wrongOwner }
-        let frame = try current.frame()
-        guard let screen = screen(for: frame) else { throw Problem.noWindow }
-        let choices = active.template(for: screen.repriseKey).frames(in: screen.visibleFrame)
-        guard choices.indices.contains(zone) else { throw Problem.noWindow }
-        try apply([(current, choices[zone])])
+    typealias ZoneSelection = ZoneCommand<Window, NSScreen>
+
+    func zoneSelection(for window: Window?, generation: UInt64) -> ZoneSelection? {
+        guard let window, allowed(window), let frame = try? window.frame(),
+              let display = screen(for: frame) else { return nil }
+        return ZoneSelection(window: window, display: display, generation: generation,
+                             area: display.visibleFrame, project: active.id, template: active.template(for: display.repriseKey))
+    }
+
+    func place(_ selection: ZoneSelection, zone: Int, generation: UInt64) throws {
+        let current = selection.window
+        let display = screen(for: try current.frame())
+        guard let display, let destination = selection.destination(
+            zone, on: display, generation: generation, area: display.visibleFrame,
+            project: active.id, template: active.template(for: display.repriseKey),
+            eligible: { allowed($0) && $0.stillFocused() }
+        ) else { throw Problem.changed }
+        try apply([(current, destination)])
         group.touch(current)
     }
 
@@ -350,21 +363,21 @@ final class Desktop {
     }
 
     private func apply(_ targets: [(Window, CGRect)], dragStart: CGRect? = nil) throws {
+        manualGeneration &+= 1
         var changes: [Change] = []
         do {
             for (window, target) in targets {
                 let prior = try window.frame()
                 let before = dragStart ?? prior
-                do { try window.place(target) }
+                let actual: CGRect
+                do { actual = try window.place(target) }
                 catch {
                     if (try? window.frame()) != prior {
                         do { try window.place(prior) } catch { throw Problem.incomplete }
                     }
                     throw Problem.unsupported
                 }
-                // place already verified the frame. Retain the requested destination
-                // for best-effort recovery if a subsequent read is unavailable.
-                let actual = (try? window.frame()) ?? target
+                // A later read could capture a manual move and make undo overwrite it.
                 changes.append(Change(handle: window, before: before, after: actual))
             }
         } catch {
@@ -375,6 +388,7 @@ final class Desktop {
     }
 
     func undoPlacement() throws {
+        manualGeneration &+= 1
         let changes = undo
         undo = []
         var retry: [Change] = []

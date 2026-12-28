@@ -6,15 +6,29 @@ extension AppDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let desktop else { return }
         checkPermission()
+        menuGeneration &+= 1
         menu.removeAllItems()
-        screenBeforeMenu = currentScreen()
-        let items = desktop.items(display: screenBeforeMenu?.repriseKey)
+        // Keep cancellation reachable even when the opening app is slow to answer AX.
+        let front = opening ? nil : try? desktop.front()
+        let target = desktop.zoneSelection(for: front, generation: displayGeneration)
+        let screenBeforeMenu = target?.display ?? NSScreen.main ?? NSScreen.screens.first
+        let items = desktop.items(display: screenBeforeMenu?.repriseKey, refresh: !opening)
         let shortcut = failures.contains(9) ? (failures.contains(2) ? "" : "    Hyper + K") : "    ⌃⌘K"
         add("Visa Krans" + shortcut, to: menu) { $0.showDial(held: false) }
             .image = NSImage(systemSymbolName: "circle.hexagongrid", accessibilityDescription: nil)
         let search = failures.contains(8) ? (failures.contains(13) ? "" : "    Hyper + F") : "    Hyper + E"
         add("Sök arbetsyta…" + search, to: menu) { $0.recall() }
             .image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        if let id = resourceOpening.id {
+            let cancelling = resourceOpening.isCancelling
+            let row = add(cancelling ? "Avbryter öppningen…" : "Avbryt öppningen", to: menu) { owner in
+                if owner.resourceOpening.cancel(id) {
+                    owner.inform("Avbryter. Redan skapade dokument och öppnade fönster finns kvar.")
+                }
+            }
+            row.isEnabled = !cancelling
+            row.image = NSImage(systemSymbolName: "stop.circle", accessibilityDescription: nil)
+        }
         if let previous = desktop.previousProject, let last = items.first(where: { $0.id == previous }) {
             add("Tillbaka till " + last.project.name, to: menu) { try $0.switchTo(previous) }
         }
@@ -24,6 +38,11 @@ extension AppDelegate {
             option.image = NSImage(systemSymbolName: project.project.symbol, accessibilityDescription: nil)
             option.state = project.id == desktop.active.id ? .on : .off
             option.toolTip = project.countLabel
+        }
+        if opening {
+            menu.addItem(.separator())
+            add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
+            return
         }
         let edit = submenu("Arbetsytor", in: menu)
         add("Ny arbetsyta…", to: edit) { try $0.editProject(new: true) }.isEnabled = items.count < ProjectBook.maximumProjects
@@ -40,7 +59,10 @@ extension AppDelegate {
         if !ManagedWindow.trusted {
             add("Aktivera fönsterstyrning…", to: menu) { $0.explainAccess() }
         }
-        add("Koppla eller lossa fönster    Hyper + W", to: menu) { $0.inform(try desktop.toggleBinding()) }
+        add("Koppla eller lossa fönster    Hyper + W", to: menu) { owner in
+            guard let front else { throw Desktop.Problem.noWindow }
+            owner.inform(try desktop.toggleBinding(front))
+        }.isEnabled = front != nil
         let local = submenu("Fönster här", in: menu)
         let windows = desktop.localWindows()
         if windows.isEmpty { add("Inga kopplade fönster", to: local) { _ in }.isEnabled = false }
@@ -48,7 +70,8 @@ extension AppDelegate {
             add(window.label, to: local) { try $0.desktop.focus(window.handle) }
         }
         local.addItem(.separator())
-        if let candidate = desktop.pinCandidate() {
+        let candidate = desktop.pinCandidate(for: front)
+        if let candidate {
             let title = candidate.pinned ? "Lossa fästet" : "Fäst på alla arbetsytor"
             add(title + "    Hyper + P", to: local) { owner in
                 owner.inform(try owner.desktop.togglePin(candidate.window))
@@ -62,7 +85,8 @@ extension AppDelegate {
             add("Välj ett kopplat fönster för att fästa det", to: local) { _ in }.isEnabled = false
         }
         let move = submenu("Flytta kopplat fönster till…", in: menu)
-        if let current = desktop.moveCandidate() {
+        if let candidate, !candidate.pinned {
+            let current = candidate.window
             let source = desktop.active.id
             if items.count > 1 {
                 add("Välj i Krans…", to: move) { owner in
@@ -100,7 +124,7 @@ extension AppDelegate {
         add("Nytt Word-dokument…", to: menu) { try $0.newDocument() }
             .isEnabled = !opening && ManagedWindow.trusted
         add("Projektets resurser…", to: menu) { try $0.editResources() }.isEnabled = !opening
-        addLayouts(to: menu, display: screenBeforeMenu)
+        addLayouts(to: menu, display: screenBeforeMenu, target: target)
         addLearning(to: menu, display: screenBeforeMenu)
         add("Ångra placering        Hyper + Z", to: menu) { _ in try desktop.undoPlacement() }.isEnabled = desktop.canUndo
         add("Visa alla dolda projektfönster", to: menu) { _ in
@@ -123,12 +147,22 @@ extension AppDelegate {
         add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
     }
 
+    // AppKit still owns menu tracking during this callback. Release captured
+    // handles on a later turn unless another opening already replaced the items.
+    func menuDidClose(_ menu: NSMenu) {
+        let generation = menuGeneration
+        DispatchQueue.main.async { [weak self, weak menu] in
+            guard self?.menuGeneration == generation else { return }
+            menu?.removeAllItems()
+        }
+    }
+
     @discardableResult
     func add(_ title: String, to menu: NSMenu,
                      _ action: @escaping (AppDelegate) throws -> Void) -> NSMenuItem {
         let row = NSMenuItem(title: title, action: #selector(choose(_:)), keyEquivalent: "")
         row.target = self
-        row.representedObject = MenuCommand(action)
+        row.representedObject = MenuCommand(visit: desktop.visit, revision: desktop.revision, run: action)
         menu.addItem(row)
         return row
     }
@@ -143,15 +177,19 @@ extension AppDelegate {
     }
 
     private struct MenuCommand {
+        let visit: UUID
+        let revision: Int64
         let run: (AppDelegate) throws -> Void
-        init(_ run: @escaping (AppDelegate) throws -> Void) { self.run = run }
     }
 
     @objc private func choose(_ sender: NSMenuItem) {
         guard !modal, let command = sender.representedObject as? MenuCommand else { return }
-        let expected = desktop.active.id
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.modal, self.desktop.active.id == expected else { return }
+            guard let self, !self.modal else { return }
+            guard self.desktop.visit == command.visit, self.desktop.revision == command.revision else {
+                self.inform("Arbetsytan har ändrats. Öppna menyn igen.")
+                return
+            }
             perform { try command.run(self) }
         }
     }

@@ -26,11 +26,11 @@ Reprise must support these interactions offline, without an AI agent. Key assign
 
 **ZONE-04** Respect the usable screen frame, including Dock and menu bar exclusions. With zero gaps and 5120 usable points, a 30/40/30 layout gives widths of 1536, 2048 and 1536. Place the active window centrally, the previous one left and the third right. Rounding on scaled displays must leave no unintended overlap or gap.
 
-A user can type `26/37/37` or `26, 37, 37` into the layout editor or request the same split through assisted configuration. On 5120 usable points the shared boundaries are 1331 and 3226. Test an invalid total and verify that no saved setting changes. Test one-time placement by typing `Studio 26/37/37` into search. It must leave the saved layout unchanged.
+A user can type `26/37/37` or `26, 37, 37` into the layout editor or request the same split through assisted configuration. On 5120 usable points the shared boundaries are 1331 and 3226. Test an invalid total and verify that no saved setting changes. Test one-time placement by typing `Studio 26/37/37` into search. It must leave the saved layout unchanged. Also test a named layout via `Studio layout Skrivbord`, including a longer workspace name with the command as a prefix and an exact ambiguity. Never infer a saved layout from a different project.
 
-**ZONE-05** One undo per drop or arrangement restores affected frames and displays subject to AI-05. Skip incompatible or unavailable windows and report them. Never substitute another project's window.
+**ZONE-05** One undo per drop or arrangement restores affected frames and displays subject to AI-05. Skip incompatible or unavailable windows and report them. Never substitute another project's window. A rounded placement uses the confirmed frame for undo. A delayed frame at a screen edge may enable preview but never qualifies as the sole evidence of a drop.
 
-**ZONE-06** A keyboard-only route can place the focused window in a single zone. VoiceOver announces the zone name or number, display and outcome. Verify a drop in zone 2 and undo with no changes to any other window.
+**ZONE-06** A keyboard-only route can place the focused window in a single zone. VoiceOver announces the zone name or number, display and outcome. Verify a drop in zone 2 and undo with no changes to any other window. Change focus while the menu is open or move the target to a different display. The original command must not redirect to that window or display.
 
 ## Proposed defaults and manual checks
 

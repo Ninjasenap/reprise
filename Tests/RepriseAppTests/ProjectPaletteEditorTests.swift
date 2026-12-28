@@ -133,6 +133,36 @@ struct ProjectPaletteEditorTests {
         expectClosed(session)
     }
 
+    @Test func partialLongerProjectNameStillPreselectsBestMatch() throws {
+        let palette = ProjectPalette()
+        defer { palette.cancel() }
+        let items = try ProjectBook(names: ["Studio", "Studio Nord"]).projects.map { DialItem(project: $0, apps: []) }
+        var selected: [String] = []
+        let session = palette.prepareForTesting(items: items) { selected.append($0) }
+        let editor = try focus(session)
+        type("studio n", into: editor)
+        #expect(session.table.selectedRow == 0)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(selected == ["Studio Nord"])
+    }
+
+    @Test func layoutCommandIsNeverReplacedByALongerWorkspaceName() throws {
+        let palette = ProjectPalette()
+        defer { palette.cancel() }
+        let items = try ProjectBook(names: ["Studio", "Studio 26/37/37 Extra", "Studio layout Fokus Extra"])
+            .projects.map { DialItem(project: $0, apps: []) }
+        for request in ["Studio 26/37/37", "Studio layout Fokus"] {
+            var selected: [String] = []
+            let session = palette.prepareForTesting(items: items) { selected.append($0) }
+            let editor = try focus(session)
+            type(request, into: editor)
+            #expect(session.table.selectedRow == -1)
+            editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            #expect(selected == [request])
+            expectClosed(session)
+        }
+    }
+
     @Test func privatePasteboardReplacesSelectionAndFiltersImmediately() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

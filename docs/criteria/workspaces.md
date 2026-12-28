@@ -12,7 +12,7 @@ The user can leave project A open, work in B with the same apps, and return to A
 
 **WS-03** Opening an app through Reprise focuses its local window. If the running app has windows only in A, opening it in B requests one new window for B. A new window does not imply a new process or login. Repeating Open focuses that window. Explicit New asks for another. Test Dock clicks and external links separately. If routing fails, disclose the limitation and offer a direct Reprise shortcut. Never silently take another project's window.
 
-Bind a delayed window only to its original request and never pull focus back after a switch. Delay B's launch by five seconds, switch to A and manually open an identical window there. If authorship is ambiguous, claim neither. Offer a choice instead.
+Bind a delayed window only to its original request and never pull focus back after a switch. When the user cancels from the menu, skip future steps, keep any already launched process reservation and never replay uncertain sends. A delayed cancel from the old request must leave a new one running. Delay B's launch by five seconds, switch to A and manually open an identical window there. If authorship is ambiguous, claim neither. Offer a choice instead.
 
 **WS-04** Switch both displays together or each independently. In independent mode, switching the external display leaves laptop windows in place. Keep active windows reachable after disconnection. Restore the saved arrangement on reconnection.
 

@@ -11,8 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var failures: [UInt32] = []
     let notice = StatusNotice()
     let palette = ProjectPalette()
-    var screenBeforeMenu: NSScreen?
-    var opening = false
+    var menuGeneration: UInt64 = 0
+    let resourceOpening = ResourceOpening()
+    var opening: Bool { resourceOpening.id != nil }
+    private(set) var displayGeneration: UInt64 = 0
     private var monitoring = false
     var modal = false
     private let directory = URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
@@ -77,6 +79,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func displaysChanged() {
+        displayGeneration &+= 1
+        if let id = resourceOpening.id { resourceOpening.cancel(id) }
         palette.cancel()
         notice.hide()
         dial.cancel()
@@ -119,14 +123,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             switch id {
             case 3:
-                let template = desktop.active.template(for: currentScreen()?.repriseKey)
-                let zone = template.widths.count == 3 ? 1 : 0
-                try desktop.placeFront(zone: zone)
-                inform("Placerat i zon \(zone + 1) · " + template.name)
+                guard let target = desktop.zoneSelection(for: try desktop.front(), generation: displayGeneration)
+                else { throw Desktop.Problem.noWindow }
+                let zone = target.template.widths.count == 3 ? 1 : 0
+                try desktop.place(target, zone: zone, generation: displayGeneration)
+                inform("Placerat i zon \(zone + 1) · " + target.display.localizedName)
             case 6: try desktop.undoPlacement()
             case 7: inform(try desktop.toggleBinding())
             case 12:
-                guard let handle = desktop.pinCandidate()?.window else { throw Desktop.Problem.noGroup }
+                guard let handle = desktop.pinCandidate(for: try desktop.front())?.window else { throw Desktop.Problem.noGroup }
                 inform(try desktop.togglePin(handle))
             default: break
             }
@@ -150,6 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         drag.cancel()
         desktop.rememberFocus()
         let raised = try desktop.select(id)
+        if let pending = resourceOpening.id { resourceOpening.cancel(pending) }
         updateLabel()
         if !raised { inform("Arbetsytan byttes. Kontrollera fönsterfokus.") }
     }
@@ -185,6 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let desktop else { return .terminateNow }
         guard !modal else { return .terminateCancel }
+        if let id = resourceOpening.id { resourceOpening.cancel(id) }
         guard desktop.release() > 0 else { return .terminateNow }
         let quit = prompt("Alla fönster kunde inte visas",
                           message: "Vissa appar kan vara dolda eller ha fönster i Dock. Avbryt för att försöka igen innan kopplingarna avslutas.",
@@ -233,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         W  Koppla eller lossa det främsta fönstret.
         Flytta ett kopplat fönster i menyn. Du stannar kvar på samma arbetsyta.
         E eller F  Sök arbetsyta, till exempel Studio 26/37/37.
+        Skriv Studio layout Fokus för en sparad layout. Avbryt en pågående öppning i menyn.
         P  Fäst eller lossa ett kopplat fönster.
         1  Placera i mitten eller första halvan.
         2  Ordna i halvor.

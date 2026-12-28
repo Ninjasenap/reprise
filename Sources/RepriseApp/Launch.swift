@@ -19,11 +19,15 @@ struct Launch {
         application.setActivationPolicy(.accessory)
         #if DEBUG
         let args = CommandLine.arguments
-        if let mode = args.dropFirst().first, ["--check-windows", "--fixture-window", "--check-switch"].contains(mode) {
+        // The fast diagnostic is accepted only as the sole argument.
+        if args.dropFirst().contains("--check-fast-switch"), args.count != 2 { exit(64) }
+        if let mode = args.dropFirst().first,
+           ["--check-windows", "--fixture-window", "--check-switch", "--check-fast-switch"].contains(mode) {
             application.finishLaunching()
             do {
                 if mode == "--fixture-window" { try WindowCheck.host() }
                 else if mode == "--check-switch" { try WindowCheck.switchProjects() }
+                else if mode == "--check-fast-switch" { try WindowCheck.switchProjects(fast: true) }
                 else { try WindowCheck.run() }
             } catch {
                 print("Window check unavailable · \(error)")

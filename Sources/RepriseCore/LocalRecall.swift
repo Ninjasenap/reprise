@@ -11,12 +11,24 @@ public struct LocalRecall: Equatable, Sendable {
     /// Match complete commands so a literal project name can contain a prefix or layout word.
     /// Two valid readings require clarification, regardless of project order.
     public static func parse(_ command: String, in book: ProjectBook) -> LocalRecall? {
+        interpret(command, projects: book.projects).request
+    }
+
+    /// Keep a command intact even when another project's name starts with it.
+    /// Plain search prefixes are free to select the best matching row.
+    package static func preserveInput(_ command: String, projects: [ProjectBook.Project]) -> Bool {
+        interpret(command, projects: projects).preserve
+    }
+
+    private static func interpret(_ command: String, projects: [ProjectBook.Project])
+        -> (request: LocalRecall?, preserve: Bool) {
         let input = command.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let phrase = "ta fram fönster för att jag ska kunna jobba med "
         let prefixes = ["", "projekt ", phrase, phrase + "projekt "]
 
         var result: LocalRecall?
-        for project in book.projects {
+        var resemblesLayout = false
+        for project in projects {
             let name = project.name.lowercased()
             for prefix in prefixes {
                 let base = prefix + name
@@ -24,26 +36,36 @@ public struct LocalRecall: Equatable, Sendable {
                 let template: ZoneTemplate?
                 if input == base {
                     template = nil
-                } else if input.hasPrefix(lead),
-                          let choice = explicitTemplate(String(input.dropFirst(lead.count))) {
+                } else if input.hasPrefix(lead) {
+                    let suffix = String(input.dropFirst(lead.count))
+                    guard let choice = explicitTemplate(suffix, saved: project.options.saved) else {
+                        // An invalid ratio or missing named layout must not select a different project.
+                        if suffix.hasPrefix("layout ") || suffix.contains("/") || suffix.contains(",") {
+                            resemblesLayout = true
+                        }
+                        continue
+                    }
                     template = choice
                 } else {
                     continue
                 }
-                guard result == nil else { return nil }
+                guard result == nil else { return (nil, true) }
                 result = LocalRecall(target: project.id, template: template)
             }
         }
-        return result
+        return (result, result != nil || resemblesLayout)
     }
 
-    /// Reads a lowercased layout word or percentage list. Only 30/40/30 maps to a numeric preset.
-    private static func explicitTemplate(_ suffix: String) -> ZoneTemplate? {
+    /// Reads a lowercased layout word, percentage list or complete saved name from the matched project.
+    /// Require "layout" before saved names so "halvor" and explicit widths keep their meaning.
+    private static func explicitTemplate(_ suffix: String, saved: [ZoneTemplate]) -> ZoneTemplate? {
         switch suffix {
         case "halvor": return .preset(.halves)
         case "tredjedelar": return .preset(.thirds)
         default:
-            guard let widths = ZoneTemplate.parseWidths(suffix) else { return nil }
+            guard let widths = ZoneTemplate.parseWidths(suffix) else {
+                return saved.first { "layout " + $0.name.lowercased() == suffix }
+            }
             let focus = ZoneTemplate.preset(.focus)
             if widths == focus.widths { return focus }
             let name = widths.map(String.init).joined(separator: "/")

@@ -39,6 +39,24 @@ enum DragSafety {
             && abs(dx * py - dy * px) <= 3 * hypot(px, py)
     }
 
+    /// Preview only. One axis is stopped at a visible edge while the other trails the pointer.
+    static func edgeLagging(from start: CGRect, to end: CGRect, anchor: CGPoint, point: CGPoint,
+                            visible: CGRect) -> Bool {
+        guard start.size == end.size, start.contains(anchor), end.contains(point),
+              visible.contains(point) else { return false }
+        let dx = end.minX - start.minX, dy = end.minY - start.minY
+        let px = point.x - anchor.x, py = point.y - anchor.y
+        let stoppedX = stopped(dx, pointer: px, low: end.minX - visible.minX, high: end.maxX - visible.maxX)
+        let stoppedY = stopped(dy, pointer: py, low: end.minY - visible.minY, high: end.maxY - visible.maxY)
+        // Two stopped axes mean a corner.
+        guard stoppedX != stoppedY else { return false }
+        let (moved, pointer) = stoppedX ? (dy, py) : (dx, px)
+        let held = stoppedX ? abs(px - dx) : abs(py - dy)
+        let lag = abs(pointer) - abs(moved)
+        // A lag within 3 points belongs to the strict checks.
+        return held > 3 && moved * pointer > 0 && abs(moved) >= 5 && lag > 3 && lag <= maxLag
+    }
+
     enum SettleStep { case wait, drop, abort }
 
     static func settle(attempt: Int, moved: Bool, live: Bool) -> SettleStep {
@@ -190,6 +208,9 @@ public final class ShiftDrag {
     private var recovery: FocusRecovery?
     private var settling: Task<Void, Never>?
     private var monitor: Any?
+    // Keep only an in-memory counter, never the events, positions or app names.
+    package private(set) var dragGeneration: UInt64 = 0
+    package var monitoring: Bool { monitor != nil }
     private var screenObserver: NSObjectProtocol?
     private var timer: Timer?
 
@@ -289,6 +310,7 @@ public final class ShiftDrag {
             self.timer = timer
             RunLoop.main.add(timer, forMode: .common)
         case .leftMouseDragged:
+            dragGeneration &+= 1
             recovery = nil // Motion freezes the handle.
             guard gesture != nil else {
                 if timer != nil { cancel() }
@@ -439,8 +461,11 @@ public final class ShiftDrag {
         guard let frame = try? current.window.frame() else { return false }
         // Read the pointer after AX, so a slow call cannot put the frame ahead of it.
         let point = NSEvent.mouseLocation
-        return proven(current, frame: frame, at: point)
-            || DragSafety.lagging(from: current.frame, to: frame, anchor: current.anchor, point: point)
+        if proven(current, frame: frame, at: point)
+            || DragSafety.lagging(from: current.frame, to: frame, anchor: current.anchor, point: point) { return true }
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return false }
+        return DragSafety.edgeLagging(from: current.frame, to: frame, anchor: current.anchor,
+                                      point: point, visible: screen.visibleFrame)
     }
 
     private func proven(_ current: Gesture, frame: CGRect, at point: CGPoint) -> Bool {

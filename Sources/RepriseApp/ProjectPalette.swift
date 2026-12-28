@@ -168,7 +168,8 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         field.font = font
         field.textColor = .labelColor
         field.placeholderAttributedString = NSAttributedString(
-            string: "Sök arbetsyta", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+            string: "Sök arbetsyta eller skriv t.ex. Studio 26/37/37",
+            attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -242,7 +243,10 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
             return (rank, offset, item)
         }.sorted { ($0.rank, $0.offset) < ($1.rank, $1.offset) }
         rows = ranked.map { $0.item }
-        command = ranked.first?.rank == 3
+        // A longer project name can start with the entire layout request.
+        // Pass the original command to the strict parser unless a row is chosen.
+        command = ranked.first?.rank == 3 || (ranked.first?.rank != 0 && ranked.contains { $0.rank == 3 }
+            && LocalRecall.preserveInput(query, projects: items.map(\.project)))
         empty.isHidden = !rows.isEmpty
         table.reloadData()
         if rows.isEmpty || command { table.deselectAll(nil) } else { select(0) }

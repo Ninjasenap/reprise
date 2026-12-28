@@ -36,7 +36,7 @@ enum ResourceRecall {
 
             if !resources.tabs.isEmpty || resources.chat != nil {
                 try check()
-                let window = try await desktop.browser.open(project: project)
+                let window = try await desktop.browser.open(project: project, stillCurrent: stillCurrent)
                 try check()
                 // Delivery requires a visible window, so bind and reveal it first.
                 try desktop.bindProjectWindow(window, to: project)

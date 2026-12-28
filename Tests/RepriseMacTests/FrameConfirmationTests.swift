@@ -43,6 +43,17 @@ private final class Probe {
 
 @MainActor
 struct FrameConfirmationTests {
+    @Test func roundedReceiptExcludesLaterMovementOrReadFailure() throws {
+        let confirmed = target.offsetBy(dx: 1, dy: 0)
+        for subsequent in [target.offsetBy(dx: 50, dy: 0), CGRect.zero] {
+            let probe = Probe([smaller, confirmed, subsequent])
+            let receipt = try probe.settle()
+            #expect(receipt == confirmed)
+            #expect(receipt != target && receipt != subsequent)
+            #expect(probe.reads == 2)
+        }
+    }
+
     @Test func firstMatchReturnsWithoutPausing() throws {
         let probe = Probe([target])
         #expect(try probe.settle() == target)

@@ -15,7 +15,8 @@ public final class ProjectBrowser {
         let delivery: BrowserDelivery
     }
 
-    private enum Failure: String, LocalizedError {
+    enum Failure: String, LocalizedError {
+        case changed = "Arbetsytan ändrades. Kontrollera Edge."
         case permission = "Reprise saknar åtkomst till fönsterstyrning."
         case identity = "Reprise kunde inte verifiera Microsoft Edge i mappen Program."
         case policy = "macOS eller en Edge-policy hindrar Reprise från att välja en separat profil."
@@ -40,60 +41,162 @@ public final class ProjectBrowser {
         sessions.first { window.belongs(to: $0.value.app) }?.key
     }
 
-    public func open(project: UUID) async throws -> ManagedWindow {
+    public func open(
+        project: UUID,
+        stillCurrent: @MainActor () -> Bool
+    ) async throws -> ManagedWindow {
+        try Self.requireCurrent(stillCurrent)
         guard ManagedWindow.trusted else { throw Failure.permission }
-        try Task.checkCancellation()
         guard pending.insert(project).inserted else { throw Failure.locked }
         defer { pending.remove(project) }
-        if let known = sessions[project], !known.app.isTerminated {
-            return try await resolve(known, project: project)
-        }
-        sessions[project] = nil
-        // LaunchServices ignores command arguments from a sandboxed caller.
-        guard let task = SecTaskCreateFromSelf(nil),
-              SecTaskCopyValueForEntitlement(task, "com.apple.security.app-sandbox" as CFString, nil) == nil,
-              ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil,
-              !CFPreferencesAppValueIsForced("UserDataDir" as CFString, Self.bundleID as CFString)
-        else { throw Failure.policy }
-        try await Self.verifyInstallation(Self.bundle, Self.executable)
+
+        let session = try await Self.reserve(
+            stillCurrent: stillCurrent,
+            cached: { () -> Session? in
+                guard let known = self.sessions[project], !known.app.isTerminated else { return nil }
+                return known
+            },
+            verify: {
+                self.sessions[project] = nil
+                // LaunchServices ignores command arguments from a sandboxed caller.
+                guard let task = SecTaskCreateFromSelf(nil),
+                      SecTaskCopyValueForEntitlement(task, "com.apple.security.app-sandbox" as CFString, nil) == nil,
+                      ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil,
+                      !CFPreferencesAppValueIsForced("UserDataDir" as CFString, Self.bundleID as CFString)
+                else { throw Failure.policy }
+                try await Self.verifyInstallation(Self.bundle, Self.executable)
+            },
+            prepare: { () throws -> Profile in
+                guard ManagedWindow.trusted else { throw Failure.permission }
+                let profile = try Profile(root: .applicationSupportDirectory, project: project)
+                let fd = profile.fd
+                // Serialize launches across Reprise instances. Never follow or remove a stale Edge lock.
+                var metadata = stat()
+                guard flock(fd, LOCK_EX | LOCK_NB) == 0,
+                      fstatat(fd, "SingletonLock", &metadata, AT_SYMLINK_NOFOLLOW) == -1, errno == ENOENT
+                else { throw Failure.locked }
+                return profile
+            },
+            handoff: { profile in
+                // LaunchServices provides the launch date required for a stable ManagedWindow identity.
+                let config = NSWorkspace.OpenConfiguration()
+                config.createsNewApplicationInstance = true
+                config.allowsRunningApplicationSubstitution = false
+                config.addsToRecentItems = false
+                config.promptsUserIfNeeded = false
+                config.activates = false
+                config.arguments = [
+                    "--user-data-dir=" + profile.url.path, "--no-first-run", "--no-default-browser-check",
+                    "--disable-background-mode", "--new-window", "about:blank"
+                ]
+                let existing = NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID)
+                try profile.validate()
+                guard ManagedWindow.trusted else { throw Failure.permission }
+                try Self.requireCurrent(stillCurrent)
+                let started = Date()
+                let app: NSRunningApplication
+                do { app = try await NSWorkspace.shared.openApplication(at: Self.bundle, configuration: config) }
+                catch {
+                    try Self.requireCurrent(stillCurrent)
+                    throw Failure.launch
+                }
+                guard !app.isTerminated, app.processIdentifier > 0,
+                      !existing.contains(where: { $0.isEqual(app) || $0.processIdentifier == app.processIdentifier }),
+                      app.bundleIdentifier == Self.bundleID, app.bundleURL?.path == Self.bundle.path,
+                      app.executableURL?.path == Self.executable.path, let launched = app.launchDate,
+                      launched >= started.addingTimeInterval(-1) else { throw Failure.uncertain }
+                return Session(app: app, launched: launched, profile: profile,
+                               delivery: BrowserDelivery(transport: .live(launched: launched)))
+            },
+            retain: { self.sessions[project] = $0 }
+        )
+        return try await resolve(session, project: project, stillCurrent: stillCurrent)
+    }
+
+    private static func requireCurrent(_ stillCurrent: @MainActor () -> Bool) throws {
         try Task.checkCancellation()
-        guard ManagedWindow.trusted else { throw Failure.permission }
+        guard stillCurrent() else { throw Failure.changed }
+    }
 
-        let profile = try Profile(root: .applicationSupportDirectory, project: project)
-        let fd = profile.fd
-        // Serialize launches across Reprise instances. Never follow or remove a stale Edge lock.
-        var metadata = stat()
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0,
-              fstatat(fd, "SingletonLock", &metadata, AT_SYMLINK_NOFOLLOW) == -1, errno == ENOENT
-        else { throw Failure.locked }
+    /// Reuse a live reservation or launch once. A completed launch is always validated and
+    /// retained before the scope is rechecked, so a stale caller cannot cause a duplicate launch.
+    static func reserve<Prepared, Reserved>(
+        stillCurrent: @MainActor () -> Bool,
+        cached: @MainActor () -> Reserved?,
+        verify: @MainActor () async throws -> Void,
+        prepare: @MainActor () throws -> Prepared,
+        handoff: @MainActor (Prepared) async throws -> Reserved,
+        retain: @MainActor (Reserved) -> Void
+    ) async throws -> Reserved {
+        try requireCurrent(stillCurrent)
+        if let known = cached() { return known }
+        try await verify()
+        try requireCurrent(stillCurrent)
+        let prepared = try prepare()
+        try requireCurrent(stillCurrent)
+        let reserved = try await handoff(prepared)
+        retain(reserved)
+        try requireCurrent(stillCurrent)
+        return reserved
+    }
 
-        // LaunchServices provides the launch date required for a stable ManagedWindow identity.
-        let config = NSWorkspace.OpenConfiguration()
-        config.createsNewApplicationInstance = true
-        config.allowsRunningApplicationSubstitution = false
-        config.addsToRecentItems = false
-        config.promptsUserIfNeeded = false
-        config.activates = false
-        config.arguments = [
-            "--user-data-dir=" + profile.url.path, "--no-first-run", "--no-default-browser-check",
-            "--disable-background-mode", "--new-window", "about:blank"
-        ]
-        let existing = NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID)
-        try profile.validate()
-        let started = Date()
-        let app: NSRunningApplication
-        do { app = try await NSWorkspace.shared.openApplication(at: Self.bundle, configuration: config) }
-        catch { throw Failure.launch }
-        guard !app.isTerminated, app.processIdentifier > 0,
-              !existing.contains(where: { $0.isEqual(app) || $0.processIdentifier == app.processIdentifier }),
-              app.bundleIdentifier == Self.bundleID, app.bundleURL?.path == Self.bundle.path,
-              app.executableURL?.path == Self.executable.path, let launched = app.launchDate,
-              launched >= started.addingTimeInterval(-1) else { throw Failure.uncertain }
-        // Keep the launch reservation if the caller cancels or the window is slow to appear.
-        let session = Session(app: app, launched: launched, profile: profile,
-                              delivery: BrowserDelivery(transport: .live(launched: launched)))
-        sessions[project] = session
-        return try await resolve(session, project: project)
+    /// Verify the process, then poll for its window. Only a current caller may adopt it.
+    static func awaitWindow<Window>(
+        stillCurrent: @MainActor () -> Bool,
+        verify: @MainActor () async throws -> Void,
+        poll: @MainActor () throws -> Window?,
+        wait: @MainActor () async throws -> Void,
+        adopt: @MainActor (Window) -> Void
+    ) async throws -> Window {
+        try requireCurrent(stillCurrent)
+        try await verify()
+        try requireCurrent(stillCurrent)
+        let deadline = ContinuousClock.now + .seconds(15)
+        while ContinuousClock.now < deadline {
+            if let window = try poll() {
+                try requireCurrent(stillCurrent)
+                adopt(window)
+                return window
+            }
+            try requireCurrent(stillCurrent)
+            try await wait()
+            try requireCurrent(stillCurrent)
+        }
+        throw Failure.uncertain
+    }
+
+    private func resolve(
+        _ session: Session,
+        project: UUID,
+        stillCurrent: @MainActor () -> Bool
+    ) async throws -> ManagedWindow {
+        let app = session.app
+        let pid = app.processIdentifier
+        return try await Self.awaitWindow(
+            stillCurrent: stillCurrent,
+            verify: {
+                try session.profile.validate()
+                try await Task.detached(priority: .userInitiated) { try Self.verifyRunning(pid) }.value
+            },
+            poll: { () throws -> ManagedWindow? in
+                guard ManagedWindow.trusted else { throw Failure.permission }
+                guard !app.isTerminated, app.processIdentifier == pid, app.launchDate == session.launched,
+                      NSRunningApplication(processIdentifier: pid)?.isEqual(app) == true
+                else { throw Failure.uncertain }
+                try session.profile.validate()
+                if app.isFinishedLaunching, session.profile.ownsLock(pid: pid),
+                   let window = try Self.uniqueWindow(in: app, cached: session.window) {
+                    guard ManagedWindow.trusted else { throw Failure.permission }
+                    try session.profile.validate()
+                    guard session.profile.ownsLock(pid: pid) else { throw Failure.uncertain }
+                    return window
+                }
+                if session.window != nil { throw Failure.uncertain }
+                return nil
+            },
+            wait: { try await Task.sleep(for: .milliseconds(150)) },
+            adopt: { self.sessions[project]?.window = $0 }
+        )
     }
 
     /// Hand off links at most once per dedicated window. A successful reply
@@ -105,7 +208,7 @@ public final class ProjectBrowser {
         stillCurrent: @MainActor () -> Bool
     ) async throws -> Bool {
         guard !resources.tabs.isEmpty || resources.chat != nil else { return false }
-        // Shared with open(project:), so the session cannot be replaced during delivery.
+        // Shared with open(project:stillCurrent:), so the session cannot be replaced during delivery.
         guard pending.insert(project).inserted else { throw BrowserDelivery.Failure.busy }
         defer { pending.remove(project) }
         guard stillCurrent(), let session = sessions[project], session.window?.same(as: window) == true
@@ -136,34 +239,6 @@ public final class ProjectBrowser {
         else { throw Failure.uncertain }
         try session.profile.validate()
         guard session.profile.ownsLock(pid: pid), !app.isTerminated, !Task.isCancelled else { throw Failure.uncertain }
-    }
-
-    private func resolve(_ session: Session, project: UUID) async throws -> ManagedWindow {
-        let app = session.app
-        let pid = app.processIdentifier
-        try Task.checkCancellation()
-        try session.profile.validate()
-        try await Task.detached(priority: .userInitiated) { try Self.verifyRunning(pid) }.value
-        let deadline = ContinuousClock.now + .seconds(15)
-        while ContinuousClock.now < deadline {
-            try Task.checkCancellation()
-            guard ManagedWindow.trusted else { throw Failure.permission }
-            guard !app.isTerminated, app.processIdentifier == pid, app.launchDate == session.launched,
-                  NSRunningApplication(processIdentifier: pid)?.isEqual(app) == true else { throw Failure.uncertain }
-            try session.profile.validate()
-            if app.isFinishedLaunching, session.profile.ownsLock(pid: pid),
-               let window = try Self.uniqueWindow(in: app, cached: session.window) {
-                try Task.checkCancellation()
-                guard ManagedWindow.trusted else { throw Failure.permission }
-                try session.profile.validate()
-                guard session.profile.ownsLock(pid: pid) else { throw Failure.uncertain }
-                sessions[project]?.window = window
-                return window
-            }
-            if session.window != nil { throw Failure.uncertain }
-            try await Task.sleep(for: .milliseconds(150))
-        }
-        throw Failure.uncertain
     }
 
     // The same Apple-issued Developer ID Application requirement applies to disk and process.

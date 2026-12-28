@@ -297,3 +297,67 @@ struct DragSafetyMotionTests {
         #expect(DragSafety.settle(attempt: 1, moved: true, live: false) == .abort)
     }
 }
+
+extension DragSafetyMotionTests {
+    private static let topStart = CGRect(x: 100, y: 500, width: 400, height: 300)
+    private static let topAnchor = CGPoint(x: 200, y: 780)
+    private static let topPoint = CGPoint(x: 340, y: 795)
+
+    private func topLagging(_ end: CGRect, point: CGPoint = DragSafetyMotionTests.topPoint, visible: CGRect? = nil) -> Bool {
+        DragSafety.edgeLagging(from: Self.topStart, to: end, anchor: Self.topAnchor,
+                               point: point, visible: visible ?? self.visible)
+    }
+
+    @Test func delayedFrameAtTopPreviewsButCannotDrop() {
+        func strict(_ end: CGRect) -> Bool {
+            DragSafety.translated(from: Self.topStart, to: end, anchor: Self.topAnchor, point: Self.topPoint)
+                || DragSafety.edgeLimited(from: Self.topStart, to: end, anchor: Self.topAnchor,
+                                          point: Self.topPoint, visible: visible)
+        }
+        let delayed = Self.topStart.offsetBy(dx: 120, dy: 0)
+        let settled = Self.topStart.offsetBy(dx: 140, dy: 0)
+
+        #expect(!DragSafety.lagging(from: Self.topStart, to: delayed,
+                                    anchor: Self.topAnchor, point: Self.topPoint))
+        #expect(topLagging(delayed))
+        #expect(!strict(delayed))
+        #expect(DragSafety.settle(attempt: 0, moved: strict(delayed), live: true) == .wait)
+        #expect(strict(settled))
+        #expect(DragSafety.settle(attempt: 1, moved: strict(settled), live: true) == .drop)
+    }
+
+    @Test func edgeLagRequiresBoundedMotionBehindPointer() {
+        #expect(topLagging(Self.topStart.offsetBy(dx: 76, dy: 0)))   // Exactly maxLag behind.
+        #expect(!topLagging(Self.topStart.offsetBy(dx: 75, dy: 0)))  // Too far behind.
+        #expect(!topLagging(Self.topStart.offsetBy(dx: 150, dy: 0))) // Ahead of the pointer.
+        #expect(!topLagging(Self.topStart.offsetBy(dx: -20, dy: 0))) // Against the pointer.
+
+        let near = CGPoint(x: 230, y: 795)
+        #expect(!topLagging(Self.topStart, point: near)) // A text or file drag leaves the window still.
+        #expect(!topLagging(Self.topStart.offsetBy(dx: 4, dy: 0), point: near))
+        #expect(topLagging(Self.topStart.offsetBy(dx: 5, dy: 0), point: near))
+    }
+
+    @Test func edgeLagRequiresOneOutwardEdge() {
+        let end = Self.topStart.offsetBy(dx: 120, dy: 0)
+        // The top edge is elsewhere.
+        #expect(!topLagging(end, visible: CGRect(x: 0, y: 0, width: 1000, height: 820)))
+        // The pointer moves inward, away from the top edge.
+        #expect(!topLagging(end, point: CGPoint(x: 340, y: 765)))
+        #expect(!topLagging(end, point: CGPoint(x: 340, y: 805))) // Outside the window.
+        // The frame is stopped in the top right corner.
+        #expect(!topLagging(end, visible: CGRect(x: 0, y: 0, width: 620, height: 800)))
+    }
+
+    @Test func edgeLagRejectsResize() {
+        #expect(!topLagging(CGRect(x: 220, y: 500, width: 401, height: 300)))
+        #expect(!topLagging(CGRect(x: 220, y: 501, width: 400, height: 299)))
+    }
+
+    @Test func edgeLagWorksAtSideEdge() {
+        let sideStart = CGRect(x: 0, y: 300, width: 400, height: 300)
+        #expect(DragSafety.edgeLagging(from: sideStart, to: sideStart.offsetBy(dx: 0, dy: -80),
+                                       anchor: CGPoint(x: 50, y: 580), point: CGPoint(x: 20, y: 480),
+                                       visible: visible))
+    }
+}

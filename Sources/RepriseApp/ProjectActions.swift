@@ -32,47 +32,66 @@ extension AppDelegate {
             return
         }
         let resources = target.project.options.resources
-        let placement = plan.template.map { "Ordna en gång på aktuell skärm · " + $0.name } ?? "Behåll fönstrens placering"
+        let key = screen.repriseKey
+        let area = screen.visibleFrame
+        let generation = displayGeneration
+        let placement = RecallPlacement(project: target.project, display: key, explicit: plan.template)
         let list = target.apps.isEmpty ? "Inga kopplade fönster" : target.apps.joined(separator: ", ")
         let available = ManagedWindow.trusted
         let summary = resources.hasContent && available ? ResourceRecall.describe(resources) : nil
         var openResources = resources.hasContent && available
         let missing = !available && (plan.template != nil || resources.hasContent)
-        let detail = missing ? "Fönsterstyrning saknas. Bara arbetsytan kan bytas." : placement
+        let canArrange = available && (resources.hasContent || !target.apps.isEmpty)
+        let arrange = NSButton(checkboxWithTitle: "Ordna kopplade fönster på den här skärmen", target: nil, action: nil)
+        arrange.state = placement.isExplicit ? .on : .off
+        let detail = missing ? "Fönsterstyrning saknas. Bara arbetsytan kan bytas."
+            : canArrange ? placement.summary : "Behåll fönstrens placering"
         let alternate = openResources ? "Byt utan att öppna" : nil
         guard prompt(target.project.name, message: list + "\n\n" + detail,
                      button: openResources ? "Byt och öppna" : "Byt arbetsyta",
                      cancel: true, document: summary, alternative: alternate,
-                     onAlternative: { openResources = false }) != nil else { return }
-        guard desktop.revision == expected, !opening, NSScreen.screens.contains(screen) else {
+                     onAlternative: { openResources = false }, option: canArrange ? arrange : nil) != nil else { return }
+        let layout = canArrange && arrange.state == .on ? placement.template : nil
+        func sameDisplay() -> Bool {
+            displayGeneration == generation && NSScreen.screens.contains(screen)
+                && screen.repriseKey == key && screen.visibleFrame == area
+        }
+        guard desktop.revision == expected, !opening, sameDisplay() else {
             throw Desktop.Problem.changed
         }
-        if openResources && !ManagedWindow.trusted { throw Desktop.Problem.noPermission }
+        if (openResources || layout != nil) && !ManagedWindow.trusted { throw Desktop.Problem.noPermission }
         try switchTo(target.id)
         guard openResources else {
-            if available, let layout = plan.template, !target.apps.isEmpty {
+            if let layout, !target.apps.isEmpty {
+                guard sameDisplay(), NSEvent.pressedMouseButtons & 1 == 0 else { throw Desktop.Problem.changed }
                 try desktop.arrange(on: screen, template: layout)
-            } else if available && plan.template != nil {
+                inform("Ordnat · " + placement.summary)
+            } else if available && (layout != nil || placement.isExplicit && !canArrange) {
                 inform("Inga kopplade fönster att ordna. Koppla med Hyper + W.")
             }
             return
         }
         let visit = desktop.visit
         let revision = desktop.revision
-        opening = true
-        Task { @MainActor [weak self] in
+        let preview = placementContext()
+        resourceOpening.start { [weak self] in
             guard let self else { return }
-            defer { self.opening = false }
             let valid: @MainActor () -> Bool = {
-                !self.modal && !self.dial.visible && !self.palette.visible && self.desktop.visit == visit &&
+                !Task.isCancelled && !self.modal && !self.dial.visible && !self.palette.visible && self.desktop.visit == visit &&
                 self.desktop.active.id == target.id && self.desktop.revision == revision &&
-                NSScreen.screens.contains(screen) && ManagedWindow.trusted
+                sameDisplay() && ManagedWindow.trusted
             }
             do {
                 let status = try await ResourceRecall.run(resources: resources, desktop: desktop, stillCurrent: valid)
                 guard valid() else { throw Desktop.Problem.changed }
-                if let layout = plan.template { try desktop.arrange(on: screen, template: layout) }
-                inform(status)
+                if let layout {
+                    guard placementContext().permitsPlacement(after: preview) else {
+                        inform("Placeringen hoppades över för att skydda dina ändringar. " + status)
+                        return
+                    }
+                    try desktop.arrange(on: screen, template: layout)
+                    inform("Ordnat · " + placement.summary + ". " + status)
+                } else { inform(status) }
             } catch {
                 guard valid() else { inform("Öppningen avbröts. Kontrollera redan öppnade fönster."); return }
                 let detail = (error as? LocalizedError)?.errorDescription ?? "Kontrollera aktuella fönster."
@@ -81,27 +100,37 @@ extension AppDelegate {
         }
     }
 
+    private func placementContext() -> RecallPlacement.Context {
+        .init(drag: drag.dragGeneration, manual: desktop.manualGeneration, display: displayGeneration,
+              monitoring: drag.monitoring, buttonDown: NSEvent.pressedMouseButtons & 1 != 0)
+    }
+
     func openBrowser() {
         guard !opening, !modal else { return }
         let id = desktop.active.id
         let visit = desktop.visit
+        let revision = desktop.revision
+        let generation = displayGeneration
         guard prompt("Öppna Edge för \(desktop.active.name)?",
                      message: "Edge sparar historik, inloggningar och andra webbdata i en egen profilmapp. Den finns kvar när arbetsytan tas bort. En separat profil garanterar inte ett separat konto.",
                      button: "Öppna Edge", cancel: true) != nil, desktop.active.id == id else { return }
-        opening = true
-        Task { [weak self] in
+        resourceOpening.start { [weak self] in
             guard let self else { return }
-            defer { opening = false }
+            let valid: @MainActor () -> Bool = {
+                !Task.isCancelled && !self.modal && !self.dial.visible && !self.palette.visible &&
+                self.desktop.active.id == id && self.desktop.visit == visit &&
+                self.desktop.revision == revision && self.displayGeneration == generation
+            }
             do {
-                let window = try await desktop.browser.open(project: id)
-                guard !modal, !dial.visible, !palette.visible, desktop.active.id == id, desktop.visit == visit else {
+                let window = try await desktop.browser.open(project: id, stillCurrent: valid)
+                guard valid() else {
                     inform("Arbetsytan ändrades. Kontrollera Edge.")
                     return
                 }
                 try desktop.bindProjectWindow(window, to: id)
                 inform("Edge · " + desktop.active.name)
             } catch {
-                if modal || dial.visible || palette.visible || desktop.visit != visit { inform("Kontrollera Edge i Dock") }
+                if !valid() { inform("Öppningen avbröts. Kontrollera Edge i Dock.") }
                 else { _ = prompt("Kontrollera Edge", message: error.localizedDescription, button: "OK") }
             }
         }
@@ -111,6 +140,8 @@ extension AppDelegate {
         guard !opening, ManagedWindow.trusted else { throw Desktop.Problem.noPermission }
         let project = desktop.active
         let visit = desktop.visit
+        let revision = desktop.revision
+        let generation = displayGeneration
         let file = withDialog { () -> URL? in
             let panel = NSSavePanel()
             panel.title = "Nytt Word-dokument i " + project.name
@@ -122,17 +153,17 @@ extension AppDelegate {
             return panel.runModal() == .OK ? panel.url : nil
         }
         guard let file else { return }
-        guard visit == desktop.visit, ManagedWindow.trusted else { throw Desktop.Problem.changed }
+        guard !opening, visit == desktop.visit, revision == desktop.revision,
+              generation == displayGeneration, ManagedWindow.trusted else { throw Desktop.Problem.changed }
         guard !desktop.book.projects.contains(where: {
             $0.id != project.id && $0.options.resources.document == file
         }) else { throw Desktop.Problem.wrongOwner }
         try WordDocument.createBlank(at: file)
-        opening = true
-        Task { @MainActor [weak self] in
+        resourceOpening.start { [weak self] in
             guard let self else { return }
-            defer { self.opening = false }
             let valid: @MainActor () -> Bool = {
-                !self.modal && !self.dial.visible && !self.palette.visible && self.desktop.visit == visit &&
+                !Task.isCancelled && !self.modal && !self.dial.visible && !self.palette.visible && self.desktop.visit == visit &&
+                self.desktop.revision == revision && self.displayGeneration == generation &&
                 self.desktop.active.id == project.id && ManagedWindow.trusted
             }
             do {

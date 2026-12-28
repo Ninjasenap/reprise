@@ -13,7 +13,7 @@
 3. Whichever came later, a completed manual adjustment or approval of a suggested layout.
 4. A fallback that fits the available space.
 
-Layout shortcuts such as Hyper + 3 are one-off overrides. Neither these nor automatic moves, undo or temporary instructions update recall history. Preserve separate laptop and external display histories.
+Layout shortcuts such as Hyper + 3 are one-off overrides. Neither these nor automatic moves, undo or temporary instructions update recall history. Preserve separate laptop and external display histories. In the search preview, require the arrangement checkbox for placement. Preselect it only for an explicit layout request. A drag or placement command during resource launch takes precedence over a delayed arrangement.
 
 **AI-04** Recheck app identity, resource, window ownership, profile requirements, permissions and displays before acting. A saved reference to chat A1 cannot be satisfied by an A-owned window showing chat A2. Reuse verified matches and open missing resources through supported app commands. Avoid duplicates. Never take another project's window. If independent windows are unavailable, offer a choice. Verify placement and report each success, skip or failure.
 

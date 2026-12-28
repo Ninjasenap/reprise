@@ -51,7 +51,7 @@ extension AppDelegate {
     }
 
     // Menu actions capture values and receive their owner. They never capture a menu or a menu item.
-    func addLayouts(to menu: NSMenu, display: NSScreen?) {
+    func addLayouts(to menu: NSMenu, display: NSScreen?, target: Desktop.ZoneSelection?) {
         guard let desktop else { return }
         let project = desktop.active
         let id = project.id
@@ -141,12 +141,10 @@ extension AppDelegate {
         let place = submenu("Placera aktivt fönster", in: menu)
         for (index, label) in Self.zoneLabels(for: current).enumerated() {
             add("\(index + 1). \(label)", to: place) { owner in
-                // The labels are only valid for the display and template shown when the menu opened.
-                guard owner.desktop.active.id == id, owner.currentScreen()?.repriseKey == key,
-                      owner.desktop.active.template(for: key) == current else { throw Desktop.Problem.changed }
-                try owner.desktop.placeFront(zone: index)
-                owner.inform("Zon \(index + 1) · \(label)")
-            }.isEnabled = display != nil
+                guard let target, target.template == current else { throw Desktop.Problem.changed }
+                try owner.desktop.place(target, zone: index, generation: owner.displayGeneration)
+                owner.inform("Placerat i zon \(index + 1) · \(label) · " + target.display.localizedName)
+            }.isEnabled = target != nil
         }
 
         add("Ordna kopplade fönster", to: menu) { owner in

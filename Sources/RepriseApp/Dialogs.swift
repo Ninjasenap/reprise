@@ -60,7 +60,7 @@ extension AppDelegate {
     func prompt(_ title: String, message: String, initial: String? = nil, button: String,
                         cancel: Bool = false, document: String? = nil, editable: Bool = false,
                         destructive: Bool = false, alternative: String? = nil,
-                        onAlternative: (() -> Void)? = nil) -> String? {
+                        onAlternative: (() -> Void)? = nil, option: NSButton? = nil) -> String? {
         guard !modal else { return nil }
         let alert = NSAlert()
         alert.messageText = title
@@ -104,6 +104,23 @@ extension AppDelegate {
             alert.window.defaultButtonCell = nil
             alert.buttons.first?.keyEquivalent = ""
             text = view
+        }
+        if let option {
+            if let preview = alert.accessoryView {
+                let width = preview.frame.width
+                let height = preview.frame.height
+                option.sizeToFit()
+                let offset = option.frame.height + 10
+                let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height + offset))
+                alert.accessoryView = nil
+                preview.setFrameOrigin(NSPoint(x: 0, y: offset))
+                container.addSubview(preview)
+                container.addSubview(option)
+                alert.accessoryView = container
+            } else {
+                option.sizeToFit()
+                alert.accessoryView = option
+            }
         }
         return withDialog {
             if initial != nil || editable {

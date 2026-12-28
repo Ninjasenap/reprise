@@ -220,7 +220,9 @@ public final class ManagedWindow {
         return try Self.flipped(frame, primaryTop: primaryTop())
     }
 
-    public func place(_ frame: CGRect) throws {
+    /// Return the verified frame, including any rounding the application applied.
+    @discardableResult
+    public func place(_ frame: CGRect) throws -> CGRect {
         guard Self.valid(frame), NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) })
         else { throw Failure.invalidFrame }
         try requireStandardWindow()
@@ -249,11 +251,12 @@ public final class ManagedWindow {
             }
             try setOrigin()
         } : nil
-        _ = try FrameConfirmation.settle(target: frame, read: {
+        let confirmed = try FrameConfirmation.settle(target: frame, read: {
             guard try self.primaryTop() == top else { throw Failure.unconfirmed }
             return try self.frame()
         }, reposition: correct)
         guard try !minimized() else { throw Failure.unconfirmed }
+        return confirmed
     }
 
     public func minimized() throws -> Bool {

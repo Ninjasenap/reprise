@@ -24,6 +24,32 @@ struct DesktopOptionsTests {
         #expect(desktop.active.options.history.observationCount == 1)
     }
 
+    @Test func approvedNamedGridSurvivesRestartAndResolvesFromSearch() throws {
+        try isolated { desktop, directory in
+            let before = desktop.book
+            let target = try #require(before.projects.first { $0.name == "Studio" })
+            let change = #"{"op":"zones","id":"\#(target.id)","name":"Fördelning","widths":"26/37/37","rows":"1"}"#
+            let proposal = try desktop.previewConfiguration(request(change, revision: desktop.revision))
+            #expect(desktop.book == before)
+            #expect(ConfigurationReview.summary(proposal).contains("26/37/37"))
+            try desktop.applyConfiguration(proposal)
+            let restored = try Desktop(directory: directory)
+            let book = restored.book
+            #expect(book.active == before.active)
+            #expect(book.projects.filter { $0.id != target.id } == before.projects.filter { $0.id != target.id })
+            let command = try #require(LocalRecall.parse("Studio layout Fördelning", in: book))
+            let named = try #require(command.template)
+            #expect(command.target == target.id)
+            let project = try #require(book.projects.first { $0.id == target.id })
+            #expect(project.template(for: nil) == named)
+            let frames = named.frames(in: CGRect(x: 0, y: 0, width: 5120, height: 1440))
+            #expect(frames.map(\.width) == [1331, 1895, 1894])
+            let temporary = try #require(LocalRecall.parse("Studio halvor", in: book))
+            #expect(temporary.layout == .halves)
+            #expect(try Desktop(directory: directory).book == book)
+        }
+    }
+
     @Test func optionsSurviveRestartWithDefaultAndDisplayOverrides() throws {
         try isolated { desktop, directory in
             let id = desktop.active.id
