@@ -498,10 +498,33 @@ extension ManagedWindow {
     }
 
     private func requireVisibleMembers(_ members: [ManagedWindow]) throws {
-        for member in members {
-            try member.requireStandardWindow()
-            guard try !member.minimized() else { throw Failure.unsupported }
+        let eligible = try VisibilityBatch.eligible(
+            members,
+            verify: { member in try member.verifyVisibilityOwner() },
+            read: { member in try member.readVisibilitySample() },
+            observe: { member, minimized in member.dock.observe(minimized: minimized) }
+        )
+        guard eligible else { throw Failure.unsupported }
+    }
+
+    private func verifyVisibilityOwner() throws {
+        guard Self.trusted else { throw Failure.permission }
+        guard sameProcess else { throw Failure.unavailable }
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(element, &owner) == .success, owner == pid else {
+            throw Failure.unavailable
         }
+    }
+
+    private func readVisibilitySample() throws -> VisibilitySample {
+        var values: CFArray?
+        let status = AXUIElementCopyMultipleAttributeValues(
+            element,
+            VisibilitySample.attributes as CFArray,
+            AXCopyMultipleAttributeOptions(rawValue: 0),
+            &values
+        )
+        return try VisibilitySample.decode(status: status, values: values)
     }
 
     /// Requires a one-to-one match between the allowlist and the application's AX windows.
