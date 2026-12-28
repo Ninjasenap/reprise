@@ -40,6 +40,12 @@ extension ProjectBrowser.Profile {
         return false
     }
 
+    /// Processes that certainly hold a project's profile, also those from before a restart. A doubtful profile adds
+    /// nothing, so its process still counts as an ordinary Edge and prevents a second one from opening.
+    static func dedicated(projects: [UUID], root: URL) -> Set<pid_t> {
+        Set(projects.compactMap { try? Self(root: root, project: $0, create: false).readLock()?.pid })
+    }
+
     /// Returns nil only when the lock is absent at the first look. All other doubt throws `uncertain`.
     func readLock() throws -> LockEvidence? {
         try requireCurrent()

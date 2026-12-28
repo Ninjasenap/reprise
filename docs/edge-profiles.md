@@ -26,7 +26,7 @@ Reprise cannot see which profile a window uses. One window therefore gets severa
 | The same in some workspaces | Linked in one of them, it gets the others with that choice |
 | Different, after a restart of Reprise | Is not linked until the user brings it forward |
 
-When a switch [opens Edge](resume-apps.md), it uses the workspace's chosen profile, with a new window. If that profile cannot be confirmed, or macOS has not yet been asked about the folder, nothing opens and a notice says why. Without a chosen profile, Edge opens as usual and Edge decides which profile to show. A notice says so once until Reprise restarts. A project's own Edge does not count as Edge being open.
+When a switch [opens Edge](resume-apps.md), it uses the workspace's chosen profile, with a new window. If that profile cannot be confirmed, or macOS has not yet been asked about the folder, nothing opens and a notice says why. Without a chosen profile, Edge opens as usual and Edge decides which profile to show. A notice says so once until Reprise restarts. A project's own Edge does not count as Edge being open, also when it has been running since before Reprise restarted. The lock in the project's profile identifies it. If the lock cannot be read with certainty, that Edge counts as the ordinary one, and nothing is opened or restored.
 
 Limits:
 

@@ -73,7 +73,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // A saved link is confirmed only after a signature check, when the command itself has returned.
         desktop.linkNotice = { [weak self] in self?.inform($0) }
         desktop.profileChoices = { [weak self] in (try? self?.profileController.load())?.links.mapValues(\.profile) }
-        LinkedCopies.isolated = { [weak self] in self?.desktop?.browser.isolatedProcesses ?? [] }
+        LinkedCopies.isolated = { [weak self] in
+            guard let desktop = self?.desktop else { return [] }
+            return desktop.browser.dedicatedProcesses(projects: desktop.book.projects.map(\.id))
+        }
         startAutomaticLinks()
         // Records which Edge processes were already running.
         _ = profileController

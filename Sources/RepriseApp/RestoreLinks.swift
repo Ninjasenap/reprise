@@ -67,11 +67,15 @@ enum LinkedCopies {
 
     static func running(_ bundleID: String) -> [NSRunningApplication] {
         ordinary(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID), of: bundleID,
-                 isolated: isolated(), pid: \.processIdentifier)
+                 isolated: isolated, pid: \.processIdentifier)
     }
 
-    static func ordinary<App>(_ all: [App], of bundleID: String, isolated: Set<pid_t>, pid: (App) -> pid_t) -> [App] {
-        LinkPolicy.isBrowser(bundleID) ? all.filter { !isolated.contains(pid($0)) } : all
+    /// Looks for project browsers only when Edge itself is concerned and running.
+    static func ordinary<App>(_ all: [App], of bundleID: String, isolated: () -> Set<pid_t>,
+                              pid: (App) -> pid_t) -> [App] {
+        guard LinkPolicy.isBrowser(bundleID), !all.isEmpty else { return all }
+        let isolated = isolated()
+        return all.filter { !isolated.contains(pid($0)) }
     }
 }
 

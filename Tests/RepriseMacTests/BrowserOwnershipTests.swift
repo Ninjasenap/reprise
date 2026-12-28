@@ -50,6 +50,18 @@ struct BrowserOwnershipTests {
         }
     }
 
+    /// A project browser that is still running after Reprise has restarted, next to the ordinary Edge.
+    @Test func findsProjectBrowsersFromBeforeARestart() throws {
+        try fixture { root in
+            let running = UUID(), closed = UUID(), damaged = UUID(), missing = UUID()
+            try profile(root, running, lock: "host-4242")
+            try profile(root, closed)
+            try profile(root, damaged, lock: "host-0")
+            #expect(Profile.dedicated(projects: [damaged, missing, closed, running], root: root) == [4242])
+            #expect(Profile.dedicated(projects: [damaged, missing, closed], root: root).isEmpty)
+        }
+    }
+
     @Test func skipsMissingProfilesWithoutCreatingThem() throws {
         try fixture { root in
             let projects = (0..<ProjectBook.maximumProjects).map { _ in UUID() }

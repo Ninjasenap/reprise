@@ -166,6 +166,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - Choose one profile in Alfa and Beta, another in Gamma and none in Delta, with Edge saved in all four. A window linked in Alfa gets Beta, but neither Gamma nor Delta. After a restart, nothing is linked until a window is brought forward.
 - Quit Edge and switch to each project. Alfa opens its chosen profile. Delta opens Edge as usual, with one notice until Reprise restarts. A missing profile opens nothing and says why.
 - Have two profiles open and link only one. The other is hidden with every switch and never linked by itself.
+- Leave a project's own Edge running and restart Reprise. The ordinary Edge must still be linked again, and opened if it is closed.
 - Unlink or place a project's own Edge window. The ordinary Edge's link and zone must not change.
 
 ## Edge profiles

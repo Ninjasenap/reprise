@@ -106,8 +106,8 @@ struct SaveOnLinkTests {
 
     @Test func onlyOneProcessIsTheOrdinaryEdge() {
         let all: [pid_t] = [1, 2, 3]
-        #expect(LinkedCopies.ordinary(all, of: "com.Microsoft.edgemac", isolated: [2, 3], pid: { $0 }) == [1])
-        #expect(LinkedCopies.ordinary(all, of: "test.synthetic", isolated: [2, 3], pid: { $0 }) == all)
+        #expect(LinkedCopies.ordinary(all, of: "com.Microsoft.edgemac", isolated: { [2, 3] }, pid: { $0 }) == [1])
+        #expect(LinkedCopies.ordinary(all, of: "test.synthetic", isolated: { [2, 3] }, pid: { $0 }) == all)
     }
 
     // MARK: Policy
