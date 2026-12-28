@@ -464,7 +464,7 @@ public final class ManagedWindow {
             let current = try self.dragFrame()
             try requireUndisturbed()
             return current
-        }, reposition: correct, resizeOnly: resizeOnly)
+        }, reposition: correct, resizeOnly: resizeOnly, focused: stillFocused)
         guard try !minimized() else { throw Failure.unconfirmed }
         // The minimized read can block, so the owner and input must still hold afterwards.
         try verifyWindowOwner()

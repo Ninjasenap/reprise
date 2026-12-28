@@ -60,6 +60,8 @@ For a one-time grid, try `Studio 26/37/37 i två rader`. Show the zone and row c
 
 When the first frame read starts after the pointer has moved, a secondary anchor may confirm motion for that same handle. Require a stable pointer through the initial read, strict subsequent translation and two equal release frames. Reject unrelated changes, resizes and input after mouse-up. Keep the first observed frame for undo. A late initial read cannot reconstruct an earlier unobserved position.
 
+After two identical displaced frames on a resize, the application may settle during the last writability check. If it has just reached the requested frame within the existing tolerance, skip the corrective write. Accept only the same valid frame on one fresh, independently guarded read with unchanged focus. Keep that actual frame for undo. Test exact and one-point rounded results, new input, lost owner, focus change, missing geometry and drift. Do not restart the delay budget.
+
 A missing position or size during a drop may be retried on the same focused handle within the existing time and attempt limits. A gap breaks consecutive-frame evidence. A malformed frame, size change, focus loss or new press aborts. A complete intervening click also invalidates a delayed manual learning observation.
 
 A focused resize may request the same accessibility top-left yet leave the window at its old bottom-left. Only two exact initial observations of the old bottom-left with the requested new size permit one position correction. Require a height change. Recheck writability, focus, exact frame, owner, display and input before writing. A gap, different frame or lost focus must disarm the correction. Never repeat the size write or return an unconfirmed placement.

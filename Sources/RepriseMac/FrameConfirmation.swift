@@ -17,10 +17,16 @@ enum FrameConfirmation {
     /// 155 ms in total. A correction restarts it once, so all pauses stay within 310 ms.
     private static let backoff: [TimeInterval] = [0.005, 0.010, 0.015, 0.025, 0.040, 0.060]
 
+    /// Abort the pending origin write. A matching preflight alone cannot confirm a placement.
+    private struct LateMatch: Error {
+        let receipt: CGRect
+    }
+
     /// Some windows keep the AppKit bottom-left when a resize should keep the AX top-left.
     /// Only this exact displacement can justify a position write that was not initially needed.
     struct ResizeCorrection {
         let displaced: CGRect
+        private let target: CGRect
 
         init?(from original: CGRect, to target: CGRect, focused: () -> Bool) {
             let displaced = CGRect(origin: original.origin, size: target.size)
@@ -28,14 +34,18 @@ enum FrameConfirmation {
                   original.minX == target.minX, original.maxY == target.maxY,
                   original.height != target.height, focused() else { return nil }
             self.displaced = displaced
+            self.target = target
         }
 
         /// Writability and focus can block. Require the exact displacement again before writing.
+        @MainActor
         func verify(writable: () throws -> Void, focused: () -> Bool,
                     read: () throws -> CGRect?) throws {
             try writable()
             guard focused(), let fresh = try read(), DragRelease.valid(fresh),
-                  fresh == displaced, focused() else { throw Failure.unconfirmed }
+                  fresh == displaced || ManagedWindow.matches(fresh, target),
+                  focused() else { throw Failure.unconfirmed }
+            if fresh != displaced { throw LateMatch(receipt: fresh) }
         }
     }
 
@@ -48,11 +58,13 @@ enum FrameConfirmation {
     ///     consecutive equal frames show the requested size at the wrong origin. The caller must
     ///     revalidate the display, window owner and pointer input before writing.
     ///   - resizeOnly: When supplied, both initial samples must show the exact displacement.
+    ///   - focused: Rechecked around a final read when the resize completes before correction.
     static func settle(
         target: CGRect,
         read: () throws -> CGRect?,
         reposition: (() throws -> Void)?,
         resizeOnly: ResizeCorrection? = nil,
+        focused: () -> Bool = { false },
         pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     ) throws -> CGRect {
         guard DragRelease.valid(target) else { throw Failure.invalidTarget }
@@ -71,7 +83,16 @@ enum FrameConfirmation {
                 if let correct = correction, frame == previous,
                    ManagedWindow.needsReposition(frame, target: target) {
                     correction = nil
-                    try correct()
+                    do {
+                        try correct()
+                    } catch let late as LateMatch {
+                        // The resize finished during preflight. Confirm once with the normal
+                        // owner and input guards. Any drift or gap ends the attempt.
+                        guard resizeOnly != nil, ManagedWindow.matches(late.receipt, target),
+                              focused(), let fresh = try read(), DragRelease.valid(fresh),
+                              fresh == late.receipt, focused() else { throw Failure.unconfirmed }
+                        return fresh
+                    }
                     // Sample the corrected origin immediately with a fresh pause budget.
                     attempt = 0
                     previous = nil
