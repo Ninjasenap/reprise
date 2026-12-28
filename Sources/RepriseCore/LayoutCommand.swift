@@ -8,16 +8,31 @@ package enum LayoutCommand {
     private static let maximumBytes = 512
     private static let forbidden = CharacterSet.controlCharacters.union(.newlines)
 
-    /// Claims anything that starts like a layout command, even when `parse` would reject it.
+    /// A valid save command and its display target.
+    package struct Request: Equatable, Sendable {
+        package let template: ZoneTemplate
+        /// True only when "här" explicitly targets the current display.
+        package let currentDisplay: Bool
+    }
+
+    /// Claims anything that starts like a layout command, even when `request` would reject it.
     package static func recognizes(_ text: String) -> Bool {
         payload(text, gap: { $0.properties.isWhitespace || forbidden.contains($0) }) != nil
     }
 
-    /// Returns a template only when the whole text is a valid command.
+    /// Default layouts only. Reject explicit display targets to avoid silently discarding them.
     package static func parse(_ text: String) -> ZoneTemplate? {
+        guard let request = Self.request(text), !request.currentDisplay else { return nil }
+        return request.template
+    }
+
+    /// Returns the template and its target only when the whole text is a valid command.
+    package static func request(_ text: String) -> Request? {
         guard isPlainAndBounded(text),
-              var rest = payload(text, gap: { $0 == " " }), rest.first == " ",
-              let (widths, rows) = takeGrid(from: &rest) else { return nil }
+              var rest = payload(text, gap: { $0 == " " }), rest.first == " " else { return nil }
+        // The target is only recognized between "layout" and the widths.
+        let currentDisplay = take("här", from: &rest)
+        guard let (widths, rows) = takeGrid(from: &rest) else { return nil }
 
         let name: String
         if take("som", from: &rest) {
@@ -28,7 +43,8 @@ package enum LayoutCommand {
             let label = ratio(widths)
             name = rows == 2 ? "\(label) · 2" : label
         }
-        return try? ZoneTemplate(name: name, widths: widths, rows: rows)
+        guard let template = try? ZoneTemplate(name: name, widths: widths, rows: rows) else { return nil }
+        return Request(template: template, currentDisplay: currentDisplay)
     }
 
     /// Returns an unsaved template when the whole suffix is widths and optional rows.

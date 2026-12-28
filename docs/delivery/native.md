@@ -77,6 +77,8 @@ Open search with Hyper + E or Hyper + F and type `Spara layout 26/37/37 som För
 
 Return opens a numbered preview. Confirm to save the template and set the active workspace's default. Replacing a named layout needs its own explicit choice. Existing display overrides remain in effect. Use **Följ arbetsytans standard** in the display submenu to use the default on a particular screen. Saving moves no windows. Use **Ångra AI-ändring…** under **Konfigurera med AI** before another edit, switch or quit to undo the setting.
 
+For a single display, type `Spara layout här 26/37/37 som Fördelning` or choose **Skriv en layout för den här skärmen…**. Search opened by a shortcut targets the display under the pointer when search opened. The menu uses the display selected for its layout commands. Check the name in the preview. The change affects that display and the workspace's saved list. Other display overrides and the workspace default stay as they were.
+
 An invalid layout stays in the editor. If a workspace name also matches the command, use the arrows to select the workspace explicitly. Typing `Studio 26/37/37` still asks for one-time placement.
 
 ### Save and restore window positions
@@ -124,6 +126,8 @@ printf '%s\n' '{"version":1,"project":"ABCDEF01-2345-4678-9ABC-DEF012345678","re
 ```
 
 The example UUID is synthetic. For a real proposal, use only a project ID and revision shared for that purpose. Keep private data out of shell history. Use the actual usable width and height in points. The response has status `preview`, requires approval and numbers zones from the top left. The middle zone in the example starts at x = 1331 and is 1895 points wide. Only the nested `proposal` object belongs in **Granska förslag för aktiv arbetsyta…**. The app validates it again, including revision, scope and template capacity, before local approval. A preview grants no access to the app.
+
+With the same six request fields, `Spara layout här 26/37/37 som Fördelning` adds `"display":"current"` to the proposed change. The offline preview never resolves this alias. The display is selected and verified locally when reviewing the proposal.
 
 Input is limited to 4096 bytes including any trailing whitespace. Commands are limited to 512 UTF-8 bytes. Both dimensions are integers from 1 to 65536. Extra or duplicate fields, invalid ratios, invisible controls and cells smaller than one point fail. Invalid input returns `invalid` and exit 65 without echoing input. Extra arguments exit 64. I/O errors exit 74. No connected agent, automatic approval or remote apply endpoint is involved.
 

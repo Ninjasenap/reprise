@@ -26,7 +26,7 @@ struct TemporaryGridReviewTests {
         let palette = ProjectPalette()
         defer { palette.cancel() }
         let items = try makeBook().projects.map { DialItem(project: $0, apps: []) }
-        var layouts: [ZoneTemplate] = []
+        var layouts: [LayoutCommand.Request] = []
         var selected: [String] = []
         let session = palette.prepareForTesting(items: items, layout: { layouts.append($0) },
                                                 selected: { selected.append($0) })

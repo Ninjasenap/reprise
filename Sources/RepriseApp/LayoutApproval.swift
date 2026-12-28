@@ -8,16 +8,20 @@ extension AppDelegate {
         case screen = "Skärmen kunde inte identifieras. Kontrollera att den är ansluten och försök igen."
         case size = "Layouten passar inte på den här skärmen."
         case full = "Arbetsytan har redan 12 sparade layouter. Välj ett befintligt namn om du vill ersätta en av dem."
+        case displayFull = "Arbetsytan har redan egna layouter för 8 skärmar. Välj Följ arbetsytans standard i Layout på en av dem och försök igen."
         case unchanged = "Layouten är redan sparad och används som standard i arbetsytan."
+        case unchangedDisplay = "Layouten är redan sparad och används på den här skärmen."
         case invalid = "Layouten kunde inte förberedas. Inget har sparats."
         var errorDescription: String? { rawValue }
     }
 
-    /// Review a layout for the active workspace and save it only after explicit approval.
-    func previewLayout(_ template: ZoneTemplate, on screen: NSScreen, expected: Int64) throws {
+    /// Review a layout for the active workspace, or only its current display, and
+    /// save it only after explicit approval.
+    func previewLayout(_ request: LayoutCommand.Request, on screen: NSScreen, expected: Int64) throws {
         guard desktop != nil, !opening, !modal else { throw LayoutApprovalProblem.busy }
         guard desktop.revision == expected else { throw Desktop.Problem.changed }
 
+        let template = request.template
         let project = desktop.active
         let options = project.options
         let visit = desktop.visit
@@ -29,31 +33,62 @@ extension AppDelegate {
         let frame = screen.frame
         let area = screen.visibleFrame
 
-        guard options.custom != template || !options.saved.contains(template) else {
-            throw LayoutApprovalProblem.unchanged
+        // An explicit display request must never fall back to the workspace default.
+        let display: ConfigurationDisplay?
+        if request.currentDisplay {
+            guard let captured = ConfigurationDisplay.capture(screen, generation: generation),
+                  captured.id.uuidString == key, captured.area == area, captured.frame == frame else {
+                throw LayoutApprovalProblem.screen
+            }
+            try captured.verify(generation: generation)
+            display = captured
+        } else {
+            display = nil
+        }
+        let displayKey = display?.id.uuidString
+        let override = key.flatMap { options.byDisplay[$0] }
+
+        let current = display == nil ? options.custom : override
+        guard current != template || !options.saved.contains(template) else {
+            throw display == nil ? LayoutApprovalProblem.unchanged : LayoutApprovalProblem.unchangedDisplay
         }
         let existing = options.saved.first { $0.name.lowercased() == template.name.lowercased() }
         guard existing != nil || options.saved.count < 12 else { throw LayoutApprovalProblem.full }
+        guard display == nil || override != nil || options.byDisplay.count < 8 else {
+            throw LayoutApprovalProblem.displayFull
+        }
         let replaced: ZoneTemplate? = existing == template ? nil : existing
 
         guard let preview = LayoutPreview(project: project.id, revision: expected, template: template,
-                                          width: area.width, height: area.height) else {
+                                          width: area.width, height: area.height,
+                                          currentDisplay: request.currentDisplay) else {
             throw LayoutApprovalProblem.size
         }
         let plan: ConfigurationProposal
         do {
-            plan = try desktop.previewConfiguration(preview.proposalData(), only: project.id)
+            plan = try desktop.previewConfiguration(preview.proposalData(), only: project.id,
+                                                    currentDisplay: display?.id)
         } catch Desktop.Problem.invalidProposal {
             throw LayoutApprovalProblem.invalid
         }
         // The dialog must describe exactly what the plan would store.
-        guard let result = plan.after.projects.first(where: { $0.id == project.id }),
-              result.options.custom == template, result.options.saved.contains(template) else {
+        guard plan.boundDisplay == display?.id,
+              let result = plan.after.projects.first(where: { $0.id == project.id }),
+              result.options.saved.contains(template) else {
             throw LayoutApprovalProblem.invalid
         }
+        if let displayKey {
+            var intended = options.byDisplay
+            intended[displayKey] = template
+            guard result.options.byDisplay == intended, result.options.custom == options.custom else {
+                throw LayoutApprovalProblem.invalid
+            }
+        } else {
+            guard result.options.custom == template else { throw LayoutApprovalProblem.invalid }
+        }
 
-        let override = key.flatMap { options.byDisplay[$0] }
-        let alert = Self.layoutAlert(template, project: project, replaced: replaced, override: override, area: area.size)
+        let alert = Self.layoutAlert(template, project: project, replaced: replaced, override: override,
+                                     area: area.size, displayName: display?.name)
         guard withDialog({ alert.runModal() == .alertFirstButtonReturn }) == true else { return }
 
         guard desktop != nil, !opening, desktop.revision == expected, desktop.visit == visit,
@@ -62,24 +97,41 @@ extension AppDelegate {
             throw Desktop.Problem.changed
         }
         try desktop.confirmCatalogue()
-        try desktop.applyConfiguration(plan)
-        inform(override == nil ? "Standard sparad · " + template.name
-            : "Standard sparad · Skärmen har egen layout")
+        try display?.verify(generation: displayGeneration)
+        try desktop.applyConfiguration(plan, verifiedDisplay: display?.id)
+        if display != nil {
+            inform("Sparad för skärmen · " + template.name)
+        } else {
+            inform(override == nil ? "Standard sparad · " + template.name
+                : "Standard sparad · Skärmen har egen layout")
+        }
     }
 
     static func layoutAlert(_ template: ZoneTemplate, project: ProjectBook.Project,
-                            replaced: ZoneTemplate?, override: ZoneTemplate?, area: CGSize) -> NSAlert {
+                            replaced: ZoneTemplate?, override: ZoneTemplate?, area: CGSize,
+                            displayName: String? = nil) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = replaced == nil ? .informational : .warning
         let name = ConfigurationReview.quotedName(template.name)
-        alert.messageText = replaced == nil
-            ? "Spara layouten \(name) som standard?"
-            : "Ersätt den sparade layouten \(name)?"
-        alert.informativeText = Self.approvalText(template, project: project, replaced: replaced,
-                                                  override: override)
+        let approveTitle: String
+        if let displayName {
+            alert.messageText = replaced == nil
+                ? "Spara layouten \(name) för den här skärmen?"
+                : "Ersätt den sparade layouten \(name) för den här skärmen?"
+            alert.informativeText = Self.displayApprovalText(template, project: project, replaced: replaced,
+                                                             override: override, displayName: displayName)
+            approveTitle = replaced == nil ? "Spara för skärmen" : "Ersätt och spara för skärmen"
+        } else {
+            alert.messageText = replaced == nil
+                ? "Spara layouten \(name) som standard?"
+                : "Ersätt den sparade layouten \(name)?"
+            alert.informativeText = Self.approvalText(template, project: project, replaced: replaced,
+                                                      override: override)
+            approveTitle = replaced == nil ? "Spara som standard" : "Ersätt och spara"
+        }
         alert.accessoryView = LayoutDiagram(template: template, width: area.width, height: area.height)
 
-        let approve = alert.addButton(withTitle: replaced == nil ? "Spara som standard" : "Ersätt och spara")
+        let approve = alert.addButton(withTitle: approveTitle)
         let decline = alert.addButton(withTitle: "Avbryt")
         decline.keyEquivalent = "\u{1b}"
         // The request can arrive while the user is typing, so Return must never approve it.
@@ -110,6 +162,33 @@ extension AppDelegate {
             lines.append("\nDen här skärmen behåller \(layoutDetails(override)). Välj Följ arbetsytans standard i Layout för att använda den nya här.")
         }
         lines.append("\nInga fönster flyttas. Du kan ångra under Konfigurera med AI fram till nästa ändring, byte av arbetsyta eller avslut.")
+        return lines.joined(separator: "\n")
+    }
+
+    private static func displayApprovalText(_ template: ZoneTemplate, project: ProjectBook.Project,
+                                            replaced: ZoneTemplate?, override: ZoneTemplate?,
+                                            displayName: String) -> String {
+        let prior = override ?? project.template(for: nil)
+        var lines = [
+            "Endast skärmen  \(ConfigurationReview.quotedName(displayName))",
+            "Arbetsyta  \(ConfigurationReview.quotedName(project.name))",
+            "Nu på skärmen  \(layoutDetails(prior))",
+            "Ny på skärmen  \(layoutDetails(template))"
+        ]
+        if let replaced {
+            lines.append("Skriver över  \(layoutDetails(replaced))")
+        }
+        if let override, override != template, override.presetLayout == nil,
+           !project.options.saved.contains(override) {
+            lines.append("Skärmens nuvarande layout är inte sparad separat och ersätts.")
+        }
+        if replaced == nil {
+            lines.append("\nLayouten sparas i arbetsytans gemensamma lista.")
+        } else {
+            lines.append("\nDen sparade layouten med samma namn ersätts i arbetsytans gemensamma lista.")
+        }
+        lines.append("Arbetsytans standard och andra skärmars layouter ändras inte.")
+        lines.append("\nInga fönster flyttas. Ångra under Konfigurera med AI före nästa ändring, byte av arbetsyta eller avslut.")
         return lines.joined(separator: "\n")
     }
 

@@ -4,13 +4,16 @@ import RepriseMac
 import UniformTypeIdentifiers
 
 extension AppDelegate {
-    func recall(initial: String = "") {
+    func recall(initial: String = "", on requestedScreen: NSScreen? = nil) {
         if palette.visible { palette.cancel(); return }
         guard !modal else { return }
         guard !opening else { inform("En arbetsyta öppnas redan."); return }
         // An unresponsive foreground app must not hold up the first keystroke.
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
-                ?? NSScreen.main else { return }
+        guard let screen = requestedScreen ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+                ?? NSScreen.main, NSScreen.screens.contains(screen) else {
+            inform("Skärmen har ändrats. Öppna sökningen igen.")
+            return
+        }
         drag.cancel()
         dial.cancel()
         notice.hide()
@@ -18,14 +21,14 @@ extension AppDelegate {
         let visit = desktop.visit
         let generation = displayGeneration
         palette.show(items: desktop.items(display: screen.repriseKey, refresh: false),
-                     screen: screen, initial: initial, layout: { [weak self] template in
+                     screen: screen, initial: initial, layout: { [weak self] request in
             Task { @MainActor [weak self] in
                 guard let self, !self.palette.visible, !self.dial.visible, !self.modal else { return }
                 self.perform {
                     guard self.desktop.visit == visit, self.displayGeneration == generation else {
                         throw Desktop.Problem.changed
                     }
-                    try self.previewLayout(template, on: screen, expected: revision)
+                    try self.previewLayout(request, on: screen, expected: revision)
                 }
             }
         }) { [weak self] request in

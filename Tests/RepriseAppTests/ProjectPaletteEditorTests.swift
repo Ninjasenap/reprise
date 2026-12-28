@@ -239,21 +239,26 @@ extension ProjectPaletteEditorTests {
         let items = try ProjectBook(names: ["Planering Å", "Kvartal"]).projects.map { DialItem(project: $0, apps: []) }
         let cases: [(request: String, name: String, columns: Int, rows: Int)] = [
             ("Spara layout 26/37/37 i två rader som Planering Å", "Planering Å", 3, 2),
-            ("Skapa layout 50/50 som Kvartal", "Kvartal", 2, 1)
+            ("Skapa layout 50/50 som Kvartal", "Kvartal", 2, 1),
+            ("Spara layout här 26/37/37 som Skärm Å", "Skärm Å", 3, 1)
         ]
         for example in cases {
             var selected: [String] = []
             var layouts: [ZoneTemplate] = []
             var current: Session?
-            let session = palette.prepareForTesting(items: items, layout: { template in
+            let session = palette.prepareForTesting(items: items, layout: { request in
                 // The session must already be torn down when the callback runs.
                 if let current { self.expectClosed(current) } else { Issue.record("Layout committed before Return") }
-                layouts.append(template)
+                #expect(request.currentDisplay == example.request.contains(" här "))
+                layouts.append(request.template)
             }, selected: { selected.append($0) })
             current = session
             let editor = try focus(session)
             type(example.request, into: editor)
             #expect(session.field.stringValue == example.request)
+            let scope = example.request.contains(" här ") ? "Endast den här skärmen" : "Arbetsytans standard"
+            let root = try #require(session.panel.contentView)
+            #expect(labels(in: root).contains { $0.contains(scope) })
             #expect(session.table.selectedRow == -1)
             #expect(layouts.isEmpty)
 
@@ -273,7 +278,7 @@ extension ProjectPaletteEditorTests {
         let items = try ProjectBook(names: ["Planering"]).projects.map { DialItem(project: $0, apps: []) }
         var selected: [String] = []
         var layouts: [ZoneTemplate] = []
-        let session = palette.prepareForTesting(items: items, layout: { layouts.append($0) },
+        let session = palette.prepareForTesting(items: items, layout: { layouts.append($0.template) },
                                                 selected: { selected.append($0) })
         let editor = try focus(session)
         let malformed = "Spara layout 26/37/30 som Planering"
@@ -308,7 +313,7 @@ extension ProjectPaletteEditorTests {
 
         var selected: [String] = []
         var layouts: [ZoneTemplate] = []
-        let reopened = palette.prepareForTesting(items: items, layout: { layouts.append($0) },
+        let reopened = palette.prepareForTesting(items: items, layout: { layouts.append($0.template) },
                                                  selected: { selected.append($0) })
         let editor = try focus(reopened)
         #expect(editor.string.isEmpty)

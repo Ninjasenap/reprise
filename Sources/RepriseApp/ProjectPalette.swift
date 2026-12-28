@@ -80,7 +80,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     private var command = false
     private var temporaryGrid: ZoneTemplate?
     private var onSelect: ((String) -> Void)?
-    private var onLayout: ((ZoneTemplate) -> Void)?
+    private var onLayout: ((LayoutCommand.Request) -> Void)?
     private var editingLayout = false
     private var focusTask: Task<Void, Never>?
     private var text: String { field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -92,7 +92,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     }
 
     func show(items: [DialItem], screen: NSScreen, initial: String = "",
-              layout: ((ZoneTemplate) -> Void)? = nil, selected: @escaping (String) -> Void) {
+              layout: ((LayoutCommand.Request) -> Void)? = nil, selected: @escaping (String) -> Void) {
         if visible { cancel(); return }
         finish(nil)
         guard !items.isEmpty else { NSSound.beep(); return }
@@ -119,7 +119,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
 
     func cancel() { finish(nil) }
 
-    private func begin(items: [DialItem], initial: String, layout: ((ZoneTemplate) -> Void)?,
+    private func begin(items: [DialItem], initial: String, layout: ((LayoutCommand.Request) -> Void)?,
                        selected: @escaping (String) -> Void) {
         self.items = items
         onSelect = selected
@@ -130,7 +130,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
 
     #if DEBUG
     /// Exercise AppKit editing without ordering a panel over the user's applications.
-    func prepareForTesting(items: [DialItem], initial: String = "", layout: ((ZoneTemplate) -> Void)? = nil,
+    func prepareForTesting(items: [DialItem], initial: String = "", layout: ((LayoutCommand.Request) -> Void)? = nil,
                            selected: @escaping (String) -> Void)
         -> (field: NSTextField, table: NSTableView, panel: NSPanel) {
         finish(nil)
@@ -264,11 +264,11 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         // A literal workspace name may itself end in a valid grid. Never label an ambiguity as a layout.
         temporaryGrid = reading?.requests.count == 1 ? reading?.requests.first?.template : nil
         if editingLayout {
-            if let layout = LayoutCommand.parse(field.stringValue) {
+            if let layout = LayoutCommand.request(field.stringValue)?.template {
                 let columns = layout.widths.map { "\($0) %" }.joined(separator: "  ·  ")
                 empty.stringValue = columns + (layout.rows == 2 ? "     Två rader" : "     En rad")
             } else {
-                empty.stringValue = "Prova Spara layout 26/37/37 som Fördelning"
+                empty.stringValue = "Spara layout 26/37/37   ·   Spara layout här 26/37/37"
             }
         } else {
             empty.stringValue = "Ingen träff än. Skriv hela namnet på arbetsytan."
@@ -286,9 +286,13 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
 
     private func updateFooter() {
         if editingLayout && table.selectedRow < 0 {
-            let ready = LayoutCommand.parse(field.stringValue) != nil
-            let action = ready ? "Retur förhandsvisar layouten"
-                : "1 eller 2 rader · 2 till 6 kolumner · Minst 10 % var · Totalt 100 %"
+            let action: String
+            if let request = LayoutCommand.request(field.stringValue) {
+                action = request.currentDisplay ? "Endast den här skärmen · Retur förhandsvisar"
+                    : "Arbetsytans standard · Retur förhandsvisar"
+            } else {
+                action = "1 eller 2 rader · 2 till 6 kolumner · Minst 10 % var · Totalt 100 %"
+            }
             footer.stringValue = action + (rows.isEmpty ? "  ·  Esc stänger" : "  ·  Pil ned väljer arbetsyta")
             return
         }
@@ -326,12 +330,12 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
             finish(rows[table.selectedRow].project.name)
         } else if editingLayout {
             // A malformed layout must never fall back to opening a matching project.
-            guard let template = LayoutCommand.parse(field.stringValue), let preview = onLayout else {
+            guard let request = LayoutCommand.request(field.stringValue), let preview = onLayout else {
                 updateFooter()
                 return
             }
             finish(nil)
-            preview(template)
+            preview(request)
         } else if command { finish(text) } else { NSSound.beep() }
     }
 

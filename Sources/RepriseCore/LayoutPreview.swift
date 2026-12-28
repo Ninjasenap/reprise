@@ -28,7 +28,8 @@ package struct LayoutPreview: Encodable, Sendable {
     private let proposal: Proposal
     private let zones: [Zone]
 
-    package init?(project: UUID, revision: Int64, template: ZoneTemplate, width: CGFloat, height: CGFloat) {
+    package init?(project: UUID, revision: Int64, template: ZoneTemplate, width: CGFloat, height: CGFloat,
+                  currentDisplay: Bool = false) {
         // Range checks also reject NaN and infinity.
         let usable: ClosedRange<CGFloat> = 1...65_536
         guard revision > 0, template.presetLayout == nil,
@@ -39,13 +40,15 @@ package struct LayoutPreview: Encodable, Sendable {
               frames.allSatisfy({ $0.width >= 1 && $0.height >= 1 }) else { return nil }
 
         self.template = template
-        proposal = Proposal(revision: revision, changes: [[
+        var change: [String: String] = [
             "op": "zones",
             "id": project.uuidString,
             "name": template.name,
             "widths": template.widths.map { String($0) }.joined(separator: "/"),
             "rows": String(template.rows)
-        ]])
+        ]
+        if currentDisplay { change["display"] = "current" }
+        proposal = Proposal(revision: revision, changes: [change])
         zones = frames.enumerated().map { offset, frame in
             // AppKit frames grow upwards, so flip them to a top origin.
             Zone(index: offset + 1, x: frame.minX, y: height - frame.maxY,
@@ -54,9 +57,10 @@ package struct LayoutPreview: Encodable, Sendable {
     }
 
     package init?(_ request: LayoutPreviewRequest) {
-        guard let template = LayoutCommand.parse(request.command) else { return nil }
-        self.init(project: request.project, revision: request.revision, template: template,
-                  width: CGFloat(request.width), height: CGFloat(request.height))
+        guard let command = LayoutCommand.request(request.command) else { return nil }
+        self.init(project: request.project, revision: request.revision, template: command.template,
+                  width: CGFloat(request.width), height: CGFloat(request.height),
+                  currentDisplay: command.currentDisplay)
     }
 
     /// The exact change set that `ConfigurationProposal` accepts for local approval.
