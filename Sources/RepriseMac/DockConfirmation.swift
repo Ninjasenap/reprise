@@ -105,6 +105,11 @@ private final class DockTicket {
         self.read = read
     }
 
+    fileprivate func joinBatch(_ count: Int, at now: ContinuousClock.Instant) {
+        guard outcome == nil, !sampled else { return }
+        progress.accountForBatch(count, at: now)
+    }
+
     fileprivate func poll(batchSize: Int, now: () -> ContinuousClock.Instant) {
         guard outcome == nil else { return }
         if !sampled { progress.accountForBatch(batchSize, at: now()) }
@@ -151,10 +156,25 @@ final class DockConfirmationQueue {
         let ticket = DockTicket(progress: .init(target: target, writtenAt: now(), outstanding: entries.count),
                                 verifyOwner: verifyOwner, read: read)
         entries.append(Entry(ticket: ticket))
+        // Requests issued together share the longer deadline, even if the first sample comes late.
+        for entry in entries { entry.ticket?.joinBatch(entries.count, at: now()) }
         return DockFinish {
             try self.wait(for: ticket)
             // A previous waiter may already have sampled this ticket twice.
             try ticket.verifyOwner()
+        }
+    }
+
+    /// Runs a check that only reads. An app that is animating one window into the Dock may not answer
+    /// questions about its other windows. If it was busy, let the changes already issued finish, then
+    /// ask once more. Their outcomes stay with their own waiters.
+    func retryingWhileBusy<T>(busy: () -> Bool, _ check: () throws -> T) throws -> T {
+        do { return try check() } catch {
+            prune()
+            let pending = entries.compactMap(\.ticket)
+            guard busy(), !pending.isEmpty else { throw error }
+            for ticket in pending { try? wait(for: ticket) }
+            return try check()
         }
     }
 
