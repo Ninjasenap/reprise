@@ -118,20 +118,20 @@ package final class WindowDock {
         #if DEBUG
         lastWriteDuration = nil
         #endif
-        try verify(verifyOwner)
-        guard try sample(kAXRoleAttribute) as? String == kAXWindowRole,
-              let minimized = try boolean(kAXMinimizedAttribute) else { throw DockConfirmation.Failure.invalidValue }
-        if minimized == value {
-            try validateUnchanged(minimized: minimized)
-            return false
-        }
-        var writable = DarwinBoolean(false)
-        guard AXUIElementIsAttributeSettable(element, kAXMinimizedAttribute as CFString, &writable) == .success,
-              writable.boolValue, let subrole = try sample(kAXSubroleAttribute) as? String,
-              let full = try boolean("AXFullScreen"),
-              policy.permits(minimizing: value, isMinimized: minimized, subrole: subrole, fullScreen: full),
-              try boolean(kAXMinimizedAttribute) == minimized else { throw DockConfirmation.Failure.invalidValue }
-        return true
+        let needed = try DockPreflight.needsWrite(
+            value,
+            policy: policy,
+            verify: { try self.verify(verifyOwner) },
+            copy: { batch(DockPreflight.attributes) },
+            legacy: single,
+            writable: {
+                var settable = DarwinBoolean(false)
+                let status = AXUIElementIsAttributeSettable(
+                    self.element, kAXMinimizedAttribute as CFString, &settable)
+                return status == .success && settable.boolValue
+            })
+        if !needed { try validateUnchanged(minimized: value) }
+        return needed
     }
 
     /// A visible window is inconclusive while our own unconfirmed hide may still land.
@@ -155,28 +155,19 @@ package final class WindowDock {
     }
 
     private func readState(restoring: Bool) throws -> Bool? {
-        guard let role = try sample(kAXRoleAttribute) else { return nil }
-        guard role as? String == kAXWindowRole else { throw DockConfirmation.Failure.invalidValue }
-        let result = try boolean(kAXMinimizedAttribute)
-        if result == false && restoring {
-            // AppKit may update the subrole after the Dock reports visible.
-            guard try sample(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
-                  try boolean("AXFullScreen") == false else { return nil }
-        }
-        return result
+        try DockReadback.read(restoring: restoring, copy: batch, legacy: single)
     }
 
-    private func sample(_ key: String) throws -> CFTypeRef? {
+    private func batch(_ attributes: [String]) -> (AXError, CFArray?) {
+        var values: CFArray?
+        let status = AXUIElementCopyMultipleAttributeValues(
+            element, attributes as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &values)
+        return (status, values)
+    }
+
+    private func single(_ key: String) -> (AXError, CFTypeRef?) {
         var raw: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(element, key as CFString, &raw)
-        return try DockConfirmation.sample(status, raw)
-    }
-
-    private func boolean(_ key: String) throws -> Bool? {
-        guard let raw = try sample(key) else { return nil }
-        guard CFGetTypeID(raw) == CFBooleanGetTypeID(), let flag = raw as? Bool else {
-            throw DockConfirmation.Failure.invalidValue
-        }
-        return flag
+        return (status, raw)
     }
 }
