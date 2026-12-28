@@ -330,6 +330,7 @@ enum DragCheck {
         let before = child.frames[0]
 
         let own = getpid()
+        let began = ProcessInfo.processInfo.systemUptime
         let box = Box()
         let aside = CGPoint(x: other.frames[0].midX, y: top - other.frames[0].minY - 60)
         guard scenario.click?.other != true || topmost(aside) == other.numbers[0] else { throw Failure.covered(scenario.name) }
@@ -342,10 +343,12 @@ enum DragCheck {
         guard let seen = box.value else { return "no result" }
         // Keep a slow app slow until the drop, so confirmation meets the same delay.
         pump(1.8) { scenario.drops ? !drops().isEmpty : true }
-        if seen.interrupted { return "interrupted" }
         try child.send("s 0")
         // Leave time for a wrong or second placement.
-        pump(0.3)
+        pump(0.5)
+        // The system reports hardware input up to half a second late. A real mouse event also clears the
+        // posted Shift, which looks like a flicker, so look again before judging the result.
+        if seen.interrupted || idle() < ProcessInfo.processInfo.systemUptime - began { return "interrupted" }
 
         let expected = scenario.grab == .title
         let wrong = seen.visible.filter { !$0.shift && $0.shown }.count
