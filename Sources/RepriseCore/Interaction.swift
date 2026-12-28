@@ -7,25 +7,12 @@ public enum ZoneLayout: String, Codable, Sendable, CaseIterable {
         ZoneLayout.focus.frames(in: frame)
     }
 
-    /// Left to right in display points. Round shared offsets once, before translation.
     public func frames(in frame: CGRect) -> [CGRect] {
-        let cuts: [CGFloat]
-        switch self {
-        case .focus: cuts = [0.3, 0.7]
-        case .thirds: cuts = [1 / 3, 2 / 3]
-        case .halves: cuts = [0.5]
-        }
-        guard !frame.isInfinite, !frame.isEmpty, frame.size.width >= CGFloat(cuts.count + 1),
-              frame.size.height > 0 else { return [] }
-        let edges = [frame.minX] + cuts.map { frame.minX + ($0 * frame.width).rounded() } + [frame.maxX]
-        return zip(edges, edges.dropFirst()).map { x, end in
-            CGRect(x: x, y: frame.minY, width: end - x, height: frame.height)
-        }
+        ZoneTemplate.preset(self).frames(in: frame)
     }
 
-    /// Half-open intervals assign every shared edge to the zone on its right.
     public func target(at point: CGPoint, in frame: CGRect) -> CGRect? {
-        frames(in: frame).first { $0.contains(point) }
+        ZoneTemplate.preset(self).target(at: point, in: frame)
     }
 }
 
@@ -38,22 +25,30 @@ public struct ZoneDrag: Sendable {
     }
 
     private let originalFrame: CGRect
-    private let layout: ZoneLayout
-    private var shortcut: ZoneLayout?
+    private let template: ZoneTemplate
+    private var shortcut: ZoneTemplate?
     private var finished = false
 
     public init(originalFrame: CGRect, layout: ZoneLayout = .focus) {
+        self.init(originalFrame: originalFrame, template: .preset(layout))
+    }
+
+    public init(originalFrame: CGRect, template: ZoneTemplate) {
         self.originalFrame = originalFrame
-        self.layout = layout
+        self.template = template
     }
 
     public mutating func latch(_ layout: ZoneLayout) {
-        if !finished { shortcut = layout }
+        latch(.preset(layout))
+    }
+
+    public mutating func latch(_ template: ZoneTemplate) {
+        if !finished { shortcut = template }
     }
 
     public func preview(at point: CGPoint, in frame: CGRect, modifierOnly: Bool) -> CGRect? {
         guard !finished, shortcut != nil || modifierOnly else { return nil }
-        return (shortcut ?? layout).target(at: point, in: frame)
+        return (shortcut ?? template).target(at: point, in: frame)
     }
 
     public mutating func cancel() {

@@ -1,32 +1,68 @@
 # Native development build
 
-## What works together
+This guide covers the source changes after `f1912f4`. The installed diagnostics below cover earlier builds. The current changes still need an installed test.
 
-The SwiftPM product `Reprise` is an accessory app. Its status menu manages up to twelve workspaces. Krans displays up to eight projects or two pages of six for a larger catalogue. An outlined sector previews its name. Keeping the pointer still for 420 ms displays Kompass alongside it, showing app names and the preferred layout. A check mark marks the active workspace. The preview contains no document titles or web addresses.
+## Choose a workspace
 
-| Command | Action |
+`Reprise` is a SwiftPM menu bar app for up to twelve workspaces. A new catalogue starts with six empty workspaces. Krans shows up to eight projects on one page. Larger catalogues use two pages with up to six each. An outlined sector previews its name, and a check mark identifies the active workspace. Use **Tillbaka till…** in the status menu to revisit the previous workspace.
+
+When space permits, Kompass appears beside Krans after a pause of 420 ms by default. It shows linked app names and the layout for that display. You can select a workspace without waiting. Kompass never shows document titles or web addresses.
+
+| Shortcut | Action |
 | --- | --- |
-| Hold Hyper + D | Point and release D. The hub, an unchanged pointer or Escape cancels. |
-| Hyper + K | Open Krans, then use arrows, Return or a click. |
-| Hyper + W | Link or unlink the focused standard window. Use **Flytta kopplat fönster till…** to send a linked window to a different project and stay here. Known dedicated Edge sessions cannot be moved. |
-| Shift while moving a window | Drop in a numbered zone. Releasing Shift first cancels. |
-| Hyper + 2 or 3 | Arrange linked windows on this display in halves or 30/40/30. During a verified drag, keep that layout active until release. |
-| Hyper + 1 | Place the focused window in the middle zone or the first half. |
-| Hyper + Z | Undo the last successful placement in the current workspace, skipping windows moved since. |
-| Hyper + E | Preview a local command such as “Ta fram fönster för att jag ska kunna jobba med projekt Studio” or “Studio halvor”. Confirm to switch. |
+| Hold Hyper + D | Point and release D to switch. The hub, an unchanged pointer or Escape cancels. |
+| Control + Command + K (⌃⌘K) or Hyper + K | Open Krans, then use arrows and Return or click. |
+| Hyper + E or Hyper + F | Search workspaces and preview resources. |
+| Hyper + W | Link or unlink the focused standard window. |
+| Hyper + P | Pin a linked window across workspaces or unpin it from its owning workspace. |
+| Hyper + 1 | Place the front window in the second zone of a three-column layout, otherwise the first. |
+| Hyper + 2 or Hyper + 3 | Arrange in halves or 30/40/30. |
+| Hyper + 4 or Hyper + 6 | Use four equal columns or two rows of 33/34/33. |
+| Hyper + Z | Undo the last placement in this workspace. Skip windows moved since. |
+| Shift while dragging | Drop in a numbered zone. Release Shift first to cancel. |
 
-Hyper means Control, Option, Shift and Command together. Physical key locations follow the ANSI layout. Alfred's Hyper + V is untouched. Check the help menu for conflicting registrations. All sample workspaces start empty. Choosing a layout updates the preferred drop zones. An explicit one-off arrangement leaves the preferred layout alone.
+Hyper means Control, Option, Shift and Command together. Keys follow physical ANSI positions. Hyper + V stays free for Alfred. During a verified drag, Hyper + 2, 3, 4 or 6 keeps that layout active until mouse-up, even after key release. Escape cancels. The help menu lists shortcuts that could not be registered.
+
+**Fönster här** lists accessible linked windows by app. Choose a window to focus it. For a transfer, focus an unpinned linked window, then choose **Flytta kopplat fönster till…** and **Välj i Krans…** or pick a destination directly. The dial identifies the move action and disables the source sector. Escape cancels. A transfer keeps the source workspace active. Reprise excludes known dedicated Edge sessions from pinning and transfers.
+
+## Search and open resources
+
+The local search palette accepts workspace names and a limited set of phrases such as “Ta fram fönster för att jag ska kunna jobba med projekt Studio”. Use arrows and Return or click a row to preview that workspace. For a one-time arrangement, type “Studio 26/37/37”, “Studio halvor” or “Studio tredjedelar” and press Return before choosing a result row. Matching is deterministic.
+
+Use **Projektets resurser…** to save up to eight HTTPS links, one ChatGPT conversation link and one local Word document. Links containing credentials, queries, fragments or known authentication path segments are rejected. Saving does not open anything.
+
+With window-control permission, the palette lets you review the actual paths and links locally. Confirm **Byt och öppna** to switch first, recall the resources and then apply any requested arrangement. **Byt utan att öppna** skips opening resources but can still arrange linked windows. A normal switch in Krans leaves saved resources unopened.
+
+- **Word.** Recall focuses a matching linked document or requests the saved `.docx` from Word. It requires a unique match before linking a newly opened window. **Nytt Word-dokument…** creates a blank file under a new name in a local folder only you can write to. It never replaces a file. The document remains if opening or linking fails. Choose it separately in the resources editor for future recall.
+- **Edge.** **Öppna projektets Edge-fönster** asks before opening or reusing a verified dedicated session. The persistent directory `~/Library/Application Support/Reprise/Browser/<UUID>/` can contain logins and browsing history. Removing a workspace leaves that data in place. Reprise checks the running Microsoft process, profile lock and window identity. It refuses to adopt an unknown running profile after restart.
+- **ChatGPT.** A link of the form `https://chatgpt.com/c/<UUID>` opens on the web in Edge. Reprise cannot select a conversation in the native ChatGPT app.
+
+Edge link delivery requires existing macOS Automation permission and never prompts for it. Reprise sends the link list at most once per retained Edge session. An uncertain send stops retries. Acceptance by Edge does not verify page loads or sign-in. If the operation is interrupted, check the workspace and any windows already opened.
+
+## Adjust layouts and settings
+
+Use **Layout** and **Anpassa zoner…** to type `26/37/37`, drag dividers or adjust percentages with the keyboard. On a display with 5120 usable points, this gives widths of 1331, 1895 and 1894 points. Named layouts take two to six columns of at least 10% each, totalling 100%, with one or two equal rows. Each workspace supports twelve saved layouts and eight display overrides. Reprise uses the display override first, then the workspace custom layout, then its base preset.
+
+Saving a layout changes future placement. **Ordna kopplade fönster** and the quick layout shortcuts arrange visible, unpinned linked windows on the current display without changing the saved layout. A three-zone arrangement uses the centre first. Surplus windows stay put.
+
+**Hög kontrast** changes Krans for the current workspace. The preview delay menu offers 250, 420, 700 and 1000 ms. Configuration proposals accept 150 to 1500 ms.
+
+### Optional local learning
+
+Enable **Lär av mina justeringar** under **Layoutförslag** separately for each workspace. The default is off. Only a confirmed manual move or resize that leaves two to six unpinned linked windows in contiguous, full-height columns covering one usable display can count. Snaps, automatic arrangements and undo do not count.
+
+The latest adjustment in each visit counts once. After three distinct visits with the same display and ordered window handles, widths within two percentage points of the latest pattern can produce a suggestion. Accept it as a display override or dismiss it. Reprise never applies it automatically. History holds opaque identifiers and percentages for up to eight combinations per workspace. Window identifiers last only as long as their live handles, so relinking after restart starts a new pattern. Clear history separately or disable learning to erase it. Saved layouts remain.
 
 ## Configure with an assistant
 
-1. Choose **Konfigurera med AI** and **Kopiera underlag…**. Review the instructions and all project names, IDs and layouts before copying. The system clipboard can be shared across devices and saved by clipboard tools. Cancel if you want to keep any of those names private.
-2. Paste into an assistant you trust. Add a request such as “Dela Studio i halvor och skapa en arbetsyta som heter Rita med tre lika breda zoner.” You can also prepare the JSON by hand offline.
-3. Choose **Granska förslag…** and paste the JSON. Review the proposed additions, changes and removals. **Tillämpa** saves one batch. Closing the preview without approval leaves the database unchanged.
-4. Use **Ångra AI-ändring…** to preview and restore the last batch before another edit, a different workspace selection or quitting. This is separate from Hyper + Z.
+1. Choose **Konfigurera med AI** and **Kopiera underlag…**. Review the project names, IDs, base presets, preferences, flags and counts. The snapshot omits display IDs, custom template names, URLs, paths and learning history. Clipboard contents may sync or be saved by other tools.
+2. Paste the material into an assistant you trust and describe the change. You can also prepare the JSON offline. Reprise makes no direct model request.
+3. Choose **Granska förslag…** and paste the JSON. Review the local changes, including any private values, before selecting **Tillämpa** to save one batch. Closing without approval leaves the database unchanged.
+4. **Ångra AI-ändring…** previews a reversal before another saved edit, workspace switch or quit. It cannot re-enable learning or recover erased history. Placement undo is separate.
 
-Run `swift run Reprise --configuration-schema` for the public catalogue of settings and operations. It contains no local values. Discovery has no apply capability. The app checks field membership against this same registry.
+Run `swift run Reprise --configuration-schema` for the public schema without local values or write access. Proposal format 1 accepts up to 24 operations in 16 KiB against the current revision. It covers creation, renaming, removal, preset and percentage layouts, custom and display-specific zones, contrast, preview delay, disabling learning, and replacing web links. A resources operation replaces the entire tab list and can set or clear the chat link. It preserves the document reference.
 
-Proposal format 1 accepts creation, renaming, preferred layout and removal. Its limits are 16 KiB, 24 operations and 12 projects. Changing a preferred layout does not move live windows. Switch away and detach any linked windows before requesting removal. Project names are data. The proposal cannot open files, change permissions, run commands or make network requests. Direct model access, learning and comprehensive settings discovery remain future work.
+Proposals cannot remove the active workspace or a workspace with linked windows. They cannot enable learning, grant permissions, switch workspaces, open resources, execute commands or run SQL.
 
 ## Local build
 
@@ -41,15 +77,19 @@ open artifacts/Reprise.app
 
 The build script verifies an ad hoc local signature. The app is neither notarized nor distributed by a signing service. Put a single copy at a stable path before authorizing it. A rebuild may require fresh authorization. Close other copies before running the shortcut check. Debug-only checks are excluded from the local release bundle. The dial check uses invented data, writes a new temporary PNG and prints its path. Regenerate the icon with `swift Scripts/make-icon.swift`.
 
-## Permissions and limits
+## Permissions, switching and recovery
 
-- The Accessibility API requires a system permission to control other apps. On the tested Swedish macOS 27.4 build, ordinary apps appear under **Integritet och säkerhet > Förbigå skydd för system och appar**. The separate **Hjälpmedel** pane accepts designated assistive apps only. macOS describes this grant as full control of the computer and all apps with potential access to all data. The user must decide whether to trust the build. Do not authorize a different copy. On other releases the pane may be called Accessibility.
-- Permission is optional for the dial and catalogue. Reprise never changes a system permission. Open the menu again after granting access. The drag monitor observes left mouse events, samples modifiers and Escape during a drag and retains no input history. A short Escape press between samples may be missed. See [Apple's updated permission model](https://developer.apple.com/news/?id=oqng0zjk).
-- Only linked windows participate in project switching. The current implementation minimizes windows to the Dock and restores only windows marked as minimized by Reprise. A manually minimized window stays minimized. Two changes by another app between reads may be indistinguishable. A failed operation attempts rollback. Use the menu's release command or the Dock if needed.
-- Names, stable IDs, icons, preferred layouts and active project are saved at `~/Library/Application Support/Reprise/reprise.sqlite`. When the database is absent, a valid legacy `projects.json` is imported with the original IDs, order and active selection. The old file remains untouched. An unreadable database blocks startup even if the old file is still present. The catalogue uses a private directory and file with modes 0700 and 0600. Changes refuse an unsafe, missing or concurrently edited catalogue. Names are limited to 40 characters and 256 UTF-8 bytes. Live handles and undo records exist only in memory. Quit releases managed windows. After a crash, use the Dock and relink manually. The app never reattaches by title.
-- The Edge menu action asks for confirmation before requesting a fresh blank window in a project-specific browser directory under `~/Library/Application Support/Reprise/Browser/<UUID>/`. This is persistent browser data. Removing the project never deletes that directory. The action requires a verified Edge installation, a dedicated data directory and a matching new app instance. It refuses to attach to a running profile by guesswork. The separate disposable Edge probe tests window and storage behaviour, not this menu flow.
-- Project switching does not provide account isolation, redirect Dock launches, take ownership of other Spaces or intercept system app switching. It does not automate Word's save prompts or choose a ChatGPT conversation. Existing documents and chats may be linked as ordinary windows if their apps support the required operations.
-- Local command matching is deterministic. The code exercises agent authorization and learning separately with synthetic inputs. No remote AI connection or general command execution is enabled.
+**Trust the exact build.** The dial and catalogue work without window-control permission. Controlling other apps requires the Accessibility API. On the tested Swedish macOS 27.4 build, ordinary apps appear under **Integritet och säkerhet > Förbigå skydd för system och appar**. The separate **Hjälpmedel** pane is for assistive apps. A full grant can expose all apps and data. Review [Apple's updated permission model](https://developer.apple.com/news/?id=oqng0zjk) and grant only access you intend. Reprise never changes system permissions. Reopen its menu after granting access.
+
+**Drag monitoring.** Reprise observes left mouse events and samples modifiers and Escape without recording input history. Caps Lock can remain on with Shift. It can briefly recheck focus before motion begins and tolerate some reporting lag during preview. A drop requires confirmed movement of the same focused window and unchanged size. A very short Escape press between samples can be missed. Fast drags before focus settles may be skipped.
+
+**Workspace visibility.** Reprise hides an entire app only when it can verify that all windows qualify together. Every window must belong to the outgoing workspace and be unpinned and unminimized. Otherwise Reprise handles eligible windows individually through the Dock. Requests can overlap, but macOS may still animate them serially. A new window can appear after the final check. Reprise attempts to roll back failed visibility changes. A focus failure after saving does not undo the switch.
+
+**Session boundaries.** Window links, pins, recent focus and placement undo are held in memory. Reprise attempts to release its own hides on quit. After a failure try **Visa alla dolda projektfönster**. After a crash check the Dock and relink manually. Reprise never identifies a window by title. Workspaces do not isolate accounts, intercept Dock launches, take over Spaces or guarantee independent app sessions.
+
+**Storage.** The private catalogue is `~/Library/Application Support/Reprise/reprise.sqlite`. Directory and file modes are 0700 and 0600. It stores ordered projects, stable IDs, icons, layouts, active selection and options including private paths, links and opted-in history. Treat the database as sensitive. Names are limited to 40 characters and 256 UTF-8 bytes.
+
+A schema 1 database opens with default options. The first successful save upgrades it to schema 2 with a per-project options table in the same transaction. Each write checks the expected revision and advances it. An edit conflict may require a restart when live windows are linked. The database is limited to 1 MiB. Only when it is absent can a valid legacy `projects.json` be imported, retaining IDs, order and active selection. The old file remains untouched. An unreadable database blocks startup. Preserve the entire directory, including journals, for recovery.
 
 ## Build record · 2026-12-28
 
@@ -65,9 +105,13 @@ The configuration smoke test gave Claude a synthetic catalogue and a request to 
 
 One interrupted SQLite child process left flushed, uncommitted changes. Startup restored the previous rows and revision. Torn, unexpected or insecure journals may still block startup. Preserve the entire directory for recovery. Never discard a journal or use the legacy file as a silent replacement.
 
-The installed diagnostic at `552c865` confirmed placement, restoration and minimization. Unminimizing was rejected as unsupported. The corresponding child switch check failed. A local AppKit fixture observed the same AX element transition from AXStandardWindow to AXDialog while minimized, then back to AXStandardWindow when restored. The revised adapter allows that narrow restore on the retained handle after its own successful or inconclusive hide request. Placement and initial selection still require an ordinary window. A separate cross-process run of the revised code is required before claiming that this fixes the installed behaviour.
+The installed diagnostic at `552c865` confirmed placement, restoration and minimization. Unminimizing was rejected as unsupported. The corresponding child switch check failed. A local AppKit fixture observed the same AX element transition from AXStandardWindow to AXDialog while minimized, then back to AXStandardWindow when restored. The revised adapter allows that narrow restore on the retained handle after its own successful or inconclusive hide request. Placement and initial selection still require an ordinary window. That finding called for a separate cross-process retest.
 
 With the schema registry and revised Dock adapter, the clean archive passed 154 tests, the 18 distribution refusal checks, dial check, shortcut registration and read-only schema check. All 154 tests also passed with Address Sanitizer and Thread Sanitizer separately. An isolated app harness used the same proposal entry and review code with a temporary catalogue. Pasting, previewing, confirming and reversing a synthetic workspace addition produced the expected database state after each reopen. The harness emitted an AppKit window movement warning. Accessibility exposed the expected labels and controls. The captured image was blank, so visual quality and VoiceOver remain unverified.
+
+## Installed diagnostic at `f1912f4`
+
+The installed diagnostic at `f1912f4` passed `--check-windows` and completed five cross-process A to B to A fixture round trips with `--check-switch`. These results predate the current worktree changes. They establish behaviour for the test children on that build only. They do not measure switch speed or verify the new app-hiding path, third-party resource workflows or global shortcut routing.
 
 ## Development workflow
 

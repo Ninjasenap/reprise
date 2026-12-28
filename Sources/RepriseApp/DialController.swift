@@ -39,6 +39,8 @@ final class DialController {
     private var active = UUID()
     private var state: Krans?
     private var held = false
+    private var mode: DialMode = .switchProject
+    private var blocked: Int?
     private var onSelect: ((UUID) -> Void)?
     private var time: Duration { clock.duration(to: .now) }
     var visible: Bool { state != nil && ring.isVisible }
@@ -65,12 +67,15 @@ final class DialController {
     }
 
     func show(_ choices: [DialItem], active: UUID, held: Bool, screen: NSScreen,
-              onSelect: @escaping (UUID) -> Void) {
+              mode: DialMode = .switchProject, onSelect: @escaping (UUID) -> Void) {
         if visible {
             if !held { cancel() }
             return
         }
-        guard !choices.isEmpty, choices.count <= 12, choices.contains(where: { $0.id == active }) else { return }
+        guard choices.count <= ProjectBook.maximumProjects,
+              let source = choices.first(where: { $0.id == active }) else { return }
+        let ids = choices.map(\.id)
+        guard Set(ids).count == ids.count, mode.hasTarget(in: ids, active: active) else { return }
         let visible = screen.visibleFrame
         lastMouse = pointer()
         let point = held ? lastMouse : CGPoint(x: visible.midX, y: visible.midY)
@@ -80,12 +85,17 @@ final class DialController {
         ring.setFrame(bounds.ring, display: false)
         clock = .now
         self.active = active
+        self.mode = mode
+        blocked = mode.blockedIndex(in: ids, active: active)
         self.items = choices
         self.onSelect = onSelect
         self.held = held
-        state = Krans(ids: choices.map(\.id), active: active, diameter: bounds.ring.width, opening: local(lastMouse))
+        ring.title = "Reprise · Krans · " + mode.actionName
+        state = Krans(ids: ids, active: active, diameter: bounds.ring.width,
+                      opening: local(lastMouse), delay: .milliseconds(source.project.options.previewDelay))
         refresh()
         ring.makeKeyAndOrderFront(nil)
+        announce("\(mode.actionName). Aktivt projekt, \(source.project.name).")
         timer = Task { [weak self] in
             while !Task.isCancelled {
                 guard self?.visible == true else { return }
@@ -101,9 +111,10 @@ final class DialController {
 
     private func refresh() {
         guard let state else { return }
-        let view = KransView(items: items, active: active, state: state, select: { [weak self] i in
+        let view = KransView(items: items, active: active, state: state, mode: mode, select: { [weak self] i in
             guard let self else { return }
-            let target = self.state?.click(i)
+            let target = self.state?.click(i, blocked: self.blocked)
+            guard self.state?.finished == true else { return }
             self.finish(target)
         }, changePage: { [weak self] in
             self?.state?.nextPage()
@@ -132,11 +143,11 @@ final class DialController {
     }
 
     private func updatePreview() {
-        let next = state?.preview(at: time)
+        let next = state?.preview(at: time, blocked: blocked)
         guard previewIndex != next else { return }
         previewIndex = next
         guard let next, let previewFrame else { detail.orderOut(nil); return }
-        detail.contentView = NSHostingView(rootView: KompassView(item: items[next]))
+        detail.contentView = NSHostingView(rootView: KompassView(item: items[next], mode: mode))
         detail.setFrame(previewFrame, display: true)
         detail.orderFrontRegardless()
     }
@@ -144,7 +155,7 @@ final class DialController {
     func release() {
         guard held, state != nil else { return }
         tick()
-        let id = state?.confirm()
+        let id = state?.confirm(blocked: blocked)
         finish(id)
     }
 
@@ -153,19 +164,25 @@ final class DialController {
         switch code {
         case 53: cancel()
         case 36, 76, 49:
-            let id = state?.confirm()
+            let id = state?.confirm(blocked: blocked)
             finish(id)
         case 123...126:
-            state?.step(backwards: code == 123 || code == 126, at: time)
+            state?.step(backwards: code == 123 || code == 126, at: time, blocked: blocked)
             refresh()
             if let i = state?.candidate {
-                NSAccessibility.post(element: ring, notification: .announcementRequested, userInfo: [
-                    .announcement: items[i].project.name + ", " + items[i].countLabel,
-                    .priority: NSAccessibilityPriorityLevel.medium.rawValue
-                ])
+                let item = items[i]
+                announce(mode.announcement(name: item.project.name, isActive: item.id == active,
+                                           countLabel: item.countLabel))
             }
         default: break
         }
+    }
+
+    private func announce(_ text: String) {
+        NSAccessibility.post(element: ring, notification: .announcementRequested, userInfo: [
+            .announcement: text,
+            .priority: NSAccessibilityPriorityLevel.medium.rawValue
+        ])
     }
 
     func cancel() {
@@ -176,8 +193,11 @@ final class DialController {
     private func finish(_ id: UUID?) {
         guard state != nil else { return }
         let action = onSelect
+        let destination = id.flatMap { mode.allows($0, active: active) ? $0 : nil }
         state = nil
         held = false
+        mode = .switchProject
+        blocked = nil
         timer?.cancel()
         timer = nil
         onSelect = nil
@@ -187,6 +207,6 @@ final class DialController {
         ring.contentView = nil
         detail.contentView = nil
         items = []
-        if let id { action?(id) }
+        if let destination { action?(destination) }
     }
 }

@@ -36,7 +36,7 @@ struct Launch {
             let hotkeys = HotKeys()
             let failed = hotkeys.install { _, _ in }
             hotkeys.uninstall()
-            print("Global shortcuts registered and released · \(8 - failed.count)/8")
+            print("Global shortcuts registered and released · \(HotKeys.count - failed.count)/\(HotKeys.count)")
             if !failed.isEmpty { print("Unavailable shortcut IDs · \(failed)"); exit(1) }
             return
         }

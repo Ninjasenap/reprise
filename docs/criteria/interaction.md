@@ -26,13 +26,15 @@ Reprise must support these interactions offline, without an AI agent. Key assign
 
 **ZONE-04** Respect the usable screen frame, including Dock and menu bar exclusions. With zero gaps and 5120 usable points, a 30/40/30 layout gives widths of 1536, 2048 and 1536. Place the active window centrally, the previous one left and the third right. Rounding on scaled displays must leave no unintended overlap or gap.
 
+A user can type `26/37/37` or `26, 37, 37` into the layout editor or request the same split through assisted configuration. On 5120 usable points the shared boundaries are 1331 and 3226. Test an invalid total and verify that no saved setting changes. Test one-time placement by typing `Studio 26/37/37` into search. It must leave the saved layout unchanged.
+
 **ZONE-05** One undo per drop or arrangement restores affected frames and displays subject to AI-05. Skip incompatible or unavailable windows and report them. Never substitute another project's window.
 
 **ZONE-06** A keyboard-only route can place the focused window in a single zone. VoiceOver announces the zone name or number, display and outcome. Verify a drop in zone 2 and undo with no changes to any other window.
 
 ## Proposed defaults and manual checks
 
-Try Hyper + D for hold and point, Hyper + K for keyboard mode. Reject duplicate assignments. Preserve Alfred's Hyper + V. Try Shift alone for dragging and Hyper plus 1, 2, 3, 4 or 6 for centred focus, halves, 30/40/30, four columns or a three-column grid with two rows.
+Try Hyper + D for hold and point, Hyper + K or Control + Command + K for keyboard mode. Hyper + E and Hyper + F should focus search immediately, filter as the user types, preview on Return and close on Escape without applying anything. Reject duplicate assignments. Preserve Alfred's Hyper + V. Try Shift alone for dragging and Hyper plus 1, 2, 3, 4 or 6 for centred focus, halves, 30/40/30, four columns or a three-column grid with two rows.
 
 Hyper combines Control, Option, Shift and Command. On an external keyboard and the built-in keyboard, drag with Hyper + 3. Release all keys before mouse-up. Expect one overlay, one drop and one undo. Test cancellation, Alfred and manual priority over AI-05 placement. Record focus and frames on the 5120 × 1440 ultrawide and laptop alone.
 

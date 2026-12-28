@@ -9,11 +9,20 @@ public struct ProjectBook: Codable, Equatable, Sendable {
         public let symbol: String
         public fileprivate(set) var layout: ZoneLayout
 
-        package init(id: UUID, name: String, symbol: String, layout: ZoneLayout) {
+        // Optional storage keeps pre-SQLite catalogues decodable.
+        private var configuration: ProjectOptions?
+        public fileprivate(set) var options: ProjectOptions {
+            get { configuration ?? .empty }
+            set { configuration = newValue == .empty ? nil : newValue }
+        }
+
+        package init(id: UUID, name: String, symbol: String, layout: ZoneLayout,
+                     options: ProjectOptions = .empty) {
             self.id = id
             self.name = name
             self.symbol = symbol
             self.layout = layout
+            self.options = options
         }
     }
 
@@ -70,7 +79,12 @@ public struct ProjectBook: Codable, Equatable, Sendable {
             throw Failure.invalidCatalog
         }
         var names: Set<String> = []
+        var documents = Set<URL>()
         for project in projects {
+            try project.options.validate()
+            if let file = project.options.resources.document, !documents.insert(file).inserted {
+                throw Failure.invalidCatalog
+            }
             let name = project.name
             // Count user-perceived characters, including composed accents, once.
             guard !name.isEmpty, name.utf8.count <= Self.maximumNameBytes,
@@ -124,9 +138,17 @@ public struct ProjectBook: Codable, Equatable, Sendable {
         if active == id { active = projects[0].id }
     }
 
+    public mutating func setOptions(_ options: ProjectOptions, for id: UUID) throws {
+        var next = self
+        next.projects[try index(id)].options = options
+        try next.validate()
+        self = next
+    }
+
     public mutating func setLayout(_ layout: ZoneLayout, for id: UUID) throws {
         let index = try index(id)
         projects[index].layout = layout
+        projects[index].options.custom = nil
     }
 
     public static func load(from url: URL) throws -> ProjectBook {
@@ -201,6 +223,8 @@ private struct Catalog {
             }
         }
         guard flock(directory, (writing ? LOCK_EX : LOCK_SH) | LOCK_NB) == 0 else { throw unsafe }
+        // A concurrent spawn may retain the open file description past our close.
+        defer { _ = flock(directory, LOCK_UN) }
         var info = stat()
         if fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
             guard errno == ENOENT else { throw unsafe }

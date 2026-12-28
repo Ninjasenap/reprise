@@ -7,6 +7,8 @@ public final class ManagedWindow {
     public static var trusted: Bool { AXIsProcessTrusted() }
 
     public let appName: String
+    /// Opaque for the lifetime of this exact handle. Never persist an AX object or a window title.
+    package let roleID = UUID()
     private let app: NSRunningApplication
     private let pid: pid_t
     private let launched: Date?
@@ -62,6 +64,82 @@ public final class ManagedWindow {
         try window.requireStandardWindow()
         guard try !window.minimized() else { throw Failure.unsupported }
         return window
+    }
+
+    // Enumerate only an explicitly verified application. Revalidate each PID and ignore titles.
+    private static func elements(in app: NSRunningApplication) throws -> [AXUIElement] {
+        let pid = app.processIdentifier
+        guard trusted, pid > 0, pid != getpid(), !app.isTerminated, app.launchDate != nil else {
+            throw Failure.unavailable
+        }
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.4)
+        guard let values = try read(kAXWindowsAttribute, from: application) as? [AnyObject],
+              values.count <= 64 else { throw Failure.unavailable }
+        return try values.map { raw in
+            guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { throw Failure.unavailable }
+            let element = raw as! AXUIElement
+            var actual: pid_t = 0
+            guard AXUIElementGetPid(element, &actual) == .success, actual == pid else { throw Failure.unavailable }
+            AXUIElementSetMessagingTimeout(element, 0.3)
+            return element
+        }
+    }
+
+    nonisolated static func documentMatches(_ raw: String, _ file: URL) -> Bool {
+        guard raw.utf8.count <= 4096, file.isFileURL,
+              let candidate = URL(string: raw, encodingInvalidCharacters: false),
+              candidate.isFileURL, candidate.host?.isEmpty != false, candidate.query == nil,
+              candidate.fragment == nil, candidate.user == nil, candidate.password == nil,
+              candidate.port == nil, !candidate.hasDirectoryPath, candidate.path == file.path,
+              !candidate.path.utf8.contains(0) else { return false }
+        return true
+    }
+
+    package func represents(document: URL) -> Bool {
+        guard alive, let raw = try? Self.read(kAXDocumentAttribute, from: element) as? String else { return false }
+        return Self.documentMatches(raw, document) && sameProcess
+    }
+
+    package static func verifiedDocument(in app: NSRunningApplication, file: URL) throws -> ManagedWindow? {
+        guard let launched = app.launchDate else { throw Failure.unavailable }
+        var matches: [AXUIElement] = []
+        for element in try elements(in: app) {
+            var raw: CFTypeRef?
+            let status = AXUIElementCopyAttributeValue(element, kAXDocumentAttribute as CFString, &raw)
+            if status == .noValue || status == .attributeUnsupported { continue }
+            guard status == .success, let text = raw as? String else { throw Failure.unavailable }
+            if documentMatches(text, file) { matches.append(element) }
+        }
+        guard let only = matches.first else { return nil }
+        guard matches.count == 1 else { throw Failure.unavailable }
+        let window = ManagedWindow(app: app, pid: app.processIdentifier, launched: launched,
+                                   element: only, fixture: nil)
+        try window.requireStandardWindow()
+        guard window.represents(document: file), try !window.minimized() else { throw Failure.unavailable }
+        return window
+    }
+
+    /// Ask this one window to close. The application owns any save sheet or cancellation.
+    package func requestClose() throws {
+        try requireStandardWindow()
+        guard stillFocused(), try !minimized(),
+              let raw = try? Self.read(kAXCloseButtonAttribute, from: element),
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else { throw Failure.unsupported }
+        let button = raw as! AXUIElement
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(button, &owner) == .success, owner == pid,
+              try Self.read(kAXSubroleAttribute, from: button) as? String == kAXCloseButtonSubrole,
+              let parent = try? Self.read(kAXWindowAttribute, from: button),
+              CFEqual(parent, element), stillFocused(),
+              AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
+            throw Failure.unconfirmed
+        }
+    }
+
+    package func focus() throws {
+        try raise()
+        guard sameProcess, app.activate(options: []) else { throw Failure.unconfirmed }
     }
 
     private static func focusedElement(_ pid: pid_t) throws -> AXUIElement {
@@ -165,14 +243,17 @@ public final class ManagedWindow {
             guard let size = AXValueCreate(.cgSize, &target.size) else { throw Failure.invalidFrame }
             try apply(kAXSizeAttribute, size)
         }
-        var observed = try self.frame()
-        // A shrinking window can be clamped at the destination edge until it fits.
-        if move && resize && Self.needsReposition(observed, target: frame) {
-            guard try primaryTop() == top else { throw Failure.unconfirmed }
+        let correct: (() throws -> Void)? = move && resize ? {
+            guard try self.primaryTop() == top, NSEvent.pressedMouseButtons & 1 == 0 else {
+                throw Failure.unconfirmed
+            }
             try setOrigin()
-            observed = try self.frame()
-        }
-        guard Self.matches(observed, frame), try !minimized() else { throw Failure.unconfirmed }
+        } : nil
+        _ = try FrameConfirmation.settle(target: frame, read: {
+            guard try self.primaryTop() == top else { throw Failure.unconfirmed }
+            return try self.frame()
+        }, reposition: correct)
+        guard try !minimized() else { throw Failure.unconfirmed }
     }
 
     public func minimized() throws -> Bool {
@@ -266,5 +347,190 @@ public final class ManagedWindow {
         guard AXUIElementSetAttributeValue(element, key as CFString, value) == .success else {
             throw Failure.unconfirmed
         }
+    }
+}
+
+extension ManagedWindow {
+    package func beginMinimized(_ value: Bool) throws -> (@MainActor () throws -> Void)? {
+        try dock.beginMinimized(value) { [self] in
+            guard Self.trusted else { throw Failure.permission }
+            guard sameProcess else { throw Failure.unavailable }
+        }
+    }
+
+    package var applicationEnded: Bool { app.isTerminated }
+}
+
+// MARK: - Application visibility
+
+package enum VisibilityFailure: Error { case notAttempted }
+
+/// Hides or reveals a whole application without the Dock animation. Hiding is allowed only
+/// when every window of the application is in the caller's allowlist. The caller supplies live,
+/// linked, unpinned windows from one workspace and owns the restoration state.
+extension ManagedWindow {
+    /// Local identity only. A temporary AX timeout must not split one application into two.
+    package func sameApplication(as other: ManagedWindow) -> Bool {
+        pid == other.pid && launched == other.launched && app.isEqual(other.app)
+            && fixture === other.fixture
+    }
+
+    /// False means the caller must use the per-window path. Any doubt gives false.
+    package func canHideTogether(_ candidates: [ManagedWindow]) -> Bool {
+        (try? requireHideable(candidates)) != nil
+    }
+
+    /// Reads AX directly. NSRunningApplication.isHidden can be stale until the run loop turns.
+    package func applicationHidden() throws -> Bool {
+        let raw = try Self.read(kAXHiddenAttribute, from: verifiedApplication())
+        guard CFGetTypeID(raw) == CFBooleanGetTypeID(), let flag = raw as? Bool else {
+            throw Failure.unsupported
+        }
+        return flag
+    }
+
+    /// A thrown error does not prove that nothing changed: a late hide may still land.
+    /// The caller must keep its restoration obligation until a reveal succeeds.
+    ///
+    /// `members` is the allowlist for hiding. It is deliberately ignored when revealing, since
+    /// windows may have opened or closed meanwhile and must not leave the application hidden.
+    package func setApplicationHidden(_ hidden: Bool, members: [ManagedWindow]) throws {
+        // The allowlist is rechecked here, however recently canHideTogether succeeded.
+        // AX has no transaction, so a window opened after this check cannot be excluded.
+        let application: AXUIElement
+        do {
+            if hidden { try requireHideable(members) }
+            application = try verifiedApplication()
+        } catch {
+            if hidden { throw VisibilityFailure.notAttempted }
+            throw error
+        }
+
+        // Reveal always writes, even if the application reads as visible. This also
+        // supersedes an earlier hide that timed out and has not been applied yet.
+        let status = AXUIElementSetAttributeValue(
+            application, kAXHiddenAttribute as CFString,
+            hidden ? kCFBooleanTrue : kCFBooleanFalse)
+        guard status == .success || status == .cannotComplete else { throw Failure.unconfirmed }
+
+        let deadline = ContinuousClock.now + .milliseconds(120)
+        while true {
+            // Lost permission or a replaced process ends the attempt immediately.
+            _ = try verifiedApplication()
+            if let current = try? applicationHidden(), current == hidden { return }
+            guard ContinuousClock.now < deadline else { throw Failure.unconfirmed }
+            Thread.sleep(forTimeInterval: 0.004)
+        }
+    }
+
+    private func verifiedApplication() throws -> AXUIElement {
+        guard Self.trusted else { throw Failure.permission }
+        guard sameProcess else { throw Failure.unavailable }
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.4)
+        return application
+    }
+
+    /// Finder and other shell processes live in /System/Library and are never hidden.
+    private var isOrdinaryApplication: Bool {
+        guard app.activationPolicy == .regular else { return false }
+        // A directly spawned test child has no bundle or launch date of its own.
+        if fixture != nil { return true }
+        guard launched != nil, app.bundleIdentifier != nil,
+              let path = app.bundleURL?.standardizedFileURL.path else { return false }
+        return !path.hasPrefix("/System/Library/")
+    }
+
+    private func requireHideable(_ members: [ManagedWindow]) throws {
+        let application = try verifiedApplication()
+        guard isOrdinaryApplication,
+              members.contains(where: { $0.same(as: self) }),
+              members.allSatisfy({ sameApplication(as: $0) }) else { throw Failure.unsupported }
+
+        // An application that is already hidden was hidden by someone else.
+        guard try !applicationHidden() else { throw Failure.unsupported }
+        var writable = DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(application, kAXHiddenAttribute as CFString, &writable) == .success,
+              writable.boolValue else { throw Failure.unsupported }
+
+        try requireExactWindows(members)
+        for member in members {
+            try member.requireStandardWindow()
+            guard try !member.minimized() else { throw Failure.unsupported }
+        }
+        try requireKnownSurfaces(members)
+        // The checks above take time. Confirm that the window set is still the same.
+        try requireExactWindows(members)
+        guard try !applicationHidden() else { throw Failure.unsupported }
+    }
+
+    /// Requires a one-to-one match between the allowlist and the application's AX windows.
+    private func requireExactWindows(_ members: [ManagedWindow]) throws {
+        let application = try verifiedApplication()
+        guard let live = try Self.read(kAXWindowsAttribute, from: application) as? [AnyObject],
+              !live.isEmpty, live.count <= 64, live.count == members.count else {
+            throw Failure.unsupported
+        }
+        for raw in live {
+            guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { throw Failure.unavailable }
+            var owner: pid_t = 0
+            guard AXUIElementGetPid(raw as! AXUIElement, &owner) == .success, owner == pid else {
+                throw Failure.unavailable
+            }
+        }
+        for (index, member) in members.enumerated() {
+            guard !members[..<index].contains(where: { $0.same(as: member) }),
+                  live.filter({ CFEqual($0, member.element) }).count == 1 else {
+                throw Failure.unsupported
+            }
+        }
+    }
+
+    /// AX can omit panels and windows on other Spaces, so compare with the window server too.
+    /// Only owner, level, opacity and bounds are read, never titles. An unexplained off-screen
+    /// surface may be a window on another Space and therefore blocks the fast path.
+    private func requireKnownSurfaces(_ members: [ManagedWindow]) throws {
+        try Self.verifySurfaces(pid: pid, frames: members.map { try $0.frame() }, primaryTop: primaryTop())
+    }
+
+    package static func verifySurfaces(pid: pid_t, frames expected: [CGRect], primaryTop top: CGFloat) throws {
+        guard let surfaces = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] else {
+            throw Failure.unavailable
+        }
+        let statusLevel = Int(CGWindowLevelForKey(.statusWindow))
+        // AppKit maintains several off-screen backing surfaces for each menu bar.
+        // Match their actual screen geometry, never an approximate "small window" rule.
+        let menuBars = NSScreen.screens.compactMap { screen -> CGRect? in
+            let frame = screen.frame
+            let height = frame.maxY - screen.visibleFrame.maxY
+            guard height > 0, height <= 64 else { return nil }
+            return CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: height)
+        }
+        var frames = expected
+        for surface in surfaces {
+            guard (surface[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid else { continue }
+            guard let layer = surface[kCGWindowLayer as String] as? Int,
+                  let alpha = surface[kCGWindowAlpha as String] as? Double,
+                  let raw = surface[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary) else {
+                throw Failure.unavailable
+            }
+            if surface[kCGWindowIsOnscreen as String] as? Bool == true {
+                // Menu bar items stay visible when their application is hidden.
+                if layer == statusLevel, bounds.height <= 64 { continue }
+                let frame = Self.flipped(bounds, primaryTop: top)
+                guard layer == 0, let index = frames.firstIndex(where: { Self.matches(frame, $0) }) else {
+                    throw Failure.unsupported
+                }
+                frames.remove(at: index)
+            } else if alpha > 0, layer == 0, !bounds.isEmpty, !menuBars.contains(where: {
+                // The separator can consume one additional point of the visible frame.
+                $0.origin == bounds.origin && $0.width == bounds.width &&
+                    (0...1).contains($0.height - bounds.height)
+            }) {
+                throw Failure.unsupported
+            }
+        }
+        guard frames.isEmpty else { throw Failure.unsupported }
     }
 }

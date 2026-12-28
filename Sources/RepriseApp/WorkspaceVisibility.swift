@@ -1,0 +1,142 @@
+import Foundation
+import RepriseCore
+import RepriseMac
+
+@MainActor
+protocol WorkspaceAppWindow: AnyObject {
+    var applicationEnded: Bool { get }
+    func sameApplication(as other: Self) -> Bool
+    func applicationHidden() throws -> Bool
+    func canHideTogether(_ candidates: [Self]) -> Bool
+    /// Throws `VisibilityFailure.notAttempted` only if no request was issued.
+    func setApplicationHidden(_ hidden: Bool, members: [Self]) throws
+}
+
+extension ManagedWindow: WorkspaceAppWindow {}
+
+/// A hide belongs to a verified process, not to the app's bundle or a window title.
+/// A partial set of windows always goes through individual Dock operations.
+@MainActor
+final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
+    @MainActor private final class Receipt {
+        let owner: UUID
+        let first: Window
+        let members: [Window]
+        /// A hide may still land, so only a successful reveal can end the claim.
+        var uncertain = false
+
+        init(owner: UUID, first: Window, members: [Window]) {
+            self.owner = owner
+            self.first = first
+            self.members = members
+        }
+
+        func write(_ hidden: Bool) throws {
+            try first.setApplicationHidden(hidden, members: members)
+        }
+    }
+
+    private var hidden: [Receipt] = []
+    private var switching = false
+
+    func transition(group: WindowGroup<Window>, from source: UUID, to target: UUID,
+                    perform: (Set<ObjectIdentifier>) throws -> Void) throws {
+        guard !switching else { throw WindowGroup<Window>.Failure.busy }
+        switching = true
+        defer { switching = false }
+        var changes: [(receipt: Receipt, hide: Bool)] = []
+        do {
+            hidden.removeAll { $0.first.applicationEnded }
+            // Settle hides in doubt first, whatever the app currently reads as.
+            for receipt in hidden where receipt.uncertain {
+                try receipt.write(false)
+                forget(receipt)
+            }
+            // A manual reveal ends our claim. Never reveal an app hidden by someone else.
+            let retained = try hidden.filter { try $0.first.applicationHidden() }
+            hidden = retained
+            for receipt in retained where receipt.owner == target || !receipt.members.contains(where: {
+                group.owner(of: $0) == receipt.owner
+            }) {
+                changes.append((receipt, false))
+                try receipt.write(false)
+                forget(receipt)
+            }
+            if source != target {
+                var visited = Set<ObjectIdentifier>()
+                for window in group.windows(in: source) where !visited.contains(ObjectIdentifier(window)) {
+                    let members = group.all.filter { window.sameApplication(as: $0) }
+                    visited.formUnion(members.map(ObjectIdentifier.init))
+                    guard !members.isEmpty, members.allSatisfy({
+                        group.owner(of: $0) == source && group.unowned($0) && !group.isPinned($0)
+                    }), !hidden.contains(where: { $0.first.sameApplication(as: window) }),
+                        window.canHideTogether(members) else { continue }
+                    let receipt = Receipt(owner: source, first: window, members: members)
+                    changes.append((receipt, true))
+                    try claimAndHide(receipt)
+                }
+            }
+            let excluded = Set(hidden.flatMap { $0.members.map(ObjectIdentifier.init) })
+            try perform(excluded)
+        } catch {
+            // The Dock transaction has rolled back already. Reverse only our own actions.
+            var incomplete = false
+            for (receipt, hide) in changes.reversed() where !receipt.first.applicationEnded {
+                do {
+                    if hide {
+                        // A hide that was never issued left no claim to undo.
+                        guard hidden.contains(where: { $0 === receipt }) else { continue }
+                        receipt.uncertain = true
+                        try receipt.write(false)
+                        forget(receipt)
+                    } else {
+                        if try receipt.first.applicationHidden() { continue }
+                        forget(receipt)
+                        guard receipt.first.canHideTogether(receipt.members) else {
+                            incomplete = true
+                            continue
+                        }
+                        try claimAndHide(receipt)
+                    }
+                } catch { incomplete = true }
+            }
+            if incomplete { throw Desktop.Problem.incomplete }
+            throw error
+        }
+    }
+
+    /// Only a preflight failure proves that the application never received the request.
+    private func claimAndHide(_ receipt: Receipt) throws {
+        receipt.uncertain = true
+        hidden.append(receipt)
+        do {
+            try receipt.write(true)
+            receipt.uncertain = false
+        } catch VisibilityFailure.notAttempted {
+            forget(receipt)
+            throw VisibilityFailure.notAttempted
+        }
+    }
+
+    private func forget(_ receipt: Receipt) {
+        hidden.removeAll { $0 === receipt }
+    }
+
+    func release() -> Int {
+        guard !switching else { return hidden.count }
+        for receipt in hidden {
+            do {
+                if !receipt.first.applicationEnded {
+                    // A visible read proves nothing while a hide is in doubt.
+                    let needsReveal = receipt.uncertain ? true : try receipt.first.applicationHidden()
+                    if needsReveal {
+                        receipt.uncertain = true
+                        try receipt.write(false)
+                    }
+                }
+                forget(receipt)
+            } catch { continue }
+        }
+        return hidden.count
+    }
+}

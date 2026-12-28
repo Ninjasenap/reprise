@@ -8,6 +8,8 @@ The user can leave project A open, work in B with the same apps, and return to A
 
 **WS-02** Switching to B takes A's unpinned windows out of view. Returning restores display, position, size, stacking order, minimized state and focus without duplicates. Local app and window switchers show only current and pinned items.
 
+**WS-02a** A normal switch should feel immediate. Avoid Dock animation when the verified, complete set of ordinary windows of an application belongs exclusively to the outgoing project. Keep pinned, unlinked, previously minimized and other projects' windows untouched. A shared application needs individual handling. Measure the actual switch and the native operation separately, including failures and recovery. No system animation setting may change.
+
 **WS-03** Opening an app through Reprise focuses its local window. If the running app has windows only in A, opening it in B requests one new window for B. A new window does not imply a new process or login. Repeating Open focuses that window. Explicit New asks for another. Test Dock clicks and external links separately. If routing fails, disclose the limitation and offer a direct Reprise shortcut. Never silently take another project's window.
 
 Bind a delayed window only to its original request and never pull focus back after a switch. Delay B's launch by five seconds, switch to A and manually open an identical window there. If authorship is ambiguous, claim neither. Offer a choice instead.

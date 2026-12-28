@@ -1,0 +1,265 @@
+import Foundation
+import RepriseCore
+
+extension ConfigurationReview {
+    /// Describe every net settings difference with separate lines for before and after.
+    ///
+    /// The result can contain private links, a document path and display identifiers.
+    /// Show it only in the local approval view. Never log it, export it or add it to a prompt.
+    static func describeOptions(from before: ProjectBook.Project, to after: ProjectBook.Project) -> [String] {
+        let old = before.options
+        let new = after.options
+        var lines = describeLearning(from: old, to: new)
+
+        if old.custom != new.custom {
+            lines += comparison("rutnät för arbetsytan", adjective: "Nytt",
+                                before: old.custom.map(describeTemplate) ?? "Följer layouten \(before.layout.label)",
+                                after: new.custom.map(describeTemplate) ?? "Följer layouten \(after.layout.label)")
+        }
+
+        let displays = Set(old.byDisplay.keys).union(new.byDisplay.keys).sorted()
+        for display in displays where old.byDisplay[display] != new.byDisplay[display] {
+            lines += comparison("rutnät för skärm \(quotedName(display))", adjective: "Nytt",
+                                before: describeDisplay(display, in: before),
+                                after: describeDisplay(display, in: after))
+        }
+
+        lines += describeSaved(from: old.saved, to: new.saved)
+
+        if old.highContrast != new.highContrast {
+            lines += comparison("inställning för hög kontrast", adjective: "Ny",
+                                before: switchLabel(old.highContrast), after: switchLabel(new.highContrast))
+        }
+        if old.previewDelay != new.previewDelay {
+            lines += comparison("fördröjning för förhandsvisning", adjective: "Ny",
+                                before: "\(old.previewDelay) ms", after: "\(new.previewDelay) ms")
+        }
+
+        lines += describeResources(from: old.resources, to: new.resources)
+
+        if old.resources != new.resources || old.byDisplay != new.byDisplay {
+            lines.append("Integritet  Länkar, dokument och skärm-id visas bara här för lokal granskning. "
+                + "De ingår inte i projektlistan som du delar med en AI-tjänst.")
+        }
+        return lines
+    }
+
+    /// List stored values for a created, restored or removed project.
+    ///
+    /// Labels are neutral. The caller explains whether the project is being added or removed.
+    /// The result is as private as the output of `describeOptions` and must stay local.
+    static func describeStoredOptions(_ options: ProjectOptions) -> [String] {
+        var lines = [
+            "Inlärning  \(switchLabel(options.learning)), \(observationLabel(options.history.observationCount))",
+            "Hög kontrast  \(switchLabel(options.highContrast))",
+            "Fördröjning för förhandsvisning  \(options.previewDelay) ms"
+        ]
+
+        if let custom = options.custom {
+            lines.append("Rutnät för arbetsytan  \(describeTemplate(custom))")
+        }
+        for (display, template) in options.byDisplay.sorted(by: { $0.key < $1.key }) {
+            lines.append("Rutnät för skärm \(quotedName(display))  \(describeTemplate(template))")
+        }
+        for (index, template) in options.saved.enumerated() {
+            lines.append("Sparad mall \(index + 1)  \(describeTemplate(template))")
+        }
+        for (index, tab) in options.resources.tabs.enumerated() {
+            lines.append("Flik \(index + 1)  \(quotedName(tab))")
+        }
+        if let chat = options.resources.chat {
+            lines.append("Chatt  \(quotedName(chat))")
+        }
+        if let document = options.resources.document {
+            lines.append("Dokument  \(describeDocument(document))")
+        }
+        return lines
+    }
+
+    /// Static guidance for the transfer prompt. It must never contain project or device data.
+    static var extraInstructions: String {
+        #"""
+        Eget rutnät
+
+        {"op":"zones","id":"<id>","name":"<mallnamn>","widths":"30,40,30","rows":"1"}
+        {"op":"zones","id":"<id>","name":"<mallnamn>","widths":"50,50","rows":"1","display":"<skärmens UUID>"}
+
+        • I widths och i kortformen för layout anger du kolumnernas bredd i hela procent från vänster till höger. Använd antingen snedstreck eller kommatecken genom hela listan. Mellanslag runt avgränsarna går bra. Exempelvis ger 26/37/37 och 26, 37, 37 samma bredder. Välj 2 till 6 kolumner med minst 10 procent per kolumn och sammanlagt 100 procent.
+        • Utan display gäller rutnätet hela arbetsytan. Med display gäller det bara den skärmen.
+        • Använd display bara om jag redan har angett skärmens UUID. Gissa aldrig.
+        • Rutnätet sparas också som mall och ersätter en sparad mall med samma namn, oavsett stora och små bokstäver.
+        • När layout är focus, halves eller thirds tas arbetsytans eget rutnät bort. Rutnät för enskilda skärmar finns kvar.
+
+        Ta bort ett eget rutnät
+
+        {"op":"clearZones","id":"<id>"}
+        {"op":"clearZones","id":"<id>","display":"<skärmens UUID>"}
+
+        • Utan display följer arbetsytan sin layout igen. Med display följer skärmen arbetsytan igen.
+        • Sparade mallar finns kvar.
+
+        Inställningar
+
+        {"op":"preferences","id":"<id>","highContrast":"true","previewDelay":"420"}
+        {"op":"preferences","id":"<id>","learning":"false"}
+
+        • Ta med minst ett av fälten learning, highContrast och previewDelay. Utelämnade fält ändras inte.
+        • learning får bara vara "false". Det stänger av inlärningen och raderar inlärningshistoriken. Ångra kan inte återställa historiken eller slå på inlärning igen. Föreslå det bara om jag har bett om det.
+        • highContrast är "true" eller "false".
+        • previewDelay anges i millisekunder som ett heltal från 150 till 1500.
+
+        Länkar
+
+        {"op":"resources","id":"<id>","tabs":"https://example.test/ett\nhttps://example.test/tva"}
+        {"op":"resources","id":"<id>","tabs":"https://example.test/ett","chat":"https://chatgpt.com/c/<UUID>"}
+
+        • Adresserna ovan visar bara formatet. Använd dem aldrig i ett förslag.
+        • tabs är obligatoriskt och ersätter hela listan i angiven ordning. Ange högst 8 adresser, åtskilda med \n i JSON och utan tomma rader. En tom sträng tömmer den sparade fliklistan. Öppna flikar påverkas inte.
+        • Projektlistan visar inte befintliga länkar. Om hasResources är "true" får du bara föreslå resources när jag redan har angett hela den nya fliklistan eller bett dig ta bort alla flikar. Det gäller även när bara chatten ska ändras.
+        • Varje adress måste börja med https:// och får inte innehålla inloggningsuppgifter, frågesträng eller fragment. Sökvägen får inte ha delar som rör inloggning, till exempel login eller token.
+        • chat är valfritt. Utelämna fältet för att behålla chatten. En tom sträng tar bort kopplingen.
+        • resources behåller alltid länken till dokumentet. Förslaget kan inte läsa eller ändra dokumentet.
+
+        Integritet
+
+        • Använd bara länkar och skärm-id som jag redan har delat i den här konversationen. Hitta inte på några och be mig inte om fler.
+        • Be inte om sökvägar, filnamn eller annan information om datorn, och ta inte med sådant i förslaget.
+        """#
+    }
+
+    // MARK: - Formatting
+
+    private static func comparison(_ subject: String, adjective: String,
+                                   before: String, after: String) -> [String] {
+        ["Tidigare \(subject)  \(before)", "\(adjective) \(subject)  \(after)"]
+    }
+
+    private static func switchLabel(_ isOn: Bool) -> String {
+        isOn ? "På" : "Av"
+    }
+
+    private static func observationLabel(_ count: Int) -> String {
+        switch count {
+        case 0: "inga observationer"
+        case 1: "1 observation"
+        default: "\(count) observationer"
+        }
+    }
+
+    /// Widths are column percentages from left to right.
+    private static func describeTemplate(_ template: ZoneTemplate) -> String {
+        if let preset = template.presetLayout { return "Förval  \(preset.label)" }
+        let widths = template.widths.map { "\($0)" }.joined(separator: "/")
+        let rows = template.rows == 1 ? "1 rad" : "\(template.rows) rader"
+        return "\(quotedName(template.name)), bredder \(widths) procent, \(rows)"
+    }
+
+    private static func describeDisplay(_ display: String, in project: ProjectBook.Project) -> String {
+        let source = project.options.byDisplay[display] == nil ? "Följer arbetsytan, " : ""
+        return source + describeTemplate(project.template(for: display))
+    }
+
+    /// Learning history is never restored by undo, so any loss needs an explicit warning.
+    private static func describeLearning(from old: ProjectOptions, to new: ProjectOptions) -> [String] {
+        var lines: [String] = []
+        let oldCount = old.history.observationCount
+        let newCount = new.history.observationCount
+
+        if old.learning != new.learning {
+            lines += comparison("inställning för inlärning", adjective: "Ny",
+                                before: switchLabel(old.learning), after: switchLabel(new.learning))
+        }
+        if old.history != new.history {
+            let suffix = oldCount == newCount ? ", ändrat innehåll" : ""
+            lines += comparison("inlärningshistorik", adjective: "Ny",
+                                before: observationLabel(oldCount),
+                                after: observationLabel(newCount) + suffix)
+        }
+
+        if old.history != .empty && new.history == .empty {
+            lines.append("Varning  Inlärningshistoriken raderas. Ångra kan inte återställa den.")
+        } else if newCount < oldCount {
+            lines.append("Varning  En del av inlärningshistoriken försvinner. Ångra kan inte återställa den.")
+        }
+        if old.learning && !new.learning {
+            lines.append("Observera  Ångra slår inte på inlärning igen. Det gör du själv i Reprise.")
+        } else if !old.learning && new.learning {
+            lines.append("Observera  Inlärning kräver ditt eget godkännande. Ett AI-förslag kan bara stänga av den.")
+        }
+        return lines
+    }
+
+    /// Saved templates are identified by lowercased name, matching the catalogue rule.
+    private static func describeSaved(from old: [ZoneTemplate], to new: [ZoneTemplate]) -> [String] {
+        guard old != new else { return [] }
+        let oldKeys = old.map { $0.name.lowercased() }
+        let newKeys = new.map { $0.name.lowercased() }
+        var lines: [String] = []
+
+        for (key, template) in zip(oldKeys, old) where !newKeys.contains(key) {
+            lines += comparison("sparad mall", adjective: "Ny",
+                                before: describeTemplate(template), after: "Ingen, mallen tas bort")
+        }
+        for (key, template) in zip(newKeys, new) {
+            guard let index = oldKeys.firstIndex(of: key) else {
+                lines += comparison("sparad mall", adjective: "Ny",
+                                    before: "Ingen, mallen läggs till", after: describeTemplate(template))
+                continue
+            }
+            if old[index] != template {
+                lines += comparison("sparad mall", adjective: "Ny",
+                                    before: describeTemplate(old[index]), after: describeTemplate(template))
+            }
+        }
+
+        // New templates normally come first. Report any other movement explicitly.
+        let expected = newKeys.filter { !oldKeys.contains($0) } + oldKeys.filter { newKeys.contains($0) }
+        if newKeys != expected {
+            lines += comparison("ordning för sparade mallar", adjective: "Ny",
+                                before: old.map { quotedName($0.name) }.joined(separator: ", "),
+                                after: new.map { quotedName($0.name) }.joined(separator: ", "))
+        }
+        return lines
+    }
+
+    private static func describeResources(from old: ProjectResources, to new: ProjectResources) -> [String] {
+        var lines: [String] = []
+        if old.tabs != new.tabs {
+            lines.append("Sparade flikar  \(describeTabChange(from: old.tabs, to: new.tabs)). Öppna flikar påverkas inte.")
+            lines += describeTabs(old.tabs, one: "Tidigare flik", many: "Tidigare flikar")
+            lines += describeTabs(new.tabs, one: "Ny flik", many: "Nya flikar")
+        }
+        if old.chat != new.chat {
+            lines += comparison("chattlänk", adjective: "Ny",
+                                before: old.chat.map(quotedName) ?? "Ingen",
+                                after: new.chat.map(quotedName) ?? "Ingen")
+        }
+        if old.document != new.document {
+            lines += comparison("dokument", adjective: "Nytt",
+                                before: describeDocument(old.document),
+                                after: describeDocument(new.document))
+        } else if old != new, old.document != nil {
+            lines.append("Dokumentlänken är oförändrad.")
+        }
+        return lines
+    }
+
+    /// Summarize the replacement before the complete lists.
+    private static func describeTabChange(from old: [String], to new: [String]) -> String {
+        if old.isEmpty { return "En ny lista läggs till" }
+        if new.isEmpty { return "Hela listan tas bort" }
+        if old.sorted() == new.sorted() { return "Samma flikar får ny ordning" }
+        return "Hela listan ersätts"
+    }
+
+    /// List every address in order so additions, removals and movement are all visible.
+    private static func describeTabs(_ tabs: [String], one: String, many: String) -> [String] {
+        guard !tabs.isEmpty else { return ["\(many)  Inga"] }
+        return tabs.enumerated().map { "\(one) \($0.offset + 1)  \(quotedName($0.element))" }
+    }
+
+    private static func describeDocument(_ document: URL?) -> String {
+        guard let document else { return "Inget" }
+        return quotedName(document.path(percentEncoded: false))
+    }
+}

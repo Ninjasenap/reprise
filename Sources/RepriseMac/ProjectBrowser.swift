@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Darwin
+import RepriseCore
 import Security
 
 /// Explicit, local Edge sessions. Never adopt a running browser after a handoff or restart.
@@ -11,6 +12,7 @@ public final class ProjectBrowser {
         let launched: Date
         let profile: Profile
         var window: ManagedWindow?
+        let delivery: BrowserDelivery
     }
 
     private enum Failure: String, LocalizedError {
@@ -68,6 +70,7 @@ public final class ProjectBrowser {
         // LaunchServices provides the launch date required for a stable ManagedWindow identity.
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
+        config.allowsRunningApplicationSubstitution = false
         config.addsToRecentItems = false
         config.promptsUserIfNeeded = false
         config.activates = false
@@ -87,9 +90,52 @@ public final class ProjectBrowser {
               app.executableURL?.path == Self.executable.path, let launched = app.launchDate,
               launched >= started.addingTimeInterval(-1) else { throw Failure.uncertain }
         // Keep the launch reservation if the caller cancels or the window is slow to appear.
-        let session = Session(app: app, launched: launched, profile: profile)
+        let session = Session(app: app, launched: launched, profile: profile,
+                              delivery: BrowserDelivery(transport: .live(launched: launched)))
         sessions[project] = session
         return try await resolve(session, project: project)
+    }
+
+    /// Hand off links at most once per dedicated window. A successful reply
+    /// confirms event delivery only. The browser controls tab placement and loading.
+    package func deliver(
+        _ resources: ProjectResources,
+        project: UUID,
+        to window: ManagedWindow,
+        stillCurrent: @MainActor () -> Bool
+    ) async throws -> Bool {
+        guard !resources.tabs.isEmpty || resources.chat != nil else { return false }
+        // Shared with open(project:), so the session cannot be replaced during delivery.
+        guard pending.insert(project).inserted else { throw BrowserDelivery.Failure.busy }
+        defer { pending.remove(project) }
+        guard stillCurrent(), let session = sessions[project], session.window?.same(as: window) == true
+        else { throw Failure.uncertain }
+        let delivery = session.delivery
+        let pid = session.app.processIdentifier
+        return try await delivery.deliver(resources, to: pid) {
+            guard stillCurrent() else { throw Failure.uncertain }
+            try self.checkDelivery(delivery, project: project, window: window, pid: pid)
+        }
+    }
+
+    private func checkDelivery(
+        _ delivery: BrowserDelivery, project: UUID, window: ManagedWindow, pid: pid_t
+    ) throws {
+        guard !Task.isCancelled else { throw Failure.uncertain }
+        guard ManagedWindow.trusted else { throw Failure.permission }
+        guard let session = sessions[project], session.delivery === delivery else { throw Failure.uncertain }
+        let app = session.app
+        guard pid > 0, !app.isTerminated, app.isFinishedLaunching,
+              app.processIdentifier == pid, app.launchDate == session.launched,
+              app.bundleIdentifier == Self.bundleID, app.bundleURL?.path == Self.bundle.path,
+              app.executableURL?.path == Self.executable.path,
+              NSRunningApplication(processIdentifier: pid)?.isEqual(app) == true,
+              let cached = session.window, cached.same(as: window),
+              window.belongs(to: app), try !window.minimized() else { throw Failure.uncertain }
+        guard let sole = try Self.uniqueWindow(in: app, cached: cached), sole.same(as: window)
+        else { throw Failure.uncertain }
+        try session.profile.validate()
+        guard session.profile.ownsLock(pid: pid), !app.isTerminated, !Task.isCancelled else { throw Failure.uncertain }
     }
 
     private func resolve(_ session: Session, project: UUID) async throws -> ManagedWindow {

@@ -13,6 +13,7 @@ final class Desktop {
     }
 
     private let group = WindowGroup<Window>()
+    private let visibility = WorkspaceVisibility<Window>()
     let browser = ProjectBrowser()
     private let store: ProjectStore
     private(set) var revision: Int64
@@ -20,11 +21,15 @@ final class Desktop {
     var canUndoConfiguration: Bool { undoProposal?.revision == revision }
     private(set) var book: ProjectBook
     private var undo: [Change] = []
+    private(set) var visit = UUID()
+    private var history: [UUID] = []
     var canUndo: Bool { !undo.isEmpty }
     var active: ProjectBook.Project { book.projects.first { $0.id == book.active }! }
 
     enum Problem: String, LocalizedError {
         case noWindow = "Välj först ett vanligt fönster i en annan app."
+        case pinned = "Lossa fästet på fönstrets ursprungliga arbetsyta först."
+        case consent = "Aktivera inlärning manuellt på arbetsytan."
         case wrongOwner = "Det fönstret hör till en annan arbetsyta."
         case protectedProfile = "Projektets Edge-profil hör till sin egen arbetsyta."
         case inUse = "Koppla loss arbetsytans fönster innan du tar bort den."
@@ -87,8 +92,18 @@ final class Desktop {
     func applyConfiguration(_ proposal: ConfigurationProposal) throws {
         guard proposal.revision == revision, proposal.before == book else { throw Problem.staleProposal }
         try validateConfiguration(proposal.after)
+        for item in proposal.after.projects where item.options.learning {
+            guard book.projects.first(where: { $0.id == item.id })?.options.learning == true else { throw Problem.consent }
+        }
+        var restored = proposal.before
+        for item in proposal.before.projects where item.options.learning &&
+            proposal.after.projects.first(where: { $0.id == item.id })?.options.learning != true {
+            var options = item.options
+            options.learning = false
+            try restored.setOptions(options, for: item.id)
+        }
         try persist(proposal.after)
-        undoProposal = (proposal.before, revision)
+        undoProposal = restored == book ? nil : (restored, revision)
     }
 
     func previewUndo() throws -> ProjectBook {
@@ -109,6 +124,13 @@ final class Desktop {
         try persist(next)
     }
 
+    func configure(_ id: UUID, _ change: (inout ProjectOptions) throws -> Void) throws {
+        guard id == active.id else { throw Problem.changed }
+        var options = active.options
+        try change(&options)
+        try edit { try $0.setOptions(options, for: id) }
+    }
+
     func removeActive(expected: UUID) throws -> Bool {
         guard book.active == expected else { throw Problem.changed }
         prune()
@@ -123,9 +145,13 @@ final class Desktop {
         for window in group.all where window.closed { group.detach(window) }
     }
 
-    func items() -> [DialItem] {
-        prune()
-        return book.projects.map { DialItem(project: $0, apps: group.windows(in: $0.id).map(\.appName)) }
+    func items(display: String? = nil, refresh: Bool = true) -> [DialItem] {
+        if refresh { prune() }
+        return book.projects.map { project in
+            DialItem(project: project, apps: group.visibleWindows(in: project.id).map {
+                (group.isPinned($0) ? "Fäst · " : "") + $0.appName
+            }, display: display)
+        }
     }
 
     private func canonical(_ window: Window) -> Window {
@@ -134,7 +160,7 @@ final class Desktop {
 
     func allowed(_ window: Window) -> Bool {
         guard let owner = group.owner(of: canonical(window)) else { return true }
-        return owner == book.active
+        return owner == book.active || group.isPinned(canonical(window))
     }
 
     func front() throws -> Window {
@@ -155,6 +181,7 @@ final class Desktop {
         let current = try front()
         if let owner = group.owner(of: current) {
             guard owner == book.active else { throw Problem.wrongOwner }
+            guard !group.isPinned(current) else { throw Problem.pinned }
             group.detach(current)
             return "\(current.appName) har kopplats loss"
         }
@@ -163,12 +190,47 @@ final class Desktop {
         return "\(current.appName) tillhör nu \(active.name)"
     }
 
+    func pinCandidate() -> (window: Window, pinned: Bool)? {
+        guard let current = try? front(), group.owner(of: current) == book.active,
+              browser.sessionOwner(of: current) == nil else { return nil }
+        return (current, group.isPinned(current))
+    }
+
+    func togglePin(_ window: Window) throws -> String {
+        guard group.owner(of: window) == book.active else { throw Problem.wrongOwner }
+        guard browser.sessionOwner(of: window) == nil else { throw Problem.protectedProfile }
+        guard window.stillFocused() else { throw Problem.noWindow }
+        let pinned = !group.isPinned(window)
+        try group.setPinned(window, pinned, in: book.active)
+        return pinned ? "Fäst på alla arbetsytor" : "Visas bara på " + active.name
+    }
+
+    func localWindows() -> [(handle: Window, label: String)] {
+        prune()
+        return group.visibleWindows(in: book.active).enumerated().map { index, window in
+            (window, "\(index + 1). \(window.appName)" + (group.isPinned(window) ? " · Fäst" : ""))
+        }
+    }
+
+    func focus(_ handle: Window) throws {
+        guard group.visibleWindows(in: book.active).contains(where: { $0 === handle }) else {
+            throw Problem.changed
+        }
+        if try handle.minimized() { try handle.setMinimized(false) }
+        try handle.focus()
+        group.touch(handle)
+    }
+
+    func requestClose(_ window: Window) throws {
+        guard group.owner(of: window) == book.active, !group.isPinned(window) else { throw Problem.pinned }
+        try window.requestClose()
+    }
+
     /// Capture the exact linked window when the menu opens. A delayed click cannot
     /// silently act on a different foreground window.
     func moveCandidate() -> Window? {
-        guard let current = try? front(), group.owner(of: current) == book.active,
-              browser.sessionOwner(of: current) == nil else { return nil }
-        return current
+        guard let candidate = pinCandidate(), !candidate.pinned else { return nil }
+        return candidate.window
     }
 
     func move(_ current: Window, from source: UUID, to target: UUID) throws {
@@ -186,11 +248,11 @@ final class Desktop {
     func bindProjectWindow(_ handle: Window, to id: UUID) throws {
         guard id == book.active else { throw Problem.wrongOwner }
         let window = canonical(handle)
-        guard allowed(window) else { throw Problem.wrongOwner }
+        guard group.owner(of: window).map({ $0 == id }) ?? true else { throw Problem.wrongOwner }
         let hidden = try window.minimized()
         do {
             if hidden { try window.setMinimized(false) }
-            try window.raise()
+            try window.focus()
         } catch {
             if hidden { try? window.setMinimized(true) }
             throw error
@@ -209,19 +271,41 @@ final class Desktop {
     private func transition(_ next: ProjectBook) throws -> Bool {
         prune()
         if !group.all.isEmpty && !Window.trusted { throw Problem.noPermission }
-        try group.transition(to: next.active, read: { try $0.minimized() },
-                             write: { try $0.setMinimized($1) }) {
-            try persist(next)
+        let previous = book.active
+        try visibility.transition(group: group, from: previous, to: next.active) { excluded in
+            try group.transitionBatched(to: next.active, excluding: excluded,
+                                       read: { try $0.minimized() },
+                                       begin: { try $0.beginMinimized($1) },
+                                       write: { try $0.setMinimized($1) }) {
+                try persist(next)
+            }
+        }
+        if previous != next.active {
+            visit = UUID()
+            history.removeAll { $0 == previous || $0 == next.active }
+            if next.projects.contains(where: { $0.id == previous }) { history.append(previous) }
         }
         undo = []
         let first = group.windows(in: next.active).first { (try? $0.minimized()) == false }
         guard let first else { return true }
-        do { try first.raise(); return true } catch { return false }
+        do { try first.focus(); return true } catch { return false }
+    }
+
+    var previousProject: UUID? {
+        history.last { id in book.projects.contains { $0.id == id } }
+    }
+
+    func linkedDocument(_ file: URL) throws -> Window? {
+        prune()
+        let matches = group.all.filter { $0.represents(document: file) }
+        guard let only = matches.first else { return nil }
+        guard matches.count == 1, group.owner(of: only) == book.active else { throw Problem.wrongOwner }
+        return only
     }
 
     func release() -> Int {
         prune()
-        return group.releaseAll(read: { try $0.minimized() }, write: { try $0.setMinimized($1) })
+        return visibility.release() + group.releaseAll(read: { try $0.minimized() }, write: { try $0.setMinimized($1) })
     }
 
     func place(_ window: Window, in placement: ZoneDrag.Placement) throws {
@@ -236,7 +320,7 @@ final class Desktop {
         guard allowed(current) else { throw Problem.wrongOwner }
         let frame = try current.frame()
         guard let screen = screen(for: frame) else { throw Problem.noWindow }
-        let choices = active.layout.frames(in: screen.visibleFrame)
+        let choices = active.template(for: screen.repriseKey).frames(in: screen.visibleFrame)
         guard choices.indices.contains(zone) else { throw Problem.noWindow }
         try apply([(current, choices[zone])])
         group.touch(current)
@@ -248,15 +332,20 @@ final class Desktop {
     }
 
     func arrange(on display: NSScreen, layout: ZoneLayout) throws {
+        try arrange(on: display, template: .preset(layout))
+    }
+
+    func arrange(on display: NSScreen, template: ZoneTemplate) throws {
         prune()
         rememberFocus()
-        let zones = layout.frames(in: display.visibleFrame)
-        let order = zones.count == 3 ? [1, 0, 2] : [0, 1]
+        let zones = template.frames(in: display.visibleFrame)
+        let order = zones.count == 3 ? [1, 0, 2] : Array(zones.indices)
         let current = group.windows(in: book.active).filter { handle in
+            guard !group.isPinned(handle) else { return false }
             guard (try? handle.minimized()) == false, let frame = try? handle.frame() else { return false }
             return screen(for: frame) == display
         }
-        guard !current.isEmpty, zones.count == order.count else { throw Problem.noGroup }
+        guard !current.isEmpty, !zones.isEmpty, zones.count == order.count else { throw Problem.noGroup }
         try apply(zip(current, order).map { ($0, zones[$1]) })
     }
 
@@ -288,19 +377,83 @@ final class Desktop {
     func undoPlacement() throws {
         let changes = undo
         undo = []
-        if !restore(changes) { throw Problem.incomplete }
+        var retry: [Change] = []
+        if !restore(changes, retain: { retry.append($0) }) {
+            undo = retry.reversed()
+            throw Problem.incomplete
+        }
     }
 
-    private func restore(_ changes: [Change]) -> Bool {
+    private func restore(_ changes: [Change], retain: (Change) -> Void = { _ in }) -> Bool {
         var complete = true
         for change in changes.reversed() {
             let handle = canonical(change.handle)
-            guard allowed(handle),
-                  (try? handle.frame()) == change.after,
-                  NSScreen.screens.contains(where: { $0.visibleFrame.intersects(change.before) })
-            else { complete = false; continue }
-            do { try handle.place(change.before) } catch { complete = false }
+            guard allowed(handle), !handle.closed else { complete = false; continue }
+            // A transient failure can be retried. Never overwrite a later manual correction.
+            guard let current = try? handle.frame() else {
+                retain(change)
+                complete = false
+                continue
+            }
+            if current == change.before { continue }
+            guard current == change.after else { complete = false; continue }
+            guard NSScreen.screens.contains(where: { $0.visibleFrame.intersects(change.before) }) else {
+                retain(change)
+                complete = false
+                continue
+            }
+            do { try handle.place(change.before) }
+            catch { retain(change); complete = false }
         }
         return complete
+    }
+}
+
+extension Desktop {
+    struct Suggestion: Equatable {
+        let project: UUID
+        let display: UUID
+        let roles: [UUID]
+        let layout: ZoneTemplate
+    }
+
+    private func columns(on screen: NSScreen) -> ColumnObservation? {
+        var frames: [UUID: CGRect] = [:]
+        for handle in group.windows(in: active.id) where !group.isPinned(handle) {
+            guard let minimized = try? handle.minimized() else { return nil }
+            if minimized { continue }
+            guard let frame = try? handle.frame() else { return nil }
+            if screen.visibleFrame.intersects(frame) { frames[handle.roleID] = frame }
+        }
+        return ColumnObservation(frames: frames, in: screen.visibleFrame)
+    }
+
+    func recordAdjustment(_ window: Window) throws {
+        guard active.options.learning else { return }
+        let handle = canonical(window)
+        guard group.owner(of: handle) == active.id, !group.isPinned(handle),
+              let frame = try? handle.frame(), let display = screen(for: frame),
+              let key = display.repriseKey.flatMap(UUID.init(uuidString:)),
+              let value = columns(on: display), value.roles.contains(handle.roleID) else { return }
+        try configure(active.id) {
+            try $0.history.record(display: key, roles: value.roles, visit: visit, widths: value.widths)
+        }
+    }
+
+    func suggestion(on screen: NSScreen) -> Suggestion? {
+        guard active.options.learning, let key = screen.repriseKey.flatMap(UUID.init(uuidString:)),
+              let value = columns(on: screen),
+              let layout = active.options.history.suggestion(display: key, roles: value.roles),
+              layout.widths != active.template(for: screen.repriseKey).widths
+                  || active.template(for: screen.repriseKey).rows != 1 else { return nil }
+        return Suggestion(project: active.id, display: key, roles: value.roles, layout: layout)
+    }
+
+    func resolve(_ proposal: Suggestion, on screen: NSScreen, accept: Bool) throws {
+        guard NSScreen.screens.contains(screen), suggestion(on: screen) == proposal else { throw Problem.changed }
+        try configure(proposal.project) {
+            if accept { try $0.setTemplate(proposal.layout, display: proposal.display.uuidString) }
+            $0.history.dismiss(display: proposal.display, roles: proposal.roles)
+        }
     }
 }

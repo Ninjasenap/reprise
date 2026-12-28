@@ -42,6 +42,86 @@ struct WindowGroupTests {
         #expect(group.all.map(\.number) == [2])
     }
 
+    @Test func globalPinRetainsOneOwnerAndFollowsFocusAcrossWorkspaces() throws {
+        let local = Window(1), pinned = Window(2), other = Window(3)
+        group.bind(local, to: source)
+        group.bind(pinned, to: source)
+        group.bind(other, to: target)
+        try group.setPinned(pinned, true, in: source)
+        try group.setPinned(pinned, true, in: source)
+        #expect(group.owner(of: pinned) == source && group.isPinned(pinned))
+        #expect(group.windows(in: target).map(\.number) == [3])
+        #expect(group.visibleWindows(in: source).map(\.number) == [2, 1])
+        #expect(group.visibleWindows(in: target).map(\.number) == [3, 2])
+        group.touch(pinned)
+        #expect(group.visibleWindows(in: target).map(\.number) == [2, 3])
+        #expect(group.visibleWindows(in: UUID()).map(\.number) == [2])
+
+        for id in [target, source] {
+            try group.transition(to: id, read: { $0.minimized }, write: { window, value in
+                #expect(window !== pinned)
+                window.minimized = value
+            }, commit: {})
+            #expect(!pinned.minimized && group.owner(of: pinned) == source)
+            #expect(local.minimized == (id != source) && other.minimized == (id != target))
+        }
+        try group.setPinned(pinned, false, in: source)
+        #expect(!group.isPinned(pinned))
+        #expect(group.visibleWindows(in: target).map(\.number) == [3])
+        try group.transition(to: target, read: { $0.minimized }, write: { $0.minimized = $1 }, commit: {})
+        #expect(pinned.minimized && local.minimized && !other.minimized)
+    }
+
+    @Test func pinRejectsWrongOwnerAndPreventsTransferUntilUnpinned() throws {
+        let window = Window(1), unbound = Window(2)
+        group.bind(window, to: source)
+        for value in [true, false] {
+            #expect(throws: WindowGroup<Window>.Failure.invalidPin) { try group.setPinned(unbound, value, in: source) }
+            #expect(throws: WindowGroup<Window>.Failure.invalidPin) { try group.setPinned(window, value, in: target) }
+            try group.setPinned(window, true, in: source)
+        }
+        group.bind(window, to: target)
+        do {
+            try group.move(window, from: source, to: target, read: { _ in throw Fault.read },
+                           write: { _, _ in throw Fault.write })
+            Issue.record("Unexpected move of a pinned window")
+        } catch WindowGroup<Window>.Failure.invalidMove {}
+        #expect(group.owner(of: window) == source && group.isPinned(window) && !group.isPinned(unbound))
+        try group.setPinned(window, false, in: source)
+        try group.move(window, from: source, to: target, read: { $0.minimized }, write: { $0.minimized = $1 })
+        #expect(group.owner(of: window) == target && window.minimized)
+        #expect(throws: WindowGroup<Window>.Failure.invalidPin) { try group.setPinned(window, true, in: target) }
+        #expect(group.releaseAll(read: { $0.minimized }, write: { $0.minimized = $1 }) == 0)
+        #expect(!window.minimized)
+    }
+
+    @Test func userMinimizationOfAPinSurvivesRollbackAndRelease() throws {
+        let local = Window(1), pinned = Window(2)
+        group.bind(local, to: source)
+        group.bind(pinned, to: source)
+        try group.setPinned(pinned, true, in: source)
+        pinned.minimized = true
+        var writes: [Int] = []
+        func write(_ window: Window, _ hidden: Bool) {
+            writes.append(hidden ? window.number : -window.number)
+            window.minimized = hidden
+        }
+        do {
+            try group.transition(to: target, read: { $0.minimized }, write: write) {
+                try group.setPinned(pinned, false, in: source)
+            }
+            Issue.record("Unexpected pin change during commit")
+        } catch WindowGroup<Window>.Failure.busy {}
+        #expect(writes == [1, -1])
+        #expect(!local.minimized && pinned.minimized && group.isPinned(pinned))
+        try group.transition(to: target, read: { $0.minimized }, write: write, commit: {})
+        #expect(group.releaseAll(read: { $0.minimized }, write: write) == 0)
+        #expect(pinned.minimized && writes == [1, -1, 1, -1])
+        group.detach(pinned)
+        #expect(!group.isPinned(pinned) && group.owner(of: pinned) == nil)
+        #expect(group.visibleWindows(in: target).isEmpty)
+    }
+
     @Test func moveTransfersOnlyOneWindowAfterReadback() throws {
         let moving = Window(1), other = Window(2), manual = Window(3, minimized: true)
         group.bind(moving, to: source)

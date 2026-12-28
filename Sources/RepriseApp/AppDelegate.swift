@@ -4,26 +4,33 @@ import RepriseMac
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private let dial = DialController()
+    let dial = DialController()
     private let keys = HotKeys()
     private var item: NSStatusItem!
-    private var desktop: Desktop!
-    private var failures: [UInt32] = []
-    private var toast: Task<Void, Never>?
-    private var screenBeforeMenu: NSScreen?
-    private var opening = false
+    private(set) var desktop: Desktop!
+    private(set) var failures: [UInt32] = []
+    let notice = StatusNotice()
+    let palette = ProjectPalette()
+    var screenBeforeMenu: NSScreen?
+    var opening = false
     private var monitoring = false
-    private var modal = false
-    private var priorApplication: NSRunningApplication?
+    var modal = false
     private let directory = URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
-    private lazy var drag = ShiftDrag(layout: { [weak self] in self?.desktop.active.layout ?? .focus },
-                                      allowed: { [weak self] window in
-        guard let self, !self.modal, !self.dial.visible else { return false }
+    private(set) lazy var drag = ShiftDrag(layout: { [weak self] screen in
+        self?.desktop.active.template(for: screen.repriseKey) ?? .preset(.focus)
+    }, allowed: { [weak self] window in
+        guard let self, !self.modal, !self.dial.visible, !self.palette.visible else { return false }
         return self.desktop.allowed(window)
-    },
-                                      drop: { [weak self] window, placement in
-        guard let self, !self.modal, !self.dial.visible else { return }
-        self.perform { try self.desktop.place(window, in: placement) }
+    }, drop: { [weak self] window, placement in
+        guard let self, !self.modal, !self.dial.visible, !self.palette.visible else { return }
+        do { try self.desktop.place(window, in: placement) }
+        catch Desktop.Problem.unsupported {
+            self.inform("Appen bekräftade inte zonens storlek. Prova en bredare zon.")
+        } catch { self.perform { throw error } }
+    }, adjusted: { [weak self] window in
+        guard let self, !self.modal, !self.opening, !self.dial.visible, !self.palette.visible else { return }
+        do { try self.desktop.recordAdjustment(window) }
+        catch { self.inform("Kunde inte spara den manuella justeringen") }
     })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -36,9 +43,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         editMenu()
-        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "circle.hexagongrid", accessibilityDescription: "Reprise")
-        item.button?.imagePosition = .imageLeading
+            ?? NSImage(systemSymbolName: "circle.grid.3x3", accessibilityDescription: "Reprise")
+        item.autosaveName = "Reprise"
+        item.button?.imagePosition = .imageOnly
+        item.button?.setAccessibilityLabel("Reprise")
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -54,11 +64,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if desktop != nil && !modal && !dial.visible { showDial(held: false) }
+        if desktop != nil && !modal && !dial.visible && !palette.visible { showDial(held: false) }
         return true
     }
 
-    private func checkPermission() {
+    func checkPermission() {
         let trusted = ManagedWindow.trusted
         if trusted != monitoring {
             if trusted { drag.start() } else { drag.stop() }
@@ -67,11 +77,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func displaysChanged() {
+        palette.cancel()
+        notice.hide()
         dial.cancel()
         drag.cancel()
     }
 
-    private func currentScreen() -> NSScreen? {
+    func currentScreen() -> NSScreen? {
         if let frame = try? desktop.front().frame(),
            let display = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }) {
             return display
@@ -87,38 +99,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         checkPermission()
         if NSEvent.pressedMouseButtons & 1 != 0 {
-            if id == 4 || id == 5 { _ = drag.latch(id == 4 ? .halves : .focus) }
+            if let layout = Self.quickLayout(id) { _ = drag.latch(layout) }
             return
         }
-        if id == 1 || id == 2 {
+        if id == 8 || id == 13 {
+            recall()
+            return
+        }
+        if id == 1 || id == 2 || id == 9 {
             if !dial.visible { showDial(held: id == 1) }
-            else if id == 2 { dial.cancel() }
+            else if id != 1 { dial.cancel() }
             return
         }
-        guard !dial.visible else { return }
+        guard !dial.visible, !palette.visible else { return }
         perform {
+            if let layout = Self.quickLayout(id), let screen = currentScreen() {
+                try desktop.arrange(on: screen, template: layout)
+                return
+            }
             switch id {
-            case 3: try desktop.placeFront(zone: desktop.active.layout == .halves ? 0 : 1)
-            case 4, 5:
-                if let screen = currentScreen() { try desktop.arrange(on: screen, layout: id == 4 ? .halves : .focus) }
+            case 3:
+                let template = desktop.active.template(for: currentScreen()?.repriseKey)
+                let zone = template.widths.count == 3 ? 1 : 0
+                try desktop.placeFront(zone: zone)
+                inform("Placerat i zon \(zone + 1) · " + template.name)
             case 6: try desktop.undoPlacement()
             case 7: inform(try desktop.toggleBinding())
-            case 8: try recall()
+            case 12:
+                guard let handle = desktop.pinCandidate()?.window else { throw Desktop.Problem.noGroup }
+                inform(try desktop.togglePin(handle))
             default: break
             }
         }
     }
 
-    private func showDial(held: Bool) {
+    func showDial(held: Bool) {
+        palette.cancel()
+        drag.cancel()
+        notice.hide()
         let mouseScreen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
         guard let display = held ? mouseScreen : currentScreen() else { return }
         desktop.rememberFocus()
-        dial.show(desktop.items(), active: desktop.active.id, held: held, screen: display) { [weak self] id in
+        dial.show(desktop.items(display: display.repriseKey), active: desktop.active.id, held: held, screen: display) { [weak self] id in
             self?.perform { try self?.switchTo(id) }
         }
     }
 
-    private func switchTo(_ id: UUID) throws {
+    func switchTo(_ id: UUID) throws {
+        palette.cancel()
         drag.cancel()
         desktop.rememberFocus()
         let raised = try desktop.select(id)
@@ -126,29 +154,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !raised { inform("Arbetsytan byttes. Kontrollera fönsterfokus.") }
     }
 
-    private func updateLabel() {
-        toast?.cancel()
-        let name = desktop.active.name
-        item.button?.title = " " + (name.count > 16 ? String(name.prefix(14)) + "…" : name)
-        item.button?.toolTip = "Reprise · " + name
+    func updateLabel() {
+        notice.hide()
+        item.button?.toolTip = "Reprise · " + desktop.active.name + " · ⌃⌘K"
+        item.button?.setAccessibilityValue(desktop.active.name)
     }
 
-    private func inform(_ message: String) {
-        toast?.cancel()
-        item.button?.title = " " + message
-        item.button?.toolTip = message
-        if let button = item.button {
-            NSAccessibility.post(element: button, notification: .announcementRequested, userInfo: [
-                .announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue
-            ])
-        }
-        toast = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            self?.updateLabel()
-        }
+    func inform(_ message: String) {
+        if let button = item.button { notice.show(message, from: button) }
     }
 
-    private func perform(_ action: () throws -> Void) {
+    func perform(_ action: () throws -> Void) {
         do { try action() }
         catch {
             updateLabel()
@@ -166,161 +182,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        guard let desktop else { return }
-        checkPermission()
-        menu.removeAllItems()
-        screenBeforeMenu = currentScreen()
-        let items = desktop.items()
-        add("Visa Krans                 Hyper + K", to: menu) { $0.showDial(held: false) }
-        add("Ta fram projekt…       Hyper + E", to: menu) { try $0.recall() }
-        menu.addItem(.separator())
-        for project in items {
-            let option = add(project.project.name, to: menu) { try $0.switchTo(project.id) }
-            option.image = NSImage(systemSymbolName: project.project.symbol, accessibilityDescription: nil)
-            option.state = project.id == desktop.active.id ? .on : .off
-            option.toolTip = project.countLabel
-        }
-        let edit = submenu("Arbetsytor", in: menu)
-        add("Ny arbetsyta…", to: edit) { try $0.editProject(new: true) }.isEnabled = items.count < ProjectBook.maximumProjects
-        add("Byt namn på aktiv arbetsyta…", to: edit) { try $0.editProject(new: false) }
-        add("Ta bort aktiv arbetsyta…", to: edit) { owner in
-            let project = desktop.active
-            guard owner.prompt("Ta bort \(project.name)?", message: "Endast en arbetsyta utan kopplade fönster kan tas bort. Eventuella Edge-profiler och deras data blir kvar på datorn.",
-                               button: "Ta bort", cancel: true) != nil else { return }
-            let raised = try desktop.removeActive(expected: project.id)
-            owner.updateLabel()
-            if !raised { owner.inform("Arbetsytan togs bort. Kontrollera fönsterfokus.") }
-        }.isEnabled = items.count > 1 && !opening
-        menu.addItem(.separator())
-        if !ManagedWindow.trusted {
-            add("Aktivera fönsterstyrning…", to: menu) { $0.explainAccess() }
-        }
-        add("Koppla eller lossa fönster    Hyper + W", to: menu) { $0.inform(try desktop.toggleBinding()) }
-        let move = submenu("Flytta kopplat fönster till…", in: menu)
-        if let current = desktop.moveCandidate() {
-            let source = desktop.active.id
-            for destination in items where destination.id != source {
-                let row = add(destination.project.name, to: move) { owner in
-                    owner.drag.cancel()
-                    try desktop.move(current, from: source, to: destination.id)
-                    owner.inform("Flyttat till " + destination.project.name)
-                }
-                row.toolTip = current.appName + " · Du stannar på " + desktop.active.name
-                row.image = NSImage(systemSymbolName: destination.project.symbol, accessibilityDescription: nil)
-            }
-            if move.items.isEmpty { add("Skapa först en annan arbetsyta", to: move) { _ in }.isEnabled = false }
-        } else {
-            add("Välj ett kopplat fönster utan projektprofil", to: move) { _ in }.isEnabled = false
-        }
-        add("Öppna projektets Edge-fönster", to: menu) { $0.openBrowser() }
-            .isEnabled = !opening && ManagedWindow.trusted
-        let layout = submenu("Standardlayout", in: menu)
-        for option in [ZoneLayout.focus, .thirds, .halves] {
-            let row = add(option.label, to: layout) { _ in
-                let id = desktop.active.id
-                try desktop.edit { try $0.setLayout(option, for: id) }
-            }
-            row.state = desktop.active.layout == option ? .on : .off
-        }
-        let place = submenu("Placera aktivt fönster", in: menu)
-        let labels = desktop.active.layout == .halves ? ["Vänster", "Höger"] : ["Vänster", "Mitten", "Höger"]
-        for (index, label) in labels.enumerated() {
-            add(label, to: place) { owner in
-                try desktop.placeFront(zone: index)
-                owner.inform("Zon \(index+1) · \(label)")
-            }
-        }
-        add("Ordna kopplade fönster", to: menu) { owner in
-            if let screen = owner.screenBeforeMenu { try desktop.arrange(on: screen, layout: desktop.active.layout) }
-        }
-        add("Ångra placering        Hyper + Z", to: menu) { _ in try desktop.undoPlacement() }.isEnabled = desktop.canUndo
-        add("Visa alla minimerade projektfönster", to: menu) { _ in
-            if desktop.release() > 0 { throw Desktop.Problem.incomplete }
-        }
-        menu.addItem(.separator())
-        let ai = submenu("Konfigurera med AI", in: menu)
-        add("Kopiera underlag…", to: ai) { try $0.copyConfiguration() }
-        add("Granska förslag…", to: ai) { try $0.reviewConfiguration() }.isEnabled = !opening
-        add("Ångra AI-ändring…", to: ai) { owner in
-            guard !owner.opening else { throw Desktop.Problem.changed }
-            let revision = desktop.revision
-            let summary = try ConfigurationReview.summary(from: desktop.book, to: desktop.previewUndo())
-            guard owner.prompt("Ångra AI-ändringen?", message: "Fönster och Edge-profiler lämnas orörda.",
-                               button: "Ångra", cancel: true, document: summary) != nil else { return }
-            try desktop.undoConfiguration(expected: revision)
-            owner.inform("Inställningarna har återställts")
-        }.isEnabled = !opening && desktop.canUndoConfiguration
-        add("Kortkommandon och hjälp…", to: menu) { $0.help() }
-        add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
-    }
-
-    @discardableResult
-    private func add(_ title: String, to menu: NSMenu,
-                     _ action: @escaping (AppDelegate) throws -> Void) -> NSMenuItem {
-        let row = NSMenuItem(title: title, action: #selector(choose(_:)), keyEquivalent: "")
-        row.target = self
-        row.representedObject = MenuCommand(action)
-        menu.addItem(row)
-        return row
-    }
-
-    private func submenu(_ title: String, in menu: NSMenu) -> NSMenu {
-        let child = NSMenu(title: title)
-        child.autoenablesItems = false
-        let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        row.submenu = child
-        menu.addItem(row)
-        return child
-    }
-
-    private struct MenuCommand {
-        let run: (AppDelegate) throws -> Void
-        init(_ run: @escaping (AppDelegate) throws -> Void) { self.run = run }
-    }
-
-    @objc private func choose(_ sender: NSMenuItem) {
-        guard !modal, let command = sender.representedObject as? MenuCommand else { return }
-        let expected = desktop.active.id
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.modal, self.desktop.active.id == expected else { return }
-            perform { try command.run(self) }
-        }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let desktop else { return .terminateNow }
+        guard !modal else { return .terminateCancel }
+        guard desktop.release() > 0 else { return .terminateNow }
+        let quit = prompt("Alla fönster kunde inte visas",
+                          message: "Vissa appar kan vara dolda eller ha fönster i Dock. Avbryt för att försöka igen innan kopplingarna avslutas.",
+                          button: "Avsluta ändå", cancel: true, destructive: true)
+        return quit == nil ? .terminateCancel : .terminateNow
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        palette.cancel()
+        notice.hide()
         drag.stop()
         keys.uninstall()
         dial.cancel()
         _ = desktop?.release()
     }
 
-    private func openBrowser() {
-        guard !opening, !modal else { return }
-        let id = desktop.active.id
-        guard prompt("Öppna Edge för \(desktop.active.name)?",
-                     message: "Edge sparar historik, inloggningar och andra webbdata i en egen profilmapp. Den finns kvar när arbetsytan tas bort. En separat profil garanterar inte ett separat konto.",
-                     button: "Öppna Edge", cancel: true) != nil, desktop.active.id == id else { return }
-        opening = true
-        Task { [weak self] in
-            guard let self else { return }
-            defer { opening = false }
-            do {
-                let window = try await desktop.browser.open(project: id)
-                guard !modal, !dial.visible, desktop.active.id == id else {
-                    inform("Arbetsytan ändrades. Kontrollera Edge.")
-                    return
-                }
-                try desktop.bindProjectWindow(window, to: id)
-                inform("Edge · " + desktop.active.name)
-            } catch {
-                if modal || dial.visible { inform("Kontrollera Edge i Dock") }
-                else { _ = prompt("Kontrollera Edge", message: error.localizedDescription, button: "OK") }
-            }
-        }
-    }
-
-    private func editProject(new: Bool) throws {
+    func editProject(new: Bool) throws {
         let active = desktop.active.id
         let name = prompt(new ? "Ny arbetsyta" : "Byt namn", message: "Välj ett namn med högst 40 tecken.",
                           initial: new ? "" : desktop.active.name, button: "Spara", cancel: true)
@@ -333,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateLabel()
     }
 
-    private func explainAccess() {
+    func explainAccess() {
         guard prompt("Styr dina fönster",
                      message: "Du kan använda Krans utan fönsterstyrning. På vissa versioner av macOS heter behörigheten Förbigå skydd för system och appar, på andra Hjälpmedel. Full kontroll ger möjlig åtkomst till alla dina data. Godkänn bara en version du litar på. Öppna sedan menyn igen.",
                      button: "Öppna inställningar", cancel: true) != nil else { return }
@@ -342,138 +223,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func help() {
+    func help() {
         var message = """
+        Öppna Krans med ⌃⌘K eller klicka på Reprises ikon i menyraden.
         Hyper är ⌃ ⌥ ⇧ ⌘ tillsammans.
 
         D  Håll ned, peka och släpp för att byta.
         K  Öppna Krans. Välj med pilar och Retur.
         W  Koppla eller lossa det främsta fönstret.
         Flytta ett kopplat fönster i menyn. Du stannar kvar på samma arbetsyta.
-        E  Ta fram ett projekt med namn.
+        E eller F  Sök arbetsyta, till exempel Studio 26/37/37.
+        P  Fäst eller lossa ett kopplat fönster.
         1  Placera i mitten eller första halvan.
         2  Ordna i halvor.
         3  Ordna i 30 / 40 / 30.
+        4 eller 6  Fyra kolumner eller sex zoner.
         Z  Ångra den senaste placeringen.
 
-        Dra ett fönster och håll Skift för att placera det i en zon. Escape avbryter. Kopplade fönster minimeras i Dock vid byte. Kopplingarna gäller tills du avslutar Reprise.
+        Dra ett fönster och håll Skift för att placera det i en zon. Escape avbryter. Reprise döljer kopplade fönster vid byte. Kopplingarna gäller tills du avslutar Reprise.
         """
         if !failures.isEmpty {
-            let names = ["D", "K", "1", "2", "3", "Z", "W", "E"]
-            message += "\n\nUpptagna genvägar · " + failures.map { names[Int($0)-1] }.joined(separator: ", ")
+            message += "\n\nUpptagna genvägar · " + failures.compactMap { HotKeys.names[$0] }.joined(separator: ", ")
         }
         _ = prompt("Reprise", message: message, button: "OK")
     }
 
-    private func recall() throws {
-        desktop.rememberFocus()
-        let screen = currentScreen()
-        guard let request = prompt("Ta fram projekt", message: "Skriv namnet, till exempel Studio eller Studio halvor.",
-                                   initial: "", button: "Förhandsvisa", cancel: true) else { return }
-        guard let plan = LocalRecall.parse(request, in: desktop.book),
-              let target = desktop.items().first(where: { $0.id == plan.target }) else {
-            _ = prompt("Okänd eller tvetydig arbetsyta", message: "Välj arbetsytan i Krans.", button: "OK")
-            return
-        }
-        let placement = plan.layout.map { "Ordna på aktuell skärm · " + $0.label } ?? "Behåll fönstrens placering"
-        let list = target.apps.isEmpty ? "Inga kopplade fönster" : target.apps.joined(separator: ", ")
-        guard prompt(target.project.name, message: list + "\n\n" + placement, button: "Byt arbetsyta",
-                     cancel: true) != nil else { return }
-        try switchTo(target.id)
-        if let layout = plan.layout, let screen, !target.apps.isEmpty {
-            try desktop.arrange(on: screen, layout: layout)
-        }
-    }
 
-    private func copyConfiguration() throws {
-        let text = try ConfigurationReview.prompt(desktop.book, revision: desktop.revision)
-        guard prompt("Kopiera underlag till urklipp?",
-                     message: "Alla arbetsytors namn, ID:n och layouter följer med. Urklippshistorik och andra enheter kan spara texten. Klistra bara in den hos en AI som du vill dela uppgifterna med.",
-                     button: "Kopiera", cancel: true, document: text) != nil else { return }
-        let board = NSPasteboard.general
-        board.clearContents()
-        guard board.setString(text, forType: .string) else { throw Desktop.Problem.clipboard }
-        inform("Kopierat · Lägg till din fråga hos din AI")
-    }
-
-    private func reviewConfiguration() throws {
-        guard !opening, let input = prompt("Granska AI-förslag",
-                    message: "Klistra in enbart JSON från din AI. Nästa steg visar vad som skulle ändras.",
-                    button: "Förhandsvisa", cancel: true, document: "", editable: true) else { return }
-        guard input.utf8.count <= ConfigurationSchema.maxBytes else { throw Desktop.Problem.invalidProposal }
-        let plan = try desktop.previewConfiguration(Data(input.utf8))
-        guard prompt("Tillämpa ändringarna?",
-                     message: "Fönster och Edge-profiler lämnas orörda. Du kan ångra tills du ändrar inställningarna, byter arbetsyta eller avslutar Reprise.",
-                     button: "Tillämpa", cancel: true,
-                     document: ConfigurationReview.summary(plan)) != nil else { return }
-        guard !opening else { throw Desktop.Problem.changed }
-        try desktop.applyConfiguration(plan)
-        inform("Inställningarna har sparats")
-    }
-
-    private func editMenu() {
-        let bar = NSMenu()
-        let edit = submenu("Redigera", in: bar)
-        for (label, selector, key) in [("Klipp ut", "cut:", "x"), ("Kopiera", "copy:", "c"),
-                                       ("Klistra in", "paste:", "v"), ("Markera allt", "selectAll:", "a")] {
-            edit.addItem(withTitle: label, action: NSSelectorFromString(selector), keyEquivalent: key)
-        }
-        NSApp.mainMenu = bar
-    }
-
-    private func prompt(_ title: String, message: String, initial: String? = nil, button: String,
-                        cancel: Bool = false, document: String? = nil, editable: Bool = false) -> String? {
-        guard !modal else { return nil }
-        drag.cancel()
-        if let app = NSWorkspace.shared.frontmostApplication, app != .current {
-            priorApplication = app
-        }
-        modal = true
-        defer {
-            modal = false
-            if NSRunningApplication.current.isActive {
-                priorApplication?.activate(from: .current, options: [])
-            }
-        }
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
-        alert.addButton(withTitle: button)
-        if cancel { alert.addButton(withTitle: "Avbryt") }
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 290, height: 25))
-        if let initial {
-            field.stringValue = initial
-            alert.accessoryView = field
-            alert.window.initialFirstResponder = field
-        }
-        var text: NSTextView?
-        if let document {
-            let scroll = NSTextView.scrollableTextView()
-            scroll.frame = NSRect(x: 0, y: 0, width: 440, height: 236)
-            guard let view = scroll.documentView as? NSTextView else { return nil }
-            view.isRichText = false
-            view.importsGraphics = false
-            view.isAutomaticQuoteSubstitutionEnabled = false
-            view.isAutomaticDashSubstitutionEnabled = false
-            view.isAutomaticSpellingCorrectionEnabled = false
-            view.isAutomaticTextReplacementEnabled = false
-            view.isContinuousSpellCheckingEnabled = false
-            view.isEditable = editable
-            view.isSelectable = true
-            view.font = editable ? .monospacedSystemFont(ofSize: 13, weight: .regular) : .systemFont(ofSize: 14)
-            view.textContainerInset = NSSize(width: 8, height: 8)
-            view.string = document
-            view.setAccessibilityLabel(title)
-            scroll.hasVerticalScroller = true
-            alert.accessoryView = scroll
-            alert.window.initialFirstResponder = view
-            // A pasted return or an accidental keystroke must never approve an edit or export.
-            alert.window.defaultButtonCell = nil
-            alert.buttons.first?.keyEquivalent = ""
-            text = view
-        }
-        NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return text?.string ?? field.stringValue
-    }
 }

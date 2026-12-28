@@ -92,6 +92,9 @@ public struct ProjectStore: Sendable {
         // Serialize inspection too. Closing an unrelated descriptor for a database
         // can release another SQLite connection's POSIX locks in the same process.
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw Self.unsafe }
+        // A concurrent spawn may retain the open file description until exec.
+        // Release the lock at the end of this operation, before closing our descriptor.
+        defer { _ = flock(fd, LOCK_UN) }
         return try body(Folder(url: URL(fileURLWithPath: physical, isDirectory: true), fd: fd))
     }
 
@@ -186,11 +189,13 @@ public struct ProjectStore: Sendable {
                 buffer.withUnsafeBytes { Int(UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: index, as: UInt32.self))) }
             }
             let page = word(data, 24), sector = word(data, 20), original = word(data, 16)
-            guard word(header, 60) == SQLiteCatalog.version, word(header, 68) == SQLiteCatalog.applicationID,
+            guard SQLiteCatalog.supports(version: Int64(word(header, 60))),
+                  word(header, 68) == SQLiteCatalog.applicationID,
                   (512...65536).contains(page), page.nonzeroBitCount == 1,
                   (512...65536).contains(sector), sector.nonzeroBitCount == 1,
                   Int(header[16]) * 256 + Int(header[17]) == (page == 65536 ? 1 : page),
-                  original > 0, original == word(header, 28), original * page <= size, size % Int64(page) == 0
+                  original > 0, original * page <= size, size % Int64(page) == 0,
+                  word(header, 28) >= original, word(header, 28) * page <= maximumDatabaseBytes
             else { throw unsafe }
 
             let magic: [UInt8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]
@@ -201,7 +206,10 @@ public struct ProjectStore: Sendable {
                       data[(start + 28)..<(start + sector)].allSatisfy({ $0 == 0 }) else { throw unsafe }
                 // Cache flush may reserve a final sector for a future, unsynced header.
                 if start > 0, start + sector == bytes,
-                   data[start..<(start + 12)].allSatisfy({ $0 == 0 }) { return }
+                   data[start..<(start + 12)].allSatisfy({ $0 == 0 }) {
+                    guard original == word(header, 28) || seen.contains(1) else { throw unsafe }
+                    return
+                }
                 let count = word(data, start + 8)
                 guard data[start...].starts(with: magic), count > 0, count <= original,
                       start + sector + count * (page + 8) <= bytes else { throw unsafe }
@@ -210,6 +218,17 @@ public struct ProjectStore: Sendable {
                 for _ in 0..<count {
                     let number = word(data, offset)
                     guard (1...original).contains(number), seen.insert(number).inserted else { throw unsafe }
+                    if number == 1 {
+                        // The checksum samples few bytes, so check the header that rollback would restore.
+                        let base = offset + 4
+                        let encoded = Int(data[base + 16]) * 256 + Int(data[base + 17])
+                        guard data[base...].starts(with: "SQLite format 3\0".utf8),
+                              encoded == (page == 65536 ? 1 : page),
+                              data[base + 18] == 1, data[base + 19] == 1,
+                              word(data, base + 28) == original,
+                              SQLiteCatalog.supports(version: Int64(word(data, base + 60))),
+                              word(data, base + 68) == SQLiteCatalog.applicationID else { throw unsafe }
+                    }
                     var checksum = nonce
                     for i in stride(from: page - 200, to: 0, by: -200) {
                         checksum &+= UInt32(data[offset + 4 + i])
@@ -217,7 +236,10 @@ public struct ProjectStore: Sendable {
                     guard word(data, offset + page + 4) == checksum else { throw unsafe }
                     offset += page + 8
                 }
-                if offset == bytes { return }
+                if offset == bytes {
+                    guard original == word(header, 28) || seen.contains(1) else { throw unsafe }
+                    return
+                }
                 start = ((offset + sector - 1) / sector) * sector
                 guard start <= bytes, data[offset..<start].allSatisfy({ $0 == 0 }) else { throw unsafe }
             }

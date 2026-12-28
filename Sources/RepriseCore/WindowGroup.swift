@@ -4,18 +4,35 @@ import Foundation
 /// validation. The read and write closures use true for a minimized window.
 @MainActor
 public final class WindowGroup<Handle: AnyObject> {
-    public enum Failure: Error { case busy, unconfirmedWrite, invalidMove }
+    public enum Failure: Error { case busy, unconfirmedWrite, invalidMove, invalidPin, invalidExclusion }
 
     private enum Minimization { case unowned, owned, uncertain }
 
     private final class Entry {
         let handle: Handle
         var workspace: UUID
+        var pinned = false
         var state = Minimization.unowned
 
         init(_ handle: Handle, in workspace: UUID) {
             self.handle = handle
             self.workspace = workspace
+        }
+    }
+
+    /// One attempted change. The window had the opposite state before it.
+    private final class Change {
+        let entry: Entry
+        let hide: Bool
+        /// True until a hide has completed without throwing.
+        var mayHideLater: Bool
+        /// Present only while a started action awaits completion.
+        var finish: (@MainActor () throws -> Void)?
+
+        init(_ entry: Entry, hide: Bool) {
+            self.entry = entry
+            self.hide = hide
+            self.mayHideLater = hide
         }
     }
 
@@ -30,9 +47,15 @@ public final class WindowGroup<Handle: AnyObject> {
         entries.first { $0.handle === window }?.workspace
     }
 
+    /// True only for a tracked handle without an outstanding minimization.
+    public func unowned(_ handle: Handle) -> Bool {
+        entries.first { $0.handle === handle }?.state == .unowned
+    }
+
     public func bind(_ window: Handle, to id: UUID) {
+        guard !switching else { return }
         if let entry = entries.first(where: { $0.handle === window }) {
-            guard entry.workspace != id else { return }
+            guard !entry.pinned, entry.workspace != id else { return }
             entry.workspace = id
             touch(window)
         } else {
@@ -42,6 +65,7 @@ public final class WindowGroup<Handle: AnyObject> {
 
     /// Detach closed handles or handles already released by the caller.
     public func detach(_ window: Handle) {
+        guard !switching else { return }
         entries.removeAll { $0.handle === window }
     }
 
@@ -55,6 +79,24 @@ public final class WindowGroup<Handle: AnyObject> {
         entries.filter { $0.workspace == id }.map(\.handle)
     }
 
+    /// The caller supplies the active workspace. Only the owner can change a global pin.
+    /// Resolve outstanding Dock changes before allowing a window to skip transitions.
+    public func setPinned(_ handle: Handle, _ value: Bool, in workspace: UUID) throws {
+        guard !switching else { throw Failure.busy }
+        guard let entry = entries.first(where: { $0.handle === handle }),
+              entry.workspace == workspace, entry.state == .unowned else { throw Failure.invalidPin }
+        entry.pinned = value
+    }
+
+    public func isPinned(_ handle: Handle) -> Bool {
+        entries.first { $0.handle === handle }?.pinned == true
+    }
+
+    /// Eligible windows in focus order. Check actual minimization before raising one.
+    public func visibleWindows(in id: UUID) -> [Handle] {
+        entries.filter { $0.workspace == id || $0.pinned }.map(\.handle)
+    }
+
     /// The caller verifies focus and supplies the active source. Transfer only after hiding succeeds.
     public func move(
         _ handle: Handle, from source: UUID, to target: UUID,
@@ -62,7 +104,7 @@ public final class WindowGroup<Handle: AnyObject> {
     ) throws {
         guard !switching else { throw Failure.busy }
         guard source != target, let entry = entries.first(where: { $0.handle === handle }),
-              entry.workspace == source else { throw Failure.invalidMove }
+              entry.workspace == source, !entry.pinned else { throw Failure.invalidMove }
         switching = true
         defer { switching = false }
         guard try !read(handle) else { throw Failure.invalidMove }
@@ -83,17 +125,57 @@ public final class WindowGroup<Handle: AnyObject> {
         touch(handle)
     }
 
+    /// Writes and verifies one window at a time.
     public func transition(
         to id: UUID, read: (Handle) throws -> Bool,
         write: (Handle, Bool) throws -> Void, commit: () throws -> Void
     ) throws {
+        try performTransition(
+            to: id, excluding: [], batched: false, read: read,
+            begin: { handle, hide in
+                try write(handle, hide)
+                return {}
+            },
+            write: write, commit: commit
+        )
+    }
+
+    /// Starts every necessary action before confirming any of them. The begin
+    /// closure starts one action and returns a completion that waits for it. Each
+    /// completion runs at most once, and always before any rollback write.
+    ///
+    /// Excluded handles are neither read nor changed. The caller handles their
+    /// visibility. Excluding a handle with an outstanding minimization throws
+    /// before anything changes.
+    public func transitionBatched(
+        to id: UUID, excluding: Set<ObjectIdentifier> = [],
+        read: (Handle) throws -> Bool,
+        begin: (Handle, Bool) throws -> (@MainActor () throws -> Void)?,
+        write: (Handle, Bool) throws -> Void, commit: () throws -> Void
+    ) throws {
+        try performTransition(
+            to: id, excluding: excluding, batched: true, read: read,
+            begin: begin, write: write, commit: commit
+        )
+    }
+
+    private func performTransition(
+        to id: UUID, excluding: Set<ObjectIdentifier>, batched: Bool,
+        read: (Handle) throws -> Bool,
+        begin: (Handle, Bool) throws -> (@MainActor () throws -> Void)?,
+        write: (Handle, Bool) throws -> Void, commit: () throws -> Void
+    ) throws {
         guard !switching else { throw Failure.busy }
+        let excluded = entries.filter { excluding.contains(ObjectIdentifier($0.handle)) }
+        guard excluded.allSatisfy({ $0.state == .unowned }) else { throw Failure.invalidExclusion }
         switching = true
         defer { switching = false }
-        let outgoing = entries.filter { $0.workspace != id }
-        let incoming = entries.filter { $0.workspace == id && $0.state != .unowned }
-        var changes: [(entry: Entry, before: Bool)] = []
-        var pendingHide: Entry?
+        let eligible = entries.filter {
+            !$0.pinned && !excluding.contains(ObjectIdentifier($0.handle))
+        }
+        let outgoing = eligible.filter { $0.workspace != id }
+        let incoming = eligible.filter { $0.workspace == id && $0.state != .unowned }
+        var changes: [Change] = []
         do {
             // Restore the most recently used incoming window last.
             for entry in outgoing + incoming.reversed() {
@@ -102,22 +184,45 @@ public final class WindowGroup<Handle: AnyObject> {
                 if !before { entry.state = .unowned }
                 guard hide != before else { continue }
                 // A throwing setter may already have changed the window.
-                changes.append((entry, before))
+                let change = Change(entry, hide: hide)
+                changes.append(change)
                 entry.state = .uncertain
-                if hide { pendingHide = entry }
-                try write(entry.handle, hide)
-                pendingHide = nil
-                guard try read(entry.handle) == hide else { throw Failure.unconfirmedWrite }
-                entry.state = hide ? .owned : .unowned
+                guard let finish = try begin(entry.handle, hide) else {
+                    // A manual change won the race between our read and the setter.
+                    changes.removeLast()
+                    entry.state = .unowned
+                    continue
+                }
+                change.finish = finish
+                if !batched { try confirm(change, read: read) }
+            }
+            if batched {
+                for change in changes { try confirm(change, read: read) }
             }
             try commit()
         } catch {
+            // Let every started action settle so none can race a rollback write.
+            for change in changes { try? settle(change) }
             for change in changes.reversed() {
-                recover(change.entry, to: change.before, pendingHide: change.entry === pendingHide,
+                recover(change.entry, to: !change.hide, pendingHide: change.mayHideLater,
                         read: read, write: write)
             }
             throw error
         }
+    }
+
+    /// Runs an outstanding completion once. A failed hide may still finish later.
+    private func settle(_ change: Change) throws {
+        guard let finish = change.finish else { return }
+        change.finish = nil
+        try finish()
+        change.mayHideLater = false
+    }
+
+    private func confirm(_ change: Change, read: (Handle) throws -> Bool) throws {
+        try settle(change)
+        guard try read(change.entry.handle) == change.hide else { throw Failure.unconfirmedWrite }
+        change.entry.state = change.hide ? .owned : .unowned
     }
 
     /// A failed read cannot establish visibility. Retain the obligation for retry.

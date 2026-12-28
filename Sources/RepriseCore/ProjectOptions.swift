@@ -1,0 +1,43 @@
+import Foundation
+
+/// Private state for one project. Discovery never serializes this whole value.
+public struct ProjectOptions: Equatable, Codable, Sendable {
+    public static let empty = ProjectOptions()
+    public var learning = false {
+        didSet { if !learning { history = .empty } }
+    }
+    public var history = ZoneLearning.empty
+    public var resources: ProjectResources = .empty
+    public var custom: ZoneTemplate?
+    public var byDisplay: [String: ZoneTemplate] = [:]
+    public var saved: [ZoneTemplate] = []
+    public var highContrast = false
+    public var previewDelay = 420
+
+    public func validate() throws {
+        guard learning || history == .empty,
+              byDisplay.count <= 8, saved.count <= 12, (150...1500).contains(previewDelay),
+              byDisplay.keys.allSatisfy({ UUID(uuidString: $0)?.uuidString == $0 }),
+              Set(saved.map { $0.name.lowercased() }).count == saved.count,
+              (saved + Array(byDisplay.values) + [custom].compactMap { $0 })
+                .allSatisfy({ $0.name.utf8.count <= 128 })
+        else { throw ProjectBook.Failure.invalidCatalog }
+    }
+
+    public mutating func setTemplate(_ template: ZoneTemplate, display: String? = nil) throws {
+        var next = self
+        if let display { next.byDisplay[display] = template } else { next.custom = template }
+        if template.presetLayout == nil {
+            next.saved.removeAll { $0.name.lowercased() == template.name.lowercased() }
+            next.saved.insert(template, at: 0)
+        }
+        try next.validate()
+        self = next
+    }
+}
+
+public extension ProjectBook.Project {
+    func template(for display: String?) -> ZoneTemplate {
+        display.flatMap { options.byDisplay[$0] } ?? options.custom ?? .preset(layout)
+    }
+}

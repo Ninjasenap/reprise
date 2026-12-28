@@ -1,9 +1,89 @@
 import RepriseCore
 import SwiftUI
 
+enum DialMode: Equatable {
+    case switchProject, moveWindow
+
+    func allows(_ id: UUID, active: UUID) -> Bool {
+        self == .switchProject || id != active
+    }
+
+    /// Index of the item that stays visible but cannot be chosen.
+    func blockedIndex(in ids: [UUID], active: UUID) -> Int? {
+        ids.firstIndex { !allows($0, active: active) }
+    }
+
+    func hasTarget(in ids: [UUID], active: UUID) -> Bool {
+        ids.contains { allows($0, active: active) }
+    }
+
+    var actionName: String { self == .moveWindow ? "Flytta fönster" : "Byt projekt" }
+
+    func hubLabel(isActive: Bool) -> String {
+        switch self {
+        case .switchProject: isActive ? actionName.uppercased() : "BYT TILL"
+        case .moveWindow: isActive ? actionName.uppercased() : "FLYTTA TILL"
+        }
+    }
+
+    func hubDetail(isActive: Bool, countLabel: String) -> String {
+        self == .moveWindow && isActive ? "Välj målprojekt" : countLabel
+    }
+
+    func sectorLabel(name: String, isActive: Bool) -> String {
+        if isActive { return name }
+        return self == .moveWindow ? "Flytta fönstret till \(name)" : "Byt till \(name)"
+    }
+
+    func sectorValue(isActive: Bool, isHot: Bool, countLabel: String) -> String {
+        if isActive {
+            return self == .moveWindow ? "Aktivt projekt, kan inte väljas" : "Aktivt projekt"
+        }
+        return isHot ? "Markerad" : countLabel
+    }
+
+    func announcement(name: String, isActive: Bool, countLabel: String) -> String {
+        let label = sectorLabel(name: name, isActive: isActive)
+        return isActive ? "\(label), aktivt projekt, \(countLabel)" : "\(label), \(countLabel)"
+    }
+}
+
+/// Selection rules for a dial with an optional blocked item.
+extension Krans {
+    private func isOnBlocked(_ blocked: Int?) -> Bool {
+        blocked != nil && candidate == blocked
+    }
+
+    mutating func step(backwards: Bool, at time: Duration, blocked: Int?) {
+        step(backwards: backwards, at: time)
+        if isOnBlocked(blocked) { step(backwards: backwards, at: time) }
+    }
+
+    func preview(at time: Duration, blocked: Int?) -> Int? {
+        isOnBlocked(blocked) ? nil : preview(at: time)
+    }
+
+    /// A click on the blocked item is ignored and leaves the dial open.
+    mutating func click(_ index: Int, blocked: Int?) -> UUID? {
+        index == blocked ? nil : click(index)
+    }
+
+    /// Confirming on the blocked item ends the dial without a selection.
+    mutating func confirm(blocked: Int?) -> UUID? {
+        guard !finished else { return nil }
+        if isOnBlocked(blocked) {
+            cancel()
+            return nil
+        }
+        return confirm()
+    }
+}
+
 struct DialItem: Identifiable {
     let project: ProjectBook.Project
     let apps: [String]
+    var display: String? = nil
+    var template: ZoneTemplate { project.template(for: display) }
     var id: UUID { project.id }
     var countLabel: String { apps.isEmpty ? "Inga fönster" : "\(apps.count) fönster" }
 }
@@ -36,6 +116,7 @@ struct KransView: View {
     let items: [DialItem]
     let active: UUID
     let state: Krans
+    var mode: DialMode = .switchProject
     let select: (Int) -> Void
     let changePage: () -> Void
     let cancel: () -> Void
@@ -57,12 +138,15 @@ struct KransView: View {
                 }
                 if let target {
                     VStack(spacing: 5) {
-                        Text(target.id == active ? "AKTIV" : "BYT TILL")
+                        Text(mode.hubLabel(isActive: target.id == active))
                             .font(.system(size: 11, weight: .semibold)).tracking(1.45).foregroundStyle(Ink.peach)
+                            .lineLimit(1).minimumScaleFactor(0.8)
                         Text(target.project.name)
                             .font(.system(size: 23, weight: .semibold)).multilineTextAlignment(.center)
                             .lineLimit(3).minimumScaleFactor(0.52).truncationMode(.middle)
-                        Text(target.countLabel).font(.system(size: 13)).foregroundStyle(Ink.quiet)
+                        Text(mode.hubDetail(isActive: target.id == active, countLabel: target.countLabel))
+                            .font(.system(size: 13)).foregroundStyle(Ink.quiet)
+                            .lineLimit(1).minimumScaleFactor(0.8)
                         if state.hasOverflow {
                             Button(action: changePage) {
                                 Label("Sida \(state.page + 1) av 2", systemImage: "arrow.right.circle")
@@ -81,13 +165,15 @@ struct KransView: View {
             .foregroundStyle(Ink.paper)
         }
         .environment(\.colorScheme, .dark)
+        .contrast(items.first { $0.id == active }?.project.options.highContrast == true ? 1.65 : 1)
         .accessibilityAction(.escape, cancel)
     }
 
     private func sector(_ index: Int, angle: Double, spread: Double, diameter d: CGFloat) -> some View {
         let item = items[index]
         let active = item.id == active
-        let hot = state.candidate == index
+        let enabled = mode.allows(item.id, active: self.active)
+        let hot = enabled && state.candidate == index
         let slice = Slice(centre: angle, spread: spread)
         let x = cos(angle), y = sin(angle)
         let compact = state.indices.count > 6
@@ -118,8 +204,9 @@ struct KransView: View {
                 .position(x: d * (0.5 + 0.35*x), y: d * (0.5 + 0.35*y))
             }.contentShape(slice)
         }
-        .accessibilityLabel(item.project.name)
-        .accessibilityValue(active ? "Aktiv arbetsyta" : hot ? "Markerad" : item.countLabel)
+        .accessibilityLabel(mode.sectorLabel(name: item.project.name, isActive: active))
+        .accessibilityValue(mode.sectorValue(isActive: active, isHot: hot, countLabel: item.countLabel))
+        .disabled(!enabled)
         .accessibilityAddTraits(hot ? .isSelected : [])
         .buttonStyle(.plain)
         .focusable(false)
@@ -128,6 +215,7 @@ struct KransView: View {
 
 struct KompassView: View {
     let item: DialItem
+    var mode: DialMode = .switchProject
     private let colors = [Color(red: 0.52, green: 0.73, blue: 1), Ink.peach, Color(red: 0.74, green: 0.7, blue: 0.94)]
 
     var body: some View {
@@ -137,7 +225,7 @@ struct KompassView: View {
             Text(item.project.name).font(.system(size: 21, weight: .semibold))
                 .lineLimit(2).minimumScaleFactor(0.7).truncationMode(.middle)
             GeometryReader { box in
-                let zones = item.project.layout.frames(in: CGRect(origin: .zero, size: box.size))
+                let zones = item.template.frames(in: CGRect(origin: .zero, size: box.size))
                 ForEach(zones.indices, id: \.self) { i in
                     RoundedRectangle(cornerRadius: 5)
                         .fill(colors[i % colors.count])
@@ -149,13 +237,15 @@ struct KompassView: View {
                                 }
                             }.padding(6)
                         }
-                        .frame(width: max(1, zones[i].width-4), height: box.size.height)
-                        .position(x: zones[i].midX, y: box.size.height / 2)
+                        .frame(width: max(1, zones[i].width-4), height: max(1, zones[i].height-4))
+                        .position(x: zones[i].midX, y: box.size.height - zones[i].midY)
                 }
-            }.frame(height: 55).accessibilityLabel(item.project.layout.label)
+            }.frame(height: 55).accessibilityLabel(item.template.name)
             if item.apps.isEmpty {
                 Label("Inga kopplade fönster", systemImage: "macwindow").foregroundStyle(Ink.quiet)
-                Text("Koppla med Hyper + W").font(.system(size: 12)).foregroundStyle(Ink.quiet)
+                if mode == .switchProject {
+                    Text("Koppla med Hyper + W").font(.system(size: 12)).foregroundStyle(Ink.quiet)
+                }
             } else {
                 ForEach(Array(item.apps.prefix(3).indices), id: \.self) { i in
                     let last = i == 2 && item.apps.count > 3

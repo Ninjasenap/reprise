@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import RepriseCore
 import RepriseMac
+import SQLite3
 import Testing
 
 struct ProjectStoreTests {
@@ -187,19 +188,26 @@ struct ProjectStoreTests {
 
     /// Flush uncommitted pages to the disposable database. Exit without closing
     /// SQLite so the operating system releases the child locks, as after a crash.
-    private func interruptWrite(_ fixture: Fixture) throws {
+    /// The SQL travels in the environment and is never interpolated into child code.
+    private func interruptWrite(
+        _ fixture: Fixture,
+        sql: String = "UPDATE projects SET name='Uncommitted'; UPDATE state SET revision=88;"
+    ) throws {
         let child = Process()
         child.currentDirectoryURL = fixture.folder
         child.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         child.arguments = ["swift", "-"]
+        var environment = ProcessInfo.processInfo.environment
+        environment["REPRISE_TEST_SQL"] = "PRAGMA synchronous=FULL; BEGIN IMMEDIATE; " + sql
+        child.environment = environment
         let input = Pipe()
         child.standardInput = input
         let script = """
         import SQLite3
         import Darwin
         var db: OpaquePointer?
-        let sql = "PRAGMA synchronous=FULL; BEGIN IMMEDIATE; UPDATE projects SET name='Uncommitted'; UPDATE state SET revision=88;"
-        guard sqlite3_open_v2("reprise.sqlite", &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK,
+        guard let sql = getenv("REPRISE_TEST_SQL"),
+              sqlite3_open_v2("reprise.sqlite", &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK,
               sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK, sqlite3_db_cacheflush(db) == SQLITE_OK else { _exit(1) }
         _exit(0)
         """
@@ -209,6 +217,123 @@ struct ProjectStoreTests {
         child.waitUntilExit()
         try #require(child.terminationStatus == 0)
         try #require(files.fileExists(atPath: fixture.journal.path))
+    }
+
+    @Test func journaledFirstPageIsValidatedBeforeRecovery() throws {
+        func word(_ data: Data, _ index: Int) -> Int {
+            data[index..<(index + 4)].reduce(0) { ($0 << 8) | Int($1) }
+        }
+
+        // Only the journaled copy of page 1 reveals damage when the page count stays the same.
+        try fixture { f in
+            let initial = try f.load()
+            let committed = try Data(contentsOf: f.database)
+            try interruptWrite(f, sql: "PRAGMA user_version = 2; UPDATE state SET revision=88;")
+            let journal = try Data(contentsOf: f.journal)
+            let dirty = try Data(contentsOf: f.database)
+            try #require(journal.count >= 28 && dirty.count >= 100)
+            let original = word(journal, 16), sector = word(journal, 20), page = word(journal, 24)
+            try #require(dirty != committed)
+            try #require(journal.count >= sector + 4 + 100)
+            try #require(word(journal, sector) == 1)
+            try #require(word(dirty, 28) == original)
+            try #require(dirty.count == committed.count && dirty.count == original * page)
+
+            // Magic, page size, write and read modes, page count, user_version, application_id.
+            for field in [0, 15, 16, 17, 18, 19, 28, 31, 60, 68, 71] {
+                // SQLite's sparse checksum must not cover the byte, or the old check would catch it.
+                try #require((page - field) % 200 != 0)
+                var bytes = journal
+                bytes[sector + 4 + field] ^= 0x03
+                try bytes.write(to: f.journal)
+                try #require(chmod(f.journal.path, 0o600) == 0)
+                refuse(f, initial.book)
+                let databaseAfter = try Data(contentsOf: f.database)
+                let journalAfter = try Data(contentsOf: f.journal)
+                #expect(databaseAfter == dirty, "Database changed for header offset \(field)")
+                #expect(journalAfter == bytes, "Journal changed for header offset \(field)")
+            }
+
+            try journal.write(to: f.journal)
+            try #require(chmod(f.journal.path, 0o600) == 0)
+            let restored = try f.load()
+            #expect(restored.book == initial.book && restored.revision == initial.revision)
+            #expect(!files.fileExists(atPath: f.journal.path))
+            let recovered = try Data(contentsOf: f.database)
+            #expect(recovered == committed)
+        }
+    }
+
+    /// Turn the seeded catalog into a compact schema 1 file. Return the exact
+    /// table definition and empty settings from the disposable schema 2 file.
+    private func downgradeToSchema1(_ fixture: Fixture) throws -> String {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW
+        let opened = sqlite3_open_v2(fixture.database.path, &db, flags, nil)
+        try #require(opened == SQLITE_OK)
+
+        var statement: OpaquePointer?
+        let query = """
+            SELECT sql, hex(payload) FROM sqlite_schema CROSS JOIN project_options
+            WHERE type='table' AND name='project_options' LIMIT 1
+            """
+        defer { sqlite3_finalize(statement) }
+        try #require(sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK)
+        try #require(sqlite3_step(statement) == SQLITE_ROW)
+        let table = String(cString: try #require(sqlite3_column_text(statement, 0)))
+        let payload = String(cString: try #require(sqlite3_column_text(statement, 1)))
+        try #require(sqlite3_step(statement) == SQLITE_DONE)
+
+        let downgrade = "DROP TABLE project_options; PRAGMA user_version=1; VACUUM;"
+        let downgraded = sqlite3_exec(db, downgrade, nil, nil, nil)
+        try #require(downgraded == SQLITE_OK)
+        return """
+            \(table);
+            PRAGMA user_version=2;
+            UPDATE state SET revision=88;
+            INSERT INTO project_options SELECT id, CAST(X'\(payload)' AS TEXT) FROM projects;
+            """
+    }
+
+    @Test func startupRecoversSchemaMigrationInterruptedDuringGrowth() throws {
+        try fixture { f in
+            let seeded = try f.load()
+            let migration = try downgradeToSchema1(f)
+            let initial = try f.load()
+            #expect(initial.book == seeded.book && initial.revision == seeded.revision)
+
+            // The big-endian user_version occupies header bytes 60 through 63.
+            let committed = try Data(contentsOf: f.database)
+            try #require(Array(committed[60..<64]) == [0, 0, 0, 1])
+
+            try interruptWrite(f, sql: migration)
+            // Page 1 may still be cached, so rely on physical growth only.
+            let dirty = try Data(contentsOf: f.database)
+            try #require(dirty.count > committed.count)
+
+            #expect(throws: unsafe) { _ = try f.store.reload() }
+            #expect(throws: unsafe) { _ = try f.store.save(initial.book, expected: initial.revision) }
+            #expect(files.fileExists(atPath: f.journal.path))
+            let untouched = try Data(contentsOf: f.database) == dirty
+            #expect(untouched)
+
+            let restored = try f.load()
+            #expect(restored.book == initial.book && restored.revision == initial.revision)
+            #expect(!files.fileExists(atPath: f.journal.path))
+            let recovered = try Data(contentsOf: f.database)
+            #expect(recovered.count == committed.count)
+            #expect(Array(recovered[60..<64]) == [0, 0, 0, 1])
+            let identical = recovered == committed
+            #expect(identical)
+
+            let next = try f.store.save(initial.book, expected: initial.revision)
+            #expect(next == initial.revision + 1)
+            let saved = try f.store.reload()
+            #expect(saved.book == initial.book && saved.revision == next)
+            let migrated = try Data(contentsOf: f.database)
+            #expect(Array(migrated[60..<64]) == [0, 0, 0, 2])
+        }
     }
 
     @Test func startupLetsSQLiteRecoverInterruptedChangesOnlyOnce() throws {
@@ -242,13 +367,35 @@ struct ProjectStoreTests {
         }
     }
 
+    private func acquireImmediately(_ fd: Int32, _ mode: Int32) throws {
+        let result = flock(fd, mode | LOCK_NB)
+        let code = errno
+        try #require(result == 0, "Directory lock failed with errno \(code)")
+    }
+
+    @Test func legacyDirectoryLockIsAvailableImmediatelyAfterWriteAndRead() throws {
+        try fixture { f in
+            let initial = try ProjectBook(names: ["Fixture"])
+            try initial.save(to: f.legacy)
+            let fd = open(f.folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            try #require(fd >= 0)
+            defer { close(fd) }
+            try acquireImmediately(fd, LOCK_EX)
+            try #require(flock(fd, LOCK_UN) == 0)
+            let loaded = try ProjectBook.load(from: f.legacy)
+            try acquireImmediately(fd, LOCK_EX)
+            try #require(flock(fd, LOCK_UN) == 0)
+            #expect(loaded == initial)
+        }
+    }
+
     @Test func sharedDirectoryLockBlocksEverySQLiteOperation() throws {
         try fixture { f in
             let initial = try f.load()
-            let fd = open(f.folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            let fd = open(f.folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             try #require(fd >= 0)
             defer { close(fd) }
-            try #require(flock(fd, LOCK_SH | LOCK_NB) == 0)
+            try acquireImmediately(fd, LOCK_SH)
             refuse(f, initial.book)
             try #require(flock(fd, LOCK_UN) == 0)
             #expect(try f.store.reload().revision == initial.revision)

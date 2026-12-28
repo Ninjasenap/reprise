@@ -24,9 +24,15 @@ struct ConfigurationSchemaTests {
         #expect(root["required"] as? [String] == ["version", "revision", "changes"])
         #expect(root["projects"] == nil && root["revision"] == nil)
         let settings = try #require(root["settings"] as? [[String: Any]])
-        #expect(settings.compactMap { $0["key"] as? String } == ["project.name", "project.layout"])
+        #expect(Set(settings.compactMap { $0["key"] as? String }) == [
+            "project.name", "project.layout", "project.zones.name", "project.widths", "project.rows",
+            "project.display", "project.learning", "project.highContrast", "project.previewDelay",
+            "project.tabs", "project.chat"
+        ])
         let operations = try #require(root["operations"] as? [[String: Any]])
-        #expect(operations.compactMap { $0["op"] as? String } == ["create", "rename", "layout", "remove"])
+        #expect(operations.compactMap { $0["op"] as? String } == [
+            "create", "rename", "layout", "remove", "zones", "clearZones", "preferences", "resources"
+        ])
     }
 
     @Test func registryCoversSnapshotSettingsAndDetectsAnUnregisteredField() throws {
@@ -34,12 +40,18 @@ struct ConfigurationSchemaTests {
         let snapshot = try ConfigurationProposal.snapshot(book, revision: 1)
         let root = try #require(JSONSerialization.jsonObject(with: snapshot) as? [String: Any])
         let items = try #require(root["projects"] as? [[String: String]])
-        let editable = Set(try #require(items.first).keys).subtracting(["id"])
+        let summaries = Set(["hasResources", "hasCustomZones", "displayCount", "savedCount"])
+        let schema = try #require(JSONSerialization.jsonObject(with: Schema.encoded()) as? [String: Any])
+        let readOnly = try #require(schema["readOnlySnapshotFields"] as? [String: String])
+        #expect(Set(readOnly.keys) == summaries)
+        let fields = Set(try #require(items.first).keys)
+        #expect(summaries.isSubset(of: fields))
+        let editable = fields.subtracting(summaries).subtracting(["id"])
         let registered = Set(Schema.settings.map(\.field))
-        #expect(registered.count == Schema.settings.count)
+        #expect(Schema.settings.filter { $0.field == "name" }.count == 2)
         #expect(Set(Schema.settings.map(\.key)).count == Schema.settings.count)
-        #expect(Schema.settings.allSatisfy { $0.scope == "project" && $0.key == "project." + $0.field })
-        #expect(registered == editable)
+        #expect(registered.subtracting(editable) == ["widths", "rows", "display", "tabs", "chat"])
+        #expect(editable.isSubset(of: registered))
         let fixture = editable.union(["unregistered"])
         #expect(fixture.subtracting(registered) == ["unregistered"])
         let actionFields = Set(Schema.operations.flatMap { $0.required + $0.optional })
@@ -66,23 +78,52 @@ struct ConfigurationSchemaTests {
         }
     }
 
+    @Test func optionMetadataMatchesManualDefaultsAndConsent() throws {
+        let defaults = ProjectOptions.empty
+        let entries = Dictionary(uniqueKeysWithValues: Schema.settings.map { ($0.key, $0) })
+        #expect(entries["project.learning"]?.defaultValue == String(defaults.learning))
+        #expect(entries["project.learning"]?.allowedValues == ["false"])
+        #expect(entries["project.previewDelay"]?.defaultValue == String(defaults.previewDelay))
+        #expect(entries["project.highContrast"]?.defaultValue == String(defaults.highContrast))
+        #expect(entries["project.highContrast"]?.allowedValues == ["true", "false"])
+        #expect(entries["project.rows"]?.allowedValues == ZoneTemplate.rowRange.map { String($0) })
+        #expect(entries["project.zones.name"]?.maxCharacters == ZoneTemplate.maximumNameLength)
+        #expect(entries["project.display"]?.sensitivity == .privateIdentifier)
+        for key in ["project.tabs", "project.chat"] {
+            #expect(entries[key]?.sensitivity == .privateResource)
+            #expect(entries[key]?.defaultValue == "")
+        }
+    }
+
     @Test func operationFieldsMatchAcceptedAndRejectedProposals() throws {
-        let book = try ProjectBook(names: ["A", "B"])
+        var book = try ProjectBook(names: ["A", "B"])
         let id = book.projects[1].id.uuidString
+        var options = ProjectOptions.empty
+        try options.setTemplate(ZoneTemplate(name: "Saved", widths: [50, 50], rows: 1))
+        try book.setOptions(options, for: book.projects[1].id)
         let samples = [
             ["op": "create", "name": "C"],
             ["op": "rename", "name": "C", "id": id],
             ["op": "layout", "layout": "thirds", "id": id],
-            ["op": "remove", "id": id]
+            ["op": "remove", "id": id],
+            ["op": "zones", "name": "New", "id": id, "widths": "30,40,30", "rows": "2"],
+            ["op": "clearZones", "id": id],
+            ["op": "preferences", "id": id, "highContrast": "true"],
+            ["op": "resources", "id": id, "tabs": "https://example.test/"]
+        ]
+        let optionalFields = [
+            "create": ["layout"], "zones": ["display"], "clearZones": ["display"],
+            "preferences": ["learning", "highContrast", "previewDelay"], "resources": ["chat"]
         ]
         #expect(Schema.operations.map(\.op) == samples.compactMap { $0["op"] })
         for (operation, change) in zip(Schema.operations, samples) {
-            #expect(operation.required.count == change.count)
-            #expect(Set(operation.required) == Set(change.keys))
-            #expect(operation.optional == (operation.op == "create" ? ["layout"] : []))
+            #expect(operation.minOptional == (operation.op == "preferences" ? 1 : 0))
+            #expect(operation.required.count + operation.minOptional == change.count)
+            #expect(Set(operation.required) == Set(change.keys).subtracting(operation.optional))
+            #expect(operation.optional == (optionalFields[operation.op] ?? []))
             #expect(Schema.acceptsFields(change))
             #expect(try preview(change, in: book) != book)
-            let omissions = operation.required.map { key in change.filter { $0.key != key } }
+            let omissions = change.keys.map { key in change.filter { $0.key != key } }
             var extra = change
             extra["unexpected"] = "value"
             for invalid in omissions + [extra, ["op": "unknown"]] {
@@ -93,5 +134,30 @@ struct ConfigurationSchemaTests {
         let optional = ["op": "create", "name": "C", "layout": "halves"]
         #expect(Schema.acceptsFields(optional))
         #expect(try preview(optional, in: book).projects.last?.layout == .halves)
+    }
+
+    @Test func layoutAndWidthsAdvertiseRatios() throws {
+        let data = try Schema.encoded()
+        let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let settings = try #require(root["settings"] as? [[String: Any]])
+        let layout = try #require(settings.first { $0["key"] as? String == "project.layout" })
+        let widths = try #require(settings.first { $0["key"] as? String == "project.widths" })
+
+        #expect(layout["allowedValues"] as? [String] == ZoneLayout.allCases.map(\.rawValue))
+        #expect(layout["defaultValue"] as? String == ZoneLayout.focus.rawValue)
+        #expect(widths["allowedValues"] == nil)
+
+        for setting in [layout, widths] {
+            let format = try #require(setting["ratioFormat"] as? [String: Any])
+            #expect(format["separators"] as? [String] == ["/", ","])
+            #expect(format["mixedSeparators"] as? Bool == false)
+            #expect(format["spacesAroundSeparators"] as? Bool == true)
+            #expect(format["minColumns"] as? Int == 2)
+            #expect(format["maxColumns"] as? Int == 6)
+            #expect(format["minWidth"] as? Int == 10)
+            #expect(format["sum"] as? Int == 100)
+            let example = try #require(format["example"] as? String)
+            #expect(ZoneTemplate.parseWidths(example) == [26, 37, 37])
+        }
     }
 }

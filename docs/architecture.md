@@ -23,7 +23,7 @@ The domain and planner take values and return decisions. They never import a mod
 
 `ConfigurationProposal` accepts a bounded version 1 request. It reuses the same `ProjectBook` operations as the menu and produces immutable before and after values. The user reviews the actual difference. `Desktop` prevents changes to active identity or linked window ownership and commits only the revision reviewed. Undo is another checked transaction. A connector must never obtain a database handle, file path, raw AX access or an approval capability.
 
-`ProjectStore` owns the private directory, migration and path checks. `SQLiteCatalog` binds values into the ordered projects table and singleton state table, validates the schema and logical invariants, compares revisions under a write transaction and checks the result before commit. The live window group, undo stack, pasted proposal and browser data are outside this database.
+`ProjectStore` owns the private directory, migration and path checks. `SQLiteCatalog` binds values into the ordered projects table, versioned project options and singleton state table, validates the schema and logical invariants, compares revisions under a write transaction and checks the result before commit. The live window group, undo stack, pasted proposal and browser data are outside this database.
 
 ## How a request travels
 

@@ -19,6 +19,28 @@ public struct ConfigurationProposal: Sendable {
             let id: UUID
             let name: String
             let layout: ZoneLayout
+            let learning: String
+            let highContrast: String
+            let previewDelay: String
+            let hasResources: String
+            let hasCustomZones: String
+            let displayCount: String
+            let savedCount: String
+
+            /// Exposes flags and counts only, never private references, display IDs or template names.
+            init(_ project: ProjectBook.Project) {
+                let options = project.options
+                id = project.id
+                name = project.name
+                layout = project.layout
+                learning = String(options.learning)
+                highContrast = String(options.highContrast)
+                previewDelay = String(options.previewDelay)
+                hasResources = String(options.resources.hasContent)
+                hasCustomZones = String(options.custom != nil)
+                displayCount = String(options.byDisplay.count)
+                savedCount = String(options.saved.count)
+            }
         }
 
         let version = ConfigurationSchema.version
@@ -34,7 +56,7 @@ public struct ConfigurationProposal: Sendable {
 
     public static func snapshot(_ book: ProjectBook, revision: Int64) throws -> Data {
         guard revision > 0 else { throw Failure.invalid }
-        let items = book.projects.map { Snapshot.Item(id: $0.id, name: $0.name, layout: $0.layout) }
+        let items = book.projects.map(Snapshot.Item.init)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try encoder.encode(Snapshot(revision: revision, projects: items))
@@ -64,8 +86,7 @@ public struct ConfigurationProposal: Sendable {
             guard let name = change["name"] else { throw Failure.invalid }
             let id = try book.create(name)
             if let raw = change["layout"] {
-                guard let layout = ZoneLayout(rawValue: raw) else { throw Failure.invalid }
-                try book.setLayout(layout, for: id)
+                try setLayout(raw, for: id, in: &book)
             }
             return
         }
@@ -76,14 +97,94 @@ public struct ConfigurationProposal: Sendable {
             guard let name = change["name"] else { throw Failure.invalid }
             try book.rename(id, to: name)
         case "layout":
-            guard let layout = change["layout"].flatMap(ZoneLayout.init(rawValue:))
-            else { throw Failure.invalid }
-            try book.setLayout(layout, for: id)
+            guard let raw = change["layout"] else { throw Failure.invalid }
+            try setLayout(raw, for: id, in: &book)
         case "remove":
             try book.remove(id)
+        case "zones":
+            guard let name = change["name"], let raw = change["widths"], let rows = change["rows"],
+                  let widths = ZoneTemplate.parseWidths(raw)
+            else { throw Failure.invalid }
+            let template = try ZoneTemplate(name: name, widths: widths, rows: integer(rows))
+            let display = try displayKey(change["display"])
+            try updateOptions(of: id, in: &book) { try $0.setTemplate(template, display: display) }
+        case "clearZones":
+            let display = try displayKey(change["display"])
+            try updateOptions(of: id, in: &book) { options in
+                if let display {
+                    options.byDisplay.removeValue(forKey: display)
+                } else {
+                    options.custom = nil
+                }
+            }
+        case "preferences":
+            try updateOptions(of: id, in: &book) { options in
+                if let learning = change["learning"] {
+                    // A proposal may turn learning off, never on.
+                    guard learning == "false" else { throw Failure.invalid }
+                    options.learning = false
+                }
+                if let raw = change["highContrast"] {
+                    guard let highContrast = Bool(raw) else { throw Failure.invalid }
+                    options.highContrast = highContrast
+                }
+                if let raw = change["previewDelay"] {
+                    options.previewDelay = try integer(raw)
+                }
+            }
+        case "resources":
+            guard let raw = change["tabs"] else { throw Failure.invalid }
+            // Split scalars because Swift treats CRLF as a single Character.
+            let tabs = raw.isEmpty ? [] : raw.unicodeScalars
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .map { String($0) }
+            guard tabs.allSatisfy({ !$0.isEmpty }) else { throw Failure.invalid }
+            try updateOptions(of: id, in: &book) { options in
+                var chat = options.resources.chat
+                if let replacement = change["chat"] {
+                    chat = replacement.isEmpty ? nil : replacement
+                }
+                options.resources = try ProjectResources(
+                    tabs: tabs, chat: chat, document: options.resources.document
+                )
+            }
         default:
             throw Failure.invalid
         }
+    }
+
+    /// Accepts a preset name or width shorthand. Shorthand leaves the preset fallback untouched.
+    private static func setLayout(_ raw: String, for id: UUID, in book: inout ProjectBook) throws {
+        if let layout = ZoneLayout(rawValue: raw) {
+            try book.setLayout(layout, for: id)
+            return
+        }
+        guard let widths = ZoneTemplate.parseWidths(raw) else { throw Failure.invalid }
+        let name = widths.map { String($0) }.joined(separator: "/")
+        let template = try ZoneTemplate(name: name, widths: widths, rows: 1)
+        try updateOptions(of: id, in: &book) { try $0.setTemplate(template) }
+    }
+
+    private static func updateOptions(of id: UUID, in book: inout ProjectBook,
+                                      _ update: (inout ProjectOptions) throws -> Void) throws {
+        guard var options = book.projects.first(where: { $0.id == id })?.options
+        else { throw ProjectBook.Failure.unknownProject }
+        try update(&options)
+        // Book validation covers option limits and cross-project document conflicts.
+        try book.setOptions(options, for: id)
+    }
+
+    /// Returns the canonical uppercase key, or nil when the project default is the target.
+    private static func displayKey(_ raw: String?) throws -> String? {
+        guard let raw else { return nil }
+        guard raw.utf8.count == 36, let display = UUID(uuidString: raw) else { throw Failure.invalid }
+        return display.uuidString
+    }
+
+    /// Accepts only canonical, unsigned ASCII decimal integers.
+    private static func integer(_ raw: String) throws -> Int {
+        guard let value = Int(raw), value >= 0, String(value) == raw else { throw Failure.invalid }
+        return value
     }
 
     /// JSONDecoder discards unknown envelope keys and collapses duplicate keys.

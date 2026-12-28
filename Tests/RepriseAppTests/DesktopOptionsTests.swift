@@ -1,0 +1,152 @@
+import Foundation
+@testable import RepriseApp
+import RepriseCore
+import Testing
+
+/// Synthetic projects only. No window is linked, so the active desktop is never inspected.
+@MainActor
+struct DesktopOptionsTests {
+    private func isolated(_ test: (Desktop, URL) throws -> Void) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try test(Desktop(directory: root), root)
+    }
+
+    private func request(_ changes: String, revision: Int64) -> Data {
+        Data(#"{"version":1,"revision":\#(revision),"changes":[\#(changes)]}"#.utf8)
+    }
+
+    private func learn(in desktop: Desktop) throws {
+        try desktop.configure(desktop.active.id) { options in
+            options.learning = true
+            try options.history.record(display: UUID(), roles: [UUID(), UUID()], visit: UUID(), widths: [60, 40])
+        }
+        #expect(desktop.active.options.history.observationCount == 1)
+    }
+
+    @Test func optionsSurviveRestartWithDefaultAndDisplayOverrides() throws {
+        try isolated { desktop, directory in
+            let id = desktop.active.id
+            let display = UUID().uuidString
+            let other = UUID().uuidString
+            #expect(desktop.active.template(for: display) == .preset(desktop.active.layout))
+            let general = try ZoneTemplate(name: "Bred", widths: [70, 30], rows: 1)
+            let external = try ZoneTemplate(name: "Rutnät", widths: [50, 50], rows: 2)
+            let resources = try ProjectResources(tabs: ["https://example.com/docs"], chat: nil, document: nil)
+            try learn(in: desktop)
+            try desktop.configure(id) { options in
+                try options.setTemplate(general)
+                try options.setTemplate(external, display: display)
+                options.resources = resources
+                options.highContrast = true
+                options.previewDelay = 600
+            }
+
+            let restarted = try Desktop(directory: directory)
+            #expect(restarted.book == desktop.book && restarted.revision == desktop.revision)
+            let options = restarted.active.options
+            #expect(options.learning && options.history.observationCount == 1)
+            #expect(options.highContrast && options.previewDelay == 600)
+            #expect(options.resources == resources && options.saved == [external, general])
+            #expect(restarted.active.template(for: nil) == general)
+            #expect(restarted.active.template(for: other) == general)
+            #expect(restarted.active.template(for: display) == external)
+
+            let clear = request(#"{"op":"clearZones","id":"\#(id)","display":"\#(display)"}"#,
+                                revision: restarted.revision)
+            try restarted.applyConfiguration(restarted.previewConfiguration(clear))
+            #expect(restarted.active.template(for: display) == general)
+        }
+    }
+
+    @Test func editsApplyOnlyToTheActiveProject() throws {
+        try isolated { desktop, directory in
+            let before = desktop.book
+            let first = before.projects[0].id
+            let second = before.projects[1].id
+            #expect(throws: Desktop.Problem.changed) {
+                try desktop.configure(second) { $0.highContrast = true }
+            }
+            #expect(desktop.book == before && desktop.revision == 1)
+            _ = try desktop.select(second)
+            #expect(throws: Desktop.Problem.changed) {
+                try desktop.configure(first) { $0.highContrast = true }
+            }
+            try desktop.configure(second) { $0.highContrast = true }
+            let changed = desktop.book.projects.filter { $0.options != .empty }
+            #expect(changed.map(\.id) == [second])
+            #expect(try Desktop(directory: directory).book == desktop.book)
+        }
+    }
+
+    @Test func historyAndVisitChangeOnlyOnARealSwitch() throws {
+        try isolated { desktop, _ in
+            let ids = desktop.book.projects.map(\.id)
+            let initial = desktop.visit
+            _ = try desktop.select(ids[0])
+            #expect(desktop.visit == initial && desktop.previousProject == nil)
+
+            _ = try desktop.select(ids[1])
+            let visit = desktop.visit
+            #expect(visit != initial && desktop.previousProject == ids[0])
+            try desktop.configure(ids[1]) { $0.previewDelay = 500 }
+            #expect(throws: ProjectBook.Failure.unknownProject) { _ = try desktop.select(UUID()) }
+            #expect(desktop.visit == visit && desktop.previousProject == ids[0])
+
+            _ = try desktop.select(ids[2])
+            #expect(desktop.previousProject == ids[1])
+            _ = try desktop.select(ids[1])
+            #expect(desktop.visit != visit && desktop.previousProject == ids[2])
+            _ = try desktop.removeActive(expected: ids[1])
+            #expect(desktop.active.id == ids[0] && desktop.previousProject == ids[2])
+        }
+    }
+
+    @Test func aDocumentCannotBelongToTwoProjects() throws {
+        try isolated { desktop, directory in
+            let file = URL(fileURLWithPath: "/synthetic/report.docx", isDirectory: false)
+            let resources = try ProjectResources(tabs: [], chat: nil, document: file)
+            try desktop.configure(desktop.active.id) { $0.resources = resources }
+            _ = try desktop.select(desktop.book.projects[1].id)
+            let before = desktop.book
+            #expect(throws: ProjectBook.Failure.invalidCatalog) {
+                try desktop.configure(before.active) { $0.resources = resources }
+            }
+            #expect(desktop.book == before && desktop.active.options == .empty)
+            #expect(try Desktop(directory: directory).book == before)
+        }
+    }
+
+    @Test func disablingOnlyLearningOffersNoUndo() throws {
+        try isolated { desktop, directory in
+            try learn(in: desktop)
+            let off = request(#"{"op":"preferences","id":"\#(desktop.active.id)","learning":"false"}"#,
+                              revision: desktop.revision)
+            try desktop.applyConfiguration(desktop.previewConfiguration(off))
+            #expect(!desktop.canUndoConfiguration)
+            #expect(desktop.active.options == .empty)
+            #expect(try Desktop(directory: directory).book == desktop.book)
+        }
+    }
+
+    @Test func mixedUndoRestoresPreferencesButNeverLearningHistory() throws {
+        try isolated { desktop, directory in
+            try learn(in: desktop)
+            let name = desktop.active.name
+            let mixed = request(#"""
+            {"op":"rename","id":"\#(desktop.active.id)","name":"Experiment"},
+            {"op":"preferences","id":"\#(desktop.active.id)","learning":"false","highContrast":"true","previewDelay":"600"}
+            """#, revision: desktop.revision)
+            try desktop.applyConfiguration(desktop.previewConfiguration(mixed))
+            #expect(desktop.canUndoConfiguration && desktop.active.name == "Experiment")
+            #expect(desktop.active.options.highContrast && desktop.active.options.previewDelay == 600)
+
+            let restored = try desktop.previewUndo()
+            try desktop.undoConfiguration(expected: desktop.revision)
+            #expect(desktop.book == restored && desktop.active.name == name)
+            #expect(!desktop.active.options.learning && desktop.active.options.history == .empty)
+            #expect(desktop.active.options == .empty && !desktop.canUndoConfiguration)
+            #expect(try Desktop(directory: directory).book == restored)
+        }
+    }
+}

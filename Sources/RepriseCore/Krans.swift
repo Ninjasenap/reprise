@@ -19,7 +19,10 @@ public struct Krans: Sendable {
     public var hasOverflow: Bool { ids.count > pageSize }
     public static let delay: Duration = .milliseconds(420)
 
-    public init(ids: [UUID], active: UUID, diameter: CGFloat, opening: CGPoint) {
+    private let previewDelay: Duration
+
+    public init(ids: [UUID], active: UUID, diameter: CGFloat, opening: CGPoint, delay: Duration = Self.delay) {
+        previewDelay = min(.milliseconds(1500), max(.milliseconds(150), delay))
         self.ids = ids
         self.diameter = diameter
         self.dial = DialSelection(actions: ids)
@@ -74,7 +77,7 @@ public struct Krans: Sendable {
     }
 
     public func preview(at time: Duration) -> Int? {
-        guard !finished, let since, time - since >= Self.delay else { return nil }
+        guard !finished, let since, time - since >= previewDelay else { return nil }
         return candidate
     }
 

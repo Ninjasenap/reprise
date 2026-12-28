@@ -22,7 +22,12 @@ struct ConfigurationProposalTests {
         #expect(root["version"] as? Int == 1)
         #expect(root["revision"] as? Int == 42)
         let items = try #require(root["projects"] as? [[String: String]])
-        #expect(items == book.projects.map { ["id": $0.id.uuidString, "name": $0.name, "layout": $0.layout.rawValue] })
+        let expected = book.projects.map {
+            ["id": $0.id.uuidString, "name": $0.name, "layout": $0.layout.rawValue,
+             "learning": "false", "highContrast": "false", "previewDelay": "420",
+             "hasResources": "false", "hasCustomZones": "false", "displayCount": "0", "savedCount": "0"]
+        }
+        #expect(items == expected)
         try book.select(book.projects[1].id)
         #expect(try ConfigurationProposal.snapshot(book, revision: 42) == data)
         reject(data, in: book, revision: 42)
@@ -128,5 +133,209 @@ struct ConfigurationProposalTests {
         data.append(32)
         reject(data, in: book)
         reject(request(changes.joined(separator: ",")), in: book)
+    }
+
+    private func configured(_ edit: (inout ProjectOptions) throws -> Void) throws -> ProjectBook {
+        var book = try ProjectBook(names: ["Alpha", "Beta"])
+        var options = book.projects[0].options
+        try edit(&options)
+        try book.setOptions(options, for: book.projects[0].id)
+        return book
+    }
+
+    private static let display = "ABCDEF01-2345-4678-9ABC-DEF012345678"
+    private static let chat = "https://chatgpt.com/c/abcdef01-2345-4678-9abc-def012345678"
+
+    @Test func zoneOperationsMatchManualEditsAndKeepSavedTemplates() throws {
+        let book = try ProjectBook(names: ["Alpha", "Beta"])
+        let id = book.projects[0].id
+        let set = try ConfigurationProposal.preview(request(#"""
+        {"op":"zones","id":"\#(id)","name":"Wide","widths":"60,40","rows":"1"},
+        {"op":"zones","id":"\#(id)","name":"Grid","widths":"25,50,25","rows":"2","display":"\#(Self.display.lowercased())"}
+        """#), in: book, revision: 1).after
+        var expected = book.projects[0].options
+        try expected.setTemplate(ZoneTemplate(name: "Wide", widths: [60, 40], rows: 1))
+        try expected.setTemplate(ZoneTemplate(name: "Grid", widths: [25, 50, 25], rows: 2), display: Self.display)
+        #expect(set.projects[0].options == expected)
+        #expect(set.projects[1] == book.projects[1])
+
+        let noDefault = try ConfigurationProposal.preview(
+            request(#"{"op":"clearZones","id":"\#(id)"}"#), in: set, revision: 1).after
+        var withoutCustom = expected
+        withoutCustom.custom = nil
+        #expect(noDefault.projects[0].options == withoutCustom)
+
+        let noOverride = try ConfigurationProposal.preview(
+            request(#"{"op":"clearZones","id":"\#(id)","display":"\#(Self.display)"}"#), in: set, revision: 1).after
+        expected.byDisplay[Self.display] = nil
+        #expect(noOverride.projects[0].options == expected)
+        #expect(noOverride.projects[0].options.saved.map(\.name) == ["Grid", "Wide"])
+    }
+
+    @Test func preferencesAndResourcesPreserveUnmentionedValues() throws {
+        let document = URL(fileURLWithPath: "/Fixture/Plan.docx", isDirectory: false)
+        let book = try configured {
+            $0.learning = true
+            $0.resources = try ProjectResources(tabs: ["https://example.test/old"], chat: Self.chat, document: document)
+        }
+        let id = book.projects[0].id
+        let after = try ConfigurationProposal.preview(request(#"""
+        {"op":"preferences","id":"\#(id)","learning":"false","highContrast":"true","previewDelay":"1500"},
+        {"op":"preferences","id":"\#(id)","previewDelay":"150"},
+        {"op":"resources","id":"\#(id)","tabs":"https://example.test/a\nhttps://example.test/b"}
+        """#), in: book, revision: 1).after
+        var expected = book.projects[0].options
+        expected.learning = false
+        expected.highContrast = true
+        expected.previewDelay = 150
+        expected.resources = try ProjectResources(
+            tabs: ["https://example.test/a", "https://example.test/b"], chat: Self.chat, document: document)
+        #expect(after.projects[0].options == expected)
+
+        let cleared = try ConfigurationProposal.preview(
+            request(#"{"op":"resources","id":"\#(id)","tabs":"","chat":""}"#), in: after, revision: 1).after
+        expected.resources = try ProjectResources(tabs: [], chat: nil, document: document)
+        #expect(cleared.projects[0].options == expected)
+
+        let link = request(#"{"op":"resources","id":"\#(id)","tabs":"","chat":"\#(Self.chat)"}"#)
+        let relinked = try ConfigurationProposal.preview(link, in: cleared, revision: 1)
+        expected.resources = try ProjectResources(tabs: [], chat: Self.chat, document: document)
+        #expect(relinked.after.projects[0].options == expected)
+    }
+
+    @Test func learningCanOnlyBeRevokedAndHistoryIsPrivate() throws {
+        let book = try configured { $0.learning = true }
+        let id = book.active
+        let snapshot = try ConfigurationProposal.snapshot(book, revision: 1)
+        var observed = book
+        var options = book.projects[0].options
+        try options.history.record(display: UUID(), roles: [UUID(), UUID()], visit: UUID(), widths: [41, 59])
+        try observed.setOptions(options, for: id)
+        #expect(try ConfigurationProposal.snapshot(observed, revision: 1) == snapshot)
+        let disable = request(#"{"op":"preferences","id":"\#(id)","learning":"false"}"#)
+        let plan = try ConfigurationProposal.preview(disable, in: observed, revision: 1)
+        #expect(plan.before == observed && plan.before.projects[0].options.history.observationCount == 1)
+        #expect(plan.after.projects[0].options == .empty)
+        let enable = request(#"{"op":"preferences","id":"\#(id)","learning":"true","highContrast":"true"}"#)
+        reject(enable, in: observed)
+        reject(enable, in: plan.after)
+    }
+
+    @Test func snapshotSummarizesOptionsWithoutPrivateValues() throws {
+        let book = try configured {
+            $0.resources = try ProjectResources(tabs: ["https://example.test/private"], chat: Self.chat,
+                                                document: URL(fileURLWithPath: "/Fixture/Plan.docx", isDirectory: false))
+            try $0.setTemplate(ZoneTemplate(name: "SecretZone", widths: [60, 40], rows: 1))
+            try $0.setTemplate(ZoneTemplate(name: "SecretDisplay", widths: [50, 50], rows: 2), display: Self.display)
+        }
+        let data = try ConfigurationProposal.snapshot(book, revision: 1)
+        let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let items = try #require(root["projects"] as? [[String: String]])
+        let project = book.projects[0]
+        #expect(items[0] == [
+            "id": project.id.uuidString, "name": project.name, "layout": project.layout.rawValue,
+            "learning": "false", "highContrast": "false", "previewDelay": "420", "hasResources": "true",
+            "hasCustomZones": "true", "displayCount": "1", "savedCount": "2",
+        ])
+        #expect(items[1]["hasResources"] == "false" && items[1]["hasCustomZones"] == "false")
+        let text = String(decoding: data, as: UTF8.self).lowercased()
+        for secret in ["example", "chatgpt", "plan.docx", "secretzone", "secretdisplay", Self.display.lowercased()] {
+            #expect(!text.contains(secret))
+        }
+    }
+
+    @Test func invalidOptionOperationsRejectTheWholeBatch() throws {
+        let book = try ProjectBook(names: ["Alpha", "Beta"])
+        let id = book.projects[0].id
+        let valid = #"{"op":"rename","id":"\#(id)","name":"Changed"}"#
+        #expect(try ConfigurationProposal.preview(request(valid), in: book, revision: 1).after != book)
+        let zones = #""op":"zones","id":"\#(id)","name":"Z""#
+        let clear = #""op":"clearZones","id":"\#(id)""#
+        let preferences = #""op":"preferences","id":"\#(id)""#
+        let resources = #""op":"resources","id":"\#(id)""#
+        let nineTabs = Array(repeating: "https://example.test/a", count: 9).joined(separator: #"\n"#)
+        var invalid = ["60,4 0", "060,40", "+60,40", "60,40,", "60,30", "95,5", "100", "", "６０,40"]
+            .map { #"\#(zones),"widths":"\#($0)","rows":"1""# }
+        invalid += ["0", "3", "01", "+1", " 1", ""].map { #"\#(zones),"widths":"60,40","rows":"\#($0)""# }
+        invalid += [#""display":"main""#, #""display":"""#, #""path":"/tmp/a""#]
+            .flatMap { [#"\#(zones),"widths":"60,40","rows":"1",\#($0)"#, "\(clear),\($0)"] }
+        invalid += ["149", "1501", "0420", "+420", "420.0", " 420", "４２０", ""]
+            .map { #"\#(preferences),"previewDelay":"\#($0)""# }
+        invalid += [#""learning":"true""#, #""learning":"False""#, #""highContrast":"TRUE""#, #""highContrast":"1""#,
+                    #""previewDelay":420"#, #""highContrast":"true","permission":"accessibility""#]
+            .map { "\(preferences),\($0)" }
+        invalid += [#""tabs":"https://example.test/a\n""#, #""tabs":"https://example.test/a\n\nhttps://example.test/b""#,
+                    #""tabs":"https://example.test/a\r\nhttps://example.test/b""#, #""tabs":"https://example.test/?q=1""#,
+                    #""tabs":"file:///Fixture/Plan.docx""#, #""tabs":"\#(nineTabs)""#, #""chat":"""#,
+                    #""tabs":"","chat":"https://example.test/c/1""#, #""tabs":"","document":"/Fixture/Plan.docx""#]
+            .map { "\(resources),\($0)" }
+        invalid += [zones, preferences, resources, #"\#(zones),"widths":"60,40""#,
+                    #""op":"clearZones","id":"\#(UUID())""#, #""op":"grant","id":"\#(id)""#]
+        for fields in invalid { reject(request("\(valid),{\(fields)}"), in: book) }
+    }
+
+    @Test(arguments: ["26/37/37", "26,37,37", "26 / 37 / 37", "26 ,37,  37"])
+    func layoutShorthandMatchesExplicitZones(_ raw: String) throws {
+        var book = try ProjectBook(names: ["Alpha"])
+        let id = book.projects[0].id
+        try book.setLayout(.thirds, for: id)
+        let shorthand = try ConfigurationProposal.preview(
+            request(#"{"op":"layout","id":"\#(id.uuidString)","layout":"\#(raw)"}"#),
+            in: book, revision: 1
+        )
+        let explicit = try ConfigurationProposal.preview(
+            request(#"{"op":"zones","id":"\#(id.uuidString)","name":"26/37/37","widths":"\#(raw)","rows":"1"}"#),
+            in: book, revision: 1
+        )
+        let template = try ZoneTemplate(name: "26/37/37", widths: [26, 37, 37], rows: 1)
+        let project = try #require(shorthand.after.projects.first)
+        #expect(shorthand.after == explicit.after)
+        #expect(project.layout == .thirds)
+        #expect(project.options.custom == template)
+        #expect(project.options.saved == [template])
+    }
+
+    @Test func createShorthandSavesTemplateAndKeepsFocusFallback() throws {
+        let book = try ProjectBook(names: ["Alpha"])
+        let proposal = try ConfigurationProposal.preview(
+            request(#"{"op":"create","name":"Beta","layout":"26 / 37 / 37"}"#),
+            in: book, revision: 1
+        )
+        let template = try ZoneTemplate(name: "26/37/37", widths: [26, 37, 37], rows: 1)
+        let project = try #require(proposal.after.projects.first { $0.name == "Beta" })
+        #expect(project.layout == .focus)
+        #expect(project.options.custom == template)
+        #expect(project.options.saved == [template])
+    }
+
+    @Test(arguments: ["1", "2"])
+    func explicitZonesKeepNameAndRows(_ rows: String) throws {
+        let book = try ProjectBook(names: ["Alpha"])
+        let id = book.projects[0].id
+        let proposal = try ConfigurationProposal.preview(
+            request(#"{"op":"zones","id":"\#(id.uuidString)","name":"Writing","widths":"26/37/37","rows":"\#(rows)"}"#),
+            in: book, revision: 1
+        )
+        let count = try #require(Int(rows))
+        let template = try ZoneTemplate(name: "Writing", widths: [26, 37, 37], rows: count)
+        #expect(proposal.after.projects[0].options.custom == template)
+    }
+
+    // Backslash sequences are JSON escapes that the request decoder resolves.
+    @Test(arguments: [
+        "", "100", "26/37,37", "26//37/37", "/26/37/37", "26/37/37/",
+        " 26/37/37", "26/37/37 ", #"26\t/37/37"#, #"26/37/37\n"#, #"26/\u000037/37"#,
+        "026/37/37", "+26/37/37", "-26/63/63", "2 6/37/37", "26%/37%/37%", "26.0/37/37",
+        #"\uFF12\uFF16/37/37"#, #"26\u00A0/37/37"#, "99999999999999999999/37/37",
+        "26/37/36", "9/45/46", "10/10/10/10/10/10/40"
+    ])
+    func malformedWidthsRejectEveryOperation(_ raw: String) throws {
+        let book = try ProjectBook(names: ["Alpha"])
+        let id = book.projects[0].id.uuidString
+        reject(request(#"{"op":"layout","id":"\#(id)","layout":"\#(raw)"}"#), in: book)
+        reject(request(#"{"op":"create","name":"Beta","layout":"\#(raw)"}"#), in: book)
+        reject(request(#"{"op":"zones","id":"\#(id)","name":"Custom","widths":"\#(raw)","rows":"1"}"#), in: book)
+        // A valid first operation must not rescue a malformed second one.
+        reject(request(#"{"op":"rename","id":"\#(id)","name":"Gamma"},{"op":"layout","id":"\#(id)","layout":"\#(raw)"}"#), in: book)
     }
 }

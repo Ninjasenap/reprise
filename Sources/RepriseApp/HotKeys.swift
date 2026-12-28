@@ -1,17 +1,75 @@
 import Carbon.HIToolbox
+import Dispatch
 
-/// Registers Reprise's Hyper (Control, Option, Command, Shift) hot keys.
+/// Registers Reprise's global hot keys.
 @MainActor
 final class HotKeys {
+    struct Binding: Equatable, Sendable {
+        let id: UInt32
+        let name: String
+        let keyCode: UInt32
+        let modifiers: UInt32
+    }
+
+    /// Control, Option, Shift, Command.
+    nonisolated static let hyper = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+
+    // Virtual key codes identify physical ANSI positions, not layout-dependent characters.
+    nonisolated static let bindings: [Binding] = [
+        hyperBinding(1, "D", kVK_ANSI_D),
+        hyperBinding(2, "K", kVK_ANSI_K),
+        hyperBinding(3, "1", kVK_ANSI_1),
+        hyperBinding(4, "2", kVK_ANSI_2),
+        hyperBinding(5, "3", kVK_ANSI_3),
+        hyperBinding(6, "Z", kVK_ANSI_Z),
+        hyperBinding(7, "W", kVK_ANSI_W),
+        hyperBinding(8, "E", kVK_ANSI_E),
+        Binding(
+            id: 9,
+            name: "Control + Command + K",
+            keyCode: UInt32(kVK_ANSI_K),
+            modifiers: UInt32(controlKey | cmdKey)
+        ),
+        hyperBinding(10, "4", kVK_ANSI_4),
+        hyperBinding(11, "6", kVK_ANSI_6),
+        hyperBinding(12, "P", kVK_ANSI_P),
+        hyperBinding(13, "F", kVK_ANSI_F)
+    ]
+
+    nonisolated static let names: [UInt32: String] = Dictionary(
+        bindings.map { ($0.id, $0.name) },
+        uniquingKeysWith: { first, _ in first }
+    )
+
+    nonisolated static var count: Int { bindings.count }
+
     private let registration = Registration()
+
+    /// Rejects duplicate IDs, duplicate physical chords and the reserved Hyper + V.
+    nonisolated static func isValid(_ bindings: [Binding]) -> Bool {
+        let ids = Set(bindings.map(\.id))
+        let chords = Set(bindings.map { [$0.keyCode, $0.modifiers] })
+        let usesReserved = bindings.contains {
+            $0.keyCode == UInt32(kVK_ANSI_V) && $0.modifiers == hyper
+        }
+        return ids.count == bindings.count && chords.count == bindings.count && !usesReserved
+    }
+
+    private nonisolated static func hyperBinding(_ id: UInt32, _ key: String, _ keyCode: Int) -> Binding {
+        Binding(id: id, name: "Hyper + \(key)", keyCode: UInt32(keyCode), modifiers: hyper)
+    }
 
     /// Replaces any previous registration. The action receives (id, true) on press and (id, false) on release.
     /// Returns the IDs that could not be registered. Capture the owner weakly in `action` to avoid a cycle.
     func install(_ action: @escaping (UInt32, Bool) -> Void) -> [UInt32] {
-        registration.install(action)
+        // The Carbon context can briefly outlive its owner during asynchronous teardown.
+        registration.install { [weak self] id, down in
+            guard self != nil else { return }
+            action(id, down)
+        }
     }
 
-    /// Safe to call repeatedly, including from the action.
+    /// Safe to call repeatedly, including from the action. Pending events are dropped.
     /// A key held during uninstall sends no release, so callers must cancel any held state.
     func uninstall() {
         registration.tearDown()
@@ -30,45 +88,32 @@ final class HotKeys {
     private final class Registration {
         private static let signature: OSType = 0x5250_5253 // "RPRS"
 
-        // Virtual key codes identify physical ANSI positions, not layout-dependent characters.
-        private static let bindings: [(id: UInt32, keyCode: Int)] = [
-            (1, kVK_ANSI_D),
-            (2, kVK_ANSI_K),
-            (3, kVK_ANSI_1),
-            (4, kVK_ANSI_2),
-            (5, kVK_ANSI_3),
-            (6, kVK_ANSI_Z),
-            (7, kVK_ANSI_W),
-            (8, kVK_ANSI_E)
-        ]
-
-        private var action: ((UInt32, Bool) -> Void)?
+        private let delivery = HotKeyDelivery()
         private var handler: EventHandlerRef?
-        private var hotKeys: [EventHotKeyRef] = []
+        // Holds successful registrations only.
+        private var hotKeys: [UInt32: EventHotKeyRef] = [:]
 
         func install(_ action: @escaping (UInt32, Bool) -> Void) -> [UInt32] {
             tearDown()
 
-            guard installHandler() else {
-                return Self.bindings.map { $0.id }
+            guard HotKeys.isValid(HotKeys.bindings), installHandler() else {
+                return HotKeys.bindings.map(\.id)
             }
-            self.action = action
+            delivery.start(action)
 
-            let modifiers = UInt32(controlKey | optionKey | cmdKey | shiftKey)
             var failures: [UInt32] = []
-
-            for binding in Self.bindings {
+            for binding in HotKeys.bindings {
                 var hotKey: EventHotKeyRef?
                 let status = RegisterEventHotKey(
-                    UInt32(binding.keyCode),
-                    modifiers,
+                    binding.keyCode,
+                    binding.modifiers,
                     EventHotKeyID(signature: Self.signature, id: binding.id),
                     GetApplicationEventTarget(),
                     0,
                     &hotKey
                 )
                 if status == noErr, let hotKey {
-                    hotKeys.append(hotKey)
+                    hotKeys[binding.id] = hotKey
                 } else {
                     failures.append(binding.id)
                 }
@@ -82,7 +127,8 @@ final class HotKeys {
         }
 
         func tearDown() {
-            for hotKey in hotKeys {
+            delivery.stop()
+            for hotKey in hotKeys.values {
                 UnregisterEventHotKey(hotKey)
             }
             hotKeys.removeAll()
@@ -91,20 +137,12 @@ final class HotKeys {
                 RemoveEventHandler(handler)
             }
             handler = nil
-            action = nil
         }
 
         private func installHandler() -> Bool {
-            let eventTypes = [
-                EventTypeSpec(
-                    eventClass: OSType(kEventClassKeyboard),
-                    eventKind: UInt32(kEventHotKeyPressed)
-                ),
-                EventTypeSpec(
-                    eventClass: OSType(kEventClassKeyboard),
-                    eventKind: UInt32(kEventHotKeyReleased)
-                )
-            ]
+            let eventTypes = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+                EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+            }
 
             var newHandler: EventHandlerRef?
             let status = InstallEventHandler(
@@ -151,22 +189,46 @@ final class HotKeys {
         }
 
         private func handle(signature: OSType, id: UInt32, kind: UInt32) -> OSStatus {
-            guard signature == Self.signature,
-                  Self.bindings.contains(where: { $0.id == id }),
-                  let action
-            else {
+            guard signature == Self.signature, hotKeys[id] != nil else {
                 return OSStatus(eventNotHandledErr)
             }
 
             switch kind {
             case UInt32(kEventHotKeyPressed):
-                action(id, true)
+                delivery.send(id, pressed: true)
             case UInt32(kEventHotKeyReleased):
-                action(id, false)
+                delivery.send(id, pressed: false)
             default:
                 return OSStatus(eventNotHandledErr)
             }
             return noErr
+        }
+    }
+}
+
+/// Delivers events in FIFO order after the Carbon callback has returned.
+@MainActor
+final class HotKeyDelivery {
+    private var action: ((UInt32, Bool) -> Void)?
+    private var generation: UInt64 = 0
+
+    func start(_ action: @escaping (UInt32, Bool) -> Void) {
+        stop()
+        self.action = action
+    }
+
+    /// Invalidates every event that is still queued.
+    func stop() {
+        generation &+= 1
+        action = nil
+    }
+
+    func send(_ id: UInt32, pressed: Bool) {
+        guard action != nil else { return }
+        let generation = generation
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.generation == generation else { return }
+            self.action?(id, pressed)
         }
     }
 }

@@ -17,7 +17,7 @@ Scripts/check-source.sh
 open artifacts/Reprise.app
 ```
 
-Hyper combines Control, Option, Shift and Command. Press Hyper + K to open Krans. Link a focused window with Hyper + W. Repeat on another project, then switch between them. Accessibility permission is required for cross-app window control. Windows stay available through the Dock and live links last until you quit.
+Hyper combines Control, Option, Shift and Command. Press Control + Command + K or Hyper + K to open Krans. Hyper + E opens the searchable list. Try `Studio 26/37/37` for a one-time arrangement. Use **Layout** and **Anpassa zoner…** to save those widths directly. Link a focused window with Hyper + W. Repeat on another project, then switch between them. Accessibility permission is required for cross-app window control. Reprise hides an app when it can account for all its windows on one workspace. For shared apps it minimizes individual windows to the Dock, which can still animate. Live links last until you quit.
 
 For an assistant integration, run `swift run Reprise --configuration-schema` to print the supported settings and operations as JSON without reading a project, opening the UI or requesting desktop access. See the [approval flow](docs/delivery/native.md#configure-with-an-assistant). The schema version describes the proposal format independently of binary versioning.
 
