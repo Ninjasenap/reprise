@@ -6,6 +6,8 @@
 
 **AI-02** Given the same request, saved state, windows and displays, the local planner produces the same ordered actions. Preview shows what to reuse, open, position or skip without changing anything. An unambiguous recall can run in one command. Local recall works without a model, network or platform account.
 
+In the search preview, select Word, the Edge link batch, both or neither for one recall. Make the web fallback explicit. Keep the saved list intact. Switching still resumes linked windows. Choosing an arrangement is independent of opening resources. Skipping a group must skip all its opening and delivery work, even after an error in another group.
+
 **AI-03** Switching resumes live windows as left. Explicit project recall chooses the first applicable layout below for the same project, display configuration and window roles. Preview and result name the source and explain the choice.
 
 1. Explicit instructions for this run.
@@ -16,6 +18,8 @@
 Layout shortcuts such as Hyper + 3 are one-off overrides. Neither these nor automatic moves, undo or temporary instructions update recall history. Preserve separate laptop and external display histories. In the search preview, require the arrangement checkbox for placement. Preselect it only for an explicit layout request. A drag or placement command during resource launch takes precedence over a delayed arrangement.
 
 **AI-04** Recheck app identity, resource, window ownership, profile requirements, permissions and displays before acting. A saved reference to chat A1 cannot be satisfied by an A-owned window showing chat A2. Reuse verified matches and open missing resources through supported app commands. Avoid duplicates. Never take another project's window. If independent windows are unavailable, offer a choice. Verify placement and report each success, skip or failure.
+
+For Edge, distinguish a new process, first delivery to an open session, reuse after delivery, reuse after recovery and an uncertain result. List only links that could be sent, in delivery order. If an approved session disappears or changes while the preview is open or Word is starting, stop without launching a replacement or sending links. Require fresh review. Report a completed Word step if a later browser step fails. Never infer the loaded tabs from past delivery.
 
 **AI-05** Manual movement takes priority over an active placement. Cancellation stops pending actions. Undo restores previous frames, focus and workspace where possible, preserves subsequent edits and reports exceptions. Leave new documents open. Recall never quits apps, discards work or sends messages.
 

@@ -103,6 +103,16 @@ struct RecallPlacementTests {
         #expect(placement.summary == "Vald layout · 26/37/37 · 2 rader")
     }
 
+    @Test("A placement error preserves the resource result, layout and recovery advice")
+    func partial() throws {
+        let placement = RecallPlacement(project: try makeProject(), display: nil, explicit: nil)
+        let status = "Word-dokumentet visas. Länkarna har skickats till Edge."
+        let report = placement.failure(after: status, error: Desktop.Problem.retryPlacement)
+        #expect(report.hasPrefix(status))
+        #expect(report.contains(placement.summary))
+        #expect(report.contains(Desktop.Problem.retryPlacement.rawValue))
+    }
+
     @Test("Layouts sharing a name stay distinguishable by geometry")
     func identicalNamesShowGeometry() throws {
         let project = try makeProject()

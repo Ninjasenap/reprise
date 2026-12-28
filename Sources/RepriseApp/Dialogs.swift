@@ -100,10 +100,50 @@ extension AppDelegate {
         NSApp.mainMenu = bar
     }
 
+    /// Stacks choices top down below an optional preview, sized so that no label is clipped.
+    static func optionAccessory(preview: NSView?, options: [NSButton], option: NSButton? = nil) -> NSView? {
+        let choices = options + (option.map { [$0] } ?? [])
+        guard !choices.isEmpty else { return preview }
+        choices.forEach { $0.sizeToFit() }
+        if preview == nil, choices.count == 1 { return choices[0] }
+
+        let spacing: CGFloat = 6
+        let previewGap: CGFloat = 10
+        let choiceWidth = choices.map { $0.frame.width.rounded(.up) }.max() ?? 0
+        let width = max(preview?.frame.width ?? 0, choiceWidth)
+
+        if let scroll = preview as? NSScrollView {
+            // Keep all choices visible by reducing the scrollable preview.
+            let extra = choices.dropFirst().reduce(CGFloat(0)) { $0 + $1.frame.height + spacing }
+            let current = scroll.frame.height
+            let height = max(min(120, current), current - extra)
+            scroll.setFrameSize(NSSize(width: width, height: height))
+        }
+
+        // AppKit coordinates start at the bottom, so the last choice is placed first.
+        var top: CGFloat = 0
+        for (index, choice) in choices.reversed().enumerated() {
+            if index > 0 { top += spacing }
+            choice.setFrameOrigin(NSPoint(x: 0, y: top))
+            top += choice.frame.height
+        }
+        if let preview {
+            top += previewGap
+            preview.setFrameOrigin(NSPoint(x: 0, y: top))
+            top += preview.frame.height
+        }
+
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: top))
+        if let preview { container.addSubview(preview) }
+        choices.forEach { container.addSubview($0) }
+        return container
+    }
+
     func prompt(_ title: String, message: String, initial: String? = nil, button: String,
                         cancel: Bool = false, document: String? = nil, editable: Bool = false,
                         destructive: Bool = false, alternative: String? = nil,
-                        onAlternative: (() -> Void)? = nil, option: NSButton? = nil) -> String? {
+                        onAlternative: (() -> Void)? = nil, option: NSButton? = nil,
+                        options: [NSButton] = []) -> String? {
         guard !modal else { return nil }
         let alert = NSAlert()
         alert.messageText = title
@@ -117,10 +157,10 @@ extension AppDelegate {
             alert.window.defaultButtonCell = nil
         }
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 290, height: 25))
+        var preview: NSView?
         if let initial {
             field.stringValue = initial
-            alert.accessoryView = field
-            alert.window.initialFirstResponder = field
+            preview = field
         }
         var text: NSTextView?
         if let document {
@@ -141,29 +181,17 @@ extension AppDelegate {
             view.string = document
             view.setAccessibilityLabel(title)
             scroll.hasVerticalScroller = true
-            alert.accessoryView = scroll
-            alert.window.initialFirstResponder = view
+            preview = scroll
+            text = view
+        }
+        alert.accessoryView = Self.optionAccessory(preview: preview, options: options, option: option)
+        if let text {
+            alert.window.initialFirstResponder = text
             // A pasted return or an accidental keystroke must never approve an edit or export.
             alert.window.defaultButtonCell = nil
             alert.buttons.first?.keyEquivalent = ""
-            text = view
-        }
-        if let option {
-            if let preview = alert.accessoryView {
-                let width = preview.frame.width
-                let height = preview.frame.height
-                option.sizeToFit()
-                let offset = option.frame.height + 10
-                let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height + offset))
-                alert.accessoryView = nil
-                preview.setFrameOrigin(NSPoint(x: 0, y: offset))
-                container.addSubview(preview)
-                container.addSubview(option)
-                alert.accessoryView = container
-            } else {
-                option.sizeToFit()
-                alert.accessoryView = option
-            }
+        } else if initial != nil {
+            alert.window.initialFirstResponder = field
         }
         return withDialog {
             if initial != nil || editable {

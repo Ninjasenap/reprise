@@ -17,6 +17,7 @@ public final class ProjectBrowser {
 
     enum Failure: String, LocalizedError {
         case changed = "Arbetsytan ändrades. Kontrollera Edge."
+        case window = "Reprise hittar inte det tidigare Edge-fönstret. Kontrollera om det finns kvar. Inget nytt fönster öppnades."
         case permission = "Reprise saknar åtkomst till fönsterstyrning."
         case identity = "Reprise kunde inte verifiera Microsoft Edge i mappen Program."
         case policy = "macOS eller en Edge-policy hindrar Reprise från att välja en separat profil."
@@ -34,8 +35,14 @@ public final class ProjectBrowser {
     private static let executable = bundle.appendingPathComponent("Contents/MacOS/Microsoft Edge")
     private var sessions: [UUID: Session] = [:]
     private var pending = Set<UUID>()
+    private let previewOwner = UUID()
 
     public init() {}
+
+    /// Only known fixed messages can appear alongside a partial recall result.
+    package static func recallMessage(for error: any Error) -> String? {
+        (error as? Failure)?.rawValue ?? (error as? BrowserDelivery.Failure)?.rawValue
+    }
 
     private static func requireLaunchPolicy() throws {
         // LaunchServices ignores command arguments from a sandboxed caller.
@@ -74,6 +81,38 @@ public final class ProjectBrowser {
         project: UUID,
         stillCurrent: @MainActor () -> Bool
     ) async throws -> ManagedWindow {
+        try await open(project: project, expected: nil, stillCurrent: stillCurrent)
+    }
+
+    /// Open only if the browser still matches what was previewed.
+    package func open(
+        project: UUID,
+        preview: Preview,
+        stillCurrent: @MainActor () -> Bool
+    ) async throws -> ManagedWindow {
+        try await open(project: project, expected: preview, stillCurrent: stillCurrent)
+    }
+
+    /// Describe what opening would do, from memory only.
+    package func preview(project: UUID) -> Preview {
+        snapshot(sessions[project], project: project, busy: pending.contains(project))
+    }
+
+    private func snapshot(_ session: Session?, project: UUID, busy: Bool) -> Preview {
+        Preview(owner: previewOwner, project: project, delivery: session?.delivery,
+                terminated: session?.app.isTerminated ?? false, busy: busy)
+    }
+
+    package func validate(_ preview: Preview, project: UUID) throws {
+        try preview.requireMatch(self.preview(project: project))
+        try preview.checkWindow { sessions[project]?.window?.alive }
+    }
+
+    private func open(
+        project: UUID,
+        expected: Preview?,
+        stillCurrent: @MainActor () -> Bool
+    ) async throws -> ManagedWindow {
         try Self.requireCurrent(stillCurrent)
         guard ManagedWindow.trusted else { throw Failure.permission }
         guard pending.insert(project).inserted else { throw Failure.locked }
@@ -81,9 +120,11 @@ public final class ProjectBrowser {
 
         let session = try await Self.reserve(
             stillCurrent: stillCurrent,
-            cached: { () -> Session? in
-                guard let known = self.sessions[project], !known.app.isTerminated else { return nil }
-                return known
+            cached: { () throws -> Session? in
+                // Sample once. A later death is caught by resolve, never by a new launch.
+                let known = self.sessions[project]
+                let current = self.snapshot(known, project: project, busy: false)
+                return try current.cached(known, for: expected)
             },
             verify: {
                 self.sessions[project] = nil
@@ -152,14 +193,14 @@ public final class ProjectBrowser {
     /// retained before the scope is rechecked, so a stale caller cannot cause a duplicate launch.
     static func reserve<Prepared, Reserved>(
         stillCurrent: @MainActor () -> Bool,
-        cached: @MainActor () -> Reserved?,
+        cached: @MainActor () throws -> Reserved?,
         verify: @MainActor () async throws -> Void,
         prepare: @MainActor () throws -> Prepared,
         handoff: @MainActor (Prepared) async throws -> Reserved,
         retain: @MainActor (Reserved) -> Void
     ) async throws -> Reserved {
         try requireCurrent(stillCurrent)
-        if let known = cached() { return known }
+        if let known = try cached() { return known }
         try await verify()
         try requireCurrent(stillCurrent)
         let prepared = try prepare()
@@ -242,7 +283,7 @@ public final class ProjectBrowser {
         to window: ManagedWindow,
         stillCurrent: @MainActor () -> Bool
     ) async throws -> Bool {
-        guard !resources.tabs.isEmpty || resources.chat != nil else { return false }
+        guard resources.hasWeb else { return false }
         // Shared with open(project:stillCurrent:), so the session cannot be replaced during delivery.
         guard pending.insert(project).inserted else { throw BrowserDelivery.Failure.busy }
         defer { pending.remove(project) }

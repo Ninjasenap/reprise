@@ -38,6 +38,12 @@ struct RecallPlacement: Equatable, Sendable {
 
     var isExplicit: Bool { source == .explicit }
 
+    /// Keep confirmed resource results visible when the later layout step fails.
+    func failure(after status: String, error: any Error) -> String {
+        let reason = (error as? Desktop.Problem)?.rawValue ?? "Kontrollera fönstrens lägen."
+        return status + "\n\nPlaceringen misslyckades · " + summary + "\n" + reason
+    }
+
     /// An async resource launch may finish after a drag, keyboard action or screen switch.
     struct Context: Equatable, Sendable {
         let drag: UInt64

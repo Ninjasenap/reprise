@@ -32,13 +32,19 @@ extension AppDelegate {
             // Leave AppKit's field editor and the hotkey callback before starting any modal preview.
             Task { @MainActor [weak self] in
                 guard let self, !self.palette.visible, !self.dial.visible, !self.modal else { return }
-                self.perform { try self.previewRecall(request, screen: screen, expected: revision) }
+                self.perform {
+                    guard self.desktop.visit == visit, self.displayGeneration == generation else {
+                        throw Desktop.Problem.changed
+                    }
+                    try self.previewRecall(request, screen: screen, expected: revision)
+                }
             }
         }
     }
 
     private func previewRecall(_ request: String, screen: NSScreen, expected: Int64) throws {
         guard desktop.revision == expected, !opening else { throw Desktop.Problem.changed }
+        let visit = desktop.visit
         let generation = displayGeneration
         let candidates = LocalRecall.candidates(request, in: desktop.book)
         let choices = RecallChoice.choices(candidates, in: desktop.book)
@@ -58,7 +64,9 @@ extension AppDelegate {
             displayGeneration == generation && NSScreen.screens.contains(screen)
                 && screen.repriseKey == key && screen.visibleFrame == area
         }
-        guard desktop.revision == expected, !opening, sameDisplay() else { throw Desktop.Problem.changed }
+        guard desktop.revision == expected, desktop.visit == visit, !opening, sameDisplay() else {
+            throw Desktop.Problem.changed
+        }
         try desktop.confirmCatalogue()
         try executeRecall(decision, screen: screen, sameDisplay: sameDisplay)
     }
@@ -67,7 +75,8 @@ extension AppDelegate {
         let target: DialItem
         let placement: RecallPlacement
         let layout: ZoneTemplate?
-        let openResources: Bool
+        let resources: ProjectResources
+        let browser: ProjectBrowser.Preview?
         let missingWindows: Bool
     }
 
@@ -83,34 +92,41 @@ extension AppDelegate {
         let placement = RecallPlacement(project: target.project, display: key, explicit: plan.template)
         let list = target.apps.isEmpty ? "Inga kopplade fönster" : target.apps.joined(separator: ", ")
         let available = ManagedWindow.trusted
-        let summary = resources.hasContent && available ? ResourceRecall.describe(resources) : nil
-        var openResources = resources.hasContent && available
+        let offered = available ? resources : .empty
+        let browser = offered.hasWeb ? desktop.browser.preview(project: target.id) : nil
+        let summary = offered.hasContent ? ResourceRecall.describe(offered, mode: browser?.mode) : nil
+        let options = RecallOptions(resources: offered, edgeTitle: ResourceRecall.edgeTitle(for: browser?.mode),
+                                    edgeAvailable: browser?.mode != .uncertain)
+        let canChoose = options.buttons.contains(where: { $0.isEnabled })
+        var skip = false
         let missing = !available && (plan.template != nil || resources.hasContent)
-        let canArrange = available && (resources.hasContent || !target.apps.isEmpty)
+        let canArrange = available && (canChoose || !target.apps.isEmpty)
         let arrange = NSButton(checkboxWithTitle: "Ordna kopplade fönster på den här skärmen", target: nil, action: nil)
         arrange.state = placement.isExplicit ? .on : .off
         let detail = missing ? "Fönsterstyrning saknas. Bara arbetsytan kan bytas."
             : canArrange ? placement.summary : "Behåll fönstrens placering"
-        let alternate = openResources ? "Byt utan att öppna" : nil
         guard prompt(target.project.name, message: list + "\n\n" + detail,
-                     button: openResources ? "Byt och öppna" : "Byt arbetsyta",
-                     cancel: true, document: summary, alternative: alternate,
-                     onAlternative: { openResources = false }, option: canArrange ? arrange : nil) != nil else { return nil }
+                     button: canChoose ? "Byt med mina val" : "Byt arbetsyta",
+                     cancel: true, document: summary, alternative: canChoose ? "Byt utan att öppna" : nil,
+                     onAlternative: { skip = true }, option: canArrange ? arrange : nil,
+                     options: options.buttons) != nil else { return nil }
+        let selected = try options.selected(skip: skip)
+        let approved = selected.hasWeb ? browser : nil
         let layout = canArrange && arrange.state == .on ? placement.template : nil
-        return RecallDecision(target: target, placement: placement, layout: layout,
-                              openResources: openResources, missingWindows: available && placement.isExplicit && !canArrange)
+        return RecallDecision(target: target, placement: placement, layout: layout, resources: selected,
+                              browser: approved, missingWindows: available && placement.isExplicit && !canArrange)
     }
 
     private func executeRecall(_ decision: RecallDecision, screen: NSScreen,
                                sameDisplay: @escaping @MainActor () -> Bool) throws {
         let target = decision.target
-        let resources = target.project.options.resources
+        let resources = decision.resources
         let placement = decision.placement
         let layout = decision.layout
-        let openResources = decision.openResources
-        if (openResources || layout != nil) && !ManagedWindow.trusted { throw Desktop.Problem.noPermission }
+        if (resources.hasContent || layout != nil) && !ManagedWindow.trusted { throw Desktop.Problem.noPermission }
+        if let preview = decision.browser { try desktop.browser.validate(preview, project: target.id) }
         try switchTo(target.id)
-        guard openResources else {
+        guard resources.hasContent else {
             if let layout, !target.apps.isEmpty {
                 guard sameDisplay(), NSEvent.pressedMouseButtons & 1 == 0 else { throw Desktop.Problem.changed }
                 try desktop.arrange(on: screen, template: layout)
@@ -131,15 +147,22 @@ extension AppDelegate {
                 sameDisplay() && ManagedWindow.trusted
             }
             do {
-                let status = try await ResourceRecall.run(resources: resources, desktop: desktop, stillCurrent: valid)
+                let status = try await ResourceRecall.run(resources: resources, preview: decision.browser,
+                                                          desktop: desktop, stillCurrent: valid)
                 guard valid() else { throw Desktop.Problem.changed }
                 if let layout {
                     guard placementContext().permitsPlacement(after: preview) else {
                         inform("Placeringen hoppades över för att skydda dina ändringar. " + status)
                         return
                     }
-                    try desktop.arrange(on: screen, template: layout)
-                    inform("Ordnat · " + placement.summary + ". " + status)
+                    do {
+                        try desktop.confirmCatalogue()
+                        try desktop.arrange(on: screen, template: layout)
+                        inform("Ordnat · " + placement.summary + ". " + status)
+                    } catch {
+                        _ = prompt("Kontrollera fönstrens placering",
+                                   message: placement.failure(after: status, error: error), button: "OK")
+                    }
                 } else { inform(status) }
             } catch {
                 guard valid() else { inform("Öppningen avbröts. Kontrollera redan öppnade fönster."); return }

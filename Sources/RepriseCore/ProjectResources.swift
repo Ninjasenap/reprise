@@ -7,7 +7,22 @@ public struct ProjectResources: Equatable, Codable, Sendable {
     public let tabs: [String]
     public let chat: String?
     public let document: URL?
-    public var hasContent: Bool { !tabs.isEmpty || chat != nil || document != nil }
+    public var hasContent: Bool { hasWeb || document != nil }
+    package var hasWeb: Bool { !tabs.isEmpty || chat != nil }
+
+    /// Preview and delivery preserve the same tab order. An explicit chat link
+    /// already present in the tabs must not produce an extra request.
+    package var webLinks: [String] {
+        guard let chat, !tabs.contains(chat) else { return tabs }
+        return tabs + [chat]
+    }
+
+    /// A one-time recall may omit either group. It cannot change a reference
+    /// or submit only part of the one-shot web batch.
+    package func isSelection(of original: Self) -> Bool {
+        (document == nil || document == original.document)
+            && (!hasWeb || (tabs == original.tabs && chat == original.chat))
+    }
 
     private static let maximumTabs = 8
     private static let maximumWebBytes = 2_048

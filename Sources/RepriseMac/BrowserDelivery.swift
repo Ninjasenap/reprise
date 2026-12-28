@@ -22,6 +22,8 @@ final class BrowserDelivery {
 
     private enum State { case idle, active, delivered, blocked }
 
+    /// Keep session identity independent of process IDs and object addresses.
+    let identity = UUID()
     private var state = State.idle
     // A recovered window can be shown again, but it never gains a link transport.
     private let transport: Transport?
@@ -31,14 +33,22 @@ final class BrowserDelivery {
     static func recovered() -> BrowserDelivery { BrowserDelivery() }
     var isRecovered: Bool { transport == nil }
 
+    var previewMode: ProjectBrowser.Preview.Mode {
+        guard transport != nil else { return .recovered }
+        switch state {
+        case .idle: return .send
+        case .delivered: return .reuse
+        case .active, .blocked: return .uncertain
+        }
+    }
+
     init(transport: Transport) {
         self.transport = transport
     }
 
     /// Ordered tabs, then the explicit chat web fallback unless it is already a tab.
     nonisolated static func links(in resources: ProjectResources) -> [String] {
-        guard let chat = resources.chat, !resources.tabs.contains(chat) else { return resources.tabs }
-        return resources.tabs + [chat]
+        resources.webLinks
     }
 
     func deliver(
