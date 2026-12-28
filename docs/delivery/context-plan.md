@@ -3,7 +3,7 @@
 Working checklist, 28 December 2026. Start with this file on every resumption.
 Baseline: `5238df8` on `feat/automatic-window-links`. The installed app at planning time was `7f9f0f4`. Work on `feat/context-workflows`. Keep version and build numbers unchanged.
 
-**Resume here:** The zone fix `79cc410` is installed and works for Henrik with a physical mouse. Merge PR 1 into main once CI passes. Fix the unlinked Edge window that a workspace switch minimizes, and the switch that fails with a linked Edge window. Then review `2aeef4b` with those fixes, build once and install. Remaining P7 items are listed below. Henrik has given standing approval to push, merge and install once verification has passed. See [Claude Code handoff](../../CLAUDE.md) for the working rules. Its installed-app details describe the previous build. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
+**Resume here:** The zone fix `79cc410` is installed and works for Henrik with a physical mouse. Merge PR 1 into main once CI passes. Fix the switch that fails with a linked Edge window. Ask Henrik which workspace lists the Edge window that a switch minimized. Then review `2aeef4b` with those fixes, build once and install. Remaining P7 items are listed below. Henrik has given standing approval to push, merge and install once verification has passed. See [Claude Code handoff](../../CLAUDE.md) for the working rules. Its installed-app details describe the previous build. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
 
 ## Delivery order
 
@@ -97,6 +97,7 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
   - Not tested: two windows in one app, since neither test app offers a second window, and a dismissed suggestion, since it needs a saved rule in one of Henrik's workspaces.
   - Left behind: the empty Edge profile `Profile 90`, not signed in or managed, and an empty profile link file. Henrik now has a saved window link that must survive the next swap.
 - 16:57 CET. CI on `149b60f` was cancelled by GitHub after 15 minutes without a macOS runner. No test ran. The same applies to `1aa5dcf`.
+- 16:57 CET. Correction to the first failed check above: the Edge window was not shown to be unlinked. It was missing from "Fönster här" in the two workspaces used, but the other four were not checked. In the source a switch minimizes only tracked windows, including visible ones that belong to a third workspace. The window is therefore probably linked to one of the other four and was minimized as designed. This is an inference until Henrik checks the menu. No code has changed.
 
 ## Live checklist and known limits
 
