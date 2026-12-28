@@ -198,14 +198,23 @@ final class Desktop {
     func front() throws -> Window {
         guard Window.trusted else { throw Problem.noPermission }
         guard let app = NSWorkspace.shared.frontmostApplication else { throw Problem.noWindow }
+        return try front(in: app)
+    }
+
+    private func front(in app: NSRunningApplication) throws -> Window {
         let current = canonical(try Window.focused(in: app))
         guard current.stillFocused() else { throw Problem.noWindow }
         return current
     }
 
     func rememberFocus() {
-        guard !group.all.isEmpty, let current = try? front(), group.owner(of: current) == book.active else { return }
-        group.touch(current)
+        guard let app = NSWorkspace.shared.frontmostApplication else { return }
+        let original = visit
+        group.rememberFocus(in: book.active, belongs: { $0.belongs(to: app) }, focused: {
+            guard Window.trusted, NSWorkspace.shared.frontmostApplication?.isEqual(app) == true,
+                  let handle = try? self.front(in: app), self.visit == original else { return nil }
+            return handle
+        })
     }
 
     func needsProfileReview(_ window: Window) -> Bool {

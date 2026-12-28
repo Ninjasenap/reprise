@@ -254,7 +254,7 @@ public final class ManagedWindow {
         hasBundleIdentifier(identifier) && sameProcess ? pid : nil
     }
 
-    func belongs(to candidate: NSRunningApplication) -> Bool {
+    package func belongs(to candidate: NSRunningApplication) -> Bool {
         candidate.isEqual(app) && candidate.processIdentifier == pid && candidate.launchDate == launched
     }
 

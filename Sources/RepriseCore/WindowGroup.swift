@@ -36,8 +36,11 @@ public final class WindowGroup<Handle: AnyObject> {
         }
     }
 
-    private var entries: [Entry] = []
-    private var switching = false
+    // Changes of ownership also write entries through touch. A transition
+    // can change the active workspace without moving a single entry.
+    private var focusRevision: UInt64 = 0
+    private var entries: [Entry] = [] { didSet { focusRevision &+= 1 } }
+    private var switching = false { didSet { focusRevision &+= 1 } }
 
     public init() {}
 
@@ -85,6 +88,23 @@ public final class WindowGroup<Handle: AnyObject> {
         entries.insert(entry, at: 0)
     }
 
+    /// Skip the verified focus lookup unless a matching process owns a window
+    /// that can move up. A pinned window still contributes to its owner's order.
+    package func rememberFocus(in workspace: UUID, belongs: (Handle) -> Bool, focused: () -> Handle?) {
+        guard !switching else { return }
+        let start = focusRevision
+        let canPromote = entries.dropFirst().contains { entry in
+            focusRevision == start && entry.workspace == workspace && belongs(entry.handle)
+        }
+        // Each callback can reenter the group, even detaching and reattaching
+        // the very same handle. Discard its result if the group changed.
+        guard canPromote, focusRevision == start,
+              let handle = focused(), focusRevision == start,
+              entries.first?.handle !== handle, owner(of: handle) == workspace,
+              belongs(handle), focusRevision == start else { return }
+        touch(handle)
+    }
+
     public func windows(in id: UUID) -> [Handle] {
         entries.filter { $0.workspace == id }.map(\.handle)
     }
@@ -95,6 +115,7 @@ public final class WindowGroup<Handle: AnyObject> {
         guard !switching else { throw Failure.busy }
         guard let entry = entries.first(where: { $0.handle === handle }),
               entry.workspace == workspace, entry.state == .unowned else { throw Failure.invalidPin }
+        if entry.pinned != value { focusRevision &+= 1 }
         entry.pinned = value
     }
 
