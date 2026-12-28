@@ -40,7 +40,7 @@ Proof lasts for the press. Zones appear within 100 ms after the modifier once th
 
 Confirm the exact Accessibility window when its app is frontmost. Require one unambiguous frame match and the ordinary workspace policy. Two windows of the same app at the same place remain unconfirmed until they separate. A refused window cancels the drag.
 
-Never use the system press counter to decide whether a drag is still the same press. On macOS 27.4 it reports a real press 70 to 430 ms late, which once ended every drag within half a second. Pair mouse-down and mouse-up by event number and time. A new press cancels a drag and a pending drop. Before a drop, let queued input arrive, and after a quick drag wait until the counter includes the drag's own press.
+Never use the system press counter to decide whether a drag is still the same press. On macOS 27.4 it reports a real press 70 to 430 ms late, which once ended every drag within half a second. Pair mouse-down and mouse-up by event number and time. A new press cancels a drag and a pending drop. Before a drop, let queued input arrive, and after a quick drag wait until the counter includes the drag's own press. From then on any further change of the counter also refuses the drop. Test a full click right after release and during a slow confirmation, a click in another app, an app switch during the drag, a lost mouse-up and a second mouse button.
 
 Run the same trace with a layout shortcut just before and just after the first drag event. A pending request shows zones only after proven motion and a confirmed window, and a newer request supersedes a lookup in progress. Test cancellation and release without proven motion.
 

@@ -106,6 +106,15 @@ enum DragCheck {
         /// Let go of Shift and press it again while still holding the window.
         var toggles = false
         var drops = false
+        /// A complete click this long after the release, before the drop can be confirmed.
+        var click: (delay: Double, other: Bool)?
+        /// Another app comes to the front while the window is still held.
+        var switches = false
+        var losesRelease = false
+        /// The middle button is down before the drag and released last.
+        var extraButton = false
+        /// The drop must be refused, even with Shift down at release.
+        var refused: Bool { click != nil || switches || losesRelease }
     }
 
     private struct Observation: Sendable {
@@ -114,7 +123,7 @@ enum DragCheck {
     }
 
     /// Runs outside the main thread, so a slow app cannot slow the mouse down.
-    private nonisolated static func perform(_ scenario: Scenario, press: CGPoint, own: pid_t) -> Observation {
+    private nonisolated static func perform(_ scenario: Scenario, press: CGPoint, other: CGPoint, own: pid_t) -> Observation {
         let source = CGEventSource(stateID: .combinedSessionState)
         var shift = false
         var last = press
@@ -135,6 +144,13 @@ enum DragCheck {
         let clock = { ProcessInfo.processInfo.systemUptime }
         let start = clock(), release = scenario.duration + scenario.hold
         var result = Observation()
+        func extra(_ type: CGEventType) {
+            guard scenario.extraButton else { return }
+            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: last, mouseButton: .center)?
+                .post(tap: .cgSessionEventTap)
+            usleep(30_000)
+        }
+        extra(.otherMouseDown)
         mouse(.leftMouseDown, press)
         while clock() - start < release {
             let time = clock() - start
@@ -151,7 +167,15 @@ enum DragCheck {
         // A drop needs Shift at mouse-up. Every other case lets go first and leaves the window alone.
         if !scenario.drops || result.interrupted { key(false); usleep(40_000) }
         mouse(.leftMouseUp, last)
+        if let click = scenario.click, !result.interrupted {
+            usleep(UInt32(click.delay * 1_000_000))
+            let point = click.other ? other : last
+            mouse(.leftMouseDown, point)
+            usleep(15_000)
+            mouse(.leftMouseUp, point)
+        }
         usleep(40_000)
+        extra(.otherMouseUp)
         key(false)
         return result
     }
@@ -209,7 +233,15 @@ enum DragCheck {
             .init(name: "drop and undo", path: line(400, 60), drops: true),
             .init(name: "drop within 300 ms", path: line(1600, 200), duration: 0.25, hold: 0.03, drops: true),
             .init(name: "drop, background window", path: line(400, 60), duration: 0.6, behind: .window, drops: true),
-            .init(name: "drop, slow app", path: line(400, 60), stall: 0.1, drops: true)
+            .init(name: "drop, slow app", path: line(400, 60), stall: 0.1, drops: true),
+            .init(name: "drop, middle button down", path: line(400, 60), drops: true, extraButton: true),
+            .init(name: "refused, new click right after release", path: line(400, 60), drops: true, click: (0.01, false)),
+            .init(name: "refused, new click while a slow app answers", path: line(400, 60), stall: 0.2, drops: true,
+                  click: (0.09, false)),
+            .init(name: "refused, click in another app while a slow app answers", path: line(400, 60), stall: 0.2,
+                  drops: true, click: (0.09, true)),
+            .init(name: "refused, app switch during the drag", path: line(300, 50), drops: true, switches: true),
+            .init(name: "refused, lost mouse-up", path: line(400, 60), drops: true, losesRelease: true)
         ]
         if let other = screens.dropFirst().first, let top = screens.first?.frame.maxY {
             let area = other.visibleFrame
@@ -241,6 +273,10 @@ enum DragCheck {
             else { throw Failure.covered("another app") }
             return try ManagedWindow.focused(in: app, fixture: child.process)
         }
+        // Reprise always shows a menu bar item. Without one, the first window of this process takes 0.1 s longer.
+        let item = NSStatusBar.system.statusItem(withLength: 20)
+        item.button?.title = "·"
+        defer { NSStatusBar.system.removeStatusItem(item) }
         drag.start()
         defer { drag.stop() }
         let home = CGEvent(source: nil)?.location
@@ -254,6 +290,7 @@ enum DragCheck {
                 pump(60) { idle() >= 4 }
                 guard Date() < deadline else { throw Failure.busy }
                 drops = []
+                drag.losesNextRelease = scenario.losesRelease
                 problem = try play(scenario, main: main, children: children, drops: { drops }, history: history)
                 if problem != "interrupted" { break }
             }
@@ -294,7 +331,13 @@ enum DragCheck {
 
         let own = getpid()
         let box = Box()
-        Thread.detachNewThread { box.value = perform(scenario, press: press, own: own) }
+        let aside = CGPoint(x: other.frames[0].midX, y: top - other.frames[0].minY - 60)
+        guard scenario.click?.other != true || topmost(aside) == other.numbers[0] else { throw Failure.covered(scenario.name) }
+        Thread.detachNewThread { box.value = perform(scenario, press: press, other: aside, own: own) }
+        if scenario.switches {
+            pump(0.6) { box.value != nil }
+            try other.send("a 0")
+        }
         pump(20) { box.value != nil }
         guard let seen = box.value else { return "no result" }
         // Keep a slow app slow until the drop, so confirmation meets the same delay.
@@ -313,9 +356,12 @@ enum DragCheck {
         guard expected else { return shown == nil ? (drops().isEmpty ? nil : "placed") : "zones without a window drag" }
         guard let shown else { return "zones never appeared" }
         // One display update may pass between Shift and the next look at the window list.
-        if blinks > 0 { return "zones flickered" }
+        if scenario.switches {
+            guard blinks == 1, seen.visible.last?.shown == false else { return "zones stayed after the app switch" }
+        } else if blinks > 0 { return "zones flickered" }
         if wrong > 4 { return "zones visible without Shift" }
         if shown - scenario.shift > (scenario.stall > 0 ? 1.2 : 0.2) { return "zones were late" }
+        if scenario.refused { return drops().isEmpty ? (zonesVisible(own) ? "zones stayed" : nil) : "placed anyway" }
         guard scenario.drops else { return drops().isEmpty ? nil : "placed without Shift at release" }
 
         guard drops().count == 1, let drop = drops().first else { return "expected one placement, got \(drops().count)" }

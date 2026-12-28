@@ -138,6 +138,11 @@ public final class ShiftDrag {
     private var gesture: Gesture?
     // Never let a delayed AX result cross into a later mouse press.
     private var press: DragPress?
+    private var lastPress: TimeInterval?
+    #if DEBUG
+    /// Lets the live check lose one mouse-up, as a failed monitor would.
+    package var losesNextRelease = false
+    #endif
     private var settling: Task<Void, Never>?
     private var monitor: Any?
     // Keep only an in-memory counter, never the events, positions or app names.
@@ -227,12 +232,14 @@ public final class ShiftDrag {
         switch event.type {
         case .leftMouseDown:
             cancel()
+            let previous = lastPress
+            lastPress = event.timestamp
             let point = position(event) ?? NSEvent.mouseLocation
             guard leftDown, !escapeDown, ManagedWindow.trusted,
                   NSScreen.screens.contains(where: { $0.frame.contains(point) }),
                   let start = DragPress(clickCount: event.clickCount, counter: pressCounter, number: mouseNumber(event),
                                         timestamp: event.timestamp, now: ProcessInfo.processInfo.systemUptime,
-                                        anchor: point) else { return }
+                                        anchor: point, previous: previous) else { return }
             let surfaces = DragSurface.onscreen()
             let pressed = DragSurface.pressed(at: point, in: surfaces, own: getpid())
             let gripped = DragSurface.gripped(at: point, in: surfaces, own: getpid())
@@ -261,6 +268,9 @@ public final class ShiftDrag {
             // The timer samples the window, independent of the mouse event rate.
             if moved { gesture?.dragged = true }
         case .leftMouseUp:
+            #if DEBUG
+            if losesNextRelease { losesNextRelease = false; return }
+            #endif
             guard let press, press.canRelease(number: mouseNumber(event), time: event.timestamp)
             else { cancel(); return }
             finish(at: position(event) ?? NSEvent.mouseLocation, time: event.timestamp, flags: event.modifierFlags)
@@ -403,10 +413,12 @@ public final class ShiftDrag {
             guard let self, let frame = await self.rest(&current, snapping: placement != nil),
                   placement != nil || Self.adjusted(current, to: frame, point: point) else { return }
             if placement != nil { await self.counted(press) }
+            let count = self.pressCounter
             guard let window = await self.confirm(current, frame: frame) else { return }
             // Accessibility may have blocked for a while. Let any queued press arrive and cancel this task.
             try? await Task.sleep(for: DragSafety.settleInterval)
-            guard self.released(current), window.appIsFrontmost,
+            // The counter is a second witness here. It can miss a very recent press, never invent one.
+            guard self.released(current), self.pressCounter == count || placement == nil, window.appIsFrontmost,
                   current.surface.current()?.frame == frame else { return }
             self.settling = nil
             if let placement {
@@ -486,6 +498,7 @@ public final class ShiftDrag {
 
     // The system refreshes this counter only about twice a second. It must never decide
     // whether a drag is still the same one. Mouse events and the button state do that.
+    // Before a drop, once it includes the drag itself, any further change is a new press.
     private var pressCounter: UInt32 {
         CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
     }

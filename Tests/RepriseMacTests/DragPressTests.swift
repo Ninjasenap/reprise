@@ -64,6 +64,25 @@ struct DragPressTests {
         #expect(!start.awaitsCounter(5, now: -0.1))
     }
 
+    /// The counter may first report only the earlier click. Taking that for the drag's own press
+    /// would make the later update look like a new click and lose the drop.
+    @Test func aDragRightAfterAClickWaitsOutTheWholeCounterDelay() throws {
+        func press(after previous: TimeInterval) throws -> DragPress {
+            try #require(DragPress(clickCount: 1, counter: 5, number: 86, timestamp: 0, now: 0.01,
+                                   anchor: anchor, previous: previous))
+        }
+        let quick = try press(after: -0.3)
+        #expect(quick.awaitsCounter(6, now: 0.2))
+        #expect(!quick.awaitsCounter(6, now: DragPress.counterDelay))
+        #expect(try !press(after: -DragPress.counterDelay).awaitsCounter(6, now: 0.2))
+    }
+
+    /// A lost mouse-up and a lost mouse-down leave the old drag open. The new release must not finish it.
+    @Test func theReleaseOfAnUnseenPressCannotFinishAnOlderDrag() throws {
+        let start = try #require(press())
+        #expect(!start.canRelease(number: 87, time: 1))
+    }
+
     @Test func eitherPointerSampleCanStartTheDrag() throws {
         for (event, live): (CGPoint?, CGPoint) in [
             (away, tiny), (tiny, away), (nil, tiny), (CGPoint(x: -49, y: 31), anchor)
