@@ -182,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             option.toolTip = project.countLabel
         }
         let edit = submenu("Arbetsytor", in: menu)
-        add("Ny arbetsyta…", to: edit) { try $0.editProject(new: true) }.isEnabled = items.count < 12
+        add("Ny arbetsyta…", to: edit) { try $0.editProject(new: true) }.isEnabled = items.count < ProjectBook.maximumProjects
         add("Byt namn på aktiv arbetsyta…", to: edit) { try $0.editProject(new: false) }
         add("Ta bort aktiv arbetsyta…", to: edit) { owner in
             let project = desktop.active
@@ -400,7 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !opening, let input = prompt("Granska AI-förslag",
                     message: "Klistra in enbart JSON från din AI. Nästa steg visar vad som skulle ändras.",
                     button: "Förhandsvisa", cancel: true, document: "", editable: true) else { return }
-        guard input.utf8.count <= 16 * 1024 else { throw Desktop.Problem.invalidProposal }
+        guard input.utf8.count <= ConfigurationSchema.maxBytes else { throw Desktop.Problem.invalidProposal }
         let plan = try desktop.previewConfiguration(Data(input.utf8))
         guard prompt("Tillämpa ändringarna?",
                      message: "Fönster och Edge-profiler lämnas orörda. Du kan ångra tills du ändrar inställningarna, byter arbetsyta eller avslutar Reprise.",

@@ -1,6 +1,6 @@
 import CoreGraphics
 
-public enum ZoneLayout: String, Codable, Sendable {
+public enum ZoneLayout: String, Codable, Sendable, CaseIterable {
     case focus, thirds, halves
 
     public static func focus(in frame: CGRect) -> [CGRect] {

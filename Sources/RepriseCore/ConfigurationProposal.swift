@@ -21,7 +21,7 @@ public struct ConfigurationProposal: Sendable {
             let layout: ZoneLayout
         }
 
-        let version = 1
+        let version = ConfigurationSchema.version
         let revision: Int64
         let projects: [Item]
     }
@@ -42,9 +42,10 @@ public struct ConfigurationProposal: Sendable {
 
     /// The caller must review removals and recheck the revision before saving.
     public static func preview(_ data: Data, in book: ProjectBook, revision: Int64) throws -> ConfigurationProposal {
-        guard data.count <= 16 * 1024, revision > 0,
+        guard data.count <= ConfigurationSchema.maxBytes, revision > 0,
               let request = try? JSONDecoder().decode(Request.self, from: data),
-              request.version == 1, (1...24).contains(request.changes.count),
+              request.version == ConfigurationSchema.version,
+              (1...ConfigurationSchema.maxOperations).contains(request.changes.count),
               try fieldCount(data) == request.changes.reduce(3, { $0 + $1.count }) else {
             throw Failure.invalid
         }
@@ -58,9 +59,9 @@ public struct ConfigurationProposal: Sendable {
     }
 
     private static func apply(_ change: [String: String], to book: inout ProjectBook) throws {
+        guard ConfigurationSchema.acceptsFields(change) else { throw Failure.invalid }
         if change["op"] == "create" {
-            guard let name = change["name"], change.keys.allSatisfy({ ["op", "name", "layout"].contains($0) })
-            else { throw Failure.invalid }
+            guard let name = change["name"] else { throw Failure.invalid }
             let id = try book.create(name)
             if let raw = change["layout"] {
                 guard let layout = ZoneLayout(rawValue: raw) else { throw Failure.invalid }
@@ -72,14 +73,13 @@ public struct ConfigurationProposal: Sendable {
         guard let id = change["id"].flatMap(UUID.init(uuidString:)) else { throw Failure.invalid }
         switch change["op"] {
         case "rename":
-            guard change.count == 3, let name = change["name"] else { throw Failure.invalid }
+            guard let name = change["name"] else { throw Failure.invalid }
             try book.rename(id, to: name)
         case "layout":
-            guard change.count == 3, let layout = change["layout"].flatMap(ZoneLayout.init(rawValue:))
+            guard let layout = change["layout"].flatMap(ZoneLayout.init(rawValue:))
             else { throw Failure.invalid }
             try book.setLayout(layout, for: id)
         case "remove":
-            guard change.count == 2 else { throw Failure.invalid }
             try book.remove(id)
         default:
             throw Failure.invalid

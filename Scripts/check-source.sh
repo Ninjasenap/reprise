@@ -1,5 +1,5 @@
 #!/bin/bash
-# Non-interactive checks for a source checkout. Never start, grant access or publish.
+# Non-interactive source checks. Query the schema without opening the UI, granting access or publishing.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
 unset CDPATH
@@ -48,6 +48,14 @@ if grep -aE -- '--check-(windows|switch|access|shortcuts|dial)|--fixture-window|
     fail 'Found test mode, probe or local user path in the app'
 else
     [[ $? == 1 ]] || fail 'Payload check failed'
+fi
+schema=$("$binary" --configuration-schema) || fail 'Cannot discover the settings schema'
+[[ $(plutil -extract version raw -o - - <<< "$schema") == 1 ]] || fail 'Unexpected settings schema'
+[[ $(plutil -extract approvalRequired raw -o - - <<< "$schema") == true ]] || fail 'Missing approval rule'
+if "$binary" --configuration-schema unexpected >/dev/null; then
+    fail 'Settings discovery accepted unexpected arguments'
+else
+    [[ $? == 64 ]] || fail 'Settings discovery returned an unexpected error'
 fi
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 if result=$(Scripts/verify-distribution.sh "$app" "$version" ABCDE12345 2>&1); then

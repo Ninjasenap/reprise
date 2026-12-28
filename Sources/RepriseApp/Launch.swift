@@ -6,6 +6,15 @@ import SwiftUI
 @main
 struct Launch {
     @MainActor static func main() {
+        // Discovery is available without starting AppKit or opening a user's catalogue.
+        if CommandLine.arguments.dropFirst().first == "--configuration-schema" {
+            guard CommandLine.arguments.count == 2 else { exit(64) }
+            do {
+                let schema = try ConfigurationSchema.encoded()
+                try FileHandle.standardOutput.write(contentsOf: schema + Data([10]))
+            } catch { exit(1) }
+            return
+        }
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)
         #if DEBUG

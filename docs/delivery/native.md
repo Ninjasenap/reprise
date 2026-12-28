@@ -1,4 +1,4 @@
-# Native prototype · 0.1.2
+# Native development build
 
 ## What works together
 
@@ -24,7 +24,9 @@ Hyper means Control, Option, Shift and Command together. Physical key locations 
 3. Choose **Granska förslag…** and paste the JSON. Review the proposed additions, changes and removals. **Tillämpa** saves one batch. Closing the preview without approval leaves the database unchanged.
 4. Use **Ångra AI-ändring…** to preview and restore the last batch before another edit, a different workspace selection or quitting. This is separate from Hyper + Z.
 
-Version 1 accepts creation, renaming, preferred layout and removal. Its limits are 16 KiB, 24 operations and 12 projects. Changing a preferred layout does not move live windows. Switch away and detach any linked windows before requesting removal. Project names are data. The proposal cannot open files, change permissions, run commands or make network requests. Direct model access, learning and comprehensive settings discovery remain future work.
+Run `swift run Reprise --configuration-schema` for the public catalogue of settings and operations. It contains no local values. Discovery has no apply capability. The app checks field membership against this same registry.
+
+Proposal format 1 accepts creation, renaming, preferred layout and removal. Its limits are 16 KiB, 24 operations and 12 projects. Changing a preferred layout does not move live windows. Switch away and detach any linked windows before requesting removal. Project names are data. The proposal cannot open files, change permissions, run commands or make network requests. Direct model access, learning and comprehensive settings discovery remain future work.
 
 ## Local build
 
@@ -54,6 +56,22 @@ The build script verifies an ad hoc local signature. The app is neither notarize
 The first 0.1.0 clean build passed 69 tests with optional installation checks. On macOS 27.4, launching that installed app through LaunchServices reported access while running the binary from a shell did not. The separate window check returned an unavailable result even after launch with access. A passive placement fixture timed out without an observed move.
 
 In 0.1.1, the developer build passed the native dial check and registered and released all eight shortcuts. Neither result proves global keyboard routing. This revision adds stage-level fixture diagnostics, catalogue protections, stricter identity checks, reduced event monitoring and a separate [release review](release-review.md).
+
+In 0.1.1 the authorised child test confirmed placement and restoration twice. Both runs reported a failed minimization even though the window subsequently appeared minimized. The exact AX failure was not observed. Version 0.1.2 issues a single Dock request and checks the same window for two matching reads within a bounded interval, including after an inconclusive AX timeout.
+
+The 0.1.2 source at `552c865` passed 143 tests with optional installation checks on an arm64 Mac with macOS 27.4 and Swift 6.4. The clean build rejected 18 malformed distribution fixtures. The same test suites passed separately with Address Sanitizer and Thread Sanitizer. The developer build passed the native dial check and registered and released all eight shortcuts.
+
+The configuration smoke test gave Claude a synthetic catalogue and a request to rename a workspace, change its default layout and create another workspace. The returned JSON was checked against the expected result before calling the approval path in a disposable harness. Reopening the database confirmed the change. Undo and a second reopen restored every original ID and value. This exercised the data path. It did not automate the menu, clipboard or a remote connection from Reprise.
+
+One interrupted SQLite child process left flushed, uncommitted changes. Startup restored the previous rows and revision. Torn, unexpected or insecure journals may still block startup. Preserve the entire directory for recovery. Never discard a journal or use the legacy file as a silent replacement.
+
+The installed diagnostic at `552c865` confirmed placement, restoration and minimization. Unminimizing was rejected as unsupported. The corresponding child switch check failed. A local AppKit fixture observed the same AX element transition from AXStandardWindow to AXDialog while minimized, then back to AXStandardWindow when restored. The revised adapter allows that narrow restore on the retained handle after its own successful or inconclusive hide request. Placement and initial selection still require an ordinary window. A separate cross-process run of the revised code is required before claiming that this fixes the installed behaviour.
+
+With the schema registry and revised Dock adapter, the clean archive passed 154 tests, the 18 distribution refusal checks, dial check, shortcut registration and read-only schema check. All 154 tests also passed with Address Sanitizer and Thread Sanitizer separately. An isolated app harness used the same proposal entry and review code with a temporary catalogue. Pasting, previewing, confirming and reversing a synthetic workspace addition produced the expected database state after each reopen. The harness emitted an AppKit window movement warning. Accessibility exposed the expected labels and controls. The captured image was blank, so visual quality and VoiceOver remain unverified.
+
+## Development workflow
+
+Keep the bundle version and build number fixed during development. Identify test builds by Git revision and executable digest. Use the same-process `swift run reprise-probe dock` check for ordinary iterations. Reserve the installed high-privilege app for consolidated tests. The local signature changes with the executable even when both version fields stay fixed. macOS can require the owner to authenticate a new binary.
 
 ## Reproduction checks
 

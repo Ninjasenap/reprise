@@ -16,12 +16,14 @@ The following commands require a logged-in desktop. Run them separately in a dis
 ```sh
 swift run reprise-probe windows
 swift run reprise-probe switch
+swift run reprise-probe dock
 swift run reprise-probe placement
 swift run reprise-probe edge
 ```
 
 - **windows** briefly shows two AppKit windows containing invented text. The fixture terminates its own controller, verifies visibility and text, then closes both windows.
 - **switch** binds two disposable AppKit windows to separate projects. Each A → B → A cycle edits a synthetic draft and checks window identity, geometry, minimization and onscreen state. It releases both windows before closing them.
+- **dock** uses the production Dock adapter to operate on two real windows belonging to the probe's own process. It obtains AX handles only from its own application, checks each window and synthetic draft, and releases both after five complete cycles. It needs no cross-app grant. A watchdog ends the probe if the event loop stalls.
 - **placement** opens one synthetic draft for up to 90 seconds. With an authorized Reprise already running and the default 30/40/30 layout, focus only that test window. Press Hyper + 1 and then Hyper + Z after observing placement. It accepts both geometries within two points and checks that the draft survived. This passive check sends no input. Prefer a LaunchServices-launched test app so the window has a stable launch date.
 - **edge** requires Microsoft Edge in Applications. It starts a short-lived HTTP listener on IPv4 loopback, launches Edge with newly created user data directories and opens only generated local pages. Leave the test windows alone and avoid opening links during the run. Browser background traffic and keychain behaviour have not been independently measured. Let the command finish. It terminates only the processes it started and removes its own test directories after checking for live locks. A cleanup timeout or abrupt interruption can leave data in the system temporary directory with the prefix `Reprise-Edge-`. Confirm no test process still uses a directory before removing it.
 - **Dial sketches** run offline via `open Design/dials.html`. This is a design comparison. The sketches do not call the Swift package or switch live workspaces.
@@ -44,6 +46,10 @@ Test machine running macOS 27.4 on Apple silicon. The clean Swift 6.4 test build
 | I1 | Krans, Satellit and Kompass use check marks for current and outlined targets for preview. The sketches were inspected with 3, 6, 8 and 12 projects, including greyscale and a narrow viewport. Twelve uses two groups of six. | Native rendering, long names, real screen corners, VoiceOver and controlled speed comparisons. |
 | I2, I3, Z1, Z2, Z3 | Synthetic tests cover pointer and keyboard selection, cancellation, single dispatch of Switch, Move and Layout, shared boundaries, negative origins, modifier drops and latched layout shortcuts. A 5120-point usable frame partitions into 1536, 2048 and 1536 points. | Actual global input, drag detection, hotkey conflicts, applying the recorded layout, keyboard-only placement (Z4) and display reconnection (M1). |
 | A1 to A8 | Deterministic fixtures exercise the Swedish example phrase, scoped plans, preview-only access, revoked grants, correction order, suggestion thresholds, cancellation before and between steps, retries, removal and undo. A failed placement reports incomplete recovery while preserving pending focus. | No language model, CLI or MCP control surface, durable state, crash reconciliation or real app effects in the planner. |
+
+## Dock evidence
+
+On the development Mac, a minimized AppKit standard window reported the AXDialog subrole. The new same-process Dock check completed five round trips and 22 state changes with two identically titled windows. The frames, identities and synthetic edits survived. An initial piped invocation stalled and was terminated. Repeat the test after updates. The result does not establish access to a different process or third-party window behaviour.
 
 ## Edge evidence limits
 

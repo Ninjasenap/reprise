@@ -4,7 +4,7 @@
 
 Reprise is a native macOS project in early development. The aim is to select a project on a dial, drag windows into zones, or ask an agent to restore a workspace. The same local rules should govern all three paths.
 
-**Development build 0.1.2. No supported binary release.** Reprise builds as a menu bar app. Open the Krans dial, pause on a project for the Kompass preview, and select it to switch linked windows. Use Shift during a drag to preview drop zones. The project catalogue lives in local SQLite. The **Konfigurera med AI** menu lets you review, approve and undo project and layout proposals from an assistant of your choice. Reprise has no connected model. Read the [native guide and limits](docs/delivery/native.md) and [feasibility results](docs/delivery/phase-zero.md).
+**Development in progress. No supported binary release.** Reprise builds as a menu bar app. Open the Krans dial, pause on a project for the Kompass preview, and select it to switch linked windows. Use Shift during a drag to preview drop zones. The project catalogue lives in local SQLite. The **Konfigurera med AI** menu lets you review, approve and undo project and layout proposals from an assistant of your choice. Reprise has no connected model. Read the [native guide and limits](docs/delivery/native.md) and [feasibility results](docs/delivery/phase-zero.md).
 
 Read the [security and data handling notes](SECURITY.md) and [release blockers](docs/delivery/release-review.md) before granting any access. A full desktop permission may expose all of your data. Start with the unprivileged dial in a test account.
 
@@ -18,6 +18,8 @@ open artifacts/Reprise.app
 ```
 
 Hyper combines Control, Option, Shift and Command. Press Hyper + K to open Krans. Link a focused window with Hyper + W. Repeat on another project, then switch between them. Accessibility permission is required for cross-app window control. Windows stay available through the Dock and live links last until you quit.
+
+For an assistant integration, run `swift run Reprise --configuration-schema` to print the supported settings and operations as JSON without reading a project, opening the UI or requesting desktop access. See the [approval flow](docs/delivery/native.md#configure-with-an-assistant). The schema version describes the proposal format independently of binary versioning.
 
 [Compare the original dial designs](Design/dials.html) in a browser after checking out the repository. Click a project or use the arrow keys and Return after focusing a sector. Compare 3, 6, 8 or 12 workspaces in colour or greyscale. These Swedish sketches use invented projects and have no control over your desktop.
 

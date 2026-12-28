@@ -28,6 +28,7 @@ public struct ProjectBook: Codable, Equatable, Sendable {
 
     public private(set) var projects: [Project]
     public private(set) var active: UUID
+    public static var maximumProjects: Int { symbols.count }
     public static let maximumNameLength = 40
     public static let maximumNameBytes = 256
     static let maximumFileBytes = 64 * 1024
