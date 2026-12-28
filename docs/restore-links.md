@@ -57,6 +57,8 @@ The command is not offered without a rule owned by the active workspace, for exc
 ## Limits
 
 - Apps with several windows need **Koppla valt fönster** after each restart of Reprise or the app. Splash windows and unexplained surfaces, such as windows on another Space, are not linked automatically and give no notice, but the command can still be used.
+- Two kinds of hidden AppKit surface are not counted as windows. One is the backing surface of a menu bar, matched against the actual screen geometry. The other is the 500 × 500 surface that AppKit keeps at the lower left corner of the primary display after text input starts. It is accepted once per process, only with that exact geometry and only when macOS lists its window number on no Space. A minimized window with exactly that frame on another Space could be mistaken for it. This case has not been tested.
+- Some apps keep other hidden surfaces. They are still refused, so linking them lasts for the session only.
 - Rules cannot safely cover several windows of one app. Reprise's window handles and role IDs last only for the current process. Titles, frames and window order can change or coincide, and window server numbers do not survive an app restart. Storing any of them could attach the wrong window with the wrong sharing. Expanding the store requires a stable identity, such as a verified local document reference, with its own consent and checks. The store therefore keeps one rule per app.
 - A drag or window action during the check stops that attempt. The next trigger tries again.
 - Accessibility access granted after startup has no effect on rules until the next trigger.
