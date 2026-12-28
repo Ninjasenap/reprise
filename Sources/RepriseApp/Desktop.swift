@@ -179,9 +179,12 @@ final class Desktop {
     func items(display: String? = nil, refresh: Bool = true) -> [DialItem] {
         if refresh { prune() }
         return book.projects.map { project in
-            DialItem(project: project, apps: group.visibleWindows(in: project.id).map {
-                (group.isPinned($0) ? "Fäst · " : "") + $0.appName
-            }, display: display)
+            let links = group.visibleWindows(in: project.id)
+            let apps = links.compactMap { window -> String? in
+                guard refresh || !window.applicationEnded else { return nil }
+                return (group.isPinned(window) ? "Fäst · " : "") + window.appName
+            }
+            return DialItem(project: project, apps: apps, display: display, snapshot: !refresh)
         }
     }
 

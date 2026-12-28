@@ -93,9 +93,16 @@ struct DialItem: Identifiable {
     let project: ProjectBook.Project
     let apps: [String]
     var display: String? = nil
+    var snapshot = false
     var template: ZoneTemplate { project.template(for: display) }
     var id: UUID { project.id }
-    var countLabel: String { apps.isEmpty ? "Inga fönster" : "\(apps.count) fönster" }
+    var countLabel: String {
+        if snapshot {
+            if apps.isEmpty { return "Inga kopplingar" }
+            return apps.count == 1 ? "1 koppling" : "\(apps.count) kopplingar"
+        }
+        return apps.isEmpty ? "Inga fönster" : "\(apps.count) fönster"
+    }
 }
 
 private enum Ink {
@@ -234,6 +241,62 @@ struct KompassView: View {
         mode == .switchProject && allowsRecall ? "R · Granska projekt" : nil
     }
 
+    private var zoneDiagram: some View {
+        GeometryReader { box in
+            let zones = item.template.frames(in: CGRect(origin: .zero, size: box.size))
+            let narrowest = zones.map(\.width).min() ?? 0
+            let compact = item.template.rows > 1 || narrowest < 28
+            let gap: CGFloat = compact ? 3 : 4
+            ForEach(zones.indices, id: \.self) { i in
+                let zone = zones[i]
+                RoundedRectangle(cornerRadius: compact ? 4 : 6)
+                    .fill(colors[i % colors.count].gradient)
+                    .overlay {
+                        HStack(spacing: 4) {
+                            Text(verbatim: "\(i + 1)")
+                                .font(.system(size: compact ? 12 : 17, weight: .bold))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .foregroundStyle(Ink.base)
+                            if zone.width >= 54 {
+                                Text(share(for: i))
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Ink.base.opacity(0.9))
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .frame(width: max(1, zone.width - gap), height: max(1, zone.height - gap))
+                    // Zone frames use macOS coordinates, so flip y to keep the top row on top.
+                    .position(x: zone.midX, y: box.size.height - zone.midY)
+            }
+        }
+        .frame(height: 55)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(zoneDescription)
+        .accessibilityAddTraits(.isImage)
+    }
+
+    private func share(for index: Int) -> String {
+        let template = item.template
+        return template.presetLayout == .thirds ? "⅓" : "\(template.widths[index % template.widths.count]) %"
+    }
+
+    /// The top row comes first, matching the layout and keyboard picker.
+    var zoneDescription: String {
+        let template = item.template
+        let columns = template.widths.count
+        let rows = template.rows == 1
+            ? "1 rad med zon 1 till \(columns)"
+            : "2 rader. Överst zon 1 till \(columns), nederst zon \(columns + 1) till \(columns * 2)"
+        let widths = template.presetLayout == .thirds
+            ? "Tre lika breda kolumner"
+            : template.widths.map { "\($0) procent" }.joined(separator: ", ")
+        return "\(template.name). \(rows). \(widths)."
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
@@ -248,23 +311,7 @@ struct KompassView: View {
             .lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(Ink.quiet)
             Text(item.project.name).font(.system(size: 21, weight: .semibold))
                 .lineLimit(2).minimumScaleFactor(0.7).truncationMode(.middle)
-            GeometryReader { box in
-                let zones = item.template.frames(in: CGRect(origin: .zero, size: box.size))
-                ForEach(zones.indices, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(colors[i % colors.count])
-                        .overlay(alignment: .topLeading) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                ForEach(0..<3) { line in
-                                    Capsule().fill(Ink.base.opacity(0.48))
-                                        .frame(width: max(6, (zones[i].width-16) * (line == 2 ? 0.64 : 1)), height: 2)
-                                }
-                            }.padding(6)
-                        }
-                        .frame(width: max(1, zones[i].width-4), height: max(1, zones[i].height-4))
-                        .position(x: zones[i].midX, y: box.size.height - zones[i].midY)
-                }
-            }.frame(height: 55).accessibilityLabel(item.template.name)
+            zoneDiagram
             if item.apps.isEmpty {
                 Label("Inga kopplade fönster", systemImage: "macwindow").foregroundStyle(Ink.quiet)
                 if mode == .switchProject {

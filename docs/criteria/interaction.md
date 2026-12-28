@@ -12,6 +12,8 @@ Reprise must support these interactions offline, without an AI agent. Key assign
 
 **DIAL-03** A separate keyboard command opens the dial centred on the active window's display and leaves it open. Arrow keys reach every workspace, including overflow. Return or a click confirms. Escape cancels. VoiceOver announces names, current state and selection. Reduce Motion suppresses rotation.
 
+Opening Krans must not query every linked window for closure. Count the last known links and omit terminated applications. A named review and actual switch independently refresh the window list. In Kompass, number each zone left to right with the top row first. Check one and two rows, 26/37/37, a six-column grid with 10 percent columns and zone 12. Announce the row order and widths, distinguishing exact thirds from integer percentages.
+
 The menu bar mark is a monochrome segmented ring and compass with an accessible name. Show only registered shortcuts next to menu actions and in the tooltip. Use a registered alias when the primary key fails. Keep actions reachable by menu and separate inactive keys in Help. Offer an explicit retry of missing registrations. Existing handles and pending deliveries must survive. Never register Alfred's Hyper + V. Test all combinations of failed shortcuts with a synthetic registry.
 
 **DIAL-04** Keep every target inside the usable screen. Repositioning near a corner never preselects a sector under a stationary pointer. Long names with identical prefixes remain distinguishable. Offer an opaque, high-contrast setting. Both dial and zone overlays must communicate selection without colour, including over busy backgrounds.

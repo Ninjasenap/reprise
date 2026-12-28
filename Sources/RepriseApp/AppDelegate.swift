@@ -183,7 +183,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let screen = desktop.dialScreen() else { return }
             display = screen
         }
-        let items = desktop.items(display: display.repriseKey)
+        // The dial lists links, not a live audit of every app. Both review and
+        // switching refresh the catalogue of windows before acting.
+        let items = desktop.items(display: display.repriseKey, refresh: false)
         let active = desktop.active.id
         dial.isBusy = { [weak self] in
             guard let self else { return true }
