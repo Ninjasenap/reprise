@@ -626,6 +626,6 @@ public final class ShiftDrag {
     }
 
     private func stillFocused(_ current: Gesture) -> Bool {
-        allowed(current.window) && current.window.stillFocused()
+        allowed(current.window) && current.window.stillFocusedForDrag()
     }
 }

@@ -200,6 +200,22 @@ public final class ManagedWindow {
         return sameProcess && appIsFrontmost
     }
 
+    /// Keep the drag deadline available for movement checks and final focus confirmation.
+    func stillFocusedForDrag() -> Bool {
+        DragFocus.check(
+            frontmost: { appIsFrontmost },
+            verify: verifyWindowOwner,
+            copy: copyVisibility,
+            legacy: { try Self.read($0, from: element) },
+            observe: { dock.observe(minimized: $0) },
+            focus: {
+                let focused = try Self.focusedElement(pid)
+                var owner: pid_t = 0
+                return AXUIElementGetPid(focused, &owner) == .success && owner == pid && CFEqual(element, focused)
+            }
+        )
+    }
+
     private var sameProcess: Bool {
         guard !app.isTerminated, app.processIdentifier == pid,
               let current = NSRunningApplication(processIdentifier: pid) else { return false }
@@ -592,7 +608,7 @@ extension ManagedWindow {
         }
     }
 
-    private func readVisibilitySample() throws -> VisibilitySample {
+    private func copyVisibility() -> (AXError, CFArray?) {
         var values: CFArray?
         let status = AXUIElementCopyMultipleAttributeValues(
             element,
@@ -600,6 +616,11 @@ extension ManagedWindow {
             AXCopyMultipleAttributeOptions(rawValue: 0),
             &values
         )
+        return (status, values)
+    }
+
+    private func readVisibilitySample() throws -> VisibilitySample {
+        let (status, values) = copyVisibility()
         return try VisibilitySample.decode(status: status, values: values)
     }
 
