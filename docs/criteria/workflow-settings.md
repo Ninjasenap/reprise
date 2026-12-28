@@ -130,6 +130,8 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 
 - Ask before reading the profile list. Read only what is needed to tell profiles apart, not history, cookies, passwords or page content.
 - Test two synthetic profiles with the same display name. Require an unambiguous choice.
+- A profile can belong to several projects, one or none. Two profiles can be open at once without either being linked, and unlinked windows stay untouched.
+- Opening a project's profile while Edge is already running needs its own consent, off by default. It must state that a duplicate window is possible. Open nothing if the project has a linked Edge window, at most once per project and Edge process, and nothing if Edge was running before Reprise. Say so once per project in that last case.
 
 **EDGE-02 Clear boundaries.** Before assignment, explain that projects using the same profile share logins, cookies, history and extensions. Different windows do not provide account separation.
 

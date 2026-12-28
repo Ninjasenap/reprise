@@ -86,7 +86,7 @@ Each column must total 100. A zone needs at least 10%, with up to 6 zones per co
 
 **Befintlig Edge-profil** links a workspace to an ordinary Edge profile by its directory name. Several workspaces can use the same profile, but they then share logins, cookies, history and extensions.
 
-**Öppna nytt Edge-fönster** requests a window in that profile. **Öppna vid byte hit om Edge är stängt** is off by default. Link the new window yourself. The dedicated project profile under **Öppna projektets Edge-fönster** is separate and unchanged. See [profile limits and storage](edge-profiles.md).
+**Öppna nytt Edge-fönster** requests a window in that profile. **Öppna vid byte hit om Edge är stängt** is off by default. **Öppna vid byte hit även om Edge är igång** is a separate choice for when another profile is open. It can open a duplicate window. Link the new window yourself. The dedicated project profile under **Öppna projektets Edge-fönster** is separate and unchanged. See [profile limits and storage](edge-profiles.md).
 
 ## Extensions pending
 

@@ -10,7 +10,21 @@ A workspace can refer to an ordinary Edge profile that the user already has. Thi
 - Several workspaces can use one saved profile. They then share logins, cookies, history and extensions. This is not isolation.
 - **Öppna nytt Edge-fönster** requests a new window each time it is chosen.
 - **Öppna vid byte hit om Edge är stängt** is off by default and set per workspace. Choosing a different profile turns it off again. It acts only after a user-initiated switch, and only when no process with Edge's bundle identifier is running. An isolated project window counts as running Edge.
+- **Öppna vid byte hit även om Edge är igång** is a separate choice, also off by default and turned off by a different profile. See [Opening while Edge is running](#opening-while-edge-is-running).
+- A saved profile can belong to several workspaces, one or none. Edge windows without a link are left alone when workspaces switch, whichever profile they use.
 - After checking the actual profile in Edge, use **Bekräfta Edge-profil för fönster** to associate the focused window with the workspace. The confirmation is local to this session. It records the user’s choice and cannot prove which account Edge is using. Edge's own startup settings decide whether it restores earlier tabs or windows.
+
+## Opening while Edge is running
+
+This choice covers the case where Edge is already open with another profile that is not linked to anything. After a switch the user started, Reprise requests a window in the workspace's profile, whether or not Edge is running, unless one of these applies:
+
+- The workspace already has a linked Edge window. Shared windows and the isolated project window count, and so does a window that cannot be read at the moment.
+- A window has already been requested for this workspace while the same Edge process was running. Requests from **Öppna nytt Edge-fönster**, and launches that could not be confirmed, count too. Closing the window does not lead to another request until Edge restarts.
+- Edge has been running since before Reprise started. Links do not survive a restart of Reprise, so a window may already exist. Reprise shows one notice per workspace and opens nothing until that Edge has quit.
+
+Processes that Reprise started for isolated project profiles are not counted as Edge in the last two rules. One left over from an earlier Reprise run cannot be recognized and is treated as ordinary Edge.
+
+Reprise cannot see which profile an unlinked window uses, and never infers it from a title. A duplicate window is therefore possible, and the prompt says so. Each workspace that shares a profile can get its own window. New windows are not linked automatically.
 
 ## Profile picker
 
@@ -18,13 +32,15 @@ A workspace can refer to an ordinary Edge profile that the user already has. Thi
 
 Only directories owned by the current user and named exactly `Default` or `Profile N` are listed. Symlinked profiles are skipped, and a symlink anywhere in the root path stops the scan. More than 4096 entries or 128 matching directories is an error, not a shortened list. Scan results are not stored.
 
+macOS can refuse the scan because the folder belongs to another app. This happened in the installed app on 28 December 2026, while the same scan worked from a terminal. Reprise then says that macOS blocks the reading and points to **Lägg till profil…**. It does not ask for wider access. The check before a launch opens the chosen directory and may be refused in the same way. In that case Edge is not started. Whether that happens in the installed app has not been tested.
+
 Each row shows the directory name, any label saved in Reprise and how many current workspaces use it. Nothing is preselected. Choosing a saved profile reuses its reference. The directory is checked again just before saving.
 
 To identify a directory, the user opens Edge in the intended profile, enters `edge://version` in the address bar and reads the last component of the profile path. The dialog explains this in Swedish.
 
 ## Launch boundary
 
-`ProfileLauncher` checks the fixed `/Applications` bundle against the same signing requirement as `ProjectBrowser`. The only arguments are `--profile-directory=<validated name>` and `--new-window`. Workspace scope and, for automatic reopening, Edge's absence are checked again after verification. An unrelated Edge launch in the short interval between that check and the LaunchServices handoff cannot be excluded.
+`ProfileLauncher` checks the fixed `/Applications` bundle against the same signing requirement as `ProjectBrowser`. The only arguments are `--profile-directory=<validated name>` and `--new-window`. Workspace scope is checked again after verification, together with Edge's absence or, for the second choice, the rules above. An unrelated Edge launch in the short interval between that check and the LaunchServices handoff cannot be excluded.
 
 As the last step before the handoff, the live launcher requires the exact named directory under `~/Library/Application Support/Microsoft Edge`. It opens a descriptor to that directory and compares its stored name, including case. This launch check does not list profiles or read files. A missing directory, a non-directory, a symlink anywhere in the path, or any access error stops the launch. This means a home folder reached through a symlink is unsupported.
 
@@ -34,7 +50,7 @@ A successful request is not proof that Edge opened the intended profile or windo
 
 ## Storage
 
-References are stored in `Reprise/ProfileLinks/profiles.sqlite` under Application Support, keyed by workspace UUID. The directory has mode 0700 and the file 0600. It contains labels, directory names, workspace UUIDs and the reopen choice, with no credentials or browser data. Reads create nothing. Invalid content is rejected and left in place. Writes fail if the stored value changed after the menu was built.
+References are stored in `Reprise/ProfileLinks/profiles.sqlite` under Application Support, keyed by workspace UUID. The directory has mode 0700 and the file 0600. It contains labels, directory names, workspace UUIDs and the two opening choices, with no credentials or browser data. Reads create nothing. A file from an earlier version loads unchanged. The format changes to version 2 only while a workspace uses **Öppna vid byte hit även om Edge är igång**. Earlier builds cannot read version 2. Invalid content is rejected and left in place. Writes fail if the stored value changed after the menu was built.
 
 Removing a workspace leaves its unused reference in this file. Forgetting the saved profile removes all its references.
 
@@ -42,8 +58,9 @@ Removing a workspace leaves its unused reference in this file. Forgetting the sa
 
 - Call `addProfileMenu(to:)` while building the status menu.
 - Call `reopenProfileIfNeeded()` after a successful user-initiated switch, not at startup or after programmatic changes.
+- Create the controller during startup. It records which Edge processes were already running.
 - Tests that reach either hook must first assign `AppDelegate.profileController` with a temporary store and synthetic launcher. The default controller uses the real Application Support directory.
 
 ## Live checks still required
 
-Use a disposable profile to check the picker dialog with keyboard and VoiceOver, saving and reusing a picked profile in two workspaces, a cold start, a refused launch for an unused profile number without a new directory appearing, an explicit window while ordinary Edge is running, an explicit window while only an isolated project Edge is running, and rapid workspace switching.
+Use a disposable profile to check the picker dialog with keyboard and VoiceOver, saving and reusing a picked profile in two workspaces, a cold start, a refused launch for an unused profile number without a new directory appearing, an explicit window while ordinary Edge is running, an explicit window while only an isolated project Edge is running, rapid workspace switching, and the second choice with another unlinked profile open, after closing the linked window and after restarting Reprise while Edge runs.

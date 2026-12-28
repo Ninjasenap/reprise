@@ -88,6 +88,95 @@ struct ProfileReferenceTests {
         }
     }
 
+    @Test func bothChoicesAreIndependentAndResetWithTheProfile() throws {
+        var book = ProfileBook()
+        let workspace = UUID(), other = UUID()
+        #expect(throws: ProfileBook.Failure.missing) { try book.setAlongside(true, for: workspace) }
+        let work = try book.add(label: "Arbete", directory: "Profile 2")
+        let home = try book.add(label: "Privat", directory: "Default")
+        try book.link(workspace, to: work.id)
+        try book.link(other, to: work.id)
+        #expect(!book.opensAlongside(workspace))
+        try book.setAlongside(true, for: workspace)
+        #expect(!book.reopens(workspace) && !book.opensAlongside(other))
+        try book.setReopen(true, for: workspace)
+        #expect(book.opensAlongside(workspace))
+        try book.link(workspace, to: work.id)
+        #expect(book.opensAlongside(workspace) && book.reopens(workspace))
+        try book.link(workspace, to: home.id)
+        #expect(!book.opensAlongside(workspace) && !book.reopens(workspace))
+    }
+
+    /// The literal text of a file written before the second choice existed.
+    private static let earlier = """
+        PRAGMA application_id = 1380992326;
+        PRAGMA user_version = 1;
+        CREATE TABLE profiles (
+            id TEXT PRIMARY KEY NOT NULL,
+            label TEXT NOT NULL,
+            directory TEXT NOT NULL UNIQUE
+        ) STRICT;
+        CREATE TABLE workspace_profiles (
+            workspace_id TEXT PRIMARY KEY NOT NULL,
+            profile_id TEXT NOT NULL REFERENCES profiles(id),
+            reopen INTEGER NOT NULL CHECK(reopen IN (0, 1))
+        ) STRICT;
+        INSERT INTO profiles VALUES('11111111-1111-4111-8111-111111111111', 'Arbete', 'Profile 2');
+        INSERT INTO workspace_profiles VALUES('22222222-2222-4222-8222-222222222222', '11111111-1111-4111-8111-111111111111', 1);
+        """
+
+    @Test func earlierFileLoadsUnchangedAndUpgradesOnlyWhenNeeded() throws {
+        try withFolder { root in
+            let file = database(root)
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: false,
+                                      attributes: [.posixPermissions: 0o700])
+            #expect(files.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]))
+            try execute(file, Self.earlier)
+            let bytes = try Data(contentsOf: file)
+            let store = ProfileStore(directory: root)
+            let workspace = try #require(UUID(uuidString: "22222222-2222-4222-8222-222222222222"))
+            let loaded = try store.load()
+            #expect(loaded.reopens(workspace) && !loaded.opensAlongside(workspace))
+            #expect(loaded.profile(for: workspace)?.directory.name == "Profile 2")
+            #expect(try Data(contentsOf: file) == bytes)
+
+            /// Offset 60 of the SQLite header holds user_version.
+            func version() throws -> UInt8 { try Data(contentsOf: file)[63] }
+            var changed = loaded
+            try changed.setReopen(false, for: workspace)
+            try store.save(changed, expected: loaded)
+            #expect(try version() == 1)
+            var enabled = changed
+            try enabled.setAlongside(true, for: workspace)
+            try store.save(enabled, expected: changed)
+            #expect(try version() == 2 && store.load() == enabled)
+            try store.save(changed, expected: enabled)
+            #expect(try version() == 1 && store.load() == changed)
+        }
+    }
+
+    @Test(arguments: [
+        "PRAGMA ignore_check_constraints = ON; UPDATE workspace_profiles SET alongside = 2",
+        "PRAGMA user_version = 1", "PRAGMA user_version = 3",
+        "ALTER TABLE workspace_profiles ADD COLUMN extra INTEGER",
+    ])
+    func rejectsInvalidSecondChoiceAndLeavesItInPlace(_ sql: String) throws {
+        try withFolder { root in
+            let store = ProfileStore(directory: root)
+            var book = ProfileBook()
+            let workspace = UUID()
+            let profile = try book.add(label: "Arbete", directory: "Default")
+            try book.link(workspace, to: profile.id)
+            try book.setAlongside(true, for: workspace)
+            try store.save(book, expected: ProfileBook())
+            try execute(database(root), sql)
+            let bytes = try Data(contentsOf: database(root))
+            #expect(throws: ProfileStore.Failure.unsafe) { try store.load() }
+            #expect(throws: ProfileStore.Failure.unsafe) { try store.save(ProfileBook(), expected: book) }
+            #expect(try Data(contentsOf: database(root)) == bytes)
+        }
+    }
+
     @Test func staleWriterCannotOverwriteANewerValue() throws {
         try withFolder { root in
             let store = ProfileStore(directory: root)
@@ -147,7 +236,7 @@ struct ProfileLauncherTests {
 
         var launcher: ProfileLauncher {
             ProfileLauncher(
-                isRunning: { self.running },
+                processes: { self.running ? [.init(pid: 1, launched: nil)] : [] },
                 verify: { self.verified += 1; try self.duringVerification() },
                 requireDirectory: { try self.requireDirectory($0) },
                 open: { self.opened.append($0); self.running = true }
@@ -234,6 +323,17 @@ struct ProfileLauncherTests {
             try files.createDirectory(at: root.appendingPathComponent("profile 2"), withIntermediateDirectories: false)
             rejects(in: root)
         }
+    }
+
+    /// macOS app data protection cannot be provoked in a test, so check how its error code is reported.
+    @Test func protectedFolderIsNotReportedAsMissing() {
+        #expect(ProfilePicker.failure(for: EPERM) == .blocked)
+        #expect(ProfilePicker.failure(for: EACCES) == .unreadable)
+        #expect(ProfilePicker.failure(for: ENOENT) == .missing)
+        #expect(ProfileLauncher.failure(for: EPERM) == .blocked)
+        #expect(ProfileLauncher.failure(for: ENOENT) == .directory)
+        #expect(ProfilePicker.Failure.blocked.rawValue.contains("Lägg till profil…"))
+        #expect(ProfileLauncher.Failure.blocked.rawValue.contains("Edge öppnades inte"))
     }
 
     @Test func edgeStartedDuringVerificationPreventsReopening() async throws {

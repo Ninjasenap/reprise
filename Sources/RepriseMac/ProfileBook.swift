@@ -37,7 +37,10 @@ package struct ProfileBook: Equatable, Sendable {
 
     package struct Link: Equatable, Sendable {
         package let profile: UUID
+        /// Open on a switch when no Edge process is running.
         package let reopen: Bool
+        /// Open on a switch even while Edge is running. A separate consent from `reopen`.
+        package var alongside = false
     }
 
     package static let maximumProfiles = 32
@@ -54,6 +57,8 @@ package struct ProfileBook: Equatable, Sendable {
     }
 
     package func reopens(_ workspace: UUID) -> Bool { links[workspace]?.reopen == true }
+
+    package func opensAlongside(_ workspace: UUID) -> Bool { links[workspace]?.alongside == true }
 
     package func linkCount(_ profile: UUID) -> Int {
         links.values.reduce(0) { $0 + ($1.profile == profile ? 1 : 0) }
@@ -89,7 +94,7 @@ package struct ProfileBook: Equatable, Sendable {
         return profile
     }
 
-    /// Automatic reopening never carries over to a different profile.
+    /// Neither kind of automatic opening carries over to a different profile.
     package mutating func link(_ workspace: UUID, to profile: UUID) throws {
         guard profiles.contains(where: { $0.id == profile }) else { throw Failure.missing }
         guard links[workspace]?.profile != profile else { return }
@@ -99,7 +104,12 @@ package struct ProfileBook: Equatable, Sendable {
 
     package mutating func setReopen(_ enabled: Bool, for workspace: UUID) throws {
         guard let link = links[workspace] else { throw Failure.missing }
-        links[workspace] = Link(profile: link.profile, reopen: enabled)
+        links[workspace] = Link(profile: link.profile, reopen: enabled, alongside: link.alongside)
+    }
+
+    package mutating func setAlongside(_ enabled: Bool, for workspace: UUID) throws {
+        guard let link = links[workspace] else { throw Failure.missing }
+        links[workspace] = Link(profile: link.profile, reopen: link.reopen, alongside: enabled)
     }
 
     package mutating func unlink(_ workspace: UUID) {

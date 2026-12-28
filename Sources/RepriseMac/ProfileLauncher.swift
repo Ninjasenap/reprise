@@ -13,6 +13,17 @@ package struct ProfileLauncher {
         case onlyIfAbsent
     }
 
+    /// One running process with Edge's bundle identifier.
+    package struct Running: Hashable, Sendable {
+        package let pid: pid_t
+        package let launched: Date?
+
+        package init(pid: pid_t, launched: Date?) {
+            self.pid = pid
+            self.launched = launched
+        }
+    }
+
     package enum Outcome: Equatable, Sendable { case requested, alreadyRunning }
 
     package enum Failure: String, LocalizedError {
@@ -20,6 +31,7 @@ package struct ProfileLauncher {
         case identity = "Reprise kunde inte verifiera Microsoft Edge i mappen Program."
         case policy = "macOS eller en Edge-policy hindrar Reprise från att välja en Edge-profil."
         case directory = "Reprise kunde inte bekräfta att profilmappen finns på Edges vanliga plats. Edge öppnades inte. Kontrollera mappnamnet på edge://version i rätt profil."
+        case blocked = "macOS hindrar Reprise från att kontrollera profilmappen, eftersom den hör till en annan app. Edge öppnades inte. Öppna profilen själv i Edge."
         case launch = "Reprise kunde inte bekräfta att Edge öppnades. Kontrollera om ett fönster har öppnats innan du försöker igen."
 
         package var errorDescription: String? { rawValue }
@@ -29,18 +41,18 @@ package struct ProfileLauncher {
     private nonisolated static let bundlePath = "/Applications/Microsoft Edge.app"
     private nonisolated static let executablePath = bundlePath + "/Contents/MacOS/Microsoft Edge"
 
-    private let isRunning: @MainActor () -> Bool
+    private let processes: @MainActor () -> Set<Running>
     private let verify: @MainActor () async throws -> Void
     private let requireDirectory: @MainActor (ProfileDirectory) throws -> Void
     private let open: @MainActor ([String]) async throws -> Void
 
     package init(
-        isRunning: @escaping @MainActor () -> Bool,
+        processes: @escaping @MainActor () -> Set<Running>,
         verify: @escaping @MainActor () async throws -> Void,
         requireDirectory: @escaping @MainActor (ProfileDirectory) throws -> Void,
         open: @escaping @MainActor ([String]) async throws -> Void
     ) {
-        self.isRunning = isRunning
+        self.processes = processes
         self.verify = verify
         self.requireDirectory = requireDirectory
         self.open = open
@@ -48,7 +60,11 @@ package struct ProfileLauncher {
 
     package static var live: ProfileLauncher {
         ProfileLauncher(
-            isRunning: { !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty },
+            processes: {
+                Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                    .filter { !$0.isTerminated }
+                    .map { Running(pid: $0.processIdentifier, launched: $0.launchDate) })
+            },
             verify: {
                 try requirePolicy()
                 try await Task.detached(priority: .userInitiated) { try verifyInstallation() }.value
@@ -66,7 +82,7 @@ package struct ProfileLauncher {
     nonisolated static func requireExisting(_ directory: ProfileDirectory, in root: URL) throws {
         let path = root.appendingPathComponent(directory.name, isDirectory: true).path
         let descriptor = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
-        guard descriptor >= 0 else { throw Failure.directory }
+        guard descriptor >= 0 else { throw failure(for: errno) }
         defer { close(descriptor) }
         // The volume may ignore case, so compare with the name actually stored on disk.
         var buffer = [UInt8](repeating: 0, count: Int(PATH_MAX))
@@ -75,20 +91,26 @@ package struct ProfileLauncher {
         guard stored.split(separator: "/").last.map(String.init) == directory.name else { throw Failure.directory }
     }
 
+    /// macOS app data protection answers EPERM. The directory may well exist, so do not say otherwise.
+    nonisolated static func failure(for code: Int32) -> Failure { code == EPERM ? .blocked : .directory }
+
     /// The complete argument list. The directory type excludes every other switch and URL.
     package nonisolated static func arguments(for directory: ProfileDirectory) -> [String] {
         ["--profile-directory=" + directory.name, "--new-window"]
     }
 
+    /// Includes isolated project browsers. Reads process identity only, never windows.
+    package func running() -> Set<Running> { processes() }
+
     package func launch(
         _ directory: ProfileDirectory, mode: Mode, stillCurrent: @MainActor () -> Bool
     ) async throws -> Outcome {
         guard stillCurrent() else { throw Failure.stale }
-        if mode == .onlyIfAbsent, isRunning() { return .alreadyRunning }
+        if mode == .onlyIfAbsent, !processes().isEmpty { return .alreadyRunning }
         try await verify()
         // Verification suspends. Recheck both conditions with no suspension before the handoff.
         guard stillCurrent() else { throw Failure.stale }
-        if mode == .onlyIfAbsent, isRunning() { return .alreadyRunning }
+        if mode == .onlyIfAbsent, !processes().isEmpty { return .alreadyRunning }
         try requireDirectory(directory)
         try await open(Self.arguments(for: directory))
         return .requested
