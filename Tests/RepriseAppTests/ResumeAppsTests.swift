@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import RepriseCore
 import RepriseMac
 import Testing
 @testable import RepriseApp
@@ -12,9 +13,9 @@ struct ResumeAppsTests {
         stamp: .init(bundleDevice: 1, bundleInode: 2, device: 1, inode: 3, size: 4, seconds: 5, nanoseconds: 6)
     )
 
-    private func app(_ id: String = "test.synthetic.one", workspace: UUID = UUID()) throws -> ResumeApp {
-        try #require(ResumeApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
-                               requirement: "identifier \"\(id)\" and anchor apple generic"))
+    private func app(_ id: String = "test.synthetic.one") throws -> LinkApp {
+        try #require(LinkApp(bundleID: id, team: "ABCDE12345",
+                             requirement: "identifier \"\(id)\" and anchor apple generic"))
     }
 
     /// Shared by the runner's callbacks without capturing mutable local variables.
@@ -38,108 +39,19 @@ struct ResumeAppsTests {
         try await body(root)
     }
 
-    private func mode(_ url: URL) throws -> Int? {
-        try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
-    }
-
-    // MARK: Storage
-
-    @Test func approvalsSurviveInPrivateStorage() async throws {
-        try await withRoot { root in
-            let folder = root.appendingPathComponent("Resume", isDirectory: true)
-            let store = ResumeStore(folder: folder)
-            #expect(try store.load().isEmpty)
-            #expect(!FileManager.default.fileExists(atPath: folder.path))
-
-            let first = try app(), second = try app("test.synthetic.two")
-            try store.update { $0 = [first, second] }
-            let saved = try ResumeStore(folder: folder).load()
-            #expect(saved.count == 2 && saved.contains(first) && saved.contains(second))
-            #expect(try mode(folder) == 0o700)
-            #expect(try mode(folder.appendingPathComponent(ResumeStore.database)) == 0o600)
-
-            try store.update { $0.removeAll { $0 == first } }
-            #expect(try store.load() == [second])
-        }
-    }
-
-    @Test func rejectedChangeKeepsEarlierApprovals() async throws {
-        try await withRoot { root in
-            let store = ResumeStore(folder: root.appendingPathComponent("Resume"))
-            let workspace = UUID()
-            let original = try app(workspace: workspace)
-            try store.update { $0 = [original] }
-            let many = try (0...ResumeStore.maximumPerWorkspace).map {
-                try app("test.synthetic.n\($0)", workspace: workspace)
-            }
-            #expect(throws: ResumeFailure.limit) { try store.update { $0 = many } }
-            #expect(throws: ResumeFailure.storage) { try store.update { $0 = [original, original] } }
-            #expect(try store.load() == [original])
-        }
-    }
-
-    @Test func symlinksAndSharedPermissionsAreRefused() async throws {
-        try await withRoot { root in
-            let files = FileManager.default
-            let folder = root.appendingPathComponent("Resume", isDirectory: true)
-            let store = ResumeStore(folder: folder)
-            let original = try app()
-            try store.update { $0 = [original] }
-
-            let link = root.appendingPathComponent("Linked", isDirectory: true)
-            try files.createSymbolicLink(at: link, withDestinationURL: folder)
-            #expect(throws: ResumeFailure.storage) { try ResumeStore(folder: link).load() }
-
-            try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
-            #expect(throws: ResumeFailure.storage) { try store.load() }
-            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-
-            let database = folder.appendingPathComponent(ResumeStore.database)
-            try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: database.path)
-            #expect(throws: ResumeFailure.storage) { try store.load() }
-            try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: database.path)
-            #expect(try store.load() == [original])
-
-            let moved = root.appendingPathComponent("moved.sqlite")
-            try files.moveItem(at: database, to: moved)
-            try files.createSymbolicLink(at: database, withDestinationURL: moved)
-            #expect(throws: ResumeFailure.storage) { try store.load() }
-            #expect(throws: ResumeFailure.storage) { try store.update { $0 = [] } }
-        }
-    }
-
-    @Test func unreadableDatabaseIsNeverReplaced() async throws {
-        try await withRoot { root in
-            let folder = root.appendingPathComponent("Resume", isDirectory: true)
-            let store = ResumeStore(folder: folder)
-            try store.update { $0 = [] }
-            let database = folder.appendingPathComponent(ResumeStore.database)
-            let bytes = Data("not a database".utf8)
-            let handle = try FileHandle(forWritingTo: database)
-            try handle.truncate(atOffset: 0)
-            try handle.write(contentsOf: bytes)
-            try handle.close()
-            #expect(throws: ResumeFailure.storage) { try store.load() }
-            #expect(throws: ResumeFailure.storage) { try store.update { $0 = [] } }
-            #expect(try Data(contentsOf: database) == bytes)
-        }
-    }
-
     // MARK: Policy
 
     @Test(arguments: ["com.apple.Terminal", "COM.APPLE.finder", "com.microsoft.edgemac", "com.microsoft.edgemac.Beta",
                       "com.Microsoft.EdgeMac.app.x", "", "plain", "test.a\" or anchor apple", "test.å", "test/../app"])
     func excludedIdentifiers(_ id: String) {
         #expect(!ResumePolicy.allows(id))
-        #expect(ResumeApp(workspace: UUID(), bundleID: id, team: "ABCDE12345", requirement: "anchor apple") == nil)
-        #expect(throws: ResumeFailure.identity) { try ResumeSignature.distribution(ResumeApp.self, id) }
     }
 
     @Test func ordinaryIdentityCompiles() throws {
         #expect(ResumePolicy.allows("test.synthetic-app.one"))
-        _ = try ResumeSignature.distribution(ResumeApp.self, "test.synthetic-app.one")
-        #expect(ResumeApp(workspace: UUID(), bundleID: "test.synthetic", team: "short", requirement: "x") == nil)
-        #expect(ResumeApp(workspace: UUID(), bundleID: "test.synthetic", team: "ABCDE12345", requirement: "a\nb") == nil)
+        _ = try ResumeSignature.distribution("test.synthetic-app.one")
+        #expect(LinkApp(bundleID: "test.synthetic", team: "short", requirement: "x") == nil)
+        #expect(LinkApp(bundleID: "test.synthetic", team: "ABCDE12345", requirement: "a\nb") == nil)
     }
 
     @Test func onlyDirectApplicationsLocationQualifies() {
@@ -168,7 +80,7 @@ struct ResumeAppsTests {
             if app.bundleID == "test.b.invalid" { throw ResumeFailure.identity }
             return Self.target
         }, open: { app, _ in probe.opened.append(app.bundleID); return nil })
-        let result = await runner.run(apps) { true }
+        let result = await runner.run(apps, stillCurrent: { true }, link: { _, _ in true })
         #expect(probe.opened == ["test.c.valid"])
         #expect(result == ResumeRunner.Result(opened: ["Synthetic"], failed: ["test.b.invalid"]))
     }
@@ -181,7 +93,7 @@ struct ResumeAppsTests {
             if startedElsewhere { probe.running = true } else { probe.current = false }
             return Self.target
         }, open: { app, _ in probe.opened.append(app.bundleID); return nil })
-        let result = await runner.run([item]) { probe.current }
+        let result = await runner.run([item], stillCurrent: { probe.current }, link: { _, _ in true })
         #expect(probe.opened.isEmpty)
         #expect(result == ResumeRunner.Result())
     }
@@ -192,11 +104,11 @@ struct ResumeAppsTests {
         let runner = ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { app, _ in
             probe.opened.append(app.bundleID)
             // Reenter while the first request is still pending.
-            if probe.opened.count == 1 { probe.overlap = await probe.runner?.run([item]) { true } }
+            if probe.opened.count == 1 { probe.overlap = await probe.runner?.run([item], stillCurrent: { true }, link: { _, _ in true }) }
             return nil
         })
         probe.runner = runner
-        _ = await runner.run([item]) { true }
+        _ = await runner.run([item], stillCurrent: { true }, link: { _, _ in true })
         #expect(probe.opened.count == 1)
         #expect(probe.overlap == ResumeRunner.Result())
         probe.runner = nil
@@ -261,9 +173,12 @@ struct ResumeAppsTests {
         // The test process is only an opaque token here.
         let runner = ResumeRunner(running: { _ in false }, verify: { _ in Self.target },
                                   open: { _, _ in isNew ? NSRunningApplication.current : nil })
-        let result = await runner.run([item], stillCurrent: { true }, prepare: {
-            { _ in probe.offered += 1; return true }
+        let result = await runner.run([item], stillCurrent: { true }, link: { _, _ in
+            #expect(runner.isPending("TEST.synthetic.one"))
+            probe.offered += 1
+            return true
         })
+        #expect(!runner.isPending(item.bundleID))
         #expect(probe.offered == (isNew ? 1 : 0))
         #expect(result == ResumeRunner.Result(opened: ["Synthetic"], linked: isNew ? ["Synthetic"] : []))
     }
@@ -275,20 +190,79 @@ struct ResumeAppsTests {
             probe.current = false
             return NSRunningApplication.current
         })
-        let result = await runner.run([item], stillCurrent: { probe.current }, prepare: {
-            { _ in probe.offered += 1; return true }
-        })
+        let result = await runner.run([item], stillCurrent: { probe.current }, link: { _, _ in probe.offered += 1; return true })
         #expect(probe.offered == 0)
         #expect(result == ResumeRunner.Result(opened: ["Synthetic"]))
     }
 
-    @Test func summarySeparatesLinkedAndManualApps() {
-        #expect(AppDelegate.resumeSummary(.init()) == nil)
-        #expect(AppDelegate.resumeSummary(.init(opened: ["A", "B"], linked: ["A"], failed: ["test.c"]))
-            == "Öppnade och kopplade A. Öppnade B. Koppla fönstren själv. Kunde inte öppna eller bekräfta test.c.")
+    /// A slow app must not keep the others closed.
+    @Test func theNextAppOpensWhileTheFirstOneIsLinked() async throws {
+        let apps = try ["test.slow", "test.quick"].map { try app($0) }
+        let probe = Probe()
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        let runner = ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { app, _ in
+            probe.opened.append(app.bundleID)
+            if app.bundleID == "test.quick" { continuation.finish() }
+            return .current
+        })
+        let result = await runner.run(apps, stillCurrent: { true }, link: { app, _ in
+            if app.bundleID == "test.slow" {
+                for await _ in stream {}
+                probe.offered = probe.opened.count
+            }
+            return true
+        })
+        #expect(probe.offered == 2 && result.linked.count == 2)
     }
 
-    // MARK: Restore scheduling
+    @Test func anAppUnlinkedMeanwhileIsNeitherOpenedNorLinked() async throws {
+        let item = try app()
+        for early in [true, false] {
+            let probe = Probe()
+            let runner = ResumeRunner(running: { _ in false }, verify: { _ in
+                if early { probe.current = false }
+                return Self.target
+            }, open: { app, _ in
+                probe.opened.append(app.bundleID)
+                probe.current = false
+                return .current
+            })
+            let result = await runner.run([item], stillCurrent: { true }, wanted: { _ in probe.current },
+                                          link: { _, _ in probe.offered += 1; return true })
+            #expect(probe.opened.count == (early ? 0 : 1) && probe.offered == 0 && result.linked.isEmpty)
+        }
+    }
+
+    @Test func theMainWindowGetsEverythingSavedAndTheOthersOnlyThisWorkspace() throws {
+        final class Window {}
+        let here = UUID(), other = UUID(), group = WindowGroup<Window>()
+        let zone = try #require(SharedZone(display: "00000000-0000-0000-0000-000000000001",
+                                           template: .preset(.halves), index: 1))
+        let plan = RestoreRules.Plan(workspaces: [here, other], zones: [here: zone, other: zone])
+        let main = Window(), second = Window()
+        let found = try Desktop.adoptAll([main, second], plan: plan, active: here, group: group)
+        #expect(found === main && group.members(in: here).first === main)
+        #expect(group.zone(of: main, in: here) == zone && group.isMember(main, of: other))
+        #expect(group.isMember(second, of: here) && !group.isMember(second, of: other))
+        #expect(group.zone(of: second, in: here) == nil)
+
+        // One window that is already linked leaves the rest alone.
+        let third = Window()
+        #expect(throws: Desktop.Problem.changed) {
+            try Desktop.adoptAll([third, main], plan: plan, active: here, group: group)
+        }
+        #expect(group.owner(of: third) == nil && group.isMember(main, of: other))
+        #expect(throws: Desktop.Problem.noWindow) { try Desktop.adoptAll([], plan: plan, active: here, group: group) }
+    }
+
+    @Test func summarySeparatesLinkedAndManualApps() {
+        #expect(AppDelegate.resumeSummary(.init(), automatic: true) == nil)
+        #expect(AppDelegate.resumeSummary(.init(opened: ["A", "B"], linked: ["A"], failed: ["test.c"]), automatic: true)
+            == "Öppnade A. Öppnade B, men inget fönster kopplades. Ta fram fönstret, så kopplas det. "
+            + "Kunde inte öppna eller bekräfta test.c.")
+        #expect(AppDelegate.resumeSummary(.init(opened: ["B"]), automatic: false)?
+            .contains("Koppla eller lossa fönster") == true)
+    }
 
     @Test func restoreRequestsMergeAndWaitUntilReady() async {
         let probe = Probe()
@@ -358,14 +332,19 @@ struct ResumeAppsTests {
         #expect(probe.offered == 1)
     }
 
+    private func defaults() throws -> (UserDefaults, String) {
+        let name = "test.reprise.resume." + UUID().uuidString
+        return (try #require(UserDefaults(suiteName: name)), name)
+    }
+
     @Test func resumeIsBusyUntilItReportsCompletion() async throws {
         let item = try app()
         let probe = Probe()
         let service = ResumeService(
-            store: ResumeStore(folder: URL(fileURLWithPath: "/nonexistent/synthetic")),
-            runner: ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { _, _ in nil }))
+            runner: ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { _, _ in nil }),
+            delay: .zero)
         #expect(!service.isBusy)
-        service.start([item], stillCurrent: { true }, prepare: { nil }, finished: { [weak service] _ in
+        service.start([item], stillCurrent: { true }, link: { _, _ in true }, finished: { [weak service] _ in
             probe.offered += 1
             #expect(service?.isBusy == false)
         })
@@ -374,52 +353,92 @@ struct ResumeAppsTests {
         #expect(probe.offered == 1 && !service.isBusy)
     }
 
+    @Test func aFailureIsReportedOnce() async throws {
+        let item = try app()
+        let probe = Probe()
+        let service = ResumeService(runner: ResumeRunner(
+            running: { _ in false }, verify: { _ in throw ResumeFailure.location }, open: { _, _ in nil }), delay: .zero)
+        for _ in 0..<2 {
+            service.start([item], stillCurrent: { true }, link: { _, _ in true }) { probe.offered += $0.failed.count }
+            await service.waitForCurrent()
+        }
+        #expect(probe.offered == 1)
+    }
+
+    @Test func passingThroughAWorkspaceOpensNothing() async throws {
+        let item = try app()
+        let probe = Probe()
+        let service = ResumeService(runner: ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { app, _ in
+            probe.opened.append(app.bundleID)
+            return nil
+        }), delay: .seconds(60))
+        #expect(service.claim(UUID()))
+        service.start([item], stillCurrent: { true }, link: { _, _ in true }) { _ in probe.offered += 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(service.isBusy)
+        #expect(service.claim(UUID()) && !service.isBusy)
+        #expect(probe.opened.isEmpty && probe.offered == 0)
+    }
+
     #if DEBUG
-    @Test func opensOnlyAfterAChangeAndOncePerVisit() async throws {
+    @Test func aSwitchOpensOnlyAppsLinkedThereAndOncePerVisit() async throws {
         _ = NSApplication.shared
+        let (defaults, suite) = try defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
         try await withRoot { root in
             let desktop = try Desktop(directory: root.appendingPathComponent("Catalogue", isDirectory: true))
             let delegate = AppDelegate(testing: desktop)
             let first = desktop.active.id
             let second = try #require(desktop.book.projects.first { $0.id != first }?.id)
-            let store = ResumeStore(folder: root.appendingPathComponent("Resume"))
-            let approved = [try app("test.first", workspace: first), try app("test.second", workspace: second)]
-            try store.update { $0 = approved }
+            let saved = RestoreService(store: DurableStore(directory: root))
+            @MainActor func link(_ id: String, in workspaces: Set<UUID>, excluded: Set<UUID> = []) throws -> DurableLink {
+                let app = try app(id)
+                return try #require(DurableLink(app: app, workspaces: workspaces, zones: [:], excluded: excluded))
+            }
+            try saved.store.save([try link("test.first", in: [first], excluded: [second]),
+                                  try link("test.second", in: [second]), try link("com.apple.synthetic", in: [first, second])],
+                                 replacing: [])
             let probe = Probe()
-            let service = ResumeService(store: store, runner: ResumeRunner(
+            let service = ResumeService(runner: ResumeRunner(
                 running: { _ in false }, verify: { _ in Self.target },
-                open: { app, _ in probe.opened.append(app.bundleID); return nil }))
+                open: { app, _ in probe.opened.append(app.bundleID); return nil }), defaults: defaults, delay: .zero)
 
-            delegate.resumeAppsIfNeeded(service: service)
+            // Launching Reprise is not a switch.
+            delegate.resumeAppsIfNeeded(service: service, saved: saved)
             await service.waitForCurrent()
             #expect(probe.opened.isEmpty)
 
             _ = try desktop.select(second)
             for _ in 0..<2 {
-                delegate.resumeAppsIfNeeded(service: service)
+                delegate.resumeAppsIfNeeded(service: service, saved: saved)
                 await service.waitForCurrent()
             }
-            #expect(probe.opened == ["test.second"])
+            #expect(probe.opened.sorted() == ["com.apple.synthetic", "test.second"])
+
+            service.setEnabled(false)
+            _ = try desktop.select(first)
+            delegate.resumeAppsIfNeeded(service: service, saved: saved)
+            await service.waitForCurrent()
+            #expect(probe.opened.count == 2)
         }
     }
 
-    @Test func menuListsOnlyThisWorkspaceAndNeedsALinkedWindow() async throws {
+    @Test func theMenuTurnsOpeningOff() async throws {
         _ = NSApplication.shared
+        let (defaults, suite) = try defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
         try await withRoot { root in
             let desktop = try Desktop(directory: root.appendingPathComponent("Catalogue", isDirectory: true))
             let delegate = AppDelegate(testing: desktop)
-            let store = ResumeStore(folder: root.appendingPathComponent("Resume"))
-            let approved = [try app("test.here", workspace: desktop.active.id), try app("test.elsewhere")]
-            try store.update { $0 = approved }
-            let service = ResumeService(store: store, runner: ResumeRunner(
-                running: { _ in false }, verify: { _ in Self.target }, open: { _, _ in nil }))
+            let service = ResumeService(runner: ResumeRunner(
+                running: { _ in false }, verify: { _ in Self.target }, open: { _, _ in nil }), defaults: defaults)
             let menu = NSMenu()
-            delegate.addResumeMenu(to: menu, front: nil, service: service)
-            let section = try #require(menu.items.first?.submenu)
-            #expect(menu.items.first?.title == "Arbetsytans appar")
-            #expect(section.items.contains { $0.title == "Glöm test.here…" && $0.isEnabled })
-            #expect(!section.items.contains { $0.title.contains("test.elsewhere") })
-            #expect(section.items.contains { $0.title.hasPrefix("Välj en kopplad app") && !$0.isEnabled })
+            delegate.addReopenToggle(to: menu, service: service)
+            #expect(menu.items.first?.title == "Öppna kopplade appar vid byte" && menu.items.first?.state == .on)
+            service.setEnabled(false)
+            menu.removeAllItems()
+            delegate.addReopenToggle(to: menu, service: service)
+            #expect(menu.items.first?.state == .off)
         }
     }
     #endif

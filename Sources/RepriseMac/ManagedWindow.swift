@@ -601,26 +601,65 @@ extension ManagedWindow {
 
 extension ManagedWindow {
     /// Standard windows on the Spaces shown now, front to back, except Reprise's own. Skips full screen, minimized
-    /// and hidden windows and those that cannot be minimized. An app that does not answer is left out.
-    /// `sole` is true for an app with a single window. Titles are never read.
-    package static func openWindows() -> [(window: ManagedWindow, sole: Bool)] {
-        guard trusted else { return [] }
+    /// and hidden windows and those that cannot be minimized.
+    /// `silent` lists apps that timed out. `complete` is false if there was no time to ask them all.
+    /// Titles are never read.
+    package static func openWindows() -> (found: [ManagedWindow], silent: [NSRunningApplication], complete: Bool) {
+        guard trusted else { return ([], [], true) }
         let surfaces = DragSurface.onscreen()
         var seen: Set<pid_t> = [getpid()]
-        var found: [(window: ManagedWindow, sole: Bool)] = []
-        for pid in surfaces.map(\.pid) where seen.insert(pid).inserted {
-            guard let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
-                  !app.isHidden, let launched = app.launchDate, let live = try? elements(in: app) else { continue }
-            for element in live {
-                let window = ManagedWindow(app: app, pid: pid, launched: launched, element: element, fixture: nil)
-                guard let sample = try? window.readVisibilitySample(), sample.standard, !sample.fullScreen,
-                      !sample.minimized, (try? window.requireWritable(kAXMinimizedAttribute)) != nil,
-                      let frame = try? window.dragFrame(),
-                      surfaces.contains(where: { $0.pid == pid && matches($0.frame, frame) }) else { continue }
-                found.append((window, live.count == 1))
+        var found: [ManagedWindow] = []
+        let apps = surfaces.map(\.pid).filter { seen.insert($0).inserted }.compactMap { pid in
+            NSRunningApplication(processIdentifier: pid).flatMap {
+                $0.activationPolicy == .regular && !$0.isHidden && $0.launchDate != nil ? $0 : nil
             }
         }
-        return found
+        let scan = WindowScan()
+        let silent = scan.each(apps) { app in
+            guard let launched = app.launchDate, let live = scan.ask({ try elements(in: app) }) else { return }
+            let pid = app.processIdentifier
+            for element in live {
+                let window = ManagedWindow(app: app, pid: pid, launched: launched, element: element, fixture: nil)
+                guard let sample = scan.ask({ try window.readVisibilitySample() }), sample.standard,
+                      !sample.fullScreen, !sample.minimized,
+                      scan.ask({ try window.requireWritable(kAXMinimizedAttribute) }) != nil,
+                      let frame = scan.ask({ try window.dragFrame() }) ?? nil,
+                      surfaces.contains(where: { $0.pid == pid && matches($0.frame, frame) }) else { continue }
+                found.append(window)
+            }
+        }
+        return (found, silent, scan.complete)
+    }
+
+    /// Usable windows of an app that has just started, main window first. Empty while it is still starting.
+    package static func launchedWindows(in app: NSRunningApplication) -> [ManagedWindow] {
+        guard trusted, app.isFinishedLaunching, !app.isTerminated, !app.isHidden,
+              let launched = app.launchDate else { return [] }
+        let pid = app.processIdentifier
+        let surfaces = DragSurface.onscreen().filter { $0.pid == pid }
+        guard !surfaces.isEmpty else { return [] }
+        var windows: [ManagedWindow] = []
+        let scan = WindowScan()
+        let silent = scan.each([app]) { app in
+            guard let live = scan.ask({ try elements(in: app) }) else { return }
+            for element in live {
+                let window = ManagedWindow(app: app, pid: pid, launched: launched, element: element, fixture: nil)
+                guard let sample = scan.ask({ try window.readVisibilitySample() }), sample.standard,
+                      !sample.fullScreen, !sample.minimized,
+                      scan.ask({ try window.requireWritable(kAXMinimizedAttribute) }) != nil,
+                      let frame = scan.ask({ try window.dragFrame() }) ?? nil,
+                      surfaces.contains(where: { matches($0.frame, frame) }), !window.isModal else { continue }
+                windows.append(window)
+            }
+            let application = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(application, 0.4)
+            if let main = scan.ask({ try read(kAXMainWindowAttribute, from: application) }),
+               let index = windows.firstIndex(where: { CFEqual($0.element, main) }) {
+                windows.insert(windows.remove(at: index), at: 0)
+            }
+        }
+        // A partial answer could name the wrong main window.
+        return silent.isEmpty && scan.complete ? windows : []
     }
 
     /// Some dialogs are ordinary windows that block the rest of their app. False if the app does not say.

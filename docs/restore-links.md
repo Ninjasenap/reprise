@@ -1,6 +1,6 @@
 # Saved window links
 
-Reprise remembers which workspaces an app belongs to, and one zone per workspace. It saves this at once when a window is linked, moved or placed in a zone, without a prompt. After a restart, a matching window is linked again. Saving never opens an app. That requires a separate approval under [workspace apps](resume-apps.md).
+Reprise remembers which workspaces an app belongs to, and one zone per workspace. It saves this at once when a window is linked, moved or placed in a zone, without a prompt. After a restart, a matching window is linked again. If the app is not running, Reprise [opens it](resume-apps.md) when the user switches to one of its workspaces.
 
 ## How a window is linked
 
@@ -51,7 +51,7 @@ A saved link names an app, not a window. Any number of windows can therefore be 
 - It is signed by Apple, for the Mac App Store or with a Developer ID, and both the bundle and the running process satisfy its designated requirement. Ad hoc and locally signed apps are refused, since their identity changes with every build.
 - It is an ordinary app, not a background app.
 
-Other windows can still be linked until Reprise quits, and the notice says so. This policy (`LinkPolicy`) is separate from the stricter one for opening apps (`ResumePolicy`). The two identities are different types, so a saved link can never be used as an approval to open an app.
+Other windows can still be linked until Reprise quits, and the notice says so. The same policy (`LinkPolicy`) decides which apps Reprise opens.
 
 Edge is not saved this way, since Reprise cannot see which profile a window uses. An ordinary Edge window can be linked with Hyper + W until Reprise quits. See [Edge profiles](edge-profiles.md).
 
@@ -59,10 +59,7 @@ The file holds the bundle identifier, the signature identity, workspace IDs, the
 
 ## Unlinking
 
-Hyper + W removes the window from the active workspace, also if it was first linked there. Other workspaces keep it. If no other window of the app is linked here:
-
-- the app is saved as unlinked here. Neither focus nor a restart links it here again until the user links it with Hyper + W or places it in a zone here.
-- this workspace's approval to open the app under **Arbetsytans appar** is withdrawn.
+Hyper + W removes the window from the active workspace, also if it was first linked there. Other workspaces keep it. If no other window of the app is linked here, the app is saved as unlinked here. Neither focus nor a restart links it here again, and a switch here no longer opens it, until the user links it with Hyper + W or places it in a zone here.
 
 If another window of the app is still linked here, the saved link stays and only this window is kept out, until Reprise quits. Moving a window to another workspace also counts as unlinking it from the one it left.
 
@@ -72,13 +69,13 @@ Closing a window, quitting its app or quitting Reprise is not unlinking.
 
 ## After a restart
 
-`restoreLinksIfNeeded()` runs after startup, after a completed switch, when an app launches and after the resume feature opens an app. It never opens an app. Links to the active workspace come first. With automatic linking on, apps that belong only to other workspaces are linked too, so that they are hidden from the first switch.
+`restoreLinksIfNeeded()` runs after startup, after a completed switch, and when an app launches. It never opens an app, and skips those that Reprise [is opening](resume-apps.md). Links to the active workspace come first. With automatic linking on, apps that belong only to other workspaces are linked too, so that they are hidden from the first switch.
 
 A window is linked only when all of these hold:
 
 - Exactly one copy of the app is running, from the only installed copy in the folders above. An app directly in `/Applications` is compared only with other copies there. Both its bundle and process pass the saved signature check.
 - No window of the app is already linked.
-- The app exposes exactly one standard, visible window, stable for three looks and one final check. The checks and limits are the same as for [workspace apps](resume-apps.md).
+- The app exposes exactly one standard, visible window, stable for three looks and one final check. An app that has just launched gets up to 12 seconds.
 - The window does not show a document reserved by a workspace.
 - The visit, catalogue, displays, manual window actions and drag counter are unchanged, and Reprise shows no dialog or opening in progress.
 
@@ -94,7 +91,7 @@ If the app shows several windows, nothing is linked and one notice asks the user
 
 - Two windows of one app share one saved zone per workspace, and which window was which is not known after a restart. Titles, frames and window order can change or coincide, and window server numbers do not survive a restart. Any of them could attach the wrong window.
 - Hiding covers the Space or Spaces in view. Windows on other Spaces are not touched.
-- An app that does not answer is left out of the switch after at most 0.4 seconds per read. The time with many real windows has not been measured. **Senaste byte** under **Fönsterlägen** shows it for each switch.
+- An app that does not answer costs one read of at most 0.4 seconds when Reprise looks for unlinked windows, and its unlinked windows are left in view for that switch. That search starts no new read after one second in total, so many such apps can leave some windows in view. The notice after the switch says so. Linked windows of an app that does not answer are still read one by one. The time with many real windows has not been measured. **Senaste byte** under **Fönsterlägen** shows it for each switch.
 - Two kinds of hidden AppKit surface are not counted as windows. One is the backing surface of a menu bar, matched against the actual screen geometry. The other is the 500 × 500 surface that AppKit keeps at the lower left corner of the primary display after text input starts. It is accepted once per process, only with that exact geometry and only when macOS lists its window number on no Space. A minimized window with exactly that frame on another Space could be mistaken for it. This case has not been tested.
 - Some apps keep other hidden surfaces. They are saved, but not linked automatically after a restart. Bringing the window forward still works.
 - Finder is not in an application folder and is not saved.

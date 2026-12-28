@@ -132,19 +132,27 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - An unlinked Edge window is shown only in the workspace where it was last brought forward.
 - Turning **Koppla fönster automatiskt** off restores manual linking, shows hidden unlinked windows and leaves them alone from then on.
 
+**AUTO-03 Open what is linked.** A switch the user starts opens the linked apps that are not running, once per visit, and puts each main window in its saved zone.
+
+- Test a cold start with one window, one with two windows, an Apple app, an app that is already running, a switch away during launch and an app whose signature no longer matches.
+- Starting Reprise, a reviewed switch and passing through a workspace open nothing.
+- Keep typing in another app throughout. Reprise must not move focus.
+
+**AUTO-04 Bounded wait.** Apps that do not answer must not delay a switch without limit. Looking for unlinked windows ends within one second plus one read, whatever the number of apps and windows.
+
 ## Persistent window links
 
-**LINK-01 Save at once.** Linking, moving or choosing a zone saves the window's app without a prompt. A saved link names an app and its workspaces, so the number of windows never prevents saving. Saving never authorizes launching the app.
+**LINK-01 Save at once.** Linking, moving or choosing a zone saves the window's app without a prompt. A saved link names an app and its workspaces, so the number of windows never prevents saving.
 
-- Test an app with two windows, a hidden surface, a subfolder of Applications and an Apple app. Each is saved. The policy for launching apps must remain unchanged.
+- Test an app with two windows, a hidden surface, a subfolder of Applications and an Apple app. Each is saved.
 - Test a failed signature check, an app outside the application folders and an ordinary Edge window. Each says that nothing was saved.
 - Link two windows of one app in Alfa and Beta. Both projects are saved, each with its own zone.
 - A version 1 database loads with its owner and shares as equal projects. The first save converts it and keeps an unchanged copy.
 - Pins are not saved. Edge profile assignments and document references stay unchanged.
 
-**LINK-02 Unlink one project.** Unlinking with the shortcut or menu affects the active project only, also where the window was first linked. It withdraws that project's launch approval.
+**LINK-02 Unlink one project.** Unlinking with the shortcut or menu affects the active project only, also where the window was first linked. A switch there no longer opens the app.
 
-- Unlink in Alfa. Beta's link, zone and launch approval must remain.
+- Unlink in Alfa. Beta's link and zone must remain, and a switch to Beta still opens the app.
 - Bring the window forward in Alfa, before and after a restart. It must not be linked until the user links it or places it in a zone there.
 - Closing the window, quitting the app and quitting Reprise must keep the link.
 

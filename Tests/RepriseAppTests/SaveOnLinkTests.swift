@@ -84,7 +84,7 @@ struct SaveOnLinkTests {
 
     // MARK: Policy
 
-    @Test func linkingAcceptsMoreAppsThanOpening() throws {
+    @Test func onlyAppsInApplicationFoldersAreLinkedAndOpened() throws {
         let home = "/Users/test"
         func allowed(_ path: String) -> Bool {
             LinkPolicy.isStandardLocation(URL(fileURLWithPath: path, isDirectory: true), home: home)
@@ -98,10 +98,10 @@ struct SaveOnLinkTests {
                      "/System/Library/CoreServices/One.app", "/Volumes/Disk/Applications/One.app", "/Applications"] {
             #expect(!allowed(path))
         }
-        #expect(LinkPolicy.allows("com.apple.TextEdit") && !ResumePolicy.allows("com.apple.TextEdit"))
+        #expect(LinkPolicy.allows("com.apple.TextEdit"))
         for id in ["com.microsoft.edgemac", "com.Microsoft.EdgeMac.app.x", "plain", "test.a\" or anchor apple"] {
             #expect(!LinkPolicy.allows(id))
-            #expect(throws: ResumeFailure.linkIdentity) { try ResumeSignature.distribution(LinkApp.self, id) }
+            #expect(throws: ResumeFailure.identity) { try ResumeSignature.distribution(id) }
         }
     }
 
@@ -112,8 +112,7 @@ struct SaveOnLinkTests {
         #expect(make("com.apple.TextEdit", team: "") != nil)
         #expect(make("com.apple.TextEdit", team: "", "") == nil && make("com.apple.TextEdit", team: "short") == nil)
         #expect(make("test.synthetic", team: "") == nil)
-        #expect(ResumeApp(workspace: a, bundleID: "com.apple.TextEdit", team: "", requirement: "anchor apple") == nil)
-        _ = try ResumeSignature.distribution(LinkApp.self, "com.apple.TextEdit")
+        _ = try ResumeSignature.distribution("com.apple.TextEdit")
         // Only Apple's own identifiers may be signed by Apple itself.
         #expect(LinkApp.signer("com.apple.TextEdit").contains("anchor apple or"))
         #expect(!LinkApp.signer("test.synthetic").contains("anchor apple or"))

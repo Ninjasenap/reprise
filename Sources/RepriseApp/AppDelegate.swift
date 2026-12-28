@@ -130,17 +130,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Does nothing until launch has finished setting up the menu bar item.
-    private func requestRestore(after delay: Duration = .milliseconds(300)) {
+    func requestRestore(after delay: Duration = .milliseconds(300)) {
         guard item != nil else { return }
         contextSuggestions.quiet(for: delay + ContextSuggestionGate.quiet)
         restoreSchedule.request(after: delay)
     }
 
-    /// Resumed apps link their own windows first. A link made meanwhile would invalidate that work.
     private var restoreState: RestoreSchedule.State {
         guard let desktop, ManagedWindow.trusted, restoreBlockedVisit != desktop.visit else { return .drop }
         let busy = opening || modal || reviewingDialogs || menuOpen || dial.visible || palette.visible
-            || zonePicker.active || ResumeService.shared.isBusy || NSEvent.pressedMouseButtons & 1 != 0
+            || zonePicker.active || NSEvent.pressedMouseButtons & 1 != 0
         return busy ? .wait : .ready
     }
 
@@ -343,7 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         restoreBlockedVisit = nil
-        // Waits for resumed apps, so their completion needs no second request.
+        // Skips apps that are being opened. Their windows are linked by that request.
         requestRestore()
     }
 

@@ -50,7 +50,6 @@ extension AppDelegate {
         addContextSuggestions(to: menu)
         addProfileMenu(to: menu)
         addProfileBinding(to: menu, front: front)
-        addResumeMenu(to: menu, front: front)
         addCycleMenu(to: menu)
         let edit = submenu("Arbetsytor", in: menu)
         add("Ny arbetsyta…", to: edit) { try $0.editProject(new: true) }.isEnabled = items.count < ProjectBook.maximumProjects
@@ -100,6 +99,7 @@ extension AppDelegate {
         toggle.state = automatic ? NSControl.StateValue.on : .off
         toggle.toolTip = "Ett fönster som du tar fram och använder en kort stund kopplas till arbetsytan. "
             + "När du byter arbetsyta minimeras alla fönster som inte hör till nästa."
+        addReopenToggle(to: menu)
         let local = submenu("Fönster här", in: menu)
         if windows.isEmpty { add("Inga kopplade fönster", to: local) { _ in }.isEnabled = false }
         for window in windows {

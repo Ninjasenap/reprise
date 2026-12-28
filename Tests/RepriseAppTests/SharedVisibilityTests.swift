@@ -217,6 +217,24 @@ struct SharedVisibilityTests {
         #expect(visibility.release() == 0)
     }
 
+    @Test func anUnlinkedAppThatDidNotAnswerIsLeftAloneInThatSwitchOnly() throws {
+        let app = SyntheticApp(), linkedApp = SyntheticApp()
+        let loose = SyntheticWindow(app), linked = SyntheticWindow(linkedApp)
+        group.remember(loose, in: [a])
+        group.bind(linked, to: a)
+        group.setAside { _ in true }
+        try go(from: a, to: b)
+        #expect(app.writes.isEmpty && !loose.minimized)
+        // A linked window is never set aside.
+        #expect(linkedApp.hidden)
+        #expect(group.isSetAside(loose) && !group.isSetAside(linked))
+        // The app answers again before the next switch.
+        group.setAside { _ in false }
+        try go(from: b, to: c)
+        #expect(app.hidden)
+        #expect(visibility.release() == 0)
+    }
+
     @Test func anUnlinkedAppThatCannotReturnDoesNotStopTheSwitch() throws {
         let app = SyntheticApp()
         group.remember(SyntheticWindow(app), in: [a])
@@ -318,6 +336,28 @@ struct SharedVisibilityTests {
             #expect(own.app.hidden && !x.app.hidden)
         }
         #expect(saved == [ObjectIdentifier(x): [b]] && group.owner(of: x) == b && group.shares(of: x).isEmpty)
+    }
+
+    /// Hidden unlinked windows stay tracked until Reprise quits. They must not cost a request at every switch.
+    @Test func onlyUnlinkedWindowsInViewAreAskedInASwitch() throws {
+        let docked = SyntheticWindow(SyntheticApp()), silent = SyntheticWindow(SyntheticApp())
+        let visible = SyntheticWindow(SyntheticApp())
+        for window in [docked, silent, visible] {
+            window.app.refusal = VisibilityFailure.ineligible
+            group.remember(window, in: [])
+        }
+        docked.minimized = true
+        Desktop.leaveAlone(allBut: [visible, silent], group: group) { $0 === silent }
+        var asked: [SyntheticWindow] = []
+        try visibility.transition(group: group, from: a, to: b) { excluded in
+            try group.transitionBatched(to: b, excluding: excluded, read: { asked.append($0); return $0.minimized },
+                                        begin: { window, hide in
+                window.minimized = hide
+                return {}
+            }, write: { $0.minimized = $1 }, commit: {})
+        }
+        #expect(!asked.isEmpty && asked.allSatisfy { $0 === visible })
+        #expect(visible.minimized && !silent.minimized && docked.minimized)
     }
 
     /// A window that could not be hidden is in front when the workspace becomes active.

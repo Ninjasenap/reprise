@@ -21,6 +21,8 @@ public final class WindowGroup<Handle: AnyObject> {
         var guests: Set<UUID> = []
         /// An unlinked window that could not be hidden. Left alone until one of its workspaces is visited.
         var stuck = false
+        /// An unlinked window that the current switch must not touch or ask about.
+        var aside = false
         /// Zone choices for linked workspaces.
         var zones: [UUID: SharedZone] = [:]
         /// Focus recency for each workspace where the window is a member. Higher is more recent.
@@ -156,6 +158,16 @@ public final class WindowGroup<Handle: AnyObject> {
     /// True for a linked window, or an unlinked one that belongs to some workspace in this run.
     package func hasPlace(_ handle: Handle) -> Bool {
         entries.first { $0.handle === handle }.map { $0.workspace != nil || !$0.guests.isEmpty } ?? false
+    }
+
+    /// This switch leaves these unlinked windows as they are. Each call replaces the previous choice.
+    package func setAside(where matches: (Handle) -> Bool) {
+        guard !switching else { return }
+        for entry in entries where entry.workspace == nil { entry.aside = matches(entry.handle) }
+    }
+
+    package func isSetAside(_ handle: Handle) -> Bool {
+        entries.contains { $0.handle === handle && $0.workspace == nil && ($0.aside || $0.stuck) }
     }
 
     /// Windows remembered in a removed workspace would otherwise stay in the Dock until Reprise quits.
@@ -453,7 +465,7 @@ public final class WindowGroup<Handle: AnyObject> {
             !entry.pinned && !excluding.contains(ObjectIdentifier(entry.handle))
         }
         for entry in entries where entry.isMember(of: id) { entry.stuck = false }
-        let outgoing = entries.filter { eligible($0) && !$0.isMember(of: id) && !($0.stuck && $0.workspace == nil) }
+        let outgoing = entries.filter { eligible($0) && !$0.isMember(of: id) && !(($0.stuck || $0.aside) && $0.workspace == nil) }
         let incoming = ranked(in: id).filter { eligible($0) && $0.state != .unowned }
         var changes: [Change] = []
         do {

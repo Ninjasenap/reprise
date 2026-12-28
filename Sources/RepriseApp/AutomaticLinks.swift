@@ -177,7 +177,7 @@ extension AppDelegate {
         guard service.gate.accepts(pid: app.processIdentifier, activated: activated, launching: launching,
                                    input: .current()),
               // Windows that Reprise opens are linked by the command that opens them.
-              !opening, !reviewingDialogs, !ResumeService.shared.isBusy else { return }
+              !opening, !reviewingDialogs, !ResumeService.shared.isOpening(app.bundleIdentifier) else { return }
         let visit = desktop.visit
         service.start { [weak self] in await self?.linkFocused(in: app, visit: visit) }
     }
@@ -203,6 +203,6 @@ extension AppDelegate {
 
     private var automaticLinksBusy: Bool {
         opening || modal || reviewingDialogs || menuOpen || dial.visible || palette.visible || zonePicker.active
-            || ResumeService.shared.isBusy || NSEvent.pressedMouseButtons != 0
+            || NSEvent.pressedMouseButtons != 0
     }
 }

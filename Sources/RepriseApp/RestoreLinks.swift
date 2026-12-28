@@ -185,7 +185,7 @@ extension AppDelegate {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
-    /// Call after startup, a completed workspace change and an app launch by the resume feature.
+    /// Call after startup, a completed workspace change and an app launch.
     /// A new call replaces the pass in progress. Apps are never opened from here.
     func restoreLinksIfNeeded(service: RestoreService = .shared) {
         guard let desktop else { return }
@@ -218,7 +218,8 @@ extension AppDelegate {
                 guard current() else { return }
                 // Nothing to wait for unless exactly one ordinary copy is running.
                 guard let process = self.restoreProcess(rule.app.bundleID),
-                      !service.isSettled(rule, process) else { continue }
+                      !service.isSettled(rule, process),
+                      !ResumeService.shared.isOpening(rule.app.bundleID) else { continue }
                 guard await self.waitUntilIdle(current) else { return }
                 await self.restore(rule, process: process, service: service, current: current, result: &result)
             }
@@ -244,14 +245,11 @@ extension AppDelegate {
               LinkPolicy.allows(bundleID), !app.isTerminated, app.launchDate != nil,
               app.activationPolicy == .regular, let url = app.bundleURL,
               LinkPolicy.isStandardLocation(url) else { return nil }
-        let direct = ResumePolicy.isStandardLocation(url)
-        let installed = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID)
-            .filter { direct ? ResumePolicy.isStandardLocation($0) : LinkPolicy.isStandardLocation($0) }
-        return Set(installed.map(\.path)) == [url.path] ? app : nil
+        return ResumeRunner.location(of: bundleID)?.path == url.path ? app : nil
     }
 
     static func verifyRestore(_ app: LinkApp, process: NSRunningApplication) async throws {
-        guard let url = process.bundleURL else { throw ResumeFailure.linkLocation }
+        guard let url = process.bundleURL else { throw ResumeFailure.location }
         let pid = process.processIdentifier
         try await Task.detached(priority: .userInitiated) {
             _ = try ResumeSignature.verify(app, at: url)
@@ -332,6 +330,9 @@ extension AppDelegate {
         Kopplar du loss ett fönster gäller det bara den arbetsyta du är på. Appen kopplas inte dit automatiskt igen \
         förrän du själv kopplar den eller placerar den i en zon där. Stänger du bara fönstret eller appen finns \
         kopplingen kvar.
+
+        Byter du till en arbetsyta där en stängd app är kopplad öppnas appen och placeras i sin zon. Det stänger du av \
+        med Öppna kopplade appar vid byte.
 
         När Reprise har startats om kopplas appens fönster igen om appen är igång med exakt ett vanligt fönster. Det kan \
         visa ett annat dokument än förut. Har appen flera fönster tar du fram rätt fönster på varje arbetsyta. Är något \

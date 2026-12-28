@@ -47,6 +47,7 @@ Workspaces fill themselves as you work. **Koppla fönster automatiskt** in the s
 3. Drag it to a zone. It gets that zone on this workspace only.
 4. Switch to another workspace and repeat, with the same windows or others.
 5. Switch back. The windows return to their zones, and nothing else is in view.
+6. Quit an app and switch to a workspace where it is linked. It opens and its window moves to the zone. Turn this off with **Öppna kopplade appar vid byte**.
 
 The same window can be on several workspaces with a zone on each. It is one window, with the same content, account and unsaved changes. It is not a separate session.
 
@@ -62,7 +63,7 @@ With the setting off, only Hyper + W and the menu link windows, and unlinked win
 
 ## Saved window links
 
-Workspaces, zones and unlinks are saved per app as soon as they change. After a restart of Reprise, an app with exactly one ordinary window is linked again. If it has several, bring the right one forward. Saved links never open an app.
+Workspaces, zones and unlinks are saved per app as soon as they change. After a restart of Reprise, an app with exactly one ordinary window is linked again. If it has several, bring the right one forward. Starting Reprise never opens an app. A switch does, see [opening linked apps](resume-apps.md).
 
 Edge, background apps, pinned windows and apps outside the application folders are not saved. The notice then says that the link lasts until Reprise quits. **Sparade fönsterkopplingar** lists what is saved and removes it per workspace. See [saved links](restore-links.md) for the exact rules, limits and a manual check.
 
@@ -89,8 +90,7 @@ Each column must total 100. A zone needs at least 10%, with up to 6 zones per co
 These areas are still being extended. Do not rely on their details as a stable contract.
 
 - **Agent review.** **Planera fönster med AI** exchanges a window plan with an assistant by copy and paste, or through **Dela med lokal MCP-klient…** with a helper started in [`--context` mode](context-mcp.md). The user selects what to share and approves the plan locally in both cases. **Hämta förslag** opens a queued plan for review and does not apply it by itself. Reprise does not contact an AI service. See the [handoff notes](agent-handoff.md).
-- **Optional resume.** Under **Arbetsytans appar**, selected apps can be opened when the user switches to a workspace. This is opt-in. When Reprise can verify a fresh launch with exactly one eligible window, it attempts to link it. It does not restore documents or positions. A saved window link alone never opens an app. See [resume rules](resume-apps.md).
 
 ## Local storage
 
-Settings are stored in separate files under `~/Library/Application Support/Reprise/`. [Security and privacy](../SECURITY.md#what-stays-on-disk) lists their contents. The undo action for configuration changes covers the project catalogue only, not shortcuts, themes, profile links, resume choices, saved window links or the macOS animation setting.
+Settings are stored in separate files under `~/Library/Application Support/Reprise/`. [Security and privacy](../SECURITY.md#what-stays-on-disk) lists their contents. The undo action for configuration changes covers the project catalogue only, not shortcuts, themes, profile links, saved window links or the macOS animation setting.

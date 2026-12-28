@@ -21,9 +21,10 @@ extension WindowGroup where Handle: MenuSnapshotWindow {
     /// One closure check per handle, even for pins shared across workspaces.
     /// Read the catalogue after the potentially blocking checks, as in the dial.
     func menuSnapshot(
-        book catalogue: @autoclosure () -> ProjectBook, display: String?, refresh: Bool, includeLocal: Bool = true
+        book catalogue: @autoclosure () -> ProjectBook, display: String?, refresh: Bool, includeLocal: Bool = true,
+        closed: (Handle) -> Bool = { $0.closed }
     ) -> (items: [DialItem], windows: [(handle: Handle, label: String)]) {
-        if refresh { pruneClosed { $0.closed } }
+        if refresh { pruneClosed(where: closed) }
         let book = catalogue()
         var windows: [(handle: Handle, label: String)] = []
         let items = book.projects.map { project in
@@ -55,6 +56,7 @@ final class Desktop {
     private(set) var sharedPlacementFailed = false
     /// Windows that the latest switch could not hide or show. They never stop the switch.
     private(set) var skippedWindows = 0
+    private var silentApps = 0
     /// Set from the user's choice. Off keeps every link manual and leaves unlinked windows alone.
     var linksAutomatically = false
     let browser = ProjectBrowser()
@@ -235,18 +237,19 @@ final class Desktop {
     }
 
     private func prune() {
-        group.pruneClosed { $0.closed }
+        group.pruneClosed(where: Window.closedCheck())
         dropped.removeAll { $0.window.applicationEnded }
     }
 
     func items(display: String? = nil, refresh: Bool = true) -> [DialItem] {
-        group.menuSnapshot(book: book, display: display, refresh: refresh, includeLocal: false).items
+        group.menuSnapshot(book: book, display: display, refresh: refresh, includeLocal: false,
+                           closed: Window.closedCheck()).items
     }
 
     func menuSnapshot(
         display: String?, refresh: Bool
     ) -> (items: [DialItem], windows: [(handle: Window, label: String)]) {
-        group.menuSnapshot(book: book, display: display, refresh: refresh)
+        group.menuSnapshot(book: book, display: display, refresh: refresh, closed: Window.closedCheck())
     }
 
     private func canonical(_ window: Window) -> Window {
@@ -546,11 +549,21 @@ final class Desktop {
     /// Nothing here is saved. An unlinked window is hidden and does not return with any workspace. Edge windows
     /// are never linked automatically, so each belongs to the workspace where the user last brought it forward.
     private func rememberOpenWindows(leaving source: UUID) {
-        for (window, _) in Window.openWindows() {
-            let window = canonical(window)
+        let open = Window.openWindows()
+        let found = open.found.map(canonical)
+        Self.leaveAlone(allBut: found, group: group) { window in open.silent.contains { window.belongs(to: $0) } }
+        silentApps = open.silent.count + (open.complete ? 0 : 1)
+        for window in found {
             Self.remember(window, leaving: source, session: browser.sessionOwner(of: window),
                           staying: browser.isEdge(window) && !isDropped(window, from: source), group: group)
         }
+    }
+
+    /// Unlinked windows that are out of view already need no request to their app, and those of an app that did
+    /// not answer get no more.
+    static func leaveAlone<Handle: AnyObject>(allBut found: [Handle], group: WindowGroup<Handle>,
+                                              silent: (Handle) -> Bool) {
+        group.setAside { window in silent(window) || !found.contains { $0 === window } }
     }
 
     /// `staying` gives a window that has no workspace yet the one the user leaves.
@@ -614,8 +627,9 @@ final class Desktop {
         let start = (revision, visit)
         let input = input ?? .capture()
         let next = try Self.prepareTransition(candidate, removing: removing, group: group, timing: timing,
-                                              closed: { $0.closed }, current: { (revision, visit) == start })
+                                              closed: Window.closedCheck(), current: { (revision, visit) == start })
         let changed = next.active != book.active
+        silentApps = 0
         if changed, remembering, linksAutomatically, Window.trusted {
             timing.measure(.preparation) { rememberOpenWindows(leaving: book.active) }
             guard (revision, visit) == start else { throw Problem.changed }
@@ -658,7 +672,7 @@ final class Desktop {
         }
         placements.clear()
         replacedZones = []
-        skippedWindows = group.skipped.count
+        skippedWindows = group.skipped.count + silentApps
         if !linksAutomatically { group.forgetRemembered() }
         return timing.measure(.focus) {
             SwitchFocus.restore(
@@ -992,7 +1006,9 @@ extension Desktop {
 
     /// The switch has already committed, so a failure here never undoes it. Minimized or hidden windows,
     /// disconnected displays and layouts with another structure are skipped without any write.
-    private func placeSharedWindows(input: PlacementInput) {
+    private func placeSharedWindows(input: PlacementInput, only: Window? = nil,
+                                    history: PlacementHistory<Window>? = nil) {
+        let history = history ?? placements
         let project = active
         // Placement never bumps manualGeneration itself. A new value means a later user action.
         let start = (revision, visit, manualGeneration)
@@ -1001,7 +1017,7 @@ extension Desktop {
         }
         var prepared: [ObjectIdentifier: PreparedZone] = [:]
         var targets: [(Window, CGRect)] = []
-        for window in group.members(in: project.id) {
+        for window in group.members(in: project.id) where only == nil || window === only {
             guard let zone = group.zone(of: window, in: project.id) else { continue }
             guard input.unchanged else { return }
             guard placeableShared(window, in: project.id), let frame = try? window.frame(),
@@ -1021,13 +1037,17 @@ extension Desktop {
             targets.append((window, target))
         }
         guard !targets.isEmpty, input.unchanged else { return }
-        do { try applyZones(targets, prepared: prepared, project: project.id, input: input, current: current) } catch {
+        do {
+            try applyZones(targets, prepared: prepared, history: history, project: project.id, input: input,
+                           current: current)
+        } catch {
             sharedPlacementFailed = true
             // One app that refuses its zone must not keep the others out of theirs.
             guard targets.count > 1 else { return }
             for target in targets {
                 guard input.unchanged, current() else { return }
-                try? applyZones([target], prepared: prepared, project: project.id, input: input, current: current)
+                try? applyZones([target], prepared: prepared, history: history, project: project.id, input: input,
+                                current: current)
             }
         }
     }
@@ -1041,9 +1061,10 @@ extension Desktop {
     }
 
     /// A method, not a local function: older Swift 6 compilers reject the captured windows' screens there.
-    private func applyZones(_ targets: [(Window, CGRect)], prepared: [ObjectIdentifier: PreparedZone], project: UUID,
+    private func applyZones(_ targets: [(Window, CGRect)], prepared: [ObjectIdentifier: PreparedZone],
+                            history: PlacementHistory<Window>, project: UUID,
                             input: PlacementInput, current: @escaping @MainActor () -> Bool) throws {
-        try placements.apply(targets, allowed: allowed, reachable: reachable,
+        try history.apply(targets, allowed: allowed, reachable: reachable,
                              canWrite: { Window.trusted && input.unchanged && current() }) { window, prior in
             guard let expected = prepared[ObjectIdentifier(window)], prior == expected.frame,
                   self.placeableShared(window, in: project),
@@ -1083,14 +1104,10 @@ extension Desktop {
         guard let id = process(of: window)?.bundleIdentifier else { throw AutoLinkFailure.notRemoved }
         removedLinks[workspace, default: []].insert(id.lowercased())
         // Unsupported apps are never saved, so an unreadable list does not concern them.
-        var failed = false
         if LinkPolicy.allows(id) {
-            do { try autoLink.remove(id, from: workspace, excluding: true) } catch { failed = true }
+            do { try autoLink.remove(id, from: workspace, excluding: true) }
+            catch { throw AutoLinkFailure.notRemoved }
         }
-        var resumeFailed = false
-        do { try removeResumeOnDetach(window, owner: workspace) } catch { resumeFailed = true }
-        if failed { throw AutoLinkFailure.notRemoved }
-        if resumeFailed { throw AutoLinkFailure.resumeNotRemoved }
         return false
     }
 
@@ -1213,6 +1230,50 @@ extension Desktop {
         else { throw Problem.changed }
         try Self.adopt(window, plan: plan, active: active.id, group: group)
         manualGeneration &+= 1
+    }
+
+    /// Links every window of an app that Reprise has opened for the active workspace. The main window comes
+    /// first and gets everything saved. The others belong here until Reprise quits. Returns the main window.
+    func linkReopened(_ captured: [Window], plan: RestoreRules.Plan, verify: () throws -> Void) throws -> Window {
+        prune()
+        let here = active.id
+        // The user may have linked one of them already. That choice stands.
+        guard Window.trusted, plan.workspaces.contains(here), captured.allSatisfy(unclaimedBrowser)
+        else { throw Problem.alreadyLinked }
+        let windows = captured.map(canonical).filter { (try? requireRestorable($0)) != nil }
+        try verify()
+        let main = try Self.adoptAll(windows, plan: plan, active: here, group: group)
+        manualGeneration &+= 1
+        return main
+    }
+
+    /// Either every window is linked or none is.
+    static func adoptAll<Handle: AnyObject>(
+        _ windows: [Handle], plan: RestoreRules.Plan, active: UUID, group: WindowGroup<Handle>
+    ) throws -> Handle {
+        guard let main = windows.first else { throw Problem.noWindow }
+        var adopted: [Handle] = []
+        do {
+            for window in windows {
+                try adopt(window, plan: window === main ? plan : .init(workspaces: [active], zones: [:]),
+                          active: active, group: group)
+                adopted.append(window)
+            }
+        } catch {
+            adopted.forEach { group.detach($0) }
+            throw error
+        }
+        group.touch(main, in: active)
+        return main
+    }
+
+    /// Moves the window to its zone here. Keeps the user's own placement undo. False if it has to be tried again.
+    func placeReopened(_ window: Window, input: PlacementInput) -> Bool {
+        let earlier = sharedPlacementFailed
+        defer { sharedPlacementFailed = earlier }
+        sharedPlacementFailed = false
+        placeSharedWindows(input: input, only: window, history: PlacementHistory())
+        return !sharedPlacementFailed && input.unchanged
     }
 }
 

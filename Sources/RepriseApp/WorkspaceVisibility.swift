@@ -80,6 +80,8 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                 for window in group.present(in: source) + group.unlinked where !visited.contains(ObjectIdentifier(window)) {
                     let members = group.all.filter { window.sameApplication(as: $0) }
                     visited.formUnion(members.map(ObjectIdentifier.init))
+                    // Their app did not answer just now, so asking again would only delay the switch.
+                    guard !members.allSatisfy({ group.isSetAside($0) }) else { continue }
                     let claimed = hidden.contains { $0.first.sameApplication(as: window) }
                     if !claimed, (try? timing.measure(.applications) { try window.applicationHidden() }) == true {
                         aside.formUnion(members.map(ObjectIdentifier.init))

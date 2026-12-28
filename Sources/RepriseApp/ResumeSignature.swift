@@ -3,6 +3,13 @@ import Foundation
 import RepriseCore
 import Security
 
+enum ResumeFailure: String, LocalizedError {
+    case location = "Appen måste ligga i en av mappar för program: Program, dina egna program eller systemets program."
+    case identity = "Appens signatur kunde inte bekräftas."
+    case launch = "Appen kunde inte öppnas eller bekräftas."
+    var errorDescription: String? { rawValue }
+}
+
 enum ResumePolicy {
     /// The restricted alphabet also makes the identifier safe inside a requirement string.
     static func isWellFormed(_ bundleID: String) -> Bool {
@@ -12,7 +19,7 @@ enum ResumePolicy {
         }
     }
 
-    /// Apps that Reprise may open. Saved links have their own, wider policy.
+    /// Third-party apps that a suggestion may name. Saved links have their own, wider policy.
     static func allows(_ bundleID: String) -> Bool {
         guard isWellFormed(bundleID) else { return false }
         // LaunchServices compares identifiers without regard to case.
@@ -53,42 +60,36 @@ struct ResumeTarget: Equatable, Sendable {
 
 /// Blocking disk and signature work. Call from a detached task.
 enum ResumeSignature {
-    /// Record the identity of an app the user chose while that exact process is running.
+    /// Record the identity of an app the user linked while that exact process is running.
     static func captureLink(bundleID: String, at url: URL, pid: pid_t) throws -> LinkApp {
-        try capture(bundleID: bundleID, at: url, pid: pid) { LinkApp(bundleID: bundleID, team: $0, requirement: $1) }
-    }
-
-    /// `make` receives the verified team and designated requirement.
-    static func capture<App: SignedApp>(bundleID: String, at url: URL, pid: pid_t,
-                                        make: (String, String) -> App?) throws -> App {
-        let (_, code, team) = try inspect(App.self, url, bundleID: bundleID)
+        let (_, code, team) = try inspect(url, bundleID: bundleID)
         var designated: SecRequirement?
         var text: CFString?
         guard SecCodeCopyDesignatedRequirement(code, [], &designated) == errSecSuccess, let designated,
               SecRequirementCopyString(designated, [], &text) == errSecSuccess, let text,
-              let app = make(team, text as String)
-        else { throw App.identityFailure }
+              let app = LinkApp(bundleID: bundleID, team: team, requirement: text as String)
+        else { throw ResumeFailure.identity }
         _ = try verify(app, at: url)
         try verifyRunning(app, pid: pid)
         return app
     }
 
     /// Verifies the current bundle in full. The designated requirement permits signed updates.
-    static func verify<App: SignedApp>(_ app: App, at url: URL) throws -> ResumeTarget {
-        let (target, code, team) = try inspect(App.self, url, bundleID: app.bundleID)
+    static func verify(_ app: LinkApp, at url: URL) throws -> ResumeTarget {
+        let (target, code, team) = try inspect(url, bundleID: app.bundleID)
         guard team == app.team,
               SecStaticCodeCheckValidity(code, staticFlags, try compile(app.requirement)) == errSecSuccess,
-              try stamp(url, executable: target.executable) == target.stamp else { throw App.identityFailure }
+              try stamp(url, executable: target.executable) == target.stamp else { throw ResumeFailure.identity }
         return target
     }
 
-    static func verifyRunning<App: SignedApp>(_ app: App, pid: pid_t) throws {
+    static func verifyRunning(_ app: LinkApp, pid: pid_t) throws {
         let attributes = [kSecGuestAttributePid as String: NSNumber(value: pid)] as CFDictionary
         var code: SecCode?
         guard pid > 0, SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
-              SecCodeCheckValidity(code, .noNetworkAccess, try distribution(App.self, app.bundleID)) == errSecSuccess,
+              SecCodeCheckValidity(code, .noNetworkAccess, try distribution(app.bundleID)) == errSecSuccess,
               SecCodeCheckValidity(code, .noNetworkAccess, try compile(app.requirement)) == errSecSuccess
-        else { throw App.identityFailure }
+        else { throw ResumeFailure.identity }
     }
 
     /// Symlinks are refused in every component of both paths.
@@ -113,15 +114,15 @@ enum ResumeSignature {
         [.noNetworkAccess, SecCSFlags(rawValue: kSecCSCheckAllArchitectures)]
     }
 
-    private static func inspect<App: SignedApp>(
-        _ type: App.Type, _ url: URL, bundleID: String
+    private static func inspect(
+        _ url: URL, bundleID: String
     ) throws -> (ResumeTarget, SecStaticCode, String) {
-        guard App.allows(bundleID) else { throw App.identityFailure }
-        guard App.isStandardLocation(url) else { throw App.locationFailure }
+        guard LinkApp.allows(bundleID) else { throw ResumeFailure.identity }
+        guard LinkApp.isStandardLocation(url) else { throw ResumeFailure.location }
         func information(_ code: SecStaticCode) throws -> [String: Any] {
             var raw: CFDictionary?
             guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &raw)
-                    == errSecSuccess, let info = raw as? [String: Any] else { throw App.identityFailure }
+                    == errSecSuccess, let info = raw as? [String: Any] else { throw ResumeFailure.identity }
             return info
         }
         var created: SecStaticCode?
@@ -129,24 +130,24 @@ enum ResumeSignature {
               let executable = try information(code)[kSecCodeInfoMainExecutable as String] as? URL,
               let root = LocalPath.components(url.path), let parts = LocalPath.components(executable.path),
               parts.count == root.count + 3, parts.starts(with: root + ["Contents", "MacOS"])
-        else { throw App.identityFailure }
+        else { throw ResumeFailure.identity }
         let before = try stamp(url, executable: executable)
-        guard SecStaticCodeCheckValidity(code, staticFlags, try distribution(type, bundleID)) == errSecSuccess
-        else { throw App.identityFailure }
+        guard SecStaticCodeCheckValidity(code, staticFlags, try distribution(bundleID)) == errSecSuccess
+        else { throw ResumeFailure.identity }
         // Use the property list covered by the signature, not a cached Bundle.
         let info = try information(code)
         guard info[kSecCodeInfoIdentifier as String] as? String == bundleID,
               let plist = info[kSecCodeInfoPList as String] as? [String: Any],
               plist["CFBundleIdentifier"] as? String == bundleID, !ResumePolicy.isBackground(plist),
-              try stamp(url, executable: executable) == before else { throw App.identityFailure }
+              try stamp(url, executable: executable) == before else { throw ResumeFailure.identity }
         return (ResumeTarget(url: url, executable: executable, stamp: before), code,
-                // Without a team, only a type that accepts Apple's own signature can be created.
+                // Only Apple's own apps are accepted without a team.
                 info[kSecCodeInfoTeamIdentifier as String] as? String ?? "")
     }
 
-    static func distribution<App: SignedApp>(_ type: App.Type, _ bundleID: String) throws -> SecRequirement {
-        guard App.allows(bundleID) else { throw App.identityFailure }
-        return try compile("identifier \"\(bundleID)\" and " + App.signer(bundleID))
+    static func distribution(_ bundleID: String) throws -> SecRequirement {
+        guard LinkApp.allows(bundleID) else { throw ResumeFailure.identity }
+        return try compile("identifier \"\(bundleID)\" and " + LinkApp.signer(bundleID))
     }
 
     private static func compile(_ text: String) throws -> SecRequirement {
