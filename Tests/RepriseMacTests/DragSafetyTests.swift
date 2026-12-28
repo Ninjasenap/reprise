@@ -12,10 +12,10 @@ struct DragSafetyTests {
     }
 
     @Test func shiftMustMatchExactly() {
-        #expect(DragSafety.shiftOnly(.shift))
-        #expect(!DragSafety.shiftOnly([]))
-        #expect(!DragSafety.shiftOnly([.shift, .command]))
-        #expect(!DragSafety.shiftOnly([.shift, .command, .option, .control]))
+        #expect(DragSafety.matches(.shift))
+        #expect(!DragSafety.matches([]))
+        #expect(!DragSafety.matches([.shift, .command]))
+        #expect(!DragSafety.matches([.shift, .command, .option, .control]))
     }
 
     @Test func escapeOrAnotherPressCancelsEvenAfterSlowWindowChecks() {
@@ -238,10 +238,10 @@ struct DragSafetyMotionTests {
     let visible = CGRect(x: 0, y: 0, width: 1000, height: 800)
 
     @Test func modifiers() {
-        #expect(DragSafety.shiftOnly([.shift, .capsLock, .numericPad]))
-        #expect(!DragSafety.shiftOnly(.capsLock))
+        #expect(DragSafety.matches([.shift, .capsLock, .numericPad]))
+        #expect(!DragSafety.matches(.capsLock))
         for extra: NSEvent.ModifierFlags in [.command, .option, .control, .function] {
-            #expect(!DragSafety.shiftOnly([.shift, extra]))
+            #expect(!DragSafety.matches([.shift, extra]))
         }
     }
 

@@ -1,6 +1,24 @@
 import Foundation
 import RepriseCore
 
+extension ZoneModifier {
+    var label: String {
+        switch self {
+        case .shift: "Skift"
+        case .option: "Alternativ"
+        case .shiftOption: "Skift + Alternativ"
+        case .controlOption: "Kontroll + Alternativ"
+        case .disabled: "Av"
+        }
+    }
+
+    var guidance: String {
+        self == .disabled
+            ? "Zoner vid dragning är av. Placera fönster med menyn eller kortkommandon."
+            : "Håll \(label) medan du drar ett fönster. Släpp fönstret i en zon. Escape avbryter."
+    }
+}
+
 extension ConfigurationReview {
     /// Describe every net settings difference with separate lines for before and after.
     ///
@@ -30,6 +48,10 @@ extension ConfigurationReview {
             lines += comparison("inställning för hög kontrast", adjective: "Ny",
                                 before: switchLabel(old.highContrast), after: switchLabel(new.highContrast))
         }
+        if old.dragModifier != new.dragModifier {
+            lines += comparison("tangent för zoner", adjective: "Ny",
+                                before: old.dragModifier.label, after: new.dragModifier.label)
+        }
         if old.previewDelay != new.previewDelay {
             lines += comparison("fördröjning för förhandsvisning", adjective: "Ny",
                                 before: "\(old.previewDelay) ms", after: "\(new.previewDelay) ms")
@@ -52,6 +74,7 @@ extension ConfigurationReview {
         var lines = [
             "Inlärning  \(switchLabel(options.learning)), \(observationLabel(options.history.observationCount))",
             "Hög kontrast  \(switchLabel(options.highContrast))",
+            "Tangent för zoner  \(options.dragModifier.label)",
             "Fördröjning för förhandsvisning  \(options.previewDelay) ms"
         ]
 
@@ -102,8 +125,10 @@ extension ConfigurationReview {
 
         {"op":"preferences","id":"<id>","highContrast":"true","previewDelay":"420"}
         {"op":"preferences","id":"<id>","learning":"false"}
+        {"op":"preferences","id":"<id>","dragModifier":"shiftOption"}
 
-        • Ta med minst ett av fälten learning, highContrast och previewDelay. Utelämnade fält ändras inte.
+        • Ta med minst ett av fälten learning, highContrast, dragModifier och previewDelay. Utelämnade fält ändras inte.
+        • dragModifier styr zoner när jag drar fönster i arbetsytan. Välj "shift" (Skift), "option" (Alternativ), "shiftOption" (Skift + Alternativ), "controlOption" (Kontroll + Alternativ) eller "disabled" (av). Menyn och kortkommandona fungerar även när zoner vid dragning är av.
         • learning får bara vara "false". Det stänger av inlärningen och raderar inlärningshistoriken. Ångra kan inte återställa historiken eller slå på inlärning igen. Föreslå det bara om jag har bett om det.
         • highContrast är "true" eller "false".
         • previewDelay anges i millisekunder som ett heltal från 150 till 1500.

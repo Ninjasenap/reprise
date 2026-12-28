@@ -19,7 +19,9 @@ When space permits, Kompass appears beside Krans after a pause of 420 ms by defa
 | Hyper + 2 or Hyper + 3 | Arrange in halves or 30/40/30. |
 | Hyper + 4 or Hyper + 6 | Use four equal columns or two rows of 33/34/33. |
 | Hyper + Z | Undo the last placement in this workspace. Skip windows moved since. |
-| Shift while dragging | Drop in a numbered zone. Release Shift first to cancel. |
+| Shift while dragging (default) | Drop in a numbered zone. Release the modifier first to cancel. |
+
+In **Layout**, open **Zoner vid dragning** for the current workspace. Select **Skift**, **Alternativ**, **Skift + Alternativ**, **Kontroll + Alternativ** or **Av**. Hold just the selected keys while dragging. **Av** disables direct activation. Placement via the menu and the layout shortcuts below still works.
 
 Hyper means Control, Option, Shift and Command together. Keys follow physical ANSI positions. Hyper + V stays free for Alfred. During a verified drag, Hyper + 2, 3, 4 or 6 keeps that layout active until mouse-up, even after key release. Escape cancels. The help menu lists shortcuts that could not be registered.
 
@@ -80,7 +82,9 @@ The latest adjustment in each visit counts once. After three distinct visits wit
 
 Use the separate **Alla arbetsytor** submenu for creation, removal or a batch spanning several projects. Only use that path when sharing all project summaries is appropriate. Review and copy are separate local decisions. The JSON cannot choose a broader scope in the active-project review. The catalogue revision applies to both modes, so an unrelated edit can make a proposal stale.
 
-Run `swift run Reprise --configuration-schema` for the public schema without local values or write access. Proposal format 1 accepts up to 24 operations in 16 KiB against the current revision. It covers creation, renaming, removal, preset and percentage layouts, custom and display-specific zones, contrast, preview delay, disabling learning, and replacing web links. A resources operation replaces the entire tab list and can set or clear the chat link. It preserves the document reference.
+Run `swift run Reprise --configuration-schema` for the public schema without local values or write access. Proposal format 1 accepts up to 24 operations in 16 KiB against the current revision. It covers creation, renaming, removal, preset and percentage layouts, custom and display-specific zones, contrast, preview delay, zone drag modifiers, disabling learning, and replacing web links. A resources operation replaces the entire tab list and can set or clear the chat link. It preserves the document reference.
+
+For example, use `{"op":"preferences","id":"<id>","dragModifier":"shiftOption"}` in the changes list for Shift + Option. Allowed values are `shift`, `option`, `shiftOption`, `controlOption` and `disabled`. The current value appears in the project snapshot.
 
 Proposals cannot remove the active workspace or a workspace with linked windows. They cannot enable learning, grant permissions, switch workspaces, open resources, execute commands or run SQL.
 
@@ -114,13 +118,15 @@ The build script verifies an ad hoc local signature. The app is neither notarize
 
 **Trust the exact build.** The dial and catalogue work without window-control permission. Controlling other apps requires the Accessibility API. On the tested Swedish macOS 27.4 build, ordinary apps appear under **Integritet och säkerhet > Förbigå skydd för system och appar**. The separate **Hjälpmedel** pane is for assistive apps. A full grant can expose all apps and data. Review [Apple's updated permission model](https://developer.apple.com/news/?id=oqng0zjk) and grant only access you intend. Reprise never changes system permissions. Reopen its menu after granting access.
 
-**Drag monitoring.** Reprise observes left mouse events and samples modifiers and Escape without recording input history. Caps Lock can remain on with Shift. It can briefly recheck focus before motion begins and tolerate some reporting lag during preview. A drop requires confirmed movement of the same focused window and unchanged size. A very short Escape press between samples can be missed. Fast drags before focus settles may be skipped.
+**Drag monitoring.** Reprise observes left mouse events and samples modifiers and Escape without recording input history. Caps Lock and numeric pad flags are ignored. Shift and each key of the selected combination exclude a drag from local learning when observed. It can briefly recheck focus before motion begins and tolerate some reporting lag during preview. A drop requires confirmed movement of the same focused window and unchanged size. A very short Escape press between samples can be missed. Fast drags before focus settles may be skipped.
 
 **Workspace visibility.** Reprise hides an entire app only when it can verify that all windows qualify together. Every window must belong to the outgoing workspace and be unpinned and unminimized. Otherwise Reprise handles eligible windows individually through the Dock. Requests can overlap, but macOS may still animate them serially. A new window can appear after the final check. Reprise attempts to roll back failed visibility changes. A focus failure after saving does not undo the switch.
 
 **Session boundaries.** Window links, pins, recent focus and placement undo are held in memory. Reprise attempts to release its own hides on quit. After a failure try **Visa alla dolda projektfönster**. After a crash check the Dock and relink manually. If the project already has a saved local Word document, switch to its workspace and choose **Återkoppla öppet Word-dokument…**. This command looks for an existing visible window after a separate local confirmation. It refuses to open files or reveal hidden windows. Confirm the document again and optionally pin it across all workspaces. Reprise rechecks the signed app, process lifetime, local file identity, window handle and visibility. Missing document attributes, conflicting paths or duplicate geometry can prevent recovery. No prior window identity or pin is inferred. Reprise never identifies a window by title. Workspaces do not isolate accounts, intercept Dock launches, take over Spaces or guarantee independent app sessions.
 
 **Storage.** The private catalogue is `~/Library/Application Support/Reprise/reprise.sqlite`. Directory and file modes are 0700 and 0600. It stores ordered projects, stable IDs, icons, layouts, active selection and options including private paths, links and opted-in history. Treat the database as sensitive. Names are limited to 40 characters and 256 UTF-8 bytes.
+
+Shift uses the existing schema 2 default encoding. Older builds cannot read non-default drag modifier settings. Before reverting to a build without this setting, choose **Skift** in every workspace using the newer build.
 
 A schema 1 database opens with default options. The first successful save upgrades it to schema 2 with a per-project options table in the same transaction. Each write checks the expected revision and advances it. An edit conflict may require a restart when live windows are linked. The database is limited to 1 MiB. Only when it is absent can a valid legacy `projects.json` be imported, retaining IDs, order and active selection. The old file remains untouched. An unreadable database blocks startup. Preserve the entire directory, including journals, for recovery.
 

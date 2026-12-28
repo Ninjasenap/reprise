@@ -37,6 +37,8 @@ For offline layout preview, pass a bounded, single-project request to `--preview
 
 **CFG-01** A person or authorised agent can discover and propose changes to every setting through one versioned interface. Each setting declares a stable key, type, scope, permitted values, default or reset behaviour and sensitivity. Cover global, project and display settings, including shortcuts, dial appearance, zones, app routing, learning and privacy. A new setting requires a coverage check before release.
 
+For `project.dragModifier`, compare a manual selection to an approved `preferences` proposal for every allowed value. Require the exact old and new labels in review, persistence on reopen, unchanged neighbouring workspaces and a separate undo test. An unknown value, wrong type, stale revision, out-of-scope change or attempt to enable learning must reject the entire proposal.
+
 **CFG-02** Manual edits and AI proposals use the same validation, conflict checks and save operation. Accept only declared operations on permitted targets. Reject the entire request on an unknown version, duplicate or unexpected field, invalid value or ambiguous target. Agents receive no database access and cannot supply SQL, scripts or executable instructions.
 
 **CFG-03** Show a local before and after preview with scope, affected projects, conflicts and removal consequences. Preview has no effects. Require explicit human approval of the exact proposal before applying any agent change, including undo. Recheck permissions and revision at apply time under AI-09 and AI-10. Cancellation, changed proposals and revoked grants leave settings unchanged. Configuration cannot switch workspaces or change live windows. Reject removal of an active project or one with attached windows.

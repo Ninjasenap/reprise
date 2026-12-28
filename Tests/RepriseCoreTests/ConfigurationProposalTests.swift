@@ -25,6 +25,7 @@ struct ConfigurationProposalTests {
         let expected = book.projects.map {
             ["id": $0.id.uuidString, "name": $0.name, "layout": $0.layout.rawValue,
              "learning": "false", "highContrast": "false", "previewDelay": "420",
+             "dragModifier": "shift",
              "hasResources": "false", "hasCustomZones": "false", "displayCount": "0", "savedCount": "0"]
         }
         #expect(items == expected)
@@ -172,10 +173,65 @@ struct ConfigurationProposalTests {
         #expect(noOverride.projects[0].options.saved.map(\.name) == ["Grid", "Wide"])
     }
 
+    @Test(arguments: ZoneModifier.allCases)
+    func dragModifierMatchesManualEdit(_ modifier: ZoneModifier) throws {
+        var book = try configured { $0.dragModifier = modifier == .shift ? .option : .shift }
+        try book.select(book.projects[1].id)
+        let id = book.projects[0].id
+        let after = try ConfigurationProposal.preview(request(#"""
+        {"op":"preferences","id":"\#(id)","dragModifier":"\#(modifier.rawValue)"}
+        """#), in: book, revision: 1, only: id).after
+        var options = book.projects[0].options
+        options.dragModifier = modifier
+        var manual = book
+        try manual.setOptions(options, for: id)
+        #expect(after == manual)
+
+        let data = try ConfigurationProposal.snapshot(after, revision: 2, only: id)
+        let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let items = try #require(root["projects"] as? [[String: String]])
+        #expect(items.count == 1)
+        #expect(items.first?["id"] == id.uuidString)
+        #expect(items.first?["dragModifier"] == modifier.rawValue)
+    }
+
+    @Test(arguments: [
+        "\"\"", #""Shift""#, #"" shift""#, #""shift ""#, #""command""#, #""shift,option""#,
+        "null", "true", "1", #"["shift"]"#, #"{"value":"shift"}"#
+    ])
+    func dragModifierRejectsUnknownValuesAndWrongTypes(_ json: String) throws {
+        let book = try configured { $0.dragModifier = .option }
+        let id = book.projects[0].id
+        let data = request(#"""
+        {"op":"preferences","id":"\#(id)","highContrast":"true","dragModifier":\#(json)}
+        """#)
+        #expect(throws: ConfigurationProposal.Failure.invalid) {
+            try ConfigurationProposal.preview(data, in: book, revision: 1, only: id)
+        }
+    }
+
+    @Test func dragModifierRejectsMixedScopeAndStaleRevision() throws {
+        let book = try configured { $0.dragModifier = .option }
+        let id = book.projects[0].id
+        let valid = #"{"op":"preferences","id":"\#(id)","dragModifier":"disabled"}"#
+        let misplaced = #"{"op":"resources","id":"\#(id)","tabs":"","dragModifier":"disabled"}"#
+        let other = #"{"op":"preferences","id":"\#(book.projects[1].id)","dragModifier":"controlOption"}"#
+        let mixed = request("\(valid),\(other)")
+        #expect(try ConfigurationProposal.preview(mixed, in: book, revision: 1).after != book)
+        #expect(throws: ConfigurationProposal.Failure.invalid) {
+            try ConfigurationProposal.preview(mixed, in: book, revision: 1, only: id)
+        }
+        reject(request("\(valid),\(misplaced)"), in: book)
+        #expect(throws: ConfigurationProposal.Failure.stale) {
+            try ConfigurationProposal.preview(request(valid), in: book, revision: 2, only: id)
+        }
+    }
+
     @Test func preferencesAndResourcesPreserveUnmentionedValues() throws {
         let document = URL(fileURLWithPath: "/Fixture/Plan.docx", isDirectory: false)
         let book = try configured {
             $0.learning = true
+            $0.dragModifier = .controlOption
             $0.resources = try ProjectResources(tabs: ["https://example.test/old"], chat: Self.chat, document: document)
         }
         let id = book.projects[0].id
@@ -235,6 +291,7 @@ struct ConfigurationProposalTests {
         #expect(items[0] == [
             "id": project.id.uuidString, "name": project.name, "layout": project.layout.rawValue,
             "learning": "false", "highContrast": "false", "previewDelay": "420", "hasResources": "true",
+            "dragModifier": "shift",
             "hasCustomZones": "true", "displayCount": "1", "savedCount": "2",
         ])
         #expect(items[1]["hasResources"] == "false" && items[1]["hasCustomZones"] == "false")

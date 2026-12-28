@@ -12,8 +12,21 @@ enum DragSafety {
     static let settleInterval: Duration = .milliseconds(20)
     static let settleLimit: Duration = .milliseconds(120)
 
-    static func shiftOnly(_ flags: NSEvent.ModifierFlags) -> Bool {
-        flags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad]) == .shift
+    /// The exact keys for a direct drag gesture, or nil when it is disabled.
+    private static func keys(for modifier: ZoneModifier) -> NSEvent.ModifierFlags? {
+        switch modifier {
+        case .shift: return [.shift]
+        case .option: return [.option]
+        case .shiftOption: return [.shift, .option]
+        case .controlOption: return [.control, .option]
+        case .disabled: return nil
+        }
+    }
+
+    /// Exact match only. Caps Lock and the numeric pad flag are ignored. Disabled never matches.
+    static func matches(_ flags: NSEvent.ModifierFlags, modifier: ZoneModifier = .shift) -> Bool {
+        guard let expected = keys(for: modifier) else { return false }
+        return flags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad]) == expected
     }
 
     /// One axis follows the pointer strictly while the other stops at a visible edge.
@@ -79,17 +92,21 @@ enum DragSafety {
         !escape && !leftDown
     }
 
-    /// Shift in any combination, or Escape, rules out a plain manual adjustment.
-    static func excludesAdjustment(_ flags: NSEvent.ModifierFlags, escape: Bool) -> Bool {
-        escape || flags.contains(.shift)
+    /// Shift in any combination, any key of the selected drag modifier, or Escape
+    /// rules out a plain manual adjustment.
+    static func excludesAdjustment(_ flags: NSEvent.ModifierFlags, escape: Bool,
+                                   modifier: ZoneModifier = .shift) -> Bool {
+        let intent = (keys(for: modifier) ?? []).union(.shift)
+        return escape || !flags.isDisjoint(with: intent)
     }
 
     enum Completion { case ignore, snap, adjustment }
 
     /// Select one route before any AX reads. A failed snap cannot become a lesson.
-    static func completion(flags: NSEvent.ModifierFlags, latched: Bool, excluded: Bool) -> Completion {
-        if latched || shiftOnly(flags) { return .snap }
-        return excluded || flags.contains(.shift) ? .ignore : .adjustment
+    static func completion(flags: NSEvent.ModifierFlags, latched: Bool, excluded: Bool,
+                           modifier: ZoneModifier = .shift) -> Completion {
+        if latched || matches(flags, modifier: modifier) { return .snap }
+        return excluded || excludesAdjustment(flags, escape: false, modifier: modifier) ? .ignore : .adjustment
     }
 
     static func nearFrame(_ frame: CGRect, point: CGPoint) -> Bool {
@@ -191,15 +208,18 @@ public final class ShiftDrag {
         let frame: CGRect
         let anchor: CGPoint
         let baseline: DragBaseline?
+        // The setting at mouse-down. A later change cancels the gesture.
+        let modifier: ZoneModifier
         var layout: ZoneTemplate
         var drag: ZoneDrag
         var latched = false
         var dragged = false
         var verified = false
-        // Remember snap intent even if Shift is released before mouse-up.
+        // Remember snap intent even if the modifier is released before mouse-up.
         var excluded = false
     }
 
+    private let modifier: () -> ZoneModifier
     private let layout: (NSScreen) -> ZoneTemplate
     private let allowed: (ManagedWindow) -> Bool
     private let drop: (ManagedWindow, ZoneDrag.Placement) -> Void
@@ -207,6 +227,8 @@ public final class ShiftDrag {
     private let overlay = ZoneOverlay()
     private var gesture: Gesture?
     private var recovery: FocusRecovery?
+    // Captured once per press, also while no window has been acquired yet.
+    private var pressModifier: ZoneModifier?
     private var settling: Task<Void, Never>?
     private var monitor: Any?
     // Keep only an in-memory counter, never the events, positions or app names.
@@ -215,10 +237,13 @@ public final class ShiftDrag {
     private var screenObserver: NSObjectProtocol?
     private var timer: Timer?
 
+    /// `modifier` selects the exact keys for direct zone drags. Disabling it leaves `latch` available.
     /// `adjusted` fires once after a confirmed manual move or resize without snapping.
-    public init(layout: @escaping (NSScreen) -> ZoneTemplate, allowed: @escaping (ManagedWindow) -> Bool,
+    public init(modifier: @escaping () -> ZoneModifier = { .shift },
+                layout: @escaping (NSScreen) -> ZoneTemplate, allowed: @escaping (ManagedWindow) -> Bool,
                 drop: @escaping (ManagedWindow, ZoneDrag.Placement) -> Void,
                 adjusted: @escaping (ManagedWindow) -> Void = { _ in }) {
+        self.modifier = modifier
         self.layout = layout
         self.allowed = allowed
         self.drop = drop
@@ -252,6 +277,7 @@ public final class ShiftDrag {
         settling?.cancel()
         settling = nil
         recovery = nil
+        pressModifier = nil
         timer?.invalidate()
         timer = nil
         gesture = nil
@@ -266,15 +292,16 @@ public final class ShiftDrag {
         gesture?.excluded = true
         recovery?.excluded = true
         guard var current = gesture, current.dragged, leftDown else { return false }
-        guard !escapeDown else { cancel(); return false }
+        // Any setting value may latch, but it must not change during the press.
+        guard !escapeDown, modifier() == current.modifier else { cancel(); return false }
         guard current.verified || previewMoving(current) else { return false }
-        guard stillFocused(current) else { cancel(); return false }
+        guard stillFocused(current), modifier() == current.modifier else { cancel(); return false }
         current.verified = true
         current.layout = layout
         current.drag.latch(layout)
         current.latched = true
         gesture = current
-        preview(current, at: NSEvent.mouseLocation, shift: false)
+        preview(current, at: NSEvent.mouseLocation, active: false)
         return true
     }
 
@@ -298,7 +325,9 @@ public final class ShiftDrag {
             let point = position(event)
             guard event.clickCount == 1, leftDown, !escapeDown, ManagedWindow.trusted,
                   NSScreen.screens.contains(where: { $0.frame.contains(point) }) else { return }
-            let excluded = event.modifierFlags.contains(.shift)
+            let selected = modifier()
+            pressModifier = selected
+            let excluded = DragSafety.excludesAdjustment(event.modifierFlags, escape: false, modifier: selected)
             recovery = FocusRecovery(anchor: point, startedAt: event.timestamp, excluded: excluded)
             // This may still be the previously focused window, so it stays provisional.
             let input = inputCount
@@ -311,7 +340,8 @@ public final class ShiftDrag {
                                                 after: NSEvent.mouseLocation,
                                                 held: leftDown && !escapeDown && inputCount == input,
                                                 elapsed: ProcessInfo.processInfo.systemUptime - event.timestamp)
-                    begin(window, frame: frame, anchor: point, excluded: excluded, baseline: baseline)
+                    begin(window, frame: frame, anchor: point, modifier: selected, excluded: excluded,
+                          baseline: baseline)
                 }
             }
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
@@ -322,13 +352,15 @@ public final class ShiftDrag {
         case .leftMouseDragged:
             dragGeneration &+= 1
             recovery = nil // Motion freezes the handle.
-            guard gesture != nil else {
+            guard let selected = gesture?.modifier else {
                 if timer != nil { cancel() }
                 return
             }
             if escapeDown { cancel(); return }
             gesture?.dragged = true
-            if event.modifierFlags.contains(.shift) { gesture?.excluded = true }
+            if DragSafety.excludesAdjustment(event.modifierFlags, escape: false, modifier: selected) {
+                gesture?.excluded = true
+            }
         case .leftMouseUp:
             finish(at: position(event), flags: event.modifierFlags)
         default:
@@ -336,12 +368,13 @@ public final class ShiftDrag {
         }
     }
 
-    private func begin(_ window: ManagedWindow, frame: CGRect, anchor: CGPoint, excluded: Bool,
-                       baseline: DragBaseline? = nil) {
+    private func begin(_ window: ManagedWindow, frame: CGRect, anchor: CGPoint, modifier: ZoneModifier,
+                       excluded: Bool, baseline: DragBaseline? = nil) {
         guard let display = NSScreen.screens.first(where: { $0.frame.contains(anchor) }) else { return }
         let template = layout(display)
-        gesture = Gesture(window: window, frame: frame, anchor: anchor, baseline: baseline, layout: template,
-                          drag: ZoneDrag(originalFrame: frame, template: template), excluded: excluded)
+        gesture = Gesture(window: window, frame: frame, anchor: anchor, baseline: baseline, modifier: modifier,
+                          layout: template, drag: ZoneDrag(originalFrame: frame, template: template),
+                          excluded: excluded)
     }
 
     private func recoveryInput() -> FocusRecovery.Input {
@@ -351,13 +384,16 @@ public final class ShiftDrag {
 
     private func recover() {
         guard var attempt = recovery else { return }
+        guard let selected = pressModifier, modifier() == selected else { cancel(); return }
         if attempt.due(recoveryInput()), let window = frontWindow(),
            let frame = attempt.acquire(window, replacing: gesture?.window, same: { $0.same(as: $1) },
                                        frame: { window in
                                            guard allowed(window) else { return nil }
                                            return try? window.frame()
                                        }, live: { recoveryInput() }) {
-            begin(window, frame: frame, anchor: attempt.anchor, excluded: attempt.excluded)
+            // The setting may have changed during the AX reads.
+            guard modifier() == selected else { cancel(); return }
+            begin(window, frame: frame, anchor: attempt.anchor, modifier: selected, excluded: attempt.excluded)
         }
         if escapeDown { cancel(); return }
         recovery = attempt.open ? attempt : nil
@@ -365,10 +401,11 @@ public final class ShiftDrag {
     }
 
     private func sample() {
-        guard gesture != nil || recovery != nil, ManagedWindow.trusted else { cancel(); return }
+        guard gesture != nil || recovery != nil, ManagedWindow.trusted,
+              let selected = pressModifier, modifier() == selected else { cancel(); return }
         let escape = escapeDown
         let flags = NSEvent.modifierFlags
-        if DragSafety.excludesAdjustment(flags, escape: escape) {
+        if DragSafety.excludesAdjustment(flags, escape: escape, modifier: selected) {
             gesture?.excluded = true
             recovery?.excluded = true
         }
@@ -385,8 +422,8 @@ public final class ShiftDrag {
             return
         }
         guard let current = gesture, current.dragged else { return }
-        let shift = DragSafety.shiftOnly(flags)
-        guard current.latched || shift else { overlay.hide(); return }
+        let active = DragSafety.matches(flags, modifier: current.modifier)
+        guard current.latched || active else { overlay.hide(); return }
         // Avoid AX round trips on every frame once actual motion is confirmed.
         // The drop always checks the final frame and focus again.
         if !current.verified {
@@ -394,26 +431,28 @@ public final class ShiftDrag {
             guard stillFocused(current) else { cancel(); return }
             gesture?.verified = true
         }
-        preview(current, at: NSEvent.mouseLocation, shift: shift)
+        preview(current, at: NSEvent.mouseLocation, active: active)
     }
 
-    private func preview(_ current: Gesture, at point: CGPoint, shift: Bool) {
+    private func preview(_ current: Gesture, at point: CGPoint, active: Bool) {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else {
             overlay.hide()
             return
         }
         let frame = screen.visibleFrame
         let template = current.latched ? current.layout : layout(screen)
-        let target = current.latched || shift ? template.target(at: point, in: frame) : nil
+        let target = current.latched || active ? template.target(at: point, in: frame) : nil
         overlay.show(zones: template.frames(in: frame), selected: target)
     }
 
     private func finish(at point: CGPoint, flags: NSEvent.ModifierFlags) {
         guard var current = gesture else { cancel(); return }
         cancel()
-        guard current.dragged, DragSafety.canFinish(escape: escapeDown, leftDown: leftDown) else { return }
+        guard current.dragged, modifier() == current.modifier,
+              DragSafety.canFinish(escape: escapeDown, leftDown: leftDown) else { return }
         switch DragSafety.completion(flags: flags, latched: current.latched,
-                                     excluded: current.excluded || current.verified) {
+                                     excluded: current.excluded || current.verified,
+                                     modifier: current.modifier) {
         case .ignore: return
         case .adjustment:
             finishAdjustment(current, at: point)
@@ -423,26 +462,30 @@ public final class ShiftDrag {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
         if !current.latched { current.drag = ZoneDrag(originalFrame: current.frame, template: layout(screen)) }
         // Freeze the target at mouse-up. Settling may only confirm it, never change it.
+        let active = DragSafety.matches(flags, modifier: current.modifier)
         guard let placement = current.drag.drop(at: point, in: screen.visibleFrame,
-                                                modifierOnly: DragSafety.shiftOnly(flags)) else { return }
+                                                modifierOnly: active) else { return }
+        let settled = current
         let input = inputCount
         let deadline = ContinuousClock.now + DragSafety.settleLimit
         var previous: CGRect?
-        switch check(current, point: point, attempt: 0, input: input, deadline: deadline, previous: &previous) {
+        switch check(settled, point: point, attempt: 0, input: input, deadline: deadline, previous: &previous) {
         case .abort: return
-        case .drop: drop(current.window, placement)
+        case .drop: drop(settled.window, placement)
         case .wait:
+            let first = previous
             settling = Task { [weak self] in
+                var previous = first
                 for attempt in 1...DragSafety.settleAttempts {
                     try? await Task.sleep(for: DragSafety.settleInterval)
                     guard let self, !Task.isCancelled else { return }
-                    switch self.check(current, point: point, attempt: attempt, input: input,
+                    switch self.check(settled, point: point, attempt: attempt, input: input,
                                       deadline: deadline, previous: &previous) {
                     case .wait: continue
                     case .abort: return
                     case .drop:
                         self.settling = nil
-                        self.drop(current.window, placement)
+                        self.drop(settled.window, placement)
                         return
                     }
                 }
@@ -454,6 +497,7 @@ public final class ShiftDrag {
                        deadline: ContinuousClock.Instant, previous: inout CGRect?) -> DragSafety.SettleStep {
         func live() -> Bool {
             !Task.isCancelled && ContinuousClock.now < deadline && ManagedWindow.trusted && current.window.appIsFrontmost
+                && modifier() == current.modifier
                 && inputCount == input && DragSafety.canFinish(escape: escapeDown, leftDown: leftDown)
         }
         guard live(), let frame = try? current.window.frame(), frame.size == current.frame.size,
@@ -495,9 +539,10 @@ public final class ShiftDrag {
         guard ManagedWindow.trusted, let frame = try? current.window.frame(),
               DragSafety.manuallyAdjusted(from: current.frame, to: frame, anchor: current.anchor, point: point),
               stillFocused(current),
-              // AX calls can be slow, so check trust and live input last.
+              // AX calls can be slow, so check trust, the setting and live input last.
               ManagedWindow.trusted,
-              !NSEvent.modifierFlags.contains(.shift),
+              modifier() == current.modifier,
+              !DragSafety.excludesAdjustment(NSEvent.modifierFlags, escape: false, modifier: current.modifier),
               DragSafety.canFinish(escape: escapeDown, leftDown: leftDown) else { return }
         adjusted(current.window)
     }

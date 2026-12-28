@@ -20,7 +20,9 @@ Reprise must support these interactions offline, without an AI agent. Key assign
 
 **ZONE-01** During a window drag, an exact modifier match reveals numbered zones on the pointer's display. Outline exactly one destination and preview its frame, even on a shared boundary. Crossing displays replaces the preview. Dropping on a valid target with the modifier held places only the dragged window, once.
 
-**ZONE-02** For a modifier-only drag, releasing that modifier cancels the preview. In either mode, Escape cancels the drop, and dropping outside all targets has no snap effect. Ordinary dragging, text selection and file dragging remain unaffected. Removing a display during a drag dismisses the overlay and keeps the window reachable.
+Choose Shift (default), Option, Shift + Option, Control + Option or off per workspace. The menu must show the current choice with text and a check mark. Ignore Caps Lock and numeric pad flags. Reject other extra modifiers. Test direct drags with all choices and repeat with a latched layout shortcut, including when direct activation is off.
+
+**ZONE-02** For a modifier-only drag, releasing that modifier cancels the preview. In either mode, Escape cancels the drop, and dropping outside all targets has no snap effect. Ordinary dragging, text selection and file dragging remain unaffected. Changing the setting or workspace mid-drag cancels any pending placement. Escape, a layout shortcut, Shift or any observed part of the selected combination disqualifies a drag from learning. Removing a display during a drag dismisses the overlay and keeps the window reachable.
 
 **ZONE-03** Users can resize boundaries visually, name layouts and set per-display defaults. During a drag, a layout shortcut takes precedence and keeps the selected zones visible after key release until mouse-up or Escape. Outside a drag it arranges recently focused eligible windows on the active display in the active workspace. Leave surplus windows untouched and unused zones empty. Follow AI-03 for temporary overrides.
 

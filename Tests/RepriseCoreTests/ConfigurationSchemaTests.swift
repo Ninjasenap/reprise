@@ -27,7 +27,7 @@ struct ConfigurationSchemaTests {
         #expect(Set(settings.compactMap { $0["key"] as? String }) == [
             "project.name", "project.layout", "project.zones.name", "project.widths", "project.rows",
             "project.display", "project.learning", "project.highContrast", "project.previewDelay",
-            "project.tabs", "project.chat"
+            "project.dragModifier", "project.tabs", "project.chat"
         ])
         let operations = try #require(root["operations"] as? [[String: Any]])
         #expect(operations.compactMap { $0["op"] as? String } == [
@@ -86,6 +86,12 @@ struct ConfigurationSchemaTests {
         #expect(entries["project.previewDelay"]?.defaultValue == String(defaults.previewDelay))
         #expect(entries["project.highContrast"]?.defaultValue == String(defaults.highContrast))
         #expect(entries["project.highContrast"]?.allowedValues == ["true", "false"])
+        let drag = try #require(entries["project.dragModifier"])
+        #expect(drag.field == "dragModifier" && drag.scope == "project" && drag.type == "string")
+        #expect(drag.sensitivity == .projectMetadata)
+        #expect(drag.reset == .setDefaultValue)
+        #expect(drag.defaultValue == defaults.dragModifier.rawValue)
+        #expect(drag.allowedValues == ["shift", "option", "shiftOption", "controlOption", "disabled"])
         #expect(entries["project.rows"]?.allowedValues == ZoneTemplate.rowRange.map { String($0) })
         #expect(entries["project.zones.name"]?.maxCharacters == ZoneTemplate.maximumNameLength)
         #expect(entries["project.display"]?.sensitivity == .privateIdentifier)
@@ -113,7 +119,7 @@ struct ConfigurationSchemaTests {
         ]
         let optionalFields = [
             "create": ["layout"], "zones": ["display"], "clearZones": ["display"],
-            "preferences": ["learning", "highContrast", "previewDelay"], "resources": ["chat"]
+            "preferences": ["learning", "highContrast", "previewDelay", "dragModifier"], "resources": ["chat"]
         ]
         #expect(Schema.operations.map(\.op) == samples.compactMap { $0["op"] })
         for (operation, change) in zip(Schema.operations, samples) {

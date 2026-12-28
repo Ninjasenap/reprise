@@ -19,7 +19,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var modal = false
     var reviewingDialogs = false
     private let directory = URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
-    private(set) lazy var drag = ShiftDrag(layout: { [weak self] screen in
+    private(set) lazy var drag = ShiftDrag(modifier: { [weak self] in
+        self?.desktop?.active.options.dragModifier ?? .disabled
+    }, layout: { [weak self] screen in
         self?.desktop.active.template(for: screen.repriseKey) ?? .preset(.focus)
     }, allowed: { [weak self] window in
         guard let self, !self.modal, !self.dial.visible, !self.palette.visible else { return false }
@@ -35,6 +37,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do { try self.desktop.recordAdjustment(window) }
         catch { self.inform("Kunde inte spara den manuella justeringen") }
     })
+
+    #if DEBUG
+    // Exercise menu commands against an isolated catalogue without launching the application.
+    convenience init(testing desktop: Desktop) {
+        self.init()
+        self.desktop = desktop
+    }
+    #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do { desktop = try Desktop(directory: directory) }
@@ -163,12 +173,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func updateLabel() {
         notice.hide()
-        item.button?.toolTip = "Reprise · " + desktop.active.name + " · ⌃⌘K"
-        item.button?.setAccessibilityValue(desktop.active.name)
+        item?.button?.toolTip = "Reprise · " + desktop.active.name + " · ⌃⌘K"
+        item?.button?.setAccessibilityValue(desktop.active.name)
     }
 
     func inform(_ message: String) {
-        if let button = item.button { notice.show(message, from: button) }
+        if let button = item?.button { notice.show(message, from: button) }
     }
 
     func perform(_ action: () throws -> Void) {
@@ -250,7 +260,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         4 eller 6  Fyra kolumner eller sex zoner.
         Z  Ångra den senaste placeringen.
 
-        Dra ett fönster och håll Skift för att placera det i en zon. Escape avbryter. Reprise döljer kopplade fönster vid byte. Kopplingarna gäller tills du avslutar Reprise.
+        \(desktop.active.options.dragModifier.guidance) Ändra valet i menyn Layout.
+        Reprise döljer kopplade fönster vid byte. Kopplingarna gäller tills du avslutar Reprise.
         """
         if !failures.isEmpty {
             message += "\n\nUpptagna genvägar · " + failures.compactMap { HotKeys.names[$0] }.joined(separator: ", ")

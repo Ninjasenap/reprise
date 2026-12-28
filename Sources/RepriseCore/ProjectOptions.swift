@@ -1,5 +1,10 @@
 import Foundation
 
+/// The workspace's pointer gesture. Layout shortcuts remain separate commands.
+public enum ZoneModifier: String, Codable, Sendable, CaseIterable {
+    case shift, option, shiftOption, controlOption, disabled
+}
+
 /// Private state for one project. Discovery never serializes this whole value.
 public struct ProjectOptions: Equatable, Codable, Sendable {
     public static let empty = ProjectOptions()
@@ -13,9 +18,15 @@ public struct ProjectOptions: Equatable, Codable, Sendable {
     public var saved: [ZoneTemplate] = []
     public var highContrast = false
     public var previewDelay = 420
+    // Omit the default to preserve the canonical bytes of older SQLite payloads.
+    private var zoneGesture: ZoneModifier?
+    public var dragModifier: ZoneModifier {
+        get { zoneGesture ?? .shift }
+        set { zoneGesture = newValue == .shift ? nil : newValue }
+    }
 
     public func validate() throws {
-        guard learning || history == .empty,
+        guard zoneGesture != .shift, learning || history == .empty,
               byDisplay.count <= 8, saved.count <= 12, (150...1500).contains(previewDelay),
               byDisplay.keys.allSatisfy({ UUID(uuidString: $0)?.uuidString == $0 }),
               Set(saved.map { $0.name.lowercased() }).count == saved.count,

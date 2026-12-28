@@ -73,6 +73,22 @@ extension AppDelegate {
         add("Anpassa zoner…", to: layout) { owner in
             try owner.editLayout(current, for: id, key: key, displayName: displayName, displayOnly: hasOverride)
         }
+        let previous = options.dragModifier
+        let gestures = submenu("Zoner vid dragning · " + previous.label, in: layout)
+        for choice in ZoneModifier.allCases {
+            let item = add(choice.label, to: gestures) { owner in
+                guard !owner.opening, !owner.modal,
+                      owner.desktop.active.id == id, owner.desktop.active.options.dragModifier == previous
+                else { throw Desktop.Problem.changed }
+                guard choice != previous else { return }
+                owner.drag.cancel()
+                try owner.desktop.configure(id) { $0.dragModifier = choice }
+                owner.inform("Zoner vid dragning · " + choice.label)
+            }
+            item.state = choice == previous ? .on : .off
+            item.isEnabled = !opening && !modal
+            item.toolTip = choice.guidance
+        }
         layout.addItem(.separator())
 
         let defaults = submenu("Standard för arbetsytan", in: layout)
