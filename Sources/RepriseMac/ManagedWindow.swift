@@ -52,7 +52,7 @@ public final class ManagedWindow {
     package static func focused(in app: NSRunningApplication, fixture: Process?) throws -> ManagedWindow {
         guard trusted else { throw Failure.permission }
         let pid = app.processIdentifier
-        guard pid > 0, pid != ProcessInfo.processInfo.processIdentifier,
+        guard !Task.isCancelled, pid > 0, pid != ProcessInfo.processInfo.processIdentifier,
               !app.isTerminated else { throw Failure.unavailable }
         let launched = app.launchDate
         if let fixture {
@@ -61,8 +61,20 @@ public final class ManagedWindow {
         let window = ManagedWindow(app: app, pid: pid, launched: launched,
                                    element: try focusedElement(pid), fixture: fixture)
         AXUIElementSetMessagingTimeout(window.element, 0.5)
-        try window.requireStandardWindow()
-        guard try !window.minimized() else { throw Failure.unsupported }
+        do {
+            try DragFocus.requireVisible(
+                verify: window.verifyWindowOwner,
+                copy: window.copyVisibility,
+                legacy: { try Self.read($0, from: window.element) },
+                observe: { window.dock.observe(minimized: $0) }
+            )
+        } catch let failure as Failure {
+            throw failure
+        } catch DragFocus.Rejection.unsupported {
+            throw Failure.unsupported
+        } catch {
+            throw Failure.unavailable
+        }
         return window
     }
 
@@ -203,14 +215,6 @@ public final class ManagedWindow {
     /// Validate the original handle after other potentially slow checks. Never
     /// query the focused window of a different app if activation changed.
     package func stillFocused() -> Bool {
-        guard appIsFrontmost, (try? requireStandardWindow()) != nil,
-              (try? minimized()) == false, let focused = try? Self.focusedElement(pid),
-              CFEqual(element, focused) else { return false }
-        return sameProcess && appIsFrontmost
-    }
-
-    /// Keep the drag deadline available for movement checks and final focus confirmation.
-    func stillFocusedForDrag() -> Bool {
         DragFocus.check(
             frontmost: { appIsFrontmost },
             verify: verifyWindowOwner,
@@ -224,6 +228,8 @@ public final class ManagedWindow {
             }
         )
     }
+
+    func stillFocusedForDrag() -> Bool { stillFocused() }
 
     private var sameProcess: Bool {
         guard !app.isTerminated, app.processIdentifier == pid,
