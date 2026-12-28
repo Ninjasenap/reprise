@@ -88,7 +88,7 @@ extension AppDelegate {
             owner.inform(try owner.desktop.toggleBinding(front))
         }
         binding.isEnabled = front != nil
-        binding.toolTip = "Gäller bara den här arbetsytan och sparas direkt. "
+        binding.toolTip = "Gäller bara den här arbetsytan och sparas direkt. Ett fönster som lossas minimeras. "
             + "Hör fönstret också till en annan arbetsyta finns det kvar där när du lossar det här."
         let automatic = desktop.linksAutomatically
         let toggle = add("Koppla fönster automatiskt", to: menu) { owner in
@@ -99,6 +99,17 @@ extension AppDelegate {
         toggle.state = automatic ? NSControl.StateValue.on : .off
         toggle.toolTip = "Ett fönster som du tar fram och använder en kort stund kopplas till arbetsytan. "
             + "När du byter arbetsyta minimeras alla fönster som inte hör till nästa."
+        let unlinks = minimizedLinks.enabled
+        let minimizing = add("Koppla loss fönster som minimeras", to: menu) { owner in
+            owner.setUnlinksMinimized(!unlinks)
+            owner.inform(unlinks ? "Minimerade fönster behåller sin koppling."
+                : "Fönster som du minimerar kopplas loss från arbetsytan.")
+        }
+        minimizing.state = unlinks ? NSControl.StateValue.on : .off
+        minimizing.isEnabled = automatic
+        minimizing.toolTip = automatic
+            ? "Gäller bara den här arbetsytan. Ta fram fönstret här igen för att koppla det, med samma zon."
+            : "Kräver att Koppla fönster automatiskt är på."
         addReopenToggle(to: menu)
         let local = submenu("Fönster här", in: menu)
         if windows.isEmpty { add("Inga kopplade fönster", to: local) { _ in }.isEnabled = false }

@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let zonePicker = ZonePickerController()
     let contextSuggestions = ContextSuggestionService()
     let automaticLinks = AutomaticLinkService()
+    let minimizedLinks = MinimizedLinkService()
     var menuGeneration: UInt64 = 0
     var menuOpen = false
     private var wasTrusted = false
@@ -78,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return desktop.browser.dedicatedProcesses(projects: desktop.book.projects.map(\.id))
         }
         startAutomaticLinks()
+        startMinimizedLinks()
         // Records which Edge processes were already running.
         _ = profileController
         editMenu()
@@ -123,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if trusted, !wasTrusted {
             requestRestore()
             followFrontmost()
+            followLinkedApps()
         }
         wasTrusted = trusted
         if trusted { access.stopWaiting() }
@@ -168,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func quietFocus() {
         contextSuggestions.quiet()
         automaticLinks.pause()
+        minimizedLinks.pause()
     }
 
     /// May link the window that comes forward. Never switches workspace.
@@ -190,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func displaysChanged() {
         displayGeneration &+= 1
+        minimizedLinks.pause()
         contextSuggestions.clear()
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
         zonePicker.cancel()
@@ -496,6 +501,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         restoreSchedule.cancel()
         contextSuggestions.clear()
         automaticLinks.stop()
+        minimizedLinks.stop()
         zonePicker.cancel()
         palette.cancel()
         notice.hide()

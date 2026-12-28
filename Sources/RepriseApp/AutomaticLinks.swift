@@ -164,6 +164,7 @@ extension AppDelegate {
         if !value { desktop.forgetRemembered() }
         automaticLinks.pause()
         followFrontmost()
+        followLinkedApps()
     }
 
     /// Also called when access has been granted.

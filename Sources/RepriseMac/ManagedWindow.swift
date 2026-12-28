@@ -595,6 +595,7 @@ extension ManagedWindow {
     }
 
     package var applicationEnded: Bool { app.isTerminated }
+    package var application: NSRunningApplication { app }
 }
 
 // MARK: - Open windows

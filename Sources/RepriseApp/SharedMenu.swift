@@ -44,7 +44,7 @@ extension AppDelegate {
             add("Koppla loss från " + desktop.active.name, to: sharing) { owner in
                 owner.drag.cancel()
                 owner.inform(try owner.desktop.endSharingHere(front, from: source))
-            }.toolTip = front.appName + " · Fönstret lämnas öppet och finns kvar på övriga arbetsytor."
+            }.toolTip = front.appName + " · Fönstret minimeras här och finns kvar på övriga arbetsytor."
         }
 
         sharing.addItem(.separator())

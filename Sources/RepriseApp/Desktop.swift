@@ -91,6 +91,10 @@ final class Desktop {
     private var replacedZones: [(window: Window, workspace: UUID, zone: SharedZone?)] = []
     private let autoLink: AutoLink
     private let pendingLinks = AutoLinkPending<Window>()
+    private var minimizedZones = MinimizedZones<Window> { $0.same(as: $1) }
+    /// Links or focus order may have changed. Only schedules work.
+    var linksChanged: (@MainActor () -> Void)?
+    var linkedWindows: [Window] { group.linked }
     /// Receives the outcome of a save that continues after the command that started it has returned.
     var linkNotice: (@MainActor (String) -> Void)?
     var canUndo: Bool { placements.canUndo }
@@ -138,6 +142,7 @@ final class Desktop {
         let initial = try store.loadOrMigrate(names: ["Atlas", "Studio", "Analys", "Skriva", "Kod", "Arkiv"])
         book = initial.book
         revision = initial.revision
+        group.changed = { [weak self] in self?.linksChanged?() }
     }
 
     /// Detect another instance changing or retiring the project during a local review.
@@ -243,6 +248,7 @@ final class Desktop {
     private func prune() {
         group.pruneClosed(where: Window.closedCheck())
         dropped.removeAll { $0.window.applicationEnded }
+        minimizedZones.prune { $0.applicationEnded }
     }
 
     func items(display: String? = nil, refresh: Bool = true) -> [DialItem] {
@@ -364,6 +370,9 @@ final class Desktop {
             group.touch(window, in: here)
         }
         dropped.removeAll { $0.workspace == here && $0.window.same(as: window) }
+        if let zone = minimizedZones.take(window, in: here, saved: rule?.zones[here]) {
+            try group.setZone(zone, for: window, in: here)
+        }
         if let id = linkedID(of: window) { allowRestoring(id, in: here) }
     }
 
@@ -903,14 +912,42 @@ extension Desktop {
         try group.setShared(handle, with: active, true, in: owner)
     }
 
-    /// Ends the link to the active workspace only. The window stays open.
+    /// Ends the link to the active workspace only and minimizes the window. It stays open.
     private func unlinkHere(_ window: Window) throws -> String {
         let here = active
         guard try group.unlink(window, from: here.id) else { throw Problem.changed }
         placements.remove { $0.same(as: window) }
-        let siblings = try forgetLink(of: window, in: here.id)
-        return Self.unlinkedMessage(app: window.appName, here: here.name, siblings: siblings,
-                                    others: sharing(for: window) == nil ? "" : memberNames(of: window))
+        minimizedZones.forget(window, in: here.id)
+        // Save first. The window has left the workspace whatever happens next.
+        let saved = Result { try forgetLink(of: window, in: here.id) }
+        let minimized = (try? group.putAway(window, read: { try $0.minimized() },
+                                            write: { try $0.setMinimized($1) })) != nil
+        return Self.unlinkedMessage(app: window.appName, here: here.name, siblings: try saved.get(),
+                                    others: sharing(for: window) == nil ? "" : memberNames(of: window),
+                                    minimized: minimized)
+    }
+
+    /// The user has minimized a window. Ends its link to the active workspace, but unlike the link command it may
+    /// be linked here again as soon as the user brings it forward.
+    func unlinkMinimized(_ matches: (Window) -> Bool,
+                         blocked: (NSRunningApplication) -> Bool) throws -> MinimizedOutcome {
+        let here = active
+        guard linksAutomatically, let window = group.members(in: here.id).first(where: matches),
+              !blocked(window.application) else { return .ignored }
+        if let outcome = Self.minimizedOutcome(
+            of: window, in: here.id, group: group, reserved: browser.sessionOwner(of: window) != nil,
+            ended: window.applicationEnded, minimized: { try? window.minimized() },
+            hidden: { try? window.applicationHidden() }
+        ) { return outcome }
+        guard book.active == here.id else { return .ignored }
+        manualGeneration &+= 1
+        let zone = try Self.unlinkMinimized(window, from: here.id, group: group)
+        placements.remove { $0.same(as: window) }
+        if group.owner(of: window) == nil { pendingLinks.cancel(window) }
+        let siblings = try forgetLink(of: window, in: here.id, excluding: false)
+        minimizedZones.keep(zone, of: window, in: here.id, saved: savedRule(for: window)?.zones[here.id])
+        return .unlinked(Self.unlinkedMessage(app: window.appName, here: here.name, siblings: siblings,
+                                              others: sharing(for: window) == nil ? "" : memberNames(of: window)))
     }
 
     /// A menu row for one of several workspaces.
@@ -921,10 +958,12 @@ extension Desktop {
         return try unlinkHere(window)
     }
 
-    static func unlinkedMessage(app: String, here: String, siblings: Bool, others: String) -> String {
+    static func unlinkedMessage(app: String, here: String, siblings: Bool, others: String,
+                                minimized: Bool = true) -> String {
         "\(app) är inte längre kopplat till \(here)."
             + (others.isEmpty ? "" : " Det finns kvar på \(others).")
             + (siblings ? " Appens andra fönster är fortfarande kopplade här." : "")
+            + (minimized ? "" : " Fönstret kunde inte minimeras.")
     }
 
     /// Every blocking check before a window may appear in more workspaces.
@@ -972,6 +1011,7 @@ extension Desktop {
             return ""
         }
         dropped.removeAll { $0.workspace == target && $0.window.same(as: window) }
+        minimizedZones.forget(window, in: target)
         if let id = process(of: window)?.bundleIdentifier { allowRestoring(id, in: target) }
         return startSavingLink(of: window)
     }
@@ -1086,9 +1126,10 @@ extension Desktop {
 extension Desktop {
     /// The window has already left the workspace. Neither focus nor a saved link brings it back there. The app's
     /// saved link stays if another of its windows is still linked there, and then the result is true.
+    /// Without `excluding`, the window may be linked there again by coming forward.
     @discardableResult
-    private func forgetLink(of window: Window, in workspace: UUID) throws -> Bool {
-        dropped.append((window, workspace))
+    private func forgetLink(of window: Window, in workspace: UUID, excluding: Bool = true) throws -> Bool {
+        if excluding { dropped.append((window, workspace)) }
         // A project's own Edge window says nothing about the ordinary Edge, in either direction.
         guard browser.sessionOwner(of: window) == nil else { return false }
         guard !group.linked.contains(where: {
@@ -1096,10 +1137,10 @@ extension Desktop {
                 && browser.sessionOwner(of: $0) == nil
         }) else { return true }
         guard let id = process(of: window)?.bundleIdentifier else { throw AutoLinkFailure.notRemoved }
-        removedLinks[workspace, default: []].insert(id.lowercased())
+        if excluding { removedLinks[workspace, default: []].insert(id.lowercased()) }
         // Unsupported apps are never saved, so an unreadable list does not concern them.
         if LinkPolicy.allows(id) {
-            do { try autoLink.remove(id, from: workspace, excluding: true) }
+            do { try autoLink.remove(id, from: workspace, excluding: excluding) }
             catch { throw AutoLinkFailure.notRemoved }
         }
         return false

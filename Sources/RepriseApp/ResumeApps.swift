@@ -343,8 +343,10 @@ extension AppDelegate {
                       wanted: wanted, prepare: { [weak self] in try self?.browserLaunch($0, in: project) }, link: { [weak self] app, process in
             guard let self else { return false }
             self.automaticLinks.reopened.opened(process.processIdentifier)
+            self.minimizedLinks.pause()
             let linked = await self.linkReopened(app, process: process, home: project, saved: saved) { wanted(app) }
             self.automaticLinks.reopened.finished(process.processIdentifier, linked: linked)
+            self.minimizedLinks.pause()
             // The app has no usable window yet, or the user has linked it. A saved link still applies later.
             if !linked { self.requestRestore(after: .milliseconds(1500)) }
             return linked

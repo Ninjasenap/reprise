@@ -57,7 +57,9 @@ public final class WindowGroup<Handle: AnyObject> {
 
     // Changes of ownership also write entries through touch. A transition
     // can change the active workspace without moving a single entry.
-    private var focusRevision: UInt64 = 0
+    private var focusRevision: UInt64 = 0 { didSet { changed?() } }
+    /// Called while links or focus order change, so it must only schedule work.
+    package var changed: (() -> Void)?
     private var entries: [Entry] = [] { didSet { focusRevision &+= 1 } }
     private var switching = false { didSet { focusRevision &+= 1 } }
     private var newest = 0
@@ -211,6 +213,40 @@ public final class WindowGroup<Handle: AnyObject> {
             entries.removeAll { $0 === entry }
         }
         return true
+    }
+
+    /// Minimizes a window whose link to the active workspace has just ended. If it is linked elsewhere, Reprise
+    /// has to show it there again. Otherwise it is the user's own window in the Dock.
+    package func putAway(_ handle: Handle, read: (Handle) throws -> Bool, write: (Handle, Bool) throws -> Void) throws {
+        guard !switching else { throw Failure.busy }
+        guard let entry = entries.first(where: { $0.handle === handle }) else {
+            try write(handle, true)
+            guard try read(handle) else { throw Failure.unconfirmedWrite }
+            return
+        }
+        switching = true
+        defer { switching = false }
+        if try !read(handle) {
+            entry.state = .uncertain
+            var pendingHide = true
+            do {
+                try write(handle, true)
+                pendingHide = false
+                guard try read(handle) else { throw Failure.unconfirmedWrite }
+            } catch {
+                recover(entry, to: false, pendingHide: pendingHide, read: read, write: write)
+                throw error
+            }
+        }
+        entry.state = .owned
+    }
+
+    /// The user minimized this window, which ended its link to one workspace. Any other linked workspace still
+    /// shows it. The caller has just read that it is minimized.
+    package func claimMinimized(_ handle: Handle) {
+        guard !switching, let entry = entries.first(where: { $0.handle === handle }),
+              entry.workspace != nil, !entry.pinned, entry.state == .unowned else { return }
+        entry.state = .owned
     }
 
     public func bind(_ window: Handle, to id: UUID) {
