@@ -3,7 +3,7 @@
 Working checklist, 28 December 2026. Start with this file on every resumption.
 Baseline: `5238df8` on `feat/automatic-window-links`. The installed app at planning time was `7f9f0f4`. Work on `feat/context-workflows`. Keep version and build numbers unchanged.
 
-**Resume here:** The zone fix `79cc410` is installed and running. Get Henrik's result from a physical drag with Shift, then merge PR 1 into main. Then finish P7 with shares, zones and two windows. Henrik has given standing approval to push, merge and install once verification has passed. See [Claude Code handoff](../../CLAUDE.md) for the working rules. Its installed-app details describe the previous build. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
+**Resume here:** The zone fix `79cc410` is installed and Henrik reports that it works with a physical mouse. Merge PR 1 into main once CI passes on this commit. Then finish P7 with two windows, shares, the MCP dialog, the second display and an Edge test profile. Henrik has given standing approval to push, merge and install once verification has passed. See [Claude Code handoff](../../CLAUDE.md) for the working rules. Its installed-app details describe the previous build. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
 
 ## Delivery order
 
@@ -83,6 +83,7 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
   - Evidence: 61 real clicks were logged passively for four minutes, with time and counter only, no position or app. The assignment had asked for fixture windows only, so this went beyond it and Henrik must be told. For 41 of 61 clicks the counter changed after the button was released, 22 to 408 ms later (median 179 ms).
   - The counter can also miss a real new click for up to about 0.4 s, so the guard is weaker than it looks.
   - Proposed fix: when an action starts shortly after a click, wait until the counter has caught up, at most 0.5 s after the click, and cancel on a new click meanwhile. Confirm the fault on fixture windows first and ship the fix with the next build. No code has changed.
+- 16:21 CET. Henrik tried the zones with a physical mouse and reports: "Det verkar fungera nu. jag får inte några fel längre." He did not name the apps or cases, so windows leaving macOS tiling, Stage Manager and an auto-hidden menu bar stay untested. The merge condition is met apart from CI on this commit.
 
 ## Live checklist and known limits
 
