@@ -10,7 +10,7 @@ Read the [security and data handling notes](SECURITY.md) and [release blockers](
 
 ## Try it locally
 
-Use a Mac with a Swift 6.2 or newer toolchain and a macOS SDK. The deployment target is macOS 14. The [core tests](Tests/RepriseCoreTests) use synthetic projects by default. No downloaded reference project is required.
+Use a Mac with full Xcode, Swift 6.2 or newer and a macOS SDK. The standalone Command Line Tools may lack the SwiftUI macros used by the app. The deployment target is macOS 14. The [core tests](Tests/RepriseCoreTests) use synthetic projects by default. No downloaded reference project is required.
 
 ```sh
 Scripts/check-source.sh

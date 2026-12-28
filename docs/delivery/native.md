@@ -175,7 +175,7 @@ Each UTF-8 input line must contain one object of at most 32768 bytes, excluding 
 
 ## Local build
 
-Use a Swift 6.2 or newer toolchain on macOS with the macOS SDK. Run these commands from the repository root. An Xcode installation can be selected by setting `DEVELOPER_DIR` just for these commands.
+Use full Xcode with Swift 6.2 or newer and the macOS SDK. Run these commands from the repository root. The standalone Command Line Tools can lack the SwiftUI macro plug-in required by the layout editor. If the compiler reports a missing `SwiftUIMacros.StateMacro`, select your full Xcode installation for the build. For example, run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer Scripts/check-source.sh`. Adjust the path to your copy of Xcode. This leaves the system selection unchanged.
 
 ```sh
 Scripts/check-source.sh
