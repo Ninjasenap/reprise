@@ -57,6 +57,7 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
 - 13:20 CET. `Scripts/check-source.sh` passed on a clean `27b2654` worktree, and its release package verified (CDHash `b6a37f7c…d5ce`). Do not install that package for P7: the installed app is a debug build, and only debug builds contain `--check-access` and the other live checks. A debug candidate from the same revision is being prepared.
 - That run skipped five tests, not one, because the script never supplied the MCP helper. All four missing tests passed when run separately. The script now builds the helper and passes its path. This change is awaiting CI.
 - Preflight for the swap: one running instance, zero saved rules, zero launch approvals, installed app unchanged. Live session links cannot be read from outside the app. The swap waits for Henrik.
+- 13:22 CET. Debug candidate ready and not installed: `.local/candidate-debug-27b2654/Reprise.app`, built from `27b2654`, CDHash `d86854b506de819278b577ac177d9c60d609ae4b`, version and build unchanged. The strict signature check passed and the live check modes are present. The local script `.local/swap-reprise.sh` handles preflight, swap, access check, start and rollback. Swap and rollback passed on copies only. Quitting the real app, the access check and the restart are untested. Expect a new Accessibility approval by Henrik.
 
 ## Live checklist and known limits
 
