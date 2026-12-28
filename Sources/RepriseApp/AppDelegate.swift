@@ -214,9 +214,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         zonePicker.cancel()
         palette.cancel()
         drag.cancel()
+        let timing = SwitchTiming()
         let input = PlacementInput.capture()
-        desktop.rememberFocus()
-        let raised = try desktop.select(id, input: input)
+        timing.measure(.preparation) { desktop.rememberFocus() }
+        let raised = try desktop.select(id, input: input, timing: timing)
         if let pending = resourceOpening.id { resourceOpening.cancel(pending) }
         updateLabel()
         if !raised { inform("Arbetsytan byttes. Kontrollera fönsterfokus.") }

@@ -369,16 +369,17 @@ final class Desktop {
         group.touch(window)
     }
 
-    func select(_ id: UUID, input: PlacementInput? = nil) throws -> Bool {
+    func select(_ id: UUID, input: PlacementInput? = nil, timing: SwitchTiming = SwitchTiming()) throws -> Bool {
         var next = book
         try next.select(id)
-        return try transition(next, input: input)
+        return try transition(next, input: input, timing: timing)
     }
 
     // Keep only aggregate timing for the latest attempted workspace change.
-    private func transition(_ next: ProjectBook, input: PlacementInput? = nil) throws -> Bool {
+    private func transition(
+        _ next: ProjectBook, input: PlacementInput? = nil, timing: SwitchTiming = SwitchTiming()
+    ) throws -> Bool {
         let changed = next.active != book.active
-        let timing = SwitchTiming()
         do {
             let focused = try performTransition(next, timing: timing, input: input ?? .capture())
             if changed { lastSwitch = timing.report(focused ? .completed : .focusFailed) }
@@ -393,7 +394,7 @@ final class Desktop {
 
     // Saving is the commit point. Failure to raise a window afterwards does not undo a switch.
     private func performTransition(_ next: ProjectBook, timing: SwitchTiming, input: PlacementInput) throws -> Bool {
-        prune()
+        timing.measure(.preparation) { prune() }
         if !group.all.isEmpty && !Window.trusted { throw Problem.noPermission }
         let previous = book.active
         try visibility.transition(group: group, from: previous, to: next.active, timing: timing) { excluded in
@@ -493,7 +494,8 @@ final class Desktop {
         return NSScreen.screens.first { $0.frame.contains(center) }
     }
 
-    func arrange(on display: NSScreen, template: ZoneTemplate) throws -> String {
+    func arrange(on display: NSScreen, template: ZoneTemplate, input: PlacementInput = .capture()) throws -> String {
+        guard input.unchanged else { throw Problem.changed }
         prune()
         rememberFocus()
         let area = display.visibleFrame
@@ -506,8 +508,9 @@ final class Desktop {
             frames[ObjectIdentifier(window)] = frame
             return true
         }
+        guard input.unchanged else { throw Problem.changed }
         guard !current.isEmpty, zones.count == order.indices.count else { throw Problem.noGroup }
-        try apply(zip(current, order.indices).map { ($0, zones[$1]) }) { window, prior in
+        try apply(zip(current, order.indices).map { ($0, zones[$1]) }, input: input) { window, prior in
             // A later frame read must not silently adopt a manual move to another display.
             guard frames[ObjectIdentifier(window)] == prior, NSScreen.screens.contains(display),
                   display.visibleFrame == area else { throw Problem.changed }
@@ -516,9 +519,9 @@ final class Desktop {
     }
 
     private func apply(_ targets: [(Window, CGRect)], dragStart: CGRect? = nil,
+                       input: PlacementInput = .capture(),
                        verify: (Window, CGRect) throws -> Void = { _, _ in }) throws {
         manualGeneration &+= 1
-        let input = PlacementInput.capture()
         do {
             try placements.apply(targets, dragStart: dragStart, allowed: allowed,
                                  reachable: reachable, canWrite: { Window.trusted && input.unchanged },

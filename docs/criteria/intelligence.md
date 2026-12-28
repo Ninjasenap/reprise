@@ -25,6 +25,8 @@ For Edge, distinguish a new process, first delivery to an open session, reuse af
 
 **AI-05** Manual movement takes priority over an active placement. Cancellation stops pending actions. Undo restores previous frames, focus and workspace where possible, preserves subsequent edits and reports exceptions. Leave new documents open. Recall never quits apps, discards work or sends messages.
 
+Capture input when the final recall is approved. A new approval to omit an unavailable document starts a fresh interval. Keep the approved click count through switching, enumeration, placement and any rollback. A completed click, drag or manual move before placement must suppress the automatic arrangement while keeping the selected resource steps and their results. Test immediate and delayed placement, a change during the first frame read and separate reporting of partial writes.
+
 **AI-06** With learning enabled, suggest preferences from repeated manual adjustments within the same scope. Show the pattern and scope before asking for approval. Dismissal changes nothing. Users can inspect and erase local observations and preferences or disable learning. Only count completed manual adjustments. Ignore uncertain events. Exclude screenshots, titles, text, URLs, keystrokes and secrets from learning and logs.
 
 List the latest widths per group and show each visit in chronological order without exposing stored identifiers. Deleting a group requires an explicit action on that exact snapshot. It must leave the other groups, layouts and projects intact. Recheck the project, visit, display generation and stored catalogue before any edit.

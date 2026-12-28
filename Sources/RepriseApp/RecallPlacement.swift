@@ -1,4 +1,5 @@
 import RepriseCore
+import RepriseMac
 
 /// Resolves which layout a recall would use and where that choice came from.
 /// Holds values only, so it can be tested without screens or windows.
@@ -52,8 +53,24 @@ struct RecallPlacement: Equatable, Sendable {
         let monitoring: Bool
         let buttonDown: Bool
 
-        func permitsPlacement(after preview: Self) -> Bool {
-            monitoring && !buttonDown && self == preview
+        func permitsPlacement(after preview: Self, delayed: Bool = true) -> Bool {
+            (!delayed || monitoring) && !buttonDown && self == preview
+        }
+    }
+
+    /// Only arrangement depends on uninterrupted input. Resource choices keep their own approval.
+    struct Approval {
+        let input: PlacementInput
+        let context: Context
+
+        @MainActor
+        func arrange(in current: Context, delayed: Bool,
+                     unchanged: @MainActor (PlacementInput) -> Bool = { $0.unchanged },
+                     perform: (PlacementInput) throws -> String) throws -> String? {
+            guard current.permitsPlacement(after: context, delayed: delayed), unchanged(input) else { return nil }
+            do { return try perform(input) }
+            // A click during window enumeration also skips placement. Preserve partial-write errors.
+            catch Desktop.Problem.changed where !unchanged(input) { return nil }
         }
     }
 

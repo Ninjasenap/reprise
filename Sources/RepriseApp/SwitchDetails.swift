@@ -13,17 +13,19 @@ extension SwitchReport {
 
     var details: String {
         // Subtract exact durations first so rounding errors do not accumulate.
-        let overhead = max(.zero, total - applications - dock - storage - focus)
+        let overhead = max(.zero, total - preparation - applications - dock - storage - focus)
         var text = """
         \(status)
 
         Totalt · \(totalTime)
+        Förberedelser · \(Self.format(preparation))
         Visa och dölja appar · \(Self.format(applications))
         Enskilda fönster via Dock · \(Self.format(dock))
         Lagring · \(Self.format(storage))
         Fokus · \(Self.format(focus))
         Övrigt · \(Self.format(overhead))
 
+        Inför bytet tar Reprise bort stängda fönster ur listan och kontrollerar vid behov fokus. \
         Tiden för appar omfattar slutkontroller och eventuell återställning. \
         Tiden för Dock omfattar läsning, ändring och bekräftelse.
 

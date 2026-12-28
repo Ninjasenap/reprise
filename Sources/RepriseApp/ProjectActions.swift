@@ -86,10 +86,12 @@ extension AppDelegate {
         }
         let key = screen.repriseKey
         let area = screen.visibleFrame
-        let decision = try withDialogSequence {
+        let reviewed = try withDialogSequence {
             try decideRecall(choices, screen: screen, generation: generation, expected: expected)
+                .map { ($0, placementApproval()) }
         }
-        guard let decision else { return }
+        guard let (decision, initialApproval) = reviewed else { return }
+        var approval = initialApproval
         func sameDisplay() -> Bool {
             displayGeneration == generation && NSScreen.screens.contains(screen)
                 && screen.repriseKey == key && screen.visibleFrame == area
@@ -106,12 +108,16 @@ extension AppDelegate {
             if remaining.hasWeb { details.append(ResourceRecall.describe(remaining, mode: decision.browser?.mode)) }
             if decision.layout != nil { details.append(decision.placement.summary + " · " + screen.localizedName) }
             let name = ConfigurationReview.quotedName(decision.target.project.name)
-            return prompt("Ta fram \(name) utan dokumentet?", message: reason,
-                          button: "Fortsätt utan dokumentet", cancel: true,
-                          document: details.joined(separator: "\n\n")) != nil
+            return withDialogSequence {
+                guard prompt("Ta fram \(name) utan dokumentet?", message: reason,
+                             button: "Fortsätt utan dokumentet", cancel: true,
+                             document: details.joined(separator: "\n\n")) != nil else { return false }
+                approval = placementApproval()
+                return true
+            }
         })
         guard let checked else { return }
-        try executeRecall(decision, resources: checked, screen: screen, sameDisplay: sameDisplay)
+        try executeRecall(decision, resources: checked, screen: screen, approval: approval, sameDisplay: sameDisplay)
     }
 
     private struct RecallDecision {
@@ -155,18 +161,22 @@ extension AppDelegate {
     }
 
     private func executeRecall(_ decision: RecallDecision, resources: ProjectResources, screen: NSScreen,
+                               approval: RecallPlacement.Approval,
                                sameDisplay: @escaping @MainActor () -> Bool) throws {
         let target = decision.target
         let placement = decision.placement
         let layout = decision.layout
+        let skipped = "Placeringen hoppades över för att skydda dina ändringar."
         if (resources.hasContent || layout != nil) && !ManagedWindow.trusted { throw Desktop.Problem.noPermission }
         if let preview = decision.browser { try desktop.browser.validate(preview, project: target.id) }
         try switchTo(target.id)
         guard resources.hasContent else {
             if let layout, !target.apps.isEmpty {
-                guard sameDisplay(), NSEvent.pressedMouseButtons & 1 == 0 else { throw Desktop.Problem.changed }
-                let result = try desktop.arrange(on: screen, template: layout)
-                inform(placement.summary + ". " + result)
+                guard sameDisplay() else { throw Desktop.Problem.changed }
+                let result = try approval.arrange(in: placementContext(), delayed: false) { input in
+                    try desktop.arrange(on: screen, template: layout, input: input)
+                }
+                inform(result.map { placement.summary + ". " + $0 } ?? skipped)
             } else if layout != nil || decision.missingWindows {
                 inform("Inga kopplade fönster att ordna. Koppla med Hyper + W.")
             }
@@ -174,7 +184,6 @@ extension AppDelegate {
         }
         let visit = desktop.visit
         let revision = desktop.revision
-        let preview = placementContext()
         resourceOpening.start { [weak self] in
             guard let self else { return }
             let valid: @MainActor () -> Bool = {
@@ -187,14 +196,12 @@ extension AppDelegate {
                                                           desktop: desktop, stillCurrent: valid)
                 guard valid() else { throw Desktop.Problem.changed }
                 if let layout {
-                    guard placementContext().permitsPlacement(after: preview) else {
-                        inform("Placeringen hoppades över för att skydda dina ändringar. " + status)
-                        return
-                    }
                     do {
                         try desktop.confirmCatalogue()
-                        let result = try desktop.arrange(on: screen, template: layout)
-                        inform(placement.summary + ". " + result + " " + status)
+                        let result = try approval.arrange(in: placementContext(), delayed: true) { input in
+                            try desktop.arrange(on: screen, template: layout, input: input)
+                        }
+                        inform((result.map { placement.summary + ". " + $0 } ?? skipped) + " " + status)
                     } catch {
                         _ = prompt("Kontrollera fönstrens placering",
                                    message: placement.failure(after: status, error: error), button: "OK")
@@ -206,6 +213,10 @@ extension AppDelegate {
                 _ = prompt("Kontrollera projektets resurser", message: detail, button: "OK")
             }
         }
+    }
+
+    private func placementApproval() -> RecallPlacement.Approval {
+        .init(input: .capture(), context: placementContext())
     }
 
     private func placementContext() -> RecallPlacement.Context {

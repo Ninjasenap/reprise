@@ -7,6 +7,7 @@ struct SwitchReport: Equatable, Sendable {
 
     let outcome: Outcome
     let total: Duration
+    private(set) var preparation: Duration = .zero
     let applications: Duration
     let dock: Duration
     let storage: Duration
@@ -17,7 +18,7 @@ struct SwitchReport: Equatable, Sendable {
 @MainActor
 final class SwitchTiming {
     enum Stage {
-        case applications, dock, storage, focus
+        case preparation, applications, dock, storage, focus
     }
 
     private let now: () -> ContinuousClock.Instant
@@ -52,6 +53,7 @@ final class SwitchTiming {
         SwitchReport(
             outcome: outcome,
             total: start.duration(to: now()),
+            preparation: durations[.preparation, default: .zero],
             applications: durations[.applications, default: .zero],
             dock: durations[.dock, default: .zero],
             storage: durations[.storage, default: .zero],
