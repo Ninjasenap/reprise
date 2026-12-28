@@ -3,7 +3,7 @@
 Working checklist, 28 December 2026. Start with this file on every resumption.
 Baseline: `5238df8` on `feat/automatic-window-links`. The installed app at planning time was `7f9f0f4`. Work on `feat/context-workflows`. Keep version and build numbers unchanged.
 
-**Resume here:** Install one candidate containing the surface fix after Henrik approves the swap (13:17 entry), then repeat P7 live persistence and detach. See [Claude Code handoff](../../CLAUDE.md). Start the installed 8bc43f0 normally if stopped. Standalone access and fixture checks passed. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
+**Resume here:** The debug build of `27b2654` is installed and waits for a renewed Accessibility approval (13:33 entry). Then repeat the standalone checks and P7 live persistence and detach. See [Claude Code handoff](../../CLAUDE.md) for the working rules. Its installed-app details describe the previous build. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
 
 ## Delivery order
 
@@ -58,6 +58,7 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
 - That run skipped five tests, not one, because the script never supplied the MCP helper. All four missing tests passed when run separately. The script now builds the helper and passes its path. This change is awaiting CI.
 - Preflight for the swap: one running instance, zero saved rules, zero launch approvals, installed app unchanged. Live session links cannot be read from outside the app. The swap waits for Henrik.
 - 13:22 CET. Debug candidate ready and not installed: `.local/candidate-debug-27b2654/Reprise.app`, built from `27b2654`, CDHash `d86854b506de819278b577ac177d9c60d609ae4b`, version and build unchanged. The strict signature check passed and the live check modes are present. The local script `.local/swap-reprise.sh` handles preflight, swap, access check, start and rollback. Swap and rollback passed on copies only. Quitting the real app, the access check and the restart are untested. Expect a new Accessibility approval by Henrik.
+- 13:33 CET. Henrik approved the swap. Reprise quit normally and the debug candidate is installed (CDHash `d86854b5…ae4b`, strict signature valid). The previous app is retained at `.local/swap-debug-27b2654/previous/Reprise.app`. The standalone access check was denied, as after the previous swap. Reprise is stopped until Henrik renews Accessibility. Then rerun the access check and the four standalone checks, start normally and repeat the link test.
 
 ## Live checklist and known limits
 
