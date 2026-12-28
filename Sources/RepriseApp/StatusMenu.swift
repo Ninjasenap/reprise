@@ -143,6 +143,18 @@ extension AppDelegate {
         menu.addItem(.separator())
         let ai = submenu("Konfigurera med AI", in: menu)
         let display = ConfigurationDisplay.capture(screenBeforeMenu, generation: displayGeneration)
+        let export = display.flatMap {
+            LayoutPreviewExport(project: desktop.active.id, revision: desktop.revision,
+                                visit: desktop.visit, display: $0)
+        }
+        let copy = add("Kopiera layoutunderlag…", to: ai) { owner in
+            guard let export else { throw Desktop.Problem.displayChanged }
+            try owner.copyLayoutPreview(export)
+        }
+        copy.isEnabled = export != nil
+        copy.toolTip = export == nil
+            ? "Reprise kunde inte bekräfta en skärm för förhandsvisning."
+            : "Granska ett exempel för MCP eller kommandoraden med arbetsytans ID och skärmens mått."
         add("Kopiera underlag för aktiv arbetsyta…", to: ai) { try $0.copyConfiguration(.active) }
         add("Granska förslag för aktiv arbetsyta…", to: ai) { try $0.reviewConfiguration(.active, display: display) }
         let all = submenu("Alla arbetsytor", in: ai)

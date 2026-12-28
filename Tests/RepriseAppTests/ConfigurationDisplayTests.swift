@@ -56,6 +56,18 @@ import Testing
         for current in changed { #expect(!target.matches([current])) }
     }
 
+    @Test func rejectsReversedRectanglesOnEitherSideOfTheReview() {
+        let id = UUID()
+        let target = display(id: id)
+        let reversedFrame = CGRect(x: 5120, y: 0, width: -5120, height: 1440)
+        let reversedArea = CGRect(x: 0, y: 1440, width: 5120, height: -1415)
+        for screen in [display(id: id, frame: reversedFrame), display(id: id, area: reversedArea)] {
+            #expect(!target.matches([screen]))
+            #expect(!screen.matches([target]))
+            #expect(!screen.matches([screen]))
+        }
+    }
+
     @Test func rejectsInvalidGeometryEvenWhenEqual() {
         let invalid = [
             display(id: UUID(), area: .zero),

@@ -48,10 +48,14 @@ extension AppDelegate {
                      button: "Kopiera", cancel: true, document: text) != nil else { return }
         guard desktop.visit == visit, desktop.revision == revision else { throw Desktop.Problem.changed }
         try desktop.confirmCatalogue()
+        try copyApprovedText(text)
+        inform("Kopierat · Lägg till din fråga hos din AI")
+    }
+
+    func copyApprovedText(_ text: String) throws {
         let board = NSPasteboard.general
         board.clearContents()
         guard board.setString(text, forType: .string) else { throw Desktop.Problem.clipboard }
-        inform("Kopierat · Lägg till din fråga hos din AI")
     }
 
     func reviewConfiguration(_ scope: ConfigurationScope, display: ConfigurationDisplay?) throws {

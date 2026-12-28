@@ -12,8 +12,19 @@ struct ConfigurationDisplay: Equatable {
 
     func matches(_ connected: [Self]) -> Bool {
         let sameID = connected.filter { $0.id == id }
-        return sameID.count == 1 && sameID[0] == self &&
-            !area.isEmpty && !frame.isInfinite && frame.contains(area)
+        guard sameID.count == 1, let current = sameID.first else { return false }
+        // CGRect can compare equal after normalizing a negative width or height.
+        return Self.valid(frame) && Self.valid(area) && Self.valid(current.frame)
+            && Self.valid(current.area) && current == self && frame.contains(area)
+    }
+
+    private static func valid(_ rect: CGRect) -> Bool {
+        func axis(_ origin: CGFloat, _ length: CGFloat) -> Bool {
+            let end = origin + length
+            return length > 0 && length.isFinite
+                && origin.isFinite && end.isFinite && origin.ulp <= 1 && end.ulp <= 1 && end > origin
+        }
+        return axis(rect.origin.x, rect.size.width) && axis(rect.origin.y, rect.size.height)
     }
 
     @MainActor

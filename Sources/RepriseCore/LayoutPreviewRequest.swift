@@ -1,5 +1,11 @@
 import Foundation
 
+/// Shared by the offline MCP process and app exports aimed at JSON clients.
+/// The CLI alone can carry the full positive Int64 range.
+package enum MCPBounds {
+    package static let maxSafeInteger: Int64 = 9_007_199_254_740_991
+}
+
 /// A validated offline layout preview request for one project.
 package struct LayoutPreviewRequest: Equatable, Sendable {
     package static let maxBytes = 4096

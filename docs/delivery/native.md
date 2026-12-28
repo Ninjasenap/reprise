@@ -131,6 +131,8 @@ Proposals cannot remove the active workspace or a workspace with linked windows.
 
 ### Offline layout planning
 
+For a ready-to-use request, open **Konfigurera med AI** and **Kopiera layoutunderlag…**. Check the workspace and display locally, then review the six JSON fields. **Kopiera** copies only the workspace ID, revision, usable width and height in points, format version and an example command for 26/37/37 on the current display. Clipboard tools may retain these values. The app makes no automatic handoff. You can change the command before passing the object to the CLI or the local MCP tool. Recheck the target display when importing the proposal. The request contains no display ID.
+
 The CLI can turn a local layout command into proposed configuration JSON and numbered zone geometry. It reads a single UTF-8 JSON object from standard input until EOF. This preview uses only the supplied fields. It neither looks up a project nor checks the revision against an installed catalogue.
 
 ```sh

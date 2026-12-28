@@ -1,12 +1,13 @@
 import CoreFoundation
 import Foundation
+import RepriseCore
 
 /// One bounded JSON-RPC session. Only protocol state and request IDs survive between lines.
 struct OfflineSession {
     private static let protocolVersion = "2025-11-25"
     private static let maxRetainedIDs = 1024
     private static let maxIDBytes = 128
-    static let maxSafeInteger: Int64 = 9_007_199_254_740_991
+    static let maxSafeInteger = MCPBounds.maxSafeInteger
 
     private enum Phase { case new, initializing, ready }
 
