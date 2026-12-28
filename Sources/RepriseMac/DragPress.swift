@@ -1,105 +1,67 @@
 import AppKit
 import RepriseCore
 
-/// Short-lived input evidence. The event number pairs down with up, while the
-/// global press counter also catches clicks whose monitor callback is delayed.
+/// Short-lived input evidence. The event number pairs down with up.
 struct DragPress {
-    // Two queued presses can observe the same global input counter. Keep a
-    // separate lifetime for each down callback, including reentrant callbacks.
+    /// A repeated click must be recent. Its callback may otherwise belong to an earlier press.
+    static let freshness: TimeInterval = 0.1
+
+    /// The system press counter can trail a press by this long. Measured on macOS 27.4 at 70 to 430 ms.
+    static let counterDelay: TimeInterval = 0.5
+
+    // A separate lifetime for each down callback, including reentrant callbacks.
     let id = UUID()
-    let input: UInt32
+    private let counter: UInt32
+    /// An earlier press was so recent that the counter may still owe it too.
+    private let follows: Bool
     let number: Int64
     let timestamp: TimeInterval
     let anchor: CGPoint
     let repeated: Bool
     private var observedDrag = false
 
-    init?(clickCount: Int, input: UInt32, number: Int64, timestamp: TimeInterval,
-          now: TimeInterval, anchor: CGPoint) {
+    init?(clickCount: Int, counter: UInt32, number: Int64, timestamp: TimeInterval,
+          now: TimeInterval, anchor: CGPoint, previous: TimeInterval? = nil) {
         guard clickCount > 0, timestamp.isFinite, now.isFinite, timestamp <= now,
-              clickCount == 1 || now - timestamp < FocusRecovery.duration else { return nil }
-        self.input = input
+              clickCount == 1 || now - timestamp < Self.freshness else { return nil }
+        self.counter = counter
         self.number = number
         self.timestamp = timestamp
         self.anchor = anchor
+        follows = previous.map { timestamp - $0 < Self.counterDelay } ?? false
         repeated = clickCount > 1
-    }
-
-    func canProbe(flags: NSEvent.ModifierFlags, modifier: ZoneModifier) -> Bool {
-        !repeated || DragSafety.matches(flags, modifier: modifier)
     }
 
     func excludesAdjustment(flags: NSEvent.ModifierFlags, modifier: ZoneModifier) -> Bool {
         repeated || DragSafety.excludesAdjustment(flags, escape: false, modifier: modifier)
     }
 
-    func matches(time: TimeInterval, current: UInt32) -> Bool {
-        current == input && time.isFinite && time >= timestamp
+    func matches(time: TimeInterval) -> Bool {
+        time.isFinite && time >= timestamp
     }
 
-    func canRelease(number: Int64, time: TimeInterval, current: UInt32) -> Bool {
-        number == self.number && matches(time: time, current: current)
+    func canRelease(number: Int64, time: TimeInterval) -> Bool {
+        number == self.number && matches(time: time)
+    }
+
+    /// True while the counter may still be about to report this press or the one just before it.
+    func awaitsCounter(_ current: UInt32, now: TimeInterval) -> Bool {
+        (current == counter || follows) && now >= timestamp && now - timestamp < Self.counterDelay
     }
 
     /// Keep a tiny drag eligible for a shortcut, but never let it prove movement.
     mutating func moved(event: CGPoint?, live: CGPoint) -> Bool {
         observedDrag = true
         guard let event else { return true } // No event position to prove jitter.
-        return !FocusRecovery.near(anchor, event) || !FocusRecovery.near(anchor, live)
+        return !Self.near(anchor, event) || !Self.near(anchor, live)
+    }
+
+    private static func near(_ anchor: CGPoint, _ point: CGPoint) -> Bool {
+        hypot(point.x - anchor.x, point.y - anchor.y) <= 1
     }
 
     /// A shortcut can arrive before the first queued drag notification.
     func canRequest(at live: CGPoint) -> Bool {
-        observedDrag || !FocusRecovery.near(anchor, live)
-    }
-}
-
-/// Bounded focus re-check for one press. Closes permanently on motion, timeout or cancellation.
-struct FocusRecovery {
-    struct Input { var now: TimeInterval, pointer: CGPoint, leftDown: Bool, escape: Bool }
-    static let duration: TimeInterval = 0.1
-    static let interval: TimeInterval = 0.03
-
-    let anchor: CGPoint
-    let startedAt: TimeInterval
-    var excluded = false
-    private(set) var open = true
-    private var nextProbe: TimeInterval
-
-    init(anchor: CGPoint, startedAt: TimeInterval, excluded: Bool = false) {
-        self.anchor = anchor
-        self.startedAt = startedAt
-        self.excluded = excluded
-        // Try the first display tick, then throttle further retries.
-        nextProbe = startedAt + 1.0 / 60
-    }
-
-    static func near(_ anchor: CGPoint, _ point: CGPoint) -> Bool {
-        hypot(point.x - anchor.x, point.y - anchor.y) <= 1
-    }
-
-    @discardableResult
-    mutating func valid(_ input: Input) -> Bool {
-        open = open && input.leftDown && !input.escape && input.now >= startedAt
-            && input.now - startedAt < Self.duration
-            && Self.near(anchor, input.pointer)
-        return open
-    }
-
-    mutating func due(_ input: Input, enabled: Bool = true) -> Bool {
-        guard valid(input), enabled, input.now >= nextProbe else { return false }
-        nextProbe = input.now + Self.interval
-        return true
-    }
-
-    /// Returns a frame only for a new window. `live` runs after the slow frame read.
-    mutating func acquire<W>(_ found: W, replacing current: W?, same: (W, W) -> Bool,
-                             frame: (W) -> CGRect?, live: () -> Input) -> CGRect? {
-        guard open else { return nil }
-        if let current, same(current, found) { return nil }
-        let candidate = frame(found)
-        guard valid(live()), let candidate, DragSafety.nearFrame(candidate, point: anchor) else { return nil }
-        if current != nil { open = false } // At most one handle switch per press.
-        return candidate
+        observedDrag || !Self.near(anchor, live)
     }
 }

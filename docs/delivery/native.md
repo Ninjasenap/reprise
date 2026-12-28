@@ -97,7 +97,7 @@ To keep a layout for later, choose **Spara bara som mall** in **Anpassa zoner…
 
 Reprise checks the window after a placement, including when a position or size is temporarily missing. A match returns immediately. Waiting between reads is limited to 155 ms, with one more such allowance after a correction. The application can take additional time to answer. A new click interrupts further writes in a placement or undo.
 
-If a placement fails partway through, Reprise attempts to reverse the changes. After an incomplete rollback, check the windows and use **Ångra placering** if it is available. It retries only the outstanding changes it can still identify. A new manual adjustment can prevent undo. During a drag, undo uses the first position Reprise could observe. An application can respond after the drag has already started.
+If a placement fails partway through, Reprise attempts to reverse the changes. After an incomplete rollback, check the windows and use **Ångra placering** if it is available. It retries only the outstanding changes it can still identify. A new manual adjustment can prevent undo. After a drag, undo returns to the position and size the window had when you pressed the mouse button.
 
 ### Create a layout from search
 
@@ -205,10 +205,11 @@ Use full Xcode with Swift 6.2 or newer and the macOS SDK. Run these commands fro
 Scripts/check-source.sh
 swift run -c debug Reprise --check-dial
 swift run -c debug Reprise --check-shortcuts
+swift run -c debug Reprise --check-drag
 open artifacts/Reprise.app
 ```
 
-The build script verifies an ad hoc local signature. The app is neither notarized nor distributed by a signing service. Put a single copy at a stable path before authorizing it. A rebuild may require fresh authorization. Close other copies before running the shortcut check. Debug-only checks are excluded from the local release bundle. The dial check uses invented data, writes a new temporary PNG and prints its path. Regenerate the icon with `swift Scripts/make-icon.swift`.
+The build script verifies an ad hoc local signature. The app is neither notarized nor distributed by a signing service. Put a single copy at a stable path before authorizing it. A rebuild may require fresh authorization. Close other copies before running the shortcut check. The drag check moves the pointer over its own test windows and waits until the mouse and keyboard are idle. Debug-only checks are excluded from the local release bundle. The dial check uses invented data, writes a new temporary PNG and prints its path. Regenerate the icon with `swift Scripts/make-icon.swift`.
 
 ## Permissions, switching and recovery
 
@@ -216,17 +217,15 @@ The build script verifies an ad hoc local signature. The app is neither notarize
 
 **Drag monitoring.** Reprise observes left mouse events and samples modifiers and Escape without recording input history. Caps Lock and numeric pad flags are ignored. Shift and each key of the selected combination exclude a drag from local learning when observed. If a mouse monitor cannot start, the menu shows a warning. Reopening the menu retries registration. During an observed drag a layout shortcut can wait for the first verified move. Keep the mouse button down until the numbered preview appears. A pending shortcut alone cannot place a window.
 
-During a drag, Reprise requests four visibility attributes together and then asks the original app for its exact focused window. It checks ownership on both sides of each request. This reduces the number of round trips on apps that support batched reads. The existing drop deadline still applies. If a slow app cannot confirm the drop, try **Hyper + G** and choose the same zone by number.
+When you press the mouse button, Reprise looks up the topmost ordinary window at that point in the public window list. It reads the owner, window number and bounds, never a title. This works for background windows and does not wait for the app. While you drag, it follows only that window and compares it with the recent path of the pointer. Zones appear when the window has followed the pointer for 10 points and the selected modifier is held. They stay until you release the modifier or the mouse button.
 
-The first drag event with the selected modifier can start a preview immediately. For curved motion the preview can also check one preceding pointer sample from this gesture, up to 50 ms old and 64 points away. It is discarded on cancellation, release or verification. It cannot authorize a shortcut, drop or learning observation.
+macOS can hold a window at the edge of another window or the menu bar, and the window can then stay at a changed distance from the pointer. This does not affect the zones. Selecting text, dragging a file or resizing a window never shows them.
 
-A fresh second or third click can start a zone drag. These clicks never train a layout preference. During initial focus acquisition, up to one point of pointer jitter can be ignored. A real movement or layout shortcut locks the original window for that gesture.
+Before the first preview, Reprise asks the frontmost app for its focused window and requires that its frame matches the dragged one and no other window of the app. An app that answers slowly can delay the first preview. A window that Reprise cannot confirm, or that belongs to another workspace, shows no zones.
 
-If the pointer is still moving while the initial frame is read, the next existing preview check can establish a stable reference. This only works if it sees the identical frame and a steady pointer on the same press within the original time limit. A subsequent move must still demonstrate that the window followed the pointer. The first observed frame remains the undo position.
+A fresh second or third click can start a zone drag. These clicks never train a layout preference. Up to one point of pointer jitter is ignored.
 
-A drop requires confirmed movement of the same focused window and unchanged size. A missing position or size may be checked again up to three times, 20 ms apart, with the original 120 ms deadline. A confirmed first read needs no extra wait. The deadline prevents a late placement but cannot interrupt a blocking call to another app. A very short Escape press between samples can be missed. Fast drags before focus settles may be skipped.
-
-Each drag frame sample requests the window role, position and size together. An app that explicitly reports the batch operation as unimplemented without returning data gets individual reads. The reader checks the owner after every request. Malformed coordinates, an invalid role or a failed batch cannot prove motion. The change reduces AX request count on the batch path. Its effect on drop reliability and latency needs real-window tests.
+A drop requires that the window has come to rest at the end of the drag, which is checked for up to 120 ms. The app then has up to one second to confirm the same focused window. A new press or Escape cancels. After a drag shorter than half a second, placement waits until the system has counted that press. If a slow app cannot confirm the drop, try **Hyper + G** and choose the same zone by number. A very short Escape press between samples can be missed.
 
 **Workspace visibility.** Reprise hides a whole app only when every window belongs to the outgoing workspace and none is pinned or minimized. It checks the exact AX window set and window state on both sides of one WindowServer scan. Each pass reads four state attributes together per window. Missing or invalid values can stop the switch. Frame and ownership checks are separate. A stable mismatch such as another unlinked window uses individual Dock operations. A manually hidden app, a late change or an inconclusive check can stop a switch. If that happens, show the app again and retry. A new window can still appear after the final check. Reprise attempts to roll back failed visibility changes. A focus failure after saving does not undo the switch.
 

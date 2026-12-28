@@ -2,36 +2,22 @@ import Foundation
 
 /// The caller controls timing and checks the same window on each attempt.
 enum DragRelease {
-    /// `live` covers deadline, permission, scope and input. `proven` receives the
-    /// current frame and the frame from the directly preceding attempt, if any.
+    /// `live` covers deadline, permission, scope and input. `settled` compares the frame with the
+    /// drag that led to it. Dropping also requires the same frame in the directly preceding attempt.
     @MainActor
     static func check(
         attempt: Int,
-        expectedSize: CGSize,
         previous: inout CGRect?,
         live: () -> Bool,
-        frame: () throws -> CGRect?,
-        focused: () -> Bool,
-        proven: (CGRect, CGRect?) -> Bool
+        frame: () -> CGRect?,
+        settled: (CGRect) -> Bool
     ) -> DragSafety.SettleStep {
-        guard (0...DragSafety.settleAttempts).contains(attempt), valid(expectedSize), live() else {
-            return .abort
-        }
-        let reading: CGRect?
-        do { reading = try frame() }
-        catch { return .abort }
-        guard live() else { return .abort }
-
-        if let current = reading {
-            guard valid(current), current.size == expectedSize else { return .abort }
-        }
-        guard focused() else { return .abort }
-
-        // A missing frame can only wait or abort. Clear the previous sample so
-        // the secondary anchor still needs two consecutive matching frames.
-        let moved = reading.map { proven($0, previous) } ?? false
-        previous = reading
-        return DragSafety.settle(attempt: attempt, moved: moved, live: live())
+        guard (0...DragSafety.settleAttempts).contains(attempt), live() else { return .abort }
+        // The window server always knows a visible window, so a missing frame is final.
+        guard let current = frame(), valid(current), live() else { return .abort }
+        let resting = previous == current
+        previous = current
+        return DragSafety.settle(attempt: attempt, moved: settled(current) && resting, live: live())
     }
 
     private static func valid(_ size: CGSize) -> Bool {

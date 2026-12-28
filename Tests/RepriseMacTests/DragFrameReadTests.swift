@@ -173,19 +173,14 @@ import Testing
         }
     }
 
-    @Test func corruptionNeverSnaps() throws {
+    @Test func corruptionNeverBecomesAFrame() throws {
         let p = try position(), s = try size()
         var corrupt = try malformed()
         corrupt += [[role, try position(x: .nan), s], [role, p, try size(width: .infinity)],
                     [role, p, try size(width: -400)]]
         for values in corrupt {
             let probe = Probe()
-            var previous: CGRect? = frame
-            let result = DragRelease.check(
-                attempt: 0, expectedSize: frame.size, previous: &previous, live: { true },
-                frame: { try read(probe, values: values) }, focused: { true },
-                proven: { _, _ in Issue.record("Corrupt frame reached proof"); return true })
-            #expect(result == .abort)
+            #expect(throws: (any Error).self) { try read(probe, values: values) }
             #expect(probe.trace == ["verify", "copy", "verify"])
         }
     }
