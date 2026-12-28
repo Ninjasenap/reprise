@@ -75,7 +75,7 @@ extension AppDelegate {
         var draft = ""
         // Layout requests need the captured display, so they are only offered when it exists.
         var hint = scope == .active && display != nil
-            ? "Skriv 26/37/37 för arbetsytans standard eller ”Spara layout här 26/37/37” för skärmen ovan. Du kan också klistra in ett JSON-förslag."
+            ? "Skriv 26/37/37 för arbetsytans standard eller ”Spara layout här 26/37/37” för skärmen ovan. Du kan även klistra in ett JSON-förslag eller hela det oförändrade layoutresultatet från Reprises verktyg."
             : "Klistra in enbart JSON. Nästa steg visar vad som skulle ändras."
         let plan: ConfigurationProposal
         review: while true {
@@ -97,11 +97,14 @@ extension AppDelegate {
                 return
             case .proposal(let data):
                 do {
-                    plan = try desktop.previewConfiguration(data, only: project, currentDisplay: display?.id)
+                    plan = try desktop.previewEditorInput(data, only: project, display: display)
                     break review
                 } catch Desktop.Problem.invalidProposal {
                     draft = input
                     hint = "Inget har sparats. Kontrollera JSON, arbetsytans ID och att förslaget gör en tillåten ändring. Ta bort eventuella kodblock."
+                    if scope == .active, display != nil {
+                        hint += " Ett helt layoutresultat måste stämma med skärmens mått och arbetsytans revision."
+                    }
                 }
             }
         }

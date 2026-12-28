@@ -201,7 +201,7 @@ public enum ConfigurationSchema {
         let command = "Spara layout 26/37/37 i två rader som Planering"
         let maxCommandBytes = 512
         let dimensions = "Usable width and height in integer points, 1 to 65536. Each cell needs at least one point on each axis."
-        let result = "Numbered zones from the top left. Submit only the proposal object for separate local approval."
+        let result = "Numbered zones from the top left. Review the proposal object or the unchanged preview text separately in the active workspace editor."
         let appliesChanges = false
     }
 
