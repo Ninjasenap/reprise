@@ -16,11 +16,12 @@ struct DragSurface: Equatable, Sendable {
     }
 
     /// Only visible windows on the normal level. Menus, panels, the Dock and the desktop are excluded.
-    init?(_ row: [String: Any], primaryTop: CGFloat) {
+    /// `anywhere` also accepts one that is not on screen now.
+    init?(_ row: [String: Any], primaryTop: CGFloat, anywhere: Bool = false) {
         guard let number = row[kCGWindowNumber as String] as? CGWindowID,
               let pid = row[kCGWindowOwnerPID as String] as? pid_t,
               row[kCGWindowLayer as String] as? Int == 0,
-              row[kCGWindowIsOnscreen as String] as? Bool == true,
+              anywhere || row[kCGWindowIsOnscreen as String] as? Bool == true,
               let alpha = row[kCGWindowAlpha as String] as? Double, alpha > 0,
               let bounds = row[kCGWindowBounds as String] as? NSDictionary,
               let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return nil }
@@ -30,11 +31,15 @@ struct DragSurface: Equatable, Sendable {
     }
 
     /// Front to back.
-    @MainActor static func onscreen() -> [DragSurface] {
+    @MainActor static func onscreen() -> [DragSurface] { list([.optionOnScreenOnly, .excludeDesktopElements]) }
+
+    /// Also minimized and hidden windows, and hidden surfaces that are no windows to the user.
+    @MainActor static func all() -> [DragSurface] { list([.optionAll, .excludeDesktopElements], anywhere: true) }
+
+    @MainActor private static func list(_ options: CGWindowListOption, anywhere: Bool = false) -> [DragSurface] {
         guard let top = NSScreen.screens.first?.frame.maxY,
-              let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                    kCGNullWindowID) as? [[String: Any]] else { return [] }
-        return rows.compactMap { DragSurface($0, primaryTop: top) }
+              let rows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return rows.compactMap { DragSurface($0, primaryTop: top, anywhere: anywhere) }
     }
 
     /// The same window number with the same owner, or nil once it is gone or off screen.

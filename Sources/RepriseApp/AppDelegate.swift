@@ -17,6 +17,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let zonePicker = ZonePickerController()
     let contextSuggestions = ContextSuggestionService()
     let automaticLinks = AutomaticLinkService()
+    let minimizedLinks = MinimizedLinkService()
+    /// Windows to put away once the start has settled.
+    var leftovers: Leftovers?
     var menuGeneration: UInt64 = 0
     var menuOpen = false
     private var wasTrusted = false
@@ -62,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let note = QuitNote(directory: directory).take()
         do { desktop = try Desktop(directory: directory) }
         catch {
             _ = prompt("Det gick inte att öppna projektlistan.",
@@ -69,6 +73,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                        button: "Avsluta")
             NSApp.terminate(nil)
             return
+        }
+        if !note.isEmpty {
+            leftovers = Leftovers(note, visit: desktop.visit,
+                                  front: NSWorkspace.shared.frontmostApplication?.processIdentifier)
         }
         // A saved link is confirmed only after a signature check, when the command itself has returned.
         desktop.linkNotice = { [weak self] in self?.inform($0) }
@@ -78,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return desktop.browser.dedicatedProcesses(projects: desktop.book.projects.map(\.id))
         }
         startAutomaticLinks()
+        startMinimizedLinks()
         // Records which Edge processes were already running.
         _ = profileController
         editMenu()
@@ -123,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if trusted, !wasTrusted {
             requestRestore()
             followFrontmost()
+            followLinkedApps()
         }
         wasTrusted = trusted
         if trusted { access.stopWaiting() }
@@ -168,12 +178,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func quietFocus() {
         contextSuggestions.quiet()
         automaticLinks.pause()
+        minimizedLinks.pause()
     }
 
     /// May link the window that comes forward. Never switches workspace.
     @objc private func appActivated(_ notification: Notification) {
         guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         else { return }
+        if app != .current { leftovers?.activated(app.processIdentifier) }
         contextAppActivated(app)
         automaticAppActivated(app)
     }
@@ -190,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func displaysChanged() {
         displayGeneration &+= 1
+        minimizedLinks.pause()
         contextSuggestions.clear()
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
         zonePicker.cancel()
@@ -485,17 +498,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let desktop else { return .terminateNow }
         guard !modal else { return .terminateCancel }
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
-        guard desktop.release() > 0 else { return .terminateNow }
+        minimizedLinks.pause()
+        let note = QuitNote(directory: directory)
+        let (remaining, revealed) = desktop.releaseForQuit()
+        guard remaining > 0 else {
+            note.write(revealed)
+            return .terminateNow
+        }
         let quit = prompt("Alla fönster kunde inte visas",
                           message: "Vissa appar kan vara dolda eller ha fönster i Dock. Avbryt för att försöka igen innan kopplingarna avslutas.",
                           button: "Avsluta ändå", cancel: true, destructive: true)
-        return quit == nil ? .terminateCancel : .terminateNow
+        guard quit != nil else { return .terminateCancel }
+        note.write(revealed)
+        return .terminateNow
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         restoreSchedule.cancel()
         contextSuggestions.clear()
         automaticLinks.stop()
+        minimizedLinks.stop()
         zonePicker.cancel()
         palette.cancel()
         notice.hide()

@@ -44,6 +44,8 @@ extension AppDelegate {
             add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
             return
         }
+        menu.addItem(.separator())
+        addLocalWindows(to: menu, windows: windows, front: front, shortcuts: shortcuts)
         addSharing(to: menu, front: front)
         addRestoreMenu(to: menu)
         addAgentMenu(to: menu)
@@ -88,7 +90,7 @@ extension AppDelegate {
             owner.inform(try owner.desktop.toggleBinding(front))
         }
         binding.isEnabled = front != nil
-        binding.toolTip = "Gäller bara den här arbetsytan och sparas direkt. "
+        binding.toolTip = "Gäller bara den här arbetsytan och sparas direkt. Ett fönster som lossas minimeras. "
             + "Hör fönstret också till en annan arbetsyta finns det kvar där när du lossar det här."
         let automatic = desktop.linksAutomatically
         let toggle = add("Koppla fönster automatiskt", to: menu) { owner in
@@ -99,27 +101,19 @@ extension AppDelegate {
         toggle.state = automatic ? NSControl.StateValue.on : .off
         toggle.toolTip = "Ett fönster som du tar fram och använder en kort stund kopplas till arbetsytan. "
             + "När du byter arbetsyta minimeras alla fönster som inte hör till nästa."
+        let unlinks = minimizedLinks.enabled
+        let minimizing = add("Koppla loss fönster som minimeras", to: menu) { owner in
+            owner.setUnlinksMinimized(!unlinks)
+            owner.inform(unlinks ? "Minimerade fönster behåller sin koppling."
+                : "Fönster som du minimerar kopplas loss från arbetsytan.")
+        }
+        minimizing.state = unlinks ? NSControl.StateValue.on : .off
+        minimizing.isEnabled = automatic
+        minimizing.toolTip = automatic
+            ? "Gäller bara den här arbetsytan. Ta fram fönstret här igen för att koppla det, med samma zon."
+            : "Kräver att Koppla fönster automatiskt är på."
         addReopenToggle(to: menu)
-        let local = submenu("Fönster här", in: menu)
-        if windows.isEmpty { add("Inga kopplade fönster", to: local) { _ in }.isEnabled = false }
-        for window in windows {
-            add(window.label, to: local) { try $0.desktop.focus(window.handle) }
-        }
-        local.addItem(.separator())
         let candidate = desktop.pinCandidate(for: front)
-        if let candidate {
-            let title = candidate.pinned ? "Lossa fästet" : "Fäst på alla arbetsytor"
-            add(title + shortcuts.suffix(12), to: local) { owner in
-                owner.inform(try owner.desktop.togglePin(candidate.window))
-            }
-            if !candidate.pinned {
-                add("Stäng främsta fönstret i " + candidate.window.appName, to: local) {
-                    try $0.desktop.requestClose(candidate.window)
-                }
-            }
-        } else {
-            add("Välj ett kopplat fönster för att fästa det", to: local) { _ in }.isEnabled = false
-        }
         let move = submenu("Flytta kopplat fönster till…", in: menu)
         if let candidate, !candidate.pinned {
             let current = candidate.window
@@ -223,6 +217,37 @@ extension AppDelegate {
         }.isEnabled = !opening && desktop.canUndoConfiguration
         add("Kortkommandon och hjälp…", to: menu) { $0.help() }
         add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
+    }
+
+    /// Which windows belong to the active workspace. The front one is named also when it does not.
+    private func addLocalWindows(to menu: NSMenu, windows: [LocalWindow<ManagedWindow>], front: ManagedWindow?,
+                                 shortcuts: ShortcutGuide) {
+        let local = submenu("Fönster här" + (windows.isEmpty ? "" : " (\(windows.count))"), in: menu)
+        if windows.isEmpty { add("Inga kopplade fönster", to: local) { _ in }.isEnabled = false }
+        for window in windows {
+            let row = add(window.label, to: local) { try $0.desktop.focus(window.handle) }
+            row.image = NSImage(systemSymbolName: window.symbol, accessibilityDescription: nil)
+        }
+        if let front, !windows.contains(where: { $0.handle === front }) {
+            let row = add("Inte kopplat här: \(front.appName), främsta fönstret", to: local) { _ in }
+            row.image = NSImage(systemSymbolName: "macwindow.badge.plus", accessibilityDescription: nil)
+            row.isEnabled = false
+        }
+        local.addItem(.separator())
+        let candidate = desktop.pinCandidate(for: front)
+        if let candidate {
+            let title = candidate.pinned ? "Lossa fästet" : "Fäst på alla arbetsytor"
+            add(title + shortcuts.suffix(12), to: local) { owner in
+                owner.inform(try owner.desktop.togglePin(candidate.window))
+            }
+            if !candidate.pinned {
+                add("Stäng främsta fönstret i " + candidate.window.appName, to: local) {
+                    try $0.desktop.requestClose(candidate.window)
+                }
+            }
+        } else {
+            add("Välj ett kopplat fönster för att fästa det", to: local) { _ in }.isEnabled = false
+        }
     }
 
     func addLaunchers(to menu: NSMenu, shortcuts: ShortcutGuide) {

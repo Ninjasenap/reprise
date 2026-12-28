@@ -6,7 +6,7 @@ import ApplicationServices
 package final class FocusWatch {
     private let changed: () -> Void
     private var observer: AXObserver?
-    private(set) var pid: pid_t?
+    package private(set) var pid: pid_t?
 
     private static let notifications = [
         kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXWindowDeminiaturizedNotification

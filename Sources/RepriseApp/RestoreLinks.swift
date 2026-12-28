@@ -230,10 +230,11 @@ extension AppDelegate {
                                           known: Set(desktop.book.projects.map(\.id)),
                                           everywhere: desktop.linksAutomatically)
         } catch {
+            leftovers = nil
             inform("Sparade fönsterkopplingar kunde inte läsas säkert. Inga fönster kopplades.")
             return
         }
-        guard !rules.isEmpty else { return }
+        guard !rules.isEmpty || leftovers != nil else { return }
         service.start { [weak self] in
             guard let self else { return }
             let current: @MainActor () -> Bool = {
@@ -254,6 +255,7 @@ extension AppDelegate {
                 guard await self.waitUntilIdle(current) else { return }
                 await self.restore(rule, process: process, service: service, current: current, result: &result)
             }
+            if self.leftovers != nil, await self.waitUntilIdle(current) { self.hideLeftovers() }
             if current(), let text = Self.restoreSummary(result, automatic: self.desktop.linksAutomatically) { self.inform(text) }
         }
     }
@@ -363,8 +365,9 @@ extension AppDelegate {
         Flyttar du ett fönster fritt finns zonen kvar och används nästa gång du kommer till arbetsytan. Ändrar du måtten \
         i en layout följer zonen med. Ändrar du antalet zoner i någon kolumn behöver du välja zon igen.
 
-        Kopplar du loss ett fönster gäller det bara den arbetsyta du är på. Appen kopplas inte dit automatiskt igen \
-        förrän du själv kopplar den eller placerar den i en zon där. Stänger du bara fönstret eller appen finns \
+        Kopplar du loss ett fönster minimeras det, och det gäller bara den arbetsyta du är på. Appen kopplas inte dit \
+        automatiskt igen förrän du själv kopplar den eller placerar den i en zon där. Minimerar du ett fönster kopplas \
+        det också loss där, men det kopplas igen när du tar fram det. Stänger du bara fönstret eller appen finns \
         kopplingen kvar.
 
         Byter du till en arbetsyta där en stängd app är kopplad öppnas appen och placeras i sin zon. Det stänger du av \

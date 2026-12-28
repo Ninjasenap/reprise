@@ -154,7 +154,11 @@ extension AppDelegate {
     func startAutomaticLinks() {
         desktop.linksAutomatically = automaticLinks.enabled
         automaticLinks.gate.mark(.current())
-        automaticLinks.watch = FocusWatch { [weak self] in self?.focusChanged(activated: false) }
+        automaticLinks.watch = FocusWatch { [weak self] in
+            guard let self else { return }
+            if let pid = automaticLinks.watch?.pid { leftovers?.focusChanged(in: pid) }
+            focusChanged(activated: false)
+        }
         followFrontmost()
     }
 
@@ -164,6 +168,7 @@ extension AppDelegate {
         if !value { desktop.forgetRemembered() }
         automaticLinks.pause()
         followFrontmost()
+        followLinkedApps()
     }
 
     /// Also called when access has been granted.

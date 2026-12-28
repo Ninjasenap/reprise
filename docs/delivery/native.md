@@ -20,7 +20,7 @@ When space permits, Kompass appears beside Krans after a pause of 420 ms by defa
 | Control + Command + K (⌃⌘K) or Hyper + K | Open Krans, then use arrows and Return or click. |
 | Hyper + B | Return to the previous workspace. Press again to switch back. |
 | Hyper + E or Hyper + F | Search workspaces and preview resources. |
-| Hyper + W | Link the focused standard window to this workspace, or unlink it from this workspace only. See [windows and workspaces](../workflow-settings.md#windows-and-workspaces). Eligible links are [saved automatically](../restore-links.md). |
+| Hyper + W | Link the focused standard window to this workspace, or unlink it from this workspace only and minimize it. See [windows and workspaces](../workflow-settings.md#windows-and-workspaces). Eligible links are [saved automatically](../restore-links.md). |
 | Hyper + P | Pin a linked window across workspaces or unpin it from its owning workspace. |
 | Hyper + G | Preview the numbered zones, then move one focused window with Return. |
 | Hyper + 1 | Place the front window in the second zone of a three-column layout, otherwise the first. |
@@ -39,7 +39,7 @@ To investigate a slow switch, choose **Fönsterlägen** and **Senaste byte**. Fo
 
 Krans lists the most recently linked windows without checking every app as it opens. The count can include a recently closed window until the next review or switch. Kompass numbers the same zones as the keyboard picker, starting at the top left. Wider cells show their share of the screen.
 
-**Fönster här** lists accessible linked windows by app. Choose a window to focus it. For a transfer, focus an unpinned linked window, then choose **Flytta kopplat fönster till…** and **Välj i Krans…** or pick a destination directly. The dial identifies the move action and disables the source sector. Escape cancels. A transfer keeps the source workspace active. Reprise excludes known dedicated Edge sessions from pinning and transfers.
+**Fönster här** lists accessible linked windows by app, with zone number and pinned or shared state. Choose a window to focus it. For a transfer, focus an unpinned linked window, then choose **Flytta kopplat fönster till…** and **Välj i Krans…** or pick a destination directly. The dial identifies the move action and disables the source sector. Escape cancels. A transfer keeps the source workspace active. Reprise excludes known dedicated Edge sessions from pinning and transfers.
 
 ## Search and open resources
 

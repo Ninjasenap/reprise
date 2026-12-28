@@ -23,10 +23,10 @@ extension WindowGroup where Handle: MenuSnapshotWindow {
     func menuSnapshot(
         book catalogue: @autoclosure () -> ProjectBook, display: String?, refresh: Bool, includeLocal: Bool = true,
         closed: (Handle) -> Bool = { $0.closed }
-    ) -> (items: [DialItem], windows: [(handle: Handle, label: String)]) {
+    ) -> (items: [DialItem], windows: [LocalWindow<Handle>]) {
         if refresh { pruneClosed(where: closed) }
         let book = catalogue()
-        var windows: [(handle: Handle, label: String)] = []
+        var windows: [LocalWindow<Handle>] = []
         let items = book.projects.map { project in
             let apps = visibleWindows(in: project.id).compactMap { window -> String? in
                 guard refresh || !window.applicationEnded else { return nil }
@@ -34,13 +34,52 @@ extension WindowGroup where Handle: MenuSnapshotWindow {
                 // A window is never both pinned and shared.
                 let mark: String? = isPinned(window) ? "Fäst" : shares(of: window).isEmpty ? nil : "Delat"
                 if refresh && includeLocal && project.id == book.active {
-                    windows.append((window, "\(windows.count + 1). \(name)" + (mark.map { " · " + $0 } ?? "")))
+                    let others = book.projects.filter { $0.id != project.id && isMember(window, of: $0.id) }
+                    windows.append(LocalWindow(handle: window, app: name,
+                                               zone: zone(of: window, in: project.id).map { $0.index + 1 },
+                                               pinned: isPinned(window), others: others.map(\.name)))
                 }
                 return (mark.map { $0 + " · " } ?? "") + name
             }
             return DialItem(project: project, apps: apps, display: display, snapshot: !refresh)
         }
-        return (items, windows)
+        return (items, LocalWindow.numbered(windows))
+    }
+}
+
+/// One row in the list of windows linked to the active workspace. Knows no title.
+@MainActor
+struct LocalWindow<Handle: AnyObject> {
+    let handle: Handle
+    let app: String
+    /// As shown to the user, from 1.
+    let zone: Int?
+    let pinned: Bool
+    /// Other workspaces that show the window, for one that is not pinned.
+    let others: [String]
+    /// Set only when the app has several rows.
+    var number: Int?
+
+    var label: String {
+        var parts = [app + (number.map { " (\($0))" } ?? "")]
+        if let zone { parts.append("Zon \(zone)") }
+        if pinned { parts.append("Fäst på alla arbetsytor") }
+        else if !others.isEmpty { parts.append("Delas med " + Desktop.listed(others)) }
+        return parts.joined(separator: " · ")
+    }
+
+    var symbol: String { pinned ? "pin.fill" : others.isEmpty ? "macwindow" : "square.on.square" }
+
+    static func numbered(_ rows: [Self]) -> [Self] {
+        let totals = Dictionary(rows.map { ($0.app, 1) }, uniquingKeysWith: +)
+        var seen: [String: Int] = [:]
+        return rows.map { row in
+            guard totals[row.app, default: 0] > 1 else { return row }
+            seen[row.app, default: 0] += 1
+            var next = row
+            next.number = seen[row.app]
+            return next
+        }
     }
 }
 
@@ -91,6 +130,10 @@ final class Desktop {
     private var replacedZones: [(window: Window, workspace: UUID, zone: SharedZone?)] = []
     private let autoLink: AutoLink
     private let pendingLinks = AutoLinkPending<Window>()
+    private var minimizedZones = MinimizedZones<Window> { $0.same(as: $1) }
+    /// Links or focus order may have changed. Only schedules work.
+    var linksChanged: (@MainActor () -> Void)?
+    var linkedWindows: [Window] { group.linked }
     /// Receives the outcome of a save that continues after the command that started it has returned.
     var linkNotice: (@MainActor (String) -> Void)?
     var canUndo: Bool { placements.canUndo }
@@ -138,6 +181,7 @@ final class Desktop {
         let initial = try store.loadOrMigrate(names: ["Atlas", "Studio", "Analys", "Skriva", "Kod", "Arkiv"])
         book = initial.book
         revision = initial.revision
+        group.changed = { [weak self] in self?.linksChanged?() }
     }
 
     /// Detect another instance changing or retiring the project during a local review.
@@ -243,6 +287,7 @@ final class Desktop {
     private func prune() {
         group.pruneClosed(where: Window.closedCheck())
         dropped.removeAll { $0.window.applicationEnded }
+        minimizedZones.prune { $0.applicationEnded }
     }
 
     func items(display: String? = nil, refresh: Bool = true) -> [DialItem] {
@@ -252,7 +297,7 @@ final class Desktop {
 
     func menuSnapshot(
         display: String?, refresh: Bool
-    ) -> (items: [DialItem], windows: [(handle: Window, label: String)]) {
+    ) -> (items: [DialItem], windows: [LocalWindow<Window>]) {
         group.menuSnapshot(book: book, display: display, refresh: refresh, closed: Window.closedCheck())
     }
 
@@ -364,6 +409,9 @@ final class Desktop {
             group.touch(window, in: here)
         }
         dropped.removeAll { $0.workspace == here && $0.window.same(as: window) }
+        if let zone = minimizedZones.take(window, in: here, saved: rule?.zones[here]) {
+            try group.setZone(zone, for: window, in: here)
+        }
         if let id = linkedID(of: window) { allowRestoring(id, in: here) }
     }
 
@@ -696,6 +744,55 @@ final class Desktop {
         return only
     }
 
+    /// Shows every window that Reprise has hidden, before it quits. Also returns those that came back, so that the
+    /// next start can put them away again.
+    func releaseForQuit() -> (remaining: Int, revealed: [HiddenWindow]) {
+        prune()
+        let before = ManagedWindow.visibleSurfaces()
+        let hidden = group.all.filter {
+            !group.isPinned($0) && (visibility.claims($0) || !group.unowned($0)) && (try? Self.concealed($0)) == true
+        }
+        let remaining = release()
+        return (remaining, ManagedWindow.identify(hidden.filter { (try? Self.concealed($0)) == false }, besides: before))
+    }
+
+    /// Hides windows that were hidden when Reprise last quit, in the same way as a switch would. Windows that
+    /// belong here are left alone, and quitting brings the others back again.
+    func hideAgain(_ captured: [Window]) {
+        prune()
+        let windows = captured.map(canonical).filter { !group.isMember($0, of: active.id) && !group.isPinned($0) }
+        for window in windows { Self.remember(window, session: browser.sessionOwner(of: window), group: group) }
+        // One app that refuses must not keep the others in view.
+        for app in Self.byApplication(windows) {
+            Self.hide(app, in: active.id, group: group, visibility: visibility) { only, excluded in
+                try group.transitionBatched(
+                    to: active.id, excluding: excluded, only: only, read: { try $0.minimizedForSwitch() },
+                    begin: { try $0.beginMinimized($1) }, write: { try $0.setMinimized($1) }, commit: {})
+            }
+        }
+        manualGeneration &+= 1
+    }
+
+    static func byApplication<Handle: WorkspaceAppWindow>(_ windows: [Handle]) -> [[Handle]] {
+        windows.reduce(into: []) { groups, window in
+            if let index = groups.firstIndex(where: { $0[0].sameApplication(as: window) }) { groups[index].append(window) }
+            else { groups.append([window]) }
+        }
+    }
+
+    /// Hides only these windows. One that cannot be hidden stays in view until the next switch.
+    static func hide<Handle: WorkspaceAppWindow>(
+        _ windows: [Handle], in active: UUID, group: WindowGroup<Handle>, visibility: WorkspaceVisibility<Handle>,
+        dock: (Set<ObjectIdentifier>, Set<ObjectIdentifier>) throws -> Void
+    ) {
+        let strays = windows.filter { !group.isPresent($0, in: active) }
+        guard !strays.isEmpty else { return }
+        // They come from no particular workspace.
+        try? visibility.transition(group: group, from: UUID(), to: active, only: strays) { excluded in
+            try dock(Set(strays.map(ObjectIdentifier.init)), excluded)
+        }
+    }
+
     func release() -> Int {
         manualGeneration &+= 1
         prune()
@@ -903,14 +1000,42 @@ extension Desktop {
         try group.setShared(handle, with: active, true, in: owner)
     }
 
-    /// Ends the link to the active workspace only. The window stays open.
+    /// Ends the link to the active workspace only and minimizes the window. It stays open.
     private func unlinkHere(_ window: Window) throws -> String {
         let here = active
         guard try group.unlink(window, from: here.id) else { throw Problem.changed }
         placements.remove { $0.same(as: window) }
-        let siblings = try forgetLink(of: window, in: here.id)
-        return Self.unlinkedMessage(app: window.appName, here: here.name, siblings: siblings,
-                                    others: sharing(for: window) == nil ? "" : memberNames(of: window))
+        minimizedZones.forget(window, in: here.id)
+        // Save first. The window has left the workspace whatever happens next.
+        let saved = Result { try forgetLink(of: window, in: here.id) }
+        let minimized = (try? group.putAway(window, read: { try $0.minimized() },
+                                            write: { try $0.setMinimized($1) })) != nil
+        return Self.unlinkedMessage(app: window.appName, here: here.name, siblings: try saved.get(),
+                                    others: sharing(for: window) == nil ? "" : memberNames(of: window),
+                                    minimized: minimized)
+    }
+
+    /// The user has minimized a window. Ends its link to the active workspace, but unlike the link command it may
+    /// be linked here again as soon as the user brings it forward.
+    func unlinkMinimized(_ matches: (Window) -> Bool,
+                         blocked: (NSRunningApplication) -> Bool) throws -> MinimizedOutcome {
+        let here = active
+        guard linksAutomatically, let window = group.members(in: here.id).first(where: matches),
+              !blocked(window.application) else { return .ignored }
+        if let outcome = Self.minimizedOutcome(
+            of: window, in: here.id, group: group, reserved: browser.sessionOwner(of: window) != nil,
+            ended: window.applicationEnded, minimized: { try? window.minimized() },
+            hidden: { try? window.applicationHidden() }
+        ) { return outcome }
+        guard book.active == here.id else { return .ignored }
+        manualGeneration &+= 1
+        let zone = try Self.unlinkMinimized(window, from: here.id, group: group)
+        placements.remove { $0.same(as: window) }
+        if group.owner(of: window) == nil { pendingLinks.cancel(window) }
+        let siblings = try forgetLink(of: window, in: here.id, excluding: false)
+        minimizedZones.keep(zone, of: window, in: here.id, saved: savedRule(for: window)?.zones[here.id])
+        return .unlinked(Self.unlinkedMessage(app: window.appName, here: here.name, siblings: siblings,
+                                              others: sharing(for: window) == nil ? "" : memberNames(of: window)))
     }
 
     /// A menu row for one of several workspaces.
@@ -921,10 +1046,12 @@ extension Desktop {
         return try unlinkHere(window)
     }
 
-    static func unlinkedMessage(app: String, here: String, siblings: Bool, others: String) -> String {
+    static func unlinkedMessage(app: String, here: String, siblings: Bool, others: String,
+                                minimized: Bool = true) -> String {
         "\(app) är inte längre kopplat till \(here)."
             + (others.isEmpty ? "" : " Det finns kvar på \(others).")
             + (siblings ? " Appens andra fönster är fortfarande kopplade här." : "")
+            + (minimized ? "" : " Fönstret kunde inte minimeras.")
     }
 
     /// Every blocking check before a window may appear in more workspaces.
@@ -972,6 +1099,7 @@ extension Desktop {
             return ""
         }
         dropped.removeAll { $0.workspace == target && $0.window.same(as: window) }
+        minimizedZones.forget(window, in: target)
         if let id = process(of: window)?.bundleIdentifier { allowRestoring(id, in: target) }
         return startSavingLink(of: window)
     }
@@ -1086,9 +1214,10 @@ extension Desktop {
 extension Desktop {
     /// The window has already left the workspace. Neither focus nor a saved link brings it back there. The app's
     /// saved link stays if another of its windows is still linked there, and then the result is true.
+    /// Without `excluding`, the window may be linked there again by coming forward.
     @discardableResult
-    private func forgetLink(of window: Window, in workspace: UUID) throws -> Bool {
-        dropped.append((window, workspace))
+    private func forgetLink(of window: Window, in workspace: UUID, excluding: Bool = true) throws -> Bool {
+        if excluding { dropped.append((window, workspace)) }
         // A project's own Edge window says nothing about the ordinary Edge, in either direction.
         guard browser.sessionOwner(of: window) == nil else { return false }
         guard !group.linked.contains(where: {
@@ -1096,10 +1225,10 @@ extension Desktop {
                 && browser.sessionOwner(of: $0) == nil
         }) else { return true }
         guard let id = process(of: window)?.bundleIdentifier else { throw AutoLinkFailure.notRemoved }
-        removedLinks[workspace, default: []].insert(id.lowercased())
+        if excluding { removedLinks[workspace, default: []].insert(id.lowercased()) }
         // Unsupported apps are never saved, so an unreadable list does not concern them.
         if LinkPolicy.allows(id) {
-            do { try autoLink.remove(id, from: workspace, excluding: true) }
+            do { try autoLink.remove(id, from: workspace, excluding: excluding) }
             catch { throw AutoLinkFailure.notRemoved }
         }
         return false
@@ -1268,12 +1397,7 @@ extension Desktop {
         visibility: WorkspaceVisibility<Handle>, dock: (Set<ObjectIdentifier>, Set<ObjectIdentifier>) throws -> Void
     ) throws -> Handle {
         let main = try adoptAll(windows, plan: plan, active: home, group: group)
-        let strays = windows.filter { !group.isMember($0, of: active) }
-        if !strays.isEmpty {
-            try? visibility.transition(group: group, from: home, to: active, only: strays) { excluded in
-                try dock(Set(strays.map(ObjectIdentifier.init)), excluded)
-            }
-        }
+        hide(windows, in: active, group: group, visibility: visibility, dock: dock)
         return main
     }
 

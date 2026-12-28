@@ -113,6 +113,9 @@ final class AutoLinkPending<Handle: AnyObject> {
         return token
     }
 
+    /// The window has left every workspace, so there is nothing to save.
+    func cancel(_ handle: Handle) { entries[ObjectIdentifier(handle)] = nil }
+
     func contains(_ handle: Handle) -> Bool { entries[ObjectIdentifier(handle)] != nil }
 
     /// True exactly once, and only for the latest save.
