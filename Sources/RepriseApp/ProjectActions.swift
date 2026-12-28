@@ -94,11 +94,24 @@ extension AppDelegate {
             displayGeneration == generation && NSScreen.screens.contains(screen)
                 && screen.repriseKey == key && screen.visibleFrame == area
         }
-        guard desktop.revision == expected, desktop.visit == visit, !opening, sameDisplay() else {
-            throw Desktop.Problem.changed
-        }
-        try desktop.confirmCatalogue()
-        try executeRecall(decision, screen: screen, sameDisplay: sameDisplay)
+        let checked = try RecallDocumentCheck.confirmed(decision.resources, validate: {
+            guard desktop.revision == expected, desktop.visit == visit, !opening, sameDisplay() else {
+                throw Desktop.Problem.changed
+            }
+            if decision.resources.document != nil && !ManagedWindow.trusted { throw Desktop.Problem.noPermission }
+            try desktop.confirmCatalogue()
+        }, approveOmission: { reason, remaining in
+            guard let file = decision.resources.document else { return false }
+            var details = [file.path]
+            if remaining.hasWeb { details.append(ResourceRecall.describe(remaining, mode: decision.browser?.mode)) }
+            if decision.layout != nil { details.append(decision.placement.summary + " · " + screen.localizedName) }
+            let name = ConfigurationReview.quotedName(decision.target.project.name)
+            return prompt("Ta fram \(name) utan dokumentet?", message: reason,
+                          button: "Fortsätt utan dokumentet", cancel: true,
+                          document: details.joined(separator: "\n\n")) != nil
+        })
+        guard let checked else { return }
+        try executeRecall(decision, resources: checked, screen: screen, sameDisplay: sameDisplay)
     }
 
     private struct RecallDecision {
@@ -141,10 +154,9 @@ extension AppDelegate {
                               missingWindows: available && placement.isExplicit && !canArrange)
     }
 
-    private func executeRecall(_ decision: RecallDecision, screen: NSScreen,
+    private func executeRecall(_ decision: RecallDecision, resources: ProjectResources, screen: NSScreen,
                                sameDisplay: @escaping @MainActor () -> Bool) throws {
         let target = decision.target
-        let resources = decision.resources
         let placement = decision.placement
         let layout = decision.layout
         if (resources.hasContent || layout != nil) && !ManagedWindow.trusted { throw Desktop.Problem.noPermission }

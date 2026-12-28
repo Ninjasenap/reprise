@@ -431,7 +431,7 @@ package enum WordDocument {
         return Created(result)
     }
 
-    private static func openFolder(_ path: String) throws -> (Int32, LocalFile.Identity) {
+    private nonisolated static func openFolder(_ path: String) throws -> (Int32, LocalFile.Identity) {
         func permitted(_ info: stat) -> Bool {
             info.st_mode & S_IFMT == S_IFDIR && info.st_uid == geteuid()
                 && info.st_mode & (S_IWGRP | S_IWOTH) == 0
@@ -486,6 +486,28 @@ package enum WordDocument {
         guard let (second, other) = try? LocalFile.inspect(rhs) else { return false }
         defer { close(second) }
         return original == other
+    }
+
+    package enum Availability: Equatable, Sendable {
+        case ready, missing, uncertain
+    }
+
+    /// Check only a user-approved reference. Readiness is a metadata snapshot.
+    /// Opening still needs Word's normal checks and a fresh file pin.
+    package nonisolated static func availability(of file: URL) -> Availability {
+        guard (try? ProjectResources(tabs: [], chat: nil, document: file)) != nil else { return .uncertain }
+        if let (descriptor, _) = try? LocalFile.inspect(file) {
+            close(descriptor)
+            return .ready
+        }
+
+        // Only a missing leaf in a verified folder is evidence of absence.
+        guard LocalFile.localPath(file.path),
+              let (directory, _) = try? openFolder(file.deletingLastPathComponent().path) else { return .uncertain }
+        defer { close(directory) }
+        var info = stat()
+        guard fstatat(directory, file.lastPathComponent, &info, AT_SYMLINK_NOFOLLOW) == -1 else { return .uncertain }
+        return errno == ENOENT ? .missing : .uncertain
     }
 
     /// Pin the inode until AX confirms the document. Never read document contents.

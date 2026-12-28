@@ -49,6 +49,8 @@ If another workspace already lists the same Word document, **Fortsätt redigera*
 
 With window-control permission, review the document path and any links that could be sent. Choose Word and Edge independently for this run. Tabs and the optional web chat form one ordered batch. **Byt med mina val** switches workspace, opens the selected resources and then applies any requested arrangement. **Byt utan att öppna** skips both resource groups. Neither choice edits the saved list. Switching can still bring back linked windows, including windows of apps you unchecked.
 
+When you select a saved Word document, Reprise checks its local availability after approval and before switching. If the file is missing or cannot be verified, review the path and the remaining choices. **Fortsätt utan dokumentet** skips Word for this request. Cancel to stay in the current workspace. The saved reference remains until you change it in **Projektets resurser…**. Skipping Word from the start skips this file check.
+
 The Edge checkbox says whether Reprise would launch a new process, send links to an existing one or just show its current window. An uncertain handoff disables the Edge choice. If the reviewed session ends or changes, start a new review. A failed Edge step leaves a document already opened in Word in place.
 
 The final review shows the target display, numbered zones and the order in which eligible windows would fill them. For three zones, the most recently used window goes to zone 2, followed by zones 1 and 3. Other grids fill in rows from the top left. The diagram and checkboxes stay visible as you scroll through resources. Return cannot confirm the final step by default. Choose a button to proceed or press Escape to cancel. A successful placement reports the number of assigned windows and any surplus eligible windows left in place.
@@ -86,6 +88,8 @@ If a placement fails partway through, Reprise attempts to reverse the changes. A
 ### Create a layout from search
 
 Open search with Hyper + E or Hyper + F and type `Spara layout 26/37/37 som Fördelning`. Alternatively, choose **Skriv en layout…** under **Layout**. Use `Skapa layout 26, 37, 37 i två rader som Planering` for six zones. One and two rows are supported. Omit the name to use the ratio. Everything after `som` is part of the name. This is a fixed local grammar, with no model or network call.
+
+You can also write `Skapa en ny layout med 26/37/37` or `Skapa en ny layout här med 26/37/37 som Fördelning`. The same wording works in the active workspace editor and offline previews. For a different workspace, switch there first. Appending a project name does not select a workspace.
 
 Return opens a numbered preview. Confirm to save the template and set the active workspace's default. Replacing a named layout needs its own explicit choice. Existing display overrides remain in effect. Use **Följ arbetsytans standard** in the display submenu to use the default on a particular screen. Saving moves no windows. Use **Ångra AI-ändring…** under **Konfigurera med AI** before another edit, switch or quit to undo the setting.
 
