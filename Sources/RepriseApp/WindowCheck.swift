@@ -57,9 +57,10 @@ enum WindowCheck {
         window.setFrame(frame, display: true)
         let editor = NSTextView(frame: CGRect(origin: .zero, size: window.contentLayoutRect.size))
         let draft = "Utkast för fönstertest" + (project.map { " " + $0 } ?? "")
-        editor.string = draft
+        // Disable editing first because setting text can create an offscreen AppKit input window.
         editor.isEditable = false
         editor.isSelectable = false
+        editor.string = draft
         window.contentView = editor
         window.isDocumentEdited = true
         window.makeKeyAndOrderFront(nil)

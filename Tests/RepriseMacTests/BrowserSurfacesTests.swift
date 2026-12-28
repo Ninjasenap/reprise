@@ -46,6 +46,24 @@ import Testing
         }
     }
 
+    @Test func refusesOffscreenSquareEvenWhenItMatchesTheVisibleWindow() {
+        let square = CGRect(x: 0, y: 0, width: 500, height: 500)
+        let hidden = surface(square, onScreen: false)
+        // The expected window matches exactly once, so only the auxiliary surface can cause refusal.
+        #expect(unique([surface(window), hidden]))
+        #expect(!known([surface(window), hidden]))
+
+        // An identical offscreen frame could be a real window in another Space.
+        func verified(_ surfaces: [[String: Any]]) -> Bool {
+            (try? ManagedWindow.verifySurfaces(pid: 42, frames: [CGRect(x: 0, y: 500, width: 500, height: 500)],
+                                               primaryTop: 1000, surfaces: surfaces,
+                                               menuBars: [bar], statusLevel: 25)) != nil
+        }
+        #expect(verified([surface(square)]))
+        #expect(!verified([surface(square), hidden]))
+        #expect(!verified([hidden, surface(square)]))
+    }
+
     @Test func allowsOnlyShortStatusItems() {
         let item = CGRect(x: 900, y: 0, width: 30, height: 24)
         #expect(accepted([surface(item, layer: 25), surface(window)]))
