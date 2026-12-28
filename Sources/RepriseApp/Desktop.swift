@@ -431,22 +431,26 @@ final class Desktop {
         return NSScreen.screens.first { $0.frame.contains(center) }
     }
 
-    func arrange(on display: NSScreen, layout: ZoneLayout) throws {
-        try arrange(on: display, template: .preset(layout))
-    }
-
-    func arrange(on display: NSScreen, template: ZoneTemplate) throws {
+    func arrange(on display: NSScreen, template: ZoneTemplate) throws -> String {
         prune()
         rememberFocus()
-        let zones = template.frames(in: display.visibleFrame)
-        let order = zones.count == 3 ? [1, 0, 2] : Array(zones.indices)
-        let current = group.windows(in: book.active).filter { handle in
-            guard !group.isPinned(handle) else { return false }
-            guard (try? handle.minimized()) == false, let frame = try? handle.frame() else { return false }
-            return screen(for: frame) == display
+        let area = display.visibleFrame
+        let zones = template.frames(in: area)
+        let order = ZoneOrder(template: template)
+        var frames: [ObjectIdentifier: CGRect] = [:]
+        let current = group.windows(in: book.active).filter { window in
+            guard !group.isPinned(window), (try? window.minimized()) == false,
+                  let frame = try? window.frame(), screen(for: frame) == display else { return false }
+            frames[ObjectIdentifier(window)] = frame
+            return true
         }
-        guard !current.isEmpty, !zones.isEmpty, zones.count == order.count else { throw Problem.noGroup }
-        try apply(zip(current, order).map { ($0, zones[$1]) })
+        guard !current.isEmpty, zones.count == order.indices.count else { throw Problem.noGroup }
+        try apply(zip(current, order.indices).map { ($0, zones[$1]) }) { window, prior in
+            // A later frame read must not silently adopt a manual move to another display.
+            guard frames[ObjectIdentifier(window)] == prior, NSScreen.screens.contains(display),
+                  display.visibleFrame == area else { throw Problem.changed }
+        }
+        return order.result(eligible: current.count)
     }
 
     private func apply(_ targets: [(Window, CGRect)], dragStart: CGRect? = nil,

@@ -135,7 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !dial.visible, !palette.visible else { return }
         perform {
             if let layout = Self.quickLayout(id), let screen = currentScreen() {
-                try desktop.arrange(on: screen, template: layout)
+                inform(try desktop.arrange(on: screen, template: layout))
                 return
             }
             switch id {

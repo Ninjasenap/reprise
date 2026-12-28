@@ -60,6 +60,7 @@ struct RecallPlacement: Equatable, Sendable {
     /// Geometry is always included so that layouts sharing a name stay distinguishable.
     var summary: String {
         var parts = [source.label]
+        if template.presetLayout == .thirds { return source.label + " · Tre lika breda kolumner" }
         // A name that only spells out the widths would repeat the geometry.
         if ZoneTemplate.parseWidths(template.name) != template.widths { parts.append(template.name) }
         parts.append(template.widths.map { String($0) }.joined(separator: "/"))

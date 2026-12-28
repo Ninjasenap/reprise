@@ -100,23 +100,46 @@ extension AppDelegate {
         NSApp.mainMenu = bar
     }
 
-    /// Stacks choices top down below an optional preview, sized so that no label is clipped.
-    static func optionAccessory(preview: NSView?, options: [NSButton], option: NSButton? = nil) -> NSView? {
+    static func documentPreview(_ document: String, title: String, editable: Bool = false) -> NSScrollView? {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = NSRect(x: 0, y: 0, width: 440, height: 236)
+        guard let view = scroll.documentView as? NSTextView else { return nil }
+        view.isRichText = false
+        view.importsGraphics = false
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.isAutomaticSpellingCorrectionEnabled = false
+        view.isAutomaticTextReplacementEnabled = false
+        view.isContinuousSpellCheckingEnabled = false
+        view.isEditable = editable
+        view.isSelectable = true
+        view.font = editable ? .monospacedSystemFont(ofSize: 13, weight: .regular) : .systemFont(ofSize: 14)
+        view.textContainerInset = NSSize(width: 8, height: 8)
+        view.string = document
+        view.setAccessibilityLabel(title)
+        scroll.hasVerticalScroller = true
+        return scroll
+    }
+
+    /// Stacks choices top down below the optional diagram and document.
+    static func optionAccessory(preview: NSView?, options: [NSButton], option: NSButton? = nil,
+                                diagram: LayoutDiagram? = nil) -> NSView? {
         let choices = options + (option.map { [$0] } ?? [])
-        guard !choices.isEmpty else { return preview }
+        guard !choices.isEmpty || diagram != nil else { return preview }
         choices.forEach { $0.sizeToFit() }
-        if preview == nil, choices.count == 1 { return choices[0] }
+        if preview == nil, diagram == nil, choices.count == 1 { return choices[0] }
 
         let spacing: CGFloat = 6
         let previewGap: CGFloat = 10
         let choiceWidth = choices.map { $0.frame.width.rounded(.up) }.max() ?? 0
-        let width = max(preview?.frame.width ?? 0, choiceWidth)
+        let width = max(preview?.frame.width ?? 0, diagram?.frame.width ?? 0, choiceWidth)
 
         if let scroll = preview as? NSScrollView {
             // Keep all choices visible by reducing the scrollable preview.
             let extra = choices.dropFirst().reduce(CGFloat(0)) { $0 + $1.frame.height + spacing }
             let current = scroll.frame.height
-            let height = max(min(120, current), current - extra)
+            let header = diagram.map { $0.frame.height + previewGap } ?? 0
+            let height = max(min(120, current), current - extra - header)
             scroll.setFrameSize(NSSize(width: width, height: height))
         }
 
@@ -128,12 +151,19 @@ extension AppDelegate {
             top += choice.frame.height
         }
         if let preview {
-            top += previewGap
+            if top > 0 { top += previewGap }
             preview.setFrameOrigin(NSPoint(x: 0, y: top))
             top += preview.frame.height
         }
 
+        if let diagram {
+            if top > 0 { top += previewGap }
+            diagram.setFrameOrigin(NSPoint(x: (width - diagram.frame.width) / 2, y: top))
+            top += diagram.frame.height
+        }
+
         let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: top))
+        if let diagram { container.addSubview(diagram) }
         if let preview { container.addSubview(preview) }
         choices.forEach { container.addSubview($0) }
         return container
@@ -141,16 +171,13 @@ extension AppDelegate {
 
     func prompt(_ title: String, message: String, initial: String? = nil, button: String,
                         cancel: Bool = false, document: String? = nil, editable: Bool = false,
-                        destructive: Bool = false, alternative: String? = nil,
-                        onAlternative: (() -> Void)? = nil, option: NSButton? = nil,
-                        options: [NSButton] = []) -> String? {
+                        destructive: Bool = false, option: NSButton? = nil) -> String? {
         guard !modal else { return nil }
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
         let primary = alert.addButton(withTitle: button)
         if cancel { alert.addButton(withTitle: "Avbryt").keyEquivalent = "\u{1b}" }
-        if cancel, let alternative { alert.addButton(withTitle: alternative) }
         if destructive {
             primary.hasDestructiveAction = true
             primary.keyEquivalent = ""
@@ -164,27 +191,12 @@ extension AppDelegate {
         }
         var text: NSTextView?
         if let document {
-            let scroll = NSTextView.scrollableTextView()
-            scroll.frame = NSRect(x: 0, y: 0, width: 440, height: 236)
-            guard let view = scroll.documentView as? NSTextView else { return nil }
-            view.isRichText = false
-            view.importsGraphics = false
-            view.isAutomaticQuoteSubstitutionEnabled = false
-            view.isAutomaticDashSubstitutionEnabled = false
-            view.isAutomaticSpellingCorrectionEnabled = false
-            view.isAutomaticTextReplacementEnabled = false
-            view.isContinuousSpellCheckingEnabled = false
-            view.isEditable = editable
-            view.isSelectable = true
-            view.font = editable ? .monospacedSystemFont(ofSize: 13, weight: .regular) : .systemFont(ofSize: 14)
-            view.textContainerInset = NSSize(width: 8, height: 8)
-            view.string = document
-            view.setAccessibilityLabel(title)
-            scroll.hasVerticalScroller = true
+            guard let scroll = Self.documentPreview(document, title: title, editable: editable),
+                  let view = scroll.documentView as? NSTextView else { return nil }
             preview = scroll
             text = view
         }
-        alert.accessoryView = Self.optionAccessory(preview: preview, options: options, option: option)
+        alert.accessoryView = Self.optionAccessory(preview: preview, options: [], option: option)
         if let text {
             alert.window.initialFirstResponder = text
             // A pasted return or an accidental keystroke must never approve an edit or export.
@@ -208,10 +220,6 @@ extension AppDelegate {
                 }
             }
             let result = alert.runModal()
-            if result == .alertThirdButtonReturn, let onAlternative, alternative != nil {
-                onAlternative()
-                return ""
-            }
             guard result == .alertFirstButtonReturn else { return nil }
             return text?.string ?? field.stringValue
         }

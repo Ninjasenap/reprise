@@ -137,7 +137,7 @@ extension AppDelegate {
         add("Ordna kopplade fönster", to: menu) { owner in
             guard let display, NSScreen.screens.contains(display), owner.desktop.active.id == id,
                   owner.desktop.active.template(for: key) == current else { throw Desktop.Problem.changed }
-            try owner.desktop.arrange(on: display, template: current)
+            owner.inform(try owner.desktop.arrange(on: display, template: current))
         }.isEnabled = display != nil
     }
 

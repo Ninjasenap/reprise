@@ -90,7 +90,6 @@ extension AppDelegate {
         let resources = target.project.options.resources
         let key = screen.repriseKey
         let placement = RecallPlacement(project: target.project, display: key, explicit: plan.template)
-        let list = target.apps.isEmpty ? "Inga kopplade fönster" : target.apps.joined(separator: ", ")
         let available = ManagedWindow.trusted
         let offered = available ? resources : .empty
         let browser = offered.hasWeb ? desktop.browser.preview(project: target.id) : nil
@@ -98,23 +97,18 @@ extension AppDelegate {
         let options = RecallOptions(resources: offered, edgeTitle: ResourceRecall.edgeTitle(for: browser?.mode),
                                     edgeAvailable: browser?.mode != .uncertain)
         let canChoose = options.buttons.contains(where: { $0.isEnabled })
-        var skip = false
-        let missing = !available && (plan.template != nil || resources.hasContent)
         let canArrange = available && (canChoose || !target.apps.isEmpty)
-        let arrange = NSButton(checkboxWithTitle: "Ordna kopplade fönster på den här skärmen", target: nil, action: nil)
-        arrange.state = placement.isExplicit ? .on : .off
-        let detail = missing ? "Fönsterstyrning saknas. Bara arbetsytan kan bytas."
-            : canArrange ? placement.summary : "Behåll fönstrens placering"
-        guard prompt(target.project.name, message: list + "\n\n" + detail,
-                     button: canChoose ? "Byt med mina val" : "Byt arbetsyta",
-                     cancel: true, document: summary, alternative: canChoose ? "Byt utan att öppna" : nil,
-                     onAlternative: { skip = true }, option: canArrange ? arrange : nil,
-                     options: options.buttons) != nil else { return nil }
-        let selected = try options.selected(skip: skip)
-        let approved = selected.hasWeb ? browser : nil
-        let layout = canArrange && arrange.state == .on ? placement.template : nil
-        return RecallDecision(target: target, placement: placement, layout: layout, resources: selected,
-                              browser: approved, missingWindows: available && placement.isExplicit && !canArrange)
+        let review = RecallReview(
+            project: target.project.name, apps: target.apps, placement: placement,
+            display: screen.localizedName, area: screen.visibleFrame.size,
+            missing: !available && (plan.template != nil || resources.hasContent || !target.apps.isEmpty),
+            options: options, canArrange: canArrange, summary: summary
+        )
+        guard let response = withDialog({ review.alert.runModal() }),
+              let selected = try review.selection(response) else { return nil }
+        return RecallDecision(target: target, placement: placement, layout: selected.layout,
+                              resources: selected.resources, browser: selected.resources.hasWeb ? browser : nil,
+                              missingWindows: available && placement.isExplicit && !canArrange)
     }
 
     private func executeRecall(_ decision: RecallDecision, screen: NSScreen,
@@ -129,8 +123,8 @@ extension AppDelegate {
         guard resources.hasContent else {
             if let layout, !target.apps.isEmpty {
                 guard sameDisplay(), NSEvent.pressedMouseButtons & 1 == 0 else { throw Desktop.Problem.changed }
-                try desktop.arrange(on: screen, template: layout)
-                inform("Ordnat · " + placement.summary)
+                let result = try desktop.arrange(on: screen, template: layout)
+                inform(placement.summary + ". " + result)
             } else if layout != nil || decision.missingWindows {
                 inform("Inga kopplade fönster att ordna. Koppla med Hyper + W.")
             }
@@ -157,8 +151,8 @@ extension AppDelegate {
                     }
                     do {
                         try desktop.confirmCatalogue()
-                        try desktop.arrange(on: screen, template: layout)
-                        inform("Ordnat · " + placement.summary + ". " + status)
+                        let result = try desktop.arrange(on: screen, template: layout)
+                        inform(placement.summary + ". " + result + " " + status)
                     } catch {
                         _ = prompt("Kontrollera fönstrens placering",
                                    message: placement.failure(after: status, error: error), button: "OK")
