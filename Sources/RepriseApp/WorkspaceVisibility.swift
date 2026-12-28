@@ -63,6 +63,7 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
             }) {
                 changes.append((receipt, false))
                 try timing.measure(.applications) { try receipt.write(false) }
+                timing.count(.revealed)
                 forget(receipt)
             }
             if source != target {
@@ -72,12 +73,20 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                     visited.formUnion(members.map(ObjectIdentifier.init))
                     guard !members.isEmpty, members.allSatisfy({
                         group.owner(of: $0) == source && group.unowned($0) && !group.isPinned($0)
-                    }), !hidden.contains(where: { $0.first.sameApplication(as: window) }) else { continue }
+                    }), !hidden.contains(where: { $0.first.sameApplication(as: window) }) else {
+                        // Only the in-memory ownership table is consulted here.
+                        if members.contains(where: { group.owner(of: $0) != source || group.isPinned($0) }) {
+                            timing.count(.shared)
+                        }
+                        continue
+                    }
                     let receipt = Receipt(owner: source, first: window, members: members)
                     changes.append((receipt, true))
                     do {
                         try timing.measure(.applications) { try claimAndHide(receipt) }
+                        timing.count(.hidden)
                     } catch VisibilityFailure.ineligible {
+                        timing.count(.ineligible)
                         // Nothing was written, so these windows go through the Dock instead.
                         changes.removeLast()
                     }

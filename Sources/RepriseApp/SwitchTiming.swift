@@ -5,6 +5,14 @@ struct SwitchReport: Equatable, Sendable {
         case completed, focusFailed, failed, incomplete
     }
 
+    /// Counts only forward decisions. No identifiers or per-app history.
+    struct Routes: Equatable, Sendable {
+        var hidden = 0
+        var revealed = 0
+        var shared = 0
+        var ineligible = 0
+    }
+
     let outcome: Outcome
     let total: Duration
     private(set) var preparation: Duration = .zero
@@ -13,6 +21,7 @@ struct SwitchReport: Equatable, Sendable {
     let storage: Duration
     let focus: Duration
     let dockRequests: Int
+    private(set) var routes = Routes()
 }
 
 @MainActor
@@ -25,6 +34,18 @@ final class SwitchTiming {
     private let start: ContinuousClock.Instant
     private var durations: [Stage: Duration] = [:]
     private var dockRequests = 0
+
+    enum AppEvent { case hidden, revealed, shared, ineligible }
+    private var routes = SwitchReport.Routes()
+
+    func count(_ event: AppEvent) {
+        switch event {
+        case .hidden: routes.hidden += 1
+        case .revealed: routes.revealed += 1
+        case .shared: routes.shared += 1
+        case .ineligible: routes.ineligible += 1
+        }
+    }
 
     init(now: @escaping () -> ContinuousClock.Instant = { .now }) {
         self.now = now
@@ -58,7 +79,8 @@ final class SwitchTiming {
             dock: durations[.dock, default: .zero],
             storage: durations[.storage, default: .zero],
             focus: durations[.focus, default: .zero],
-            dockRequests: dockRequests
+            dockRequests: dockRequests,
+            routes: routes
         )
     }
 }

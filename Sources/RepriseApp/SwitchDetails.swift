@@ -32,6 +32,15 @@ extension SwitchReport {
         Begärda fönsterändringar via Dock · \(requestCount)
         Återställningar ingår i tiden men räknas inte som nya ändringar.
         """
+        if !countIsUncertain && routes != Routes() {
+            text += "\n\nHela appar · \(routes.hidden) doldes · \(routes.revealed) visades"
+            if routes.shared > 0 {
+                text += "\nAppar med fästa fönster eller fönster i andra arbetsytor · \(routes.shared)"
+            }
+            if routes.ineligible > 0 {
+                text += "\nÖvriga appar som inte kunde döljas i sin helhet · \(routes.ineligible)"
+            }
+        }
         if dockRequests > 0 || (countIsUncertain && dock > .zero) {
             text += "\n\nmacOS styr animeringen i Dock. Den kan fortsätta efter mätningen."
         }

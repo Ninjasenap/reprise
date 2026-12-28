@@ -421,3 +421,113 @@ private final class Fixture {
         #expect(app.writes == [true])
     }
 }
+
+extension WorkspaceVisibilityTests {
+    @Test func routesCountHiddenAndRevealedAppsOncePerGroup() throws {
+        let f = Fixture(), appA = FakeApp(), appB = FakeApp()
+        f.open(appA, in: f.a)
+        f.open(appA, in: f.a)
+        f.open(appB, in: f.b)
+        f.open(appB, in: f.b)
+
+        let away = SwitchTiming()
+        try f.visibility.transition(group: f.group, from: f.a, to: f.b, timing: away) { _ in }
+        let first = away.report(.completed).routes
+        #expect(first.hidden == 1 && first.revealed == 0)
+        #expect(first.shared == 0 && first.ineligible == 0)
+
+        let back = SwitchTiming()
+        try f.visibility.transition(group: f.group, from: f.b, to: f.a, timing: back) { _ in }
+        let second = back.report(.completed).routes
+        #expect(second.hidden == 1 && second.revealed == 1)
+        #expect(second.shared == 0 && second.ineligible == 0)
+
+        // Only four aggregate integers, with no names, identifiers or titles.
+        let fields = Array(Mirror(reflecting: second).children)
+        #expect(fields.count == 4)
+        #expect(Set(fields.compactMap { $0.label }) == ["hidden", "revealed", "shared", "ineligible"])
+        #expect(fields.allSatisfy { $0.value is Int })
+    }
+
+    @Test func routesSeparateSharedFromIneligibleGroups() throws {
+        let f = Fixture(), foreign = FakeApp(), pinnedApp = FakeApp()
+        let partial = FakeApp(), incoming = FakeApp()
+        f.open(foreign, in: f.a)
+        f.open(foreign, in: f.a)
+        f.open(foreign, in: f.b)
+        let pinned = f.open(pinnedApp, in: f.a)
+        f.open(pinnedApp, in: f.a)
+        f.open(pinnedApp, in: f.a)
+        try f.group.setPinned(pinned, true, in: f.a)
+        f.open(partial, in: f.a)
+        f.open(partial, in: f.a)
+        partial.openWindows.insert(UUID())
+        f.open(incoming, in: f.b) // Not outgoing, so it is never counted.
+
+        let timing = SwitchTiming()
+        try f.visibility.transition(group: f.group, from: f.a, to: f.b, timing: timing) { _ in }
+        let routes = timing.report(.completed).routes
+        #expect(routes.shared == 2)
+        #expect(routes.ineligible == 1)
+        #expect(routes.hidden == 0 && routes.revealed == 0)
+        #expect(foreign.hidePreflights == 0 && pinnedApp.hidePreflights == 0)
+        #expect(partial.hidePreflights == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func routesIgnoreRollback(ineligibleRehide: Bool) throws {
+        let f = Fixture(), appA = FakeApp(), appB = FakeApp()
+        f.open(appA, in: f.a)
+        f.open(appB, in: f.b)
+        try f.go(from: f.a, to: f.b)
+
+        let timing = SwitchTiming()
+        #expect(throws: (any Error).self) {
+            try f.visibility.transition(group: f.group, from: f.b, to: f.a, timing: timing) { _ in
+                if ineligibleRehide { appA.openWindows.insert(UUID()) }
+                throw CommitFailure()
+            }
+        }
+        #expect(appA.writes == (ineligibleRehide ? [true, false] : [true, false, true]))
+        #expect(appB.writes == [true, false])
+        // Only the forward hide and reveal count, not their reversals.
+        let routes = timing.report(.failed).routes
+        #expect(routes.hidden == 1 && routes.revealed == 1)
+        #expect(routes.shared == 0 && routes.ineligible == 0)
+    }
+
+    @Test func routesIgnoreUncertainRevealReconciliation() throws {
+        let f = Fixture(), app = FakeApp()
+        f.open(app, in: f.a)
+        app.delayNextHide = true
+        app.failingReveals = 1
+        #expect(throws: Desktop.Problem.incomplete) { try f.go(from: f.a, to: f.b) }
+
+        let timing = SwitchTiming()
+        try f.visibility.transition(group: f.group, from: f.a, to: f.b, timing: timing) { _ in }
+        #expect(app.hidden && app.writes == [true, false, true])
+        let routes = timing.report(.completed).routes
+        #expect(routes.hidden == 1 && routes.revealed == 0)
+        #expect(routes.shared == 0 && routes.ineligible == 0)
+    }
+
+    @Test func reportsDecisionsSeparatelyFromIndividualDockWritesOnlyAfterCommit() {
+        let timing = SwitchTiming()
+        timing.count(.shared)
+        timing.count(.ineligible)
+        timing.count(.revealed)
+        timing.count(.hidden)
+        timing.count(.hidden)
+        for outcome in [SwitchReport.Outcome.completed, .focusFailed] {
+            let details = timing.report(outcome).details
+            #expect(details.contains("Hela appar · 2 doldes · 1 visades"))
+            #expect(details.contains("fästa fönster eller fönster i andra arbetsytor · 1"))
+            #expect(details.contains("inte kunde döljas i sin helhet · 1"))
+            #expect(details.contains("via Dock · 0"))
+            #expect(!details.contains("gå snabbare"))
+        }
+        for outcome in [SwitchReport.Outcome.failed, .incomplete] {
+            #expect(!timing.report(outcome).details.contains("Hela appar"))
+        }
+    }
+}
