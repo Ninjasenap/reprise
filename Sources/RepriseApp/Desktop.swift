@@ -975,7 +975,7 @@ extension Desktop {
         func current() -> Bool {
             (revision, visit, manualGeneration) == start && active == project
         }
-        var prepared: [ObjectIdentifier: (zone: SharedZone, frame: CGRect, from: NSScreen, display: NSScreen, area: CGRect)] = [:]
+        var prepared: [ObjectIdentifier: PreparedZone] = [:]
         var targets: [(Window, CGRect)] = []
         for window in group.members(in: project.id) {
             guard let zone = group.zone(of: window, in: project.id) else { continue }
@@ -992,31 +992,43 @@ extension Desktop {
                 sharedPlacementFailed = true
                 return
             }
-            prepared[ObjectIdentifier(window)] = (zone, frame, origin, display, area)
+            prepared[ObjectIdentifier(window)] = PreparedZone(zone: zone, frame: frame, from: origin,
+                                                              display: display, area: area)
             targets.append((window, target))
         }
         guard !targets.isEmpty, input.unchanged else { return }
-        func apply(_ targets: [(Window, CGRect)]) throws {
-            try placements.apply(targets, allowed: allowed, reachable: reachable,
-                                 canWrite: { Window.trusted && input.unchanged && current() }) { window, prior in
-                guard let expected = prepared[ObjectIdentifier(window)], prior == expected.frame,
-                      self.placeableShared(window, in: project.id),
-                      self.screen(for: prior) === expected.from, NSScreen.screens.contains(expected.display),
-                      expected.display.visibleFrame == expected.area,
-                      // Last, because placeableShared performs blocking reads.
-                      self.group.zone(of: window, in: project.id) == expected.zone,
-                      current(), input.unchanged
-                else { throw Problem.changed }
-            }
-        }
-        do { try apply(targets) } catch {
+        do { try applyZones(targets, prepared: prepared, project: project.id, input: input, current: current) } catch {
             sharedPlacementFailed = true
             // One app that refuses its zone must not keep the others out of theirs.
             guard targets.count > 1 else { return }
             for target in targets {
                 guard input.unchanged, current() else { return }
-                try? apply([target])
+                try? applyZones([target], prepared: prepared, project: project.id, input: input, current: current)
             }
+        }
+    }
+
+    private struct PreparedZone {
+        let zone: SharedZone
+        let frame: CGRect
+        let from: NSScreen
+        let display: NSScreen
+        let area: CGRect
+    }
+
+    /// A method, not a local function: older Swift 6 compilers reject the captured windows' screens there.
+    private func applyZones(_ targets: [(Window, CGRect)], prepared: [ObjectIdentifier: PreparedZone], project: UUID,
+                            input: PlacementInput, current: @escaping @MainActor () -> Bool) throws {
+        try placements.apply(targets, allowed: allowed, reachable: reachable,
+                             canWrite: { Window.trusted && input.unchanged && current() }) { window, prior in
+            guard let expected = prepared[ObjectIdentifier(window)], prior == expected.frame,
+                  self.placeableShared(window, in: project),
+                  self.screen(for: prior) === expected.from, NSScreen.screens.contains(expected.display),
+                  expected.display.visibleFrame == expected.area,
+                  // Last, because placeableShared performs blocking reads.
+                  self.group.zone(of: window, in: project) == expected.zone,
+                  current(), input.unchanged
+            else { throw Problem.changed }
         }
     }
 
