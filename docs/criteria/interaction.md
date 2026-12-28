@@ -22,6 +22,8 @@ Reprise must support these interactions offline, without an AI agent. Key assign
 
 Choose Shift (default), Option, Shift + Option, Control + Option or off per workspace. The menu must show the current choice with text and a check mark. Ignore Caps Lock and numeric pad flags. Reject other extra modifiers. Test direct drags with all choices and repeat with a latched layout shortcut, including when direct activation is off.
 
+Probe the first directly modified drag event without waiting for the timer. During a curve, allow a provisional direct preview when a recent pointer position strictly matches the frame and the current position is still inside it. Limit this to one preceding sample from the same press, 50 ms and 64 points. Recheck focus, input and freshness. A provisional preview cannot promote a shortcut, bypass fresh proof or serve as release evidence. Test pending shortcuts, focus loss and a stale frame at mouse-up.
+
 Simulate an unavailable mouse monitor despite current permission. Show a readable status and retry at the next permission check. Never add duplicate monitors. Revoking permission stops monitoring and cancels work.
 
 **ZONE-02** For a modifier-only drag, releasing that modifier cancels the preview. In either mode, Escape cancels the drop, and dropping outside all targets has no snap effect. Ordinary dragging, text selection and file dragging remain unaffected. Changing the setting or workspace mid-drag cancels any pending placement. Escape, a layout shortcut, Shift or any observed part of the selected combination disqualifies a drag from learning. Removing a display during a drag dismisses the overlay and keeps the window reachable.

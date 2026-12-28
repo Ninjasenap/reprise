@@ -1,13 +1,16 @@
-/// Shared proof logic for `ShiftDrag.sample` and `ShiftDrag.latch`. Reads state only through its closures.
+/// Decides which preview evidence is available for the current press.
 @MainActor
 enum DragActivation {
     /// Promote any pending shortcut and mark the gesture verified only on `.show`.
-    enum Result: Equatable { case hide, wait, cancel, show }
+    /// `.hint` permits a provisional preview on a curved path and cannot authorize a drop.
+    enum Result: Equatable { case hide, wait, cancel, hint, show }
 
     /// `moving` and `focused` may block on AX, so live input is checked again after each call.
+    /// `hint` must only read local data that `moving` has already collected.
     static func evaluate(verified: Bool, active: Bool, latched: Bool, pending: Bool,
                          live: () -> Bool, held: () -> Bool,
-                         moving: () -> Bool, focused: () -> Bool) -> Result {
+                         moving: () -> Bool, focused: () -> Bool,
+                         hint: () -> Bool = { false }) -> Result {
         // Read the button before the context. An unchanged input counter then
         // proves that the button state belongs to this press, not a later one.
         func interruption() -> Result? {
@@ -21,15 +24,20 @@ enum DragActivation {
         guard active || latched || pending else { return .hide }
         if verified && !pending { return .show }
 
+        var result = Result.show
         if !verified {
             let moved = moving()
             if let stop = interruption() { return stop }
-            // AX motion may still trail the pointer, so the caller can retry.
-            guard moved else { return .wait }
+            if !moved {
+                // AX motion may still trail the pointer, so the caller can retry.
+                // Only a directly held modifier may preview before that proof.
+                guard active, !latched, !pending, hint() else { return .wait }
+                result = .hint
+            }
         }
 
         // A real focus change is final, even if the button was released meanwhile.
         guard focused() else { return .cancel }
-        return interruption() ?? .show
+        return interruption() ?? result
     }
 }

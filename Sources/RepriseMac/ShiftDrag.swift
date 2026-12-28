@@ -213,6 +213,7 @@ public final class ShiftDrag {
         var shortcut = DragShortcut()
         var dragged = false
         var verified = false
+        var attemptedDirectPreview = false
         // Remember snap intent even if the modifier is released before mouse-up.
         var excluded = false
     }
@@ -224,6 +225,8 @@ public final class ShiftDrag {
     private let adjusted: (ManagedWindow) -> Void
     private let overlay = ZoneOverlay()
     private var gesture: Gesture?
+    // Only the preceding direct preview probe. Never passed to release or learning.
+    private var previewPoint: DragPreviewPoint?
     private var recovery: FocusRecovery?
     // Captured once per press, also while no window has been acquired yet.
     private var pressModifier: ZoneModifier?
@@ -282,6 +285,7 @@ public final class ShiftDrag {
         timer?.invalidate()
         timer = nil
         gesture = nil
+        previewPoint = nil
         overlay.hide()
     }
 
@@ -355,6 +359,14 @@ public final class ShiftDrag {
             if DragSafety.excludesAdjustment(event.modifierFlags, escape: false, modifier: selected) {
                 gesture?.excluded = true
             }
+            // Probe immediately on the first direct gesture instead of waiting a display tick.
+            // Further motion is sampled by the timer, independent of the mouse event rate.
+            if gesture?.attemptedDirectPreview == false, gesture?.verified == false,
+               gesture?.shortcut.pending == nil, DragSafety.matches(event.modifierFlags, modifier: selected),
+               DragSafety.matches(NSEvent.modifierFlags, modifier: selected) {
+                gesture?.attemptedDirectPreview = true
+                _ = refreshPreview()
+            }
         case .leftMouseUp:
             finish(at: position(event), flags: event.modifierFlags)
         default:
@@ -365,6 +377,7 @@ public final class ShiftDrag {
     private func begin(_ window: ManagedWindow, frame: CGRect, anchor: CGPoint, modifier: ZoneModifier,
                        excluded: Bool, baseline: DragBaseline? = nil) {
         guard NSScreen.screens.contains(where: { $0.frame.contains(anchor) }) else { return }
+        previewPoint = nil
         gesture = Gesture(window: window, frame: frame, anchor: anchor, baseline: baseline, modifier: modifier,
                           excluded: excluded)
     }
@@ -418,9 +431,28 @@ public final class ShiftDrag {
 
     private func refreshPreview() -> Bool {
         guard var current = gesture, current.dragged, let input = pressCount else { return false }
+        // Take the earlier sample. Every exit drops it unless this probe stores a new one.
+        let prior = previewPoint
+        previewPoint = nil
         if !current.verified && current.shortcut.pending != nil {
+            // A provisional overlay cannot outlive direct eligibility.
+            overlay.hide()
             guard current.shortcut.probeDue(at: .now) else { return false }
             gesture?.shortcut = current.shortcut
+        }
+        var probe: (moved: Bool, frame: CGRect?, before: DragPreviewPoint)?
+        func direct() -> Bool {
+            !current.verified && current.shortcut.pending == nil && current.shortcut.active == nil
+                && DragSafety.matches(NSEvent.modifierFlags, modifier: current.modifier)
+        }
+        // Reuses the probed frame, but always checks the live pointer and sample age.
+        func supported(at point: CGPoint) -> Bool {
+            guard direct(), let probe, let frame = probe.frame else { return false }
+            let now = ProcessInfo.processInfo.systemUptime
+            return [prior, probe.before].compactMap { $0 }.contains {
+                $0.supportsPreview(from: current.frame, to: frame, anchor: current.anchor,
+                                   current: point, now: now)
+            }
         }
         let result = DragActivation.evaluate(
             verified: current.verified,
@@ -430,13 +462,30 @@ public final class ShiftDrag {
                 pressCount == input && inputCount == input && !escapeDown && ManagedWindow.trusted
                     && modifier() == current.modifier && current.window.appIsFrontmost
             },
-            held: { leftDown }, moving: { previewMoving(current) }, focused: { stillFocused(current) }
+            held: { leftDown },
+            moving: {
+                let latest = previewMoving(current)
+                probe = latest
+                return latest.moved
+            },
+            focused: { stillFocused(current) },
+            hint: { supported(at: NSEvent.mouseLocation) }
         )
         guard pressCount == input else { return false }
+        if result == .wait || result == .hint, probe?.frame != nil, leftDown, direct() {
+            previewPoint = probe?.before
+        }
         switch result {
         case .cancel: cancel()
         case .hide: overlay.hide()
-        case .wait: break
+        case .wait:
+            // Only a provisional overlay can be visible before verification.
+            if !current.verified { overlay.hide() }
+        case .hint:
+            // Focus may have been slow. Use one fresh point for both the check and the overlay.
+            let point = NSEvent.mouseLocation
+            guard leftDown, inputCount == input, !escapeDown, supported(at: point) else { overlay.hide(); return false }
+            preview(current, at: point)
         case .show:
             current.verified = true
             _ = current.shortcut.promote()
@@ -532,16 +581,23 @@ public final class ShiftDrag {
         CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
     }
 
-    private func previewMoving(_ current: Gesture) -> Bool {
-        guard let frame = try? current.window.dragFrame() else { return false }
+    /// `moved` is the only proof. `frame` and `before` may support a provisional overlay.
+    private func previewMoving(_ current: Gesture) -> (moved: Bool, frame: CGRect?, before: DragPreviewPoint) {
+        let before = DragPreviewPoint(point: NSEvent.mouseLocation, time: ProcessInfo.processInfo.systemUptime)
+        guard let frame = try? current.window.dragFrame() else { return (false, nil, before) }
         // Read the pointer after AX, so a slow call cannot put the frame ahead of it.
         let point = NSEvent.mouseLocation
         if proven(current, frame: frame, at: point)
             || current.baseline?.translated(to: frame, point: point) == true
-            || DragSafety.lagging(from: current.frame, to: frame, anchor: current.anchor, point: point) { return true }
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return false }
-        return DragSafety.edgeLagging(from: current.frame, to: frame, anchor: current.anchor,
-                                      point: point, visible: screen.visibleFrame)
+            || DragSafety.lagging(from: current.frame, to: frame, anchor: current.anchor, point: point) {
+            return (true, frame, before)
+        }
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else {
+            return (false, frame, before)
+        }
+        let moved = DragSafety.edgeLagging(from: current.frame, to: frame, anchor: current.anchor,
+                                           point: point, visible: screen.visibleFrame)
+        return (moved, frame, before)
     }
 
     private func proven(_ current: Gesture, frame: CGRect, at point: CGPoint) -> Bool {
