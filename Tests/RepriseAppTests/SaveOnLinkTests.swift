@@ -77,9 +77,37 @@ struct SaveOnLinkTests {
             LinkRefusal.check(pinned: pinned, reserved: false, bundleID: id, regular: regular, standardLocation: location)
         }
         #expect(check() == nil && check(pinned: true) == .pinned)
-        #expect(check(id: "com.microsoft.edgemac") == .browser && check(id: nil) == .unsupported)
+        #expect(check(id: "com.microsoft.edgemac") == nil && check(id: nil) == .unsupported)
+        #expect(check(id: "com.microsoft.edgemac.Beta") == .browser && check(id: "com.microsoft.edgemac.app.x") == .browser)
         #expect(check(regular: false) == .unsupported && check(location: false) == .location)
-        #expect(LinkRefusal.browser.text.contains("Befintlig Edge-profil"))
+    }
+
+    // MARK: Edge
+
+    /// Chosen profiles: A and B share one, C has another, D has none.
+    @Test func oneEdgeWindowStandsOnlyForTheSameChoiceOfProfile() throws {
+        let d = UUID(), work = UUID(), other = UUID()
+        let choices = [a: work, b: work, c: other]
+        let all = RestoreRules.Plan(workspaces: [a, b, c, d], zones: [a: try zone(0), c: try zone(1)])
+        #expect(RestoreRules.browser(all, home: a, choices: choices) == .init(workspaces: [a, b], zones: [a: try zone(0)]))
+        #expect(RestoreRules.browser(all, home: c, choices: choices) == .init(workspaces: [c], zones: [c: try zone(1)]))
+        #expect(RestoreRules.browser(all, home: d, choices: choices)?.workspaces == [d])
+        // Without any choice, Edge is an app like any other.
+        #expect(RestoreRules.browser(all, home: a, choices: [:]) == all)
+        #expect(RestoreRules.browser(all, home: nil, choices: [:]) == all)
+        // After a restart nothing says which profile the window has.
+        #expect(RestoreRules.browser(all, home: nil, choices: choices) == nil)
+        let same = RestoreRules.Plan(workspaces: [a, b], zones: [:])
+        #expect(RestoreRules.browser(same, home: nil, choices: choices) == same)
+        // Unreadable choices never widen a link.
+        #expect(RestoreRules.browser(all, home: a, choices: nil)?.workspaces == [a])
+        #expect(RestoreRules.browser(all, home: nil, choices: nil) == nil)
+    }
+
+    @Test func onlyOneProcessIsTheOrdinaryEdge() {
+        let all: [pid_t] = [1, 2, 3]
+        #expect(LinkedCopies.ordinary(all, of: "com.Microsoft.edgemac", isolated: [2, 3], pid: { $0 }) == [1])
+        #expect(LinkedCopies.ordinary(all, of: "test.synthetic", isolated: [2, 3], pid: { $0 }) == all)
     }
 
     // MARK: Policy
@@ -98,8 +126,8 @@ struct SaveOnLinkTests {
                      "/System/Library/CoreServices/One.app", "/Volumes/Disk/Applications/One.app", "/Applications"] {
             #expect(!allowed(path))
         }
-        #expect(LinkPolicy.allows("com.apple.TextEdit"))
-        for id in ["com.microsoft.edgemac", "com.Microsoft.EdgeMac.app.x", "plain", "test.a\" or anchor apple"] {
+        #expect(LinkPolicy.allows("com.apple.TextEdit") && LinkPolicy.allows("com.microsoft.edgemac"))
+        for id in ["com.microsoft.edgemac.Beta", "com.Microsoft.EdgeMac.app.x", "plain", "test.a\" or anchor apple"] {
             #expect(!LinkPolicy.allows(id))
             #expect(throws: ResumeFailure.identity) { try ResumeSignature.distribution(id) }
         }

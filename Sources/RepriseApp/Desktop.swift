@@ -73,6 +73,8 @@ final class Desktop {
             }
         }
     }
+    /// The Edge profile chosen for each workspace that has one. Nil if the choices cannot be read.
+    var profileChoices: @MainActor () -> [UUID: UUID]? = { nil }
     /// Bundle identifiers of apps that Reprise is opening right now.
     var isArriving: @MainActor (String?) -> Bool = { _ in false }
     private let placements = PlacementHistory<Window>()
@@ -308,39 +310,29 @@ final class Desktop {
         group.owner(of: canonical(window)) == nil && browser.needsProfileCheck(window)
     }
 
-    /// A first link and a further workspace both widen where an ordinary Edge window appears.
-    func needsBindingConsent(_ window: Window) -> Bool {
-        guard browser.needsProfileCheck(window) else { return false }
-        switch try? Self.linkAction(for: canonical(window), in: book.active, group: group) {
-        case .link, .join: return true
-        case .unlink, nil: return false
-        }
-    }
-
     /// Counts shared and isolated project windows. A window that cannot be read counts as present.
     func hasLinkedEdgeWindow(in project: UUID) -> Bool {
         group.members(in: project).contains { browser.isEdge($0) && !$0.closed }
     }
 
-    func toggleBinding(_ captured: Window, allowProfileCheck: Bool = false) throws -> String {
+    func toggleBinding(_ captured: Window) throws -> String {
         manualGeneration &+= 1
         prune()
         let current = canonical(captured)
         guard current.stillFocused() else { throw Problem.noWindow }
         let action = try Self.linkAction(for: current, in: book.active, group: group)
         guard action != .unlink else { return try unlinkHere(current) }
-        try linkHere(current, allowProfileCheck: allowProfileCheck) { current.stillFocused() }
+        try linkHere(current) { current.stillFocused() }
         return "\(current.appName) är nu kopplat till \(memberNames(of: current)). " + startSavingLink(of: current)
     }
 
     /// Links the window to the active workspace, in addition to any other. An unlinked window that is the app's
     /// only one also gets the app's other saved workspaces. `confirm` runs after every blocking check.
-    private func linkHere(_ window: Window, allowProfileCheck: Bool, confirm: () -> Bool) throws {
+    private func linkHere(_ window: Window, confirm: () -> Bool) throws {
         let here = book.active
         let start = (visit: visit, generation: manualGeneration)
         if let source = browser.sessionOwner(of: window), source != here { throw Problem.protectedProfile }
         if browser.needsProfileCheck(window) {
-            guard allowProfileCheck else { throw Problem.possibleProfile }
             try confirmCatalogue()
             guard browser.permitsOrdinaryBinding(window, projects: book.projects.map(\.id)) else {
                 throw Problem.possibleProfile
@@ -357,6 +349,9 @@ final class Desktop {
         } else {
             var plan = RestoreRules.joining(rule, active: here, sole: window.soleInApplication,
                                             known: Set(book.projects.map(\.id)))
+            if browser.needsProfileCheck(window) {
+                plan = RestoreRules.browser(plan, home: here, choices: profileChoices()) ?? plan
+            }
             // A window that shows a workspace's own document must not appear anywhere else.
             if plan.workspaces.count > 1, isDedicated(window) { plan = .init(workspaces: [here], zones: [:]) }
             if group.isTracked(window) {
@@ -369,7 +364,7 @@ final class Desktop {
             group.touch(window, in: here)
         }
         dropped.removeAll { $0.workspace == here && $0.window.same(as: window) }
-        if let id = process(of: window)?.bundleIdentifier { allowRestoring(id, in: here) }
+        if let id = linkedID(of: window) { allowRestoring(id, in: here) }
     }
 
     /// A window in a hidden app is not minimized, but it is not visible either.
@@ -383,13 +378,8 @@ final class Desktop {
     func linkAutomatically(_ captured: Window) throws -> String? {
         prune()
         let window = canonical(captured), here = book.active
-        if browser.needsProfileCheck(window), group.owner(of: window) == nil, !isDropped(window, from: here) {
-            // Belongs here for this run, and nowhere else.
-            group.remember(window, in: [here])
-            return nil
-        }
         guard linksAutomatically, !group.isPinned(window), !group.isMember(window, of: here),
-              browser.sessionOwner(of: window) == nil, !browser.isEdge(window),
+              browser.sessionOwner(of: window) == nil,
               !dropped.contains(where: { $0.workspace == here && $0.window.same(as: window) }),
               let id = process(of: window)?.bundleIdentifier, !wasRemoved(id, from: here),
               // An unreadable list could hide that the user unlinked the app here.
@@ -399,7 +389,12 @@ final class Desktop {
                   $0.id != here && $0.options.resources.document.map(window.represents) == true
               }) else { return nil }
         manualGeneration &+= 1
-        try linkHere(window, allowProfileCheck: false) { window.stillFocused() }
+        do { try linkHere(window) { window.stillFocused() } }
+        catch Problem.possibleProfile {
+            // Possibly a project's own Edge from before a restart. Belongs here for this run, and nowhere else.
+            if group.owner(of: window) == nil { group.remember(window, in: [here]) }
+            return nil
+        }
         return automaticNotice(window, saving: startSavingLink(of: window, brief: true))
     }
 
@@ -548,17 +543,15 @@ final class Desktop {
         return try transition(next, input: input, timing: timing, remembering: remembering)
     }
 
-    /// Nothing here is saved. An unlinked window is hidden and does not return with any workspace. Edge windows
-    /// are never linked automatically, so each belongs to the workspace where the user last brought it forward.
-    private func rememberOpenWindows(leaving source: UUID) {
+    /// Nothing here is saved. An unlinked window is hidden and does not return with any workspace.
+    private func rememberOpenWindows() {
         let open = Window.openWindows()
         // Windows of an app that Reprise is opening are linked, and if needed hidden, by that request.
         let found = open.found.filter { !isArriving(process(of: $0)?.bundleIdentifier) }.map(canonical)
         Self.leaveAlone(allBut: found, group: group) { window in open.silent.contains { window.belongs(to: $0) } }
         silentApps = open.silent.count + (open.complete ? 0 : 1)
         for window in found {
-            Self.remember(window, leaving: source, session: browser.sessionOwner(of: window),
-                          staying: browser.isEdge(window) && !isDropped(window, from: source), group: group)
+            Self.remember(window, session: browser.sessionOwner(of: window), group: group)
         }
     }
 
@@ -569,17 +562,12 @@ final class Desktop {
         group.setAside { window in silent(window) || !found.contains { $0 === window } }
     }
 
-    /// `staying` gives a window that has no workspace yet the one the user leaves.
-    static func remember<Handle: AnyObject>(_ window: Handle, leaving source: UUID, session: UUID?, staying: Bool,
-                                            group: WindowGroup<Handle>) {
+    /// An unlinked window has no workspace, unless it is a project's own Edge window or has been given one.
+    static func remember<Handle: AnyObject>(_ window: Handle, session: UUID?, group: WindowGroup<Handle>) {
         guard group.owner(of: window) == nil else { return }
         if let session { return group.remember(window, in: [session]) }
         if group.hasPlace(window) { return }
-        group.remember(window, in: staying ? [source] : [])
-    }
-
-    private func isDropped(_ window: Window, from id: UUID) -> Bool {
-        dropped.contains { $0.workspace == id && $0.window.same(as: window) }
+        group.remember(window, in: [])
     }
 
     /// Shows every unlinked window that Reprise has hidden and stops remembering them. One that cannot be
@@ -634,7 +622,7 @@ final class Desktop {
         let changed = next.active != book.active
         silentApps = 0
         if changed, remembering, linksAutomatically, Window.trusted {
-            timing.measure(.preparation) { rememberOpenWindows(leaving: book.active) }
+            timing.measure(.preparation) { rememberOpenWindows() }
             guard (revision, visit) == start else { throw Problem.changed }
         }
         do {
@@ -739,7 +727,7 @@ final class Desktop {
         do {
             if isNew {
                 guard linksAutomatically else { return nil }
-                try linkHere(window, allowProfileCheck: false) { !window.closed }
+                try linkHere(window) { !window.closed }
             }
             replacedZones.append((window, here, group.zone(of: window, in: here)))
             try group.setZone(zone, for: window, in: here)
@@ -755,7 +743,7 @@ final class Desktop {
     /// Returns a notice only if the zone could not be saved.
     private func saveZone(_ zone: SharedZone?, of window: Window, in workspace: UUID) -> String? {
         // A pending save reads the current state when it commits.
-        guard !pendingLinks.contains(window), let id = process(of: window)?.bundleIdentifier, LinkPolicy.allows(id)
+        guard !pendingLinks.contains(window), let id = linkedID(of: window), LinkPolicy.allows(id)
         else { return nil }
         do {
             if try autoLink.setZone(zone, for: id, in: workspace) { return nil }
@@ -1101,8 +1089,11 @@ extension Desktop {
     @discardableResult
     private func forgetLink(of window: Window, in workspace: UUID) throws -> Bool {
         dropped.append((window, workspace))
+        // A project's own Edge window says nothing about the ordinary Edge, in either direction.
+        guard browser.sessionOwner(of: window) == nil else { return false }
         guard !group.linked.contains(where: {
             $0 !== window && group.isMember($0, of: workspace) && !$0.closed && sameApp($0, window)
+                && browser.sessionOwner(of: $0) == nil
         }) else { return true }
         guard let id = process(of: window)?.bundleIdentifier else { throw AutoLinkFailure.notRemoved }
         removedLinks[workspace, default: []].insert(id.lowercased())
@@ -1129,9 +1120,20 @@ extension Desktop {
         NSWorkspace.shared.runningApplications.first { window.belongs(to: $0) }
     }
 
+    /// Nil for a project's own Edge window, which has the same identifier as the ordinary Edge.
+    private func linkedID(of window: Window) -> String? {
+        browser.sessionOwner(of: window) == nil ? process(of: window)?.bundleIdentifier : nil
+    }
+
+    /// The part of a saved plan that one window can stand for. Limits only Edge. Nil if it cannot be told.
+    func compatible(_ plan: RestoreRules.Plan, for bundleID: String, home: UUID?) -> RestoreRules.Plan? {
+        guard LinkPolicy.isBrowser(bundleID) else { return plan }
+        return RestoreRules.browser(plan, home: home, choices: profileChoices())
+    }
+
     /// Nil if the app is not saved or the list cannot be read. Saving reports an unreadable list.
     private func savedRule(for window: Window) -> DurableLink? {
-        guard let app = process(of: window), let id = app.bundleIdentifier, LinkPolicy.allows(id),
+        guard let app = process(of: window), let id = linkedID(of: window), LinkPolicy.allows(id),
               app.bundleURL.map(LinkPolicy.isStandardLocation) == true else { return nil }
         return try? autoLink.rule(for: id)
     }
@@ -1214,8 +1216,11 @@ extension Desktop {
 
     /// The same exclusions as manual sharing. Document checks can block on another process.
     private func requireRestorable(_ window: Window) throws {
-        guard browser.sessionOwner(of: window) == nil, !browser.needsProfileCheck(window)
-        else { throw Problem.protectedProfile }
+        guard browser.sessionOwner(of: window) == nil else { throw Problem.protectedProfile }
+        if browser.needsProfileCheck(window) {
+            guard browser.permitsOrdinaryBinding(window, projects: book.projects.map(\.id))
+            else { throw Problem.possibleProfile }
+        }
         guard !isDedicated(window) else { throw Problem.dedicated }
     }
 

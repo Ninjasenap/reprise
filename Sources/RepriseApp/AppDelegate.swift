@@ -72,6 +72,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // A saved link is confirmed only after a signature check, when the command itself has returned.
         desktop.linkNotice = { [weak self] in self?.inform($0) }
+        desktop.profileChoices = { [weak self] in (try? self?.profileController.load())?.links.mapValues(\.profile) }
+        LinkedCopies.isolated = { [weak self] in self?.desktop?.browser.isolatedProcesses ?? [] }
         startAutomaticLinks()
         // Records which Edge processes were already running.
         _ = profileController
@@ -251,7 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let note = try desktop.place(target, zone: zone, generation: displayGeneration)
                 inform("Placerat i zon \(zone + 1) · " + target.display.localizedName + (note.map { ". " + $0 } ?? ""))
             case 6: try desktop.undoPlacement()
-            case 7: try toggleWindowBinding(desktop.front())
+            case 7: inform(try desktop.toggleBinding(desktop.front()))
             case 12:
                 guard let handle = desktop.pinCandidate(for: try desktop.front())?.window else { throw Desktop.Problem.noGroup }
                 inform(try desktop.togglePin(handle))
@@ -334,7 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         else if announce { inform("Tillbaka till " + desktop.active.name) }
         if resume, changed {
-            reopenProfileIfNeeded()
+            if !opensLinkedBrowser(in: desktop.active.id) { reopenProfileIfNeeded() }
             resumeAppsIfNeeded()
         }
         guard resume else {

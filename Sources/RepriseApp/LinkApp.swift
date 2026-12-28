@@ -3,15 +3,18 @@ import RepriseCore
 
 /// Which apps can have a saved link. The same apps are opened when the user switches to a linked workspace.
 enum LinkPolicy {
-    /// One app rule cannot tell Edge profiles apart, so Edge and its web apps never have one.
-    static func isEdge(_ bundleID: String) -> Bool {
-        bundleID.lowercased().hasPrefix("com.microsoft.edgemac")
-    }
+    static let browser = "com.microsoft.edgemac"
+
+    /// Also covers preview versions and web apps, which have identifiers of their own and are never saved.
+    static func isEdge(_ bundleID: String) -> Bool { bundleID.lowercased().hasPrefix(browser) }
+
+    /// Edge itself. A saved link names the app, never the profile that a window uses.
+    static func isBrowser(_ bundleID: String) -> Bool { bundleID.lowercased() == browser }
 
     static func isApple(_ bundleID: String) -> Bool { bundleID.lowercased().hasPrefix("com.apple.") }
 
     static func allows(_ bundleID: String) -> Bool {
-        ResumePolicy.isWellFormed(bundleID) && !isEdge(bundleID)
+        ResumePolicy.isWellFormed(bundleID) && (!isEdge(bundleID) || isBrowser(bundleID))
             && bundleID.lowercased() != Bundle.main.bundleIdentifier?.lowercased()
     }
 

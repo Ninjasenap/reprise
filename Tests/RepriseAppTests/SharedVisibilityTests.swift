@@ -250,11 +250,9 @@ struct SharedVisibilityTests {
     // MARK: Windows without a link
 
     /// What a switch does with each window in view before it hides anything.
-    private func leave(_ source: UUID, for target: UUID, open: [SyntheticWindow], edge: [SyntheticWindow] = [],
-                       session: UUID? = nil) throws {
+    private func leave(_ source: UUID, for target: UUID, open: [SyntheticWindow], session: UUID? = nil) throws {
         for window in open where !window.minimized && !window.app.hidden {
-            Desktop.remember(window, leaving: source, session: session,
-                             staying: edge.contains { $0 === window }, group: group)
+            Desktop.remember(window, session: session, group: group)
         }
         try go(from: source, to: target)
     }
@@ -445,25 +443,23 @@ struct SharedVisibilityTests {
         #expect(!x.hidden && group.owner(of: main) == nil && group.owner(of: other) == b)
     }
 
-    @Test func anEdgeWindowBelongsOnlyWhereItWasLastBroughtForward() throws {
+    /// Possibly a project's own Edge from before a restart. It cannot be linked, so it gets a place for this run.
+    @Test func aWindowThatCannotBeLinkedBelongsWhereItWasLastBroughtForward() throws {
         let edge = SyntheticWindow(SyntheticApp())
-        try leave(a, for: b, open: [edge], edge: [edge])
+        try leave(a, for: b, open: [edge])
         #expect(edge.app.hidden)
-        try leave(b, for: a, open: [])
-        #expect(!edge.app.hidden)
-        try leave(a, for: b, open: [edge], edge: [edge])
         edge.app.hidden = false
         group.remember(edge, in: [b])
-        try leave(b, for: a, open: [edge], edge: [edge])
+        try leave(b, for: a, open: [edge])
         #expect(edge.app.hidden)
-        try leave(a, for: b, open: [], edge: [edge])
+        try leave(a, for: b, open: [])
         #expect(!edge.app.hidden)
         // A glance in another workspace is not enough to move it.
-        Desktop.remember(edge, leaving: a, session: nil, staying: true, group: group)
+        Desktop.remember(edge, session: nil, group: group)
         #expect(group.isPresent(edge, in: b) && !group.isPresent(edge, in: a))
         // An isolated project window follows its own project.
         let isolated = SyntheticWindow(SyntheticApp())
-        Desktop.remember(isolated, leaving: a, session: c, staying: true, group: group)
+        Desktop.remember(isolated, session: c, group: group)
         #expect(group.isPresent(isolated, in: c) && !group.isPresent(isolated, in: a))
     }
 

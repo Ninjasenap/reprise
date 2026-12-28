@@ -18,8 +18,7 @@ enum LinkRefusal: Equatable {
         switch self {
         case .pinned: "Fönstret är fäst på alla arbetsytor"
         case .reserved: "Projektets eget Edge-fönster kopplas på nytt med Återkoppla Edge-fönstret"
-        case .browser:
-            "Reprise kan inte se vilken Edge-profil fönstret använder. Välj profil under Befintlig Edge-profil"
+        case .browser: "Förhandsversioner av Edge och webbappar från Edge kan inte sparas"
         case .unsupported: "Appen kan inte identifieras eller är en bakgrundsapp"
         case .location: "Appen ligger inte i en mapp för program"
         case .ended: "Fönstret är inte längre kopplat"
@@ -33,7 +32,7 @@ enum LinkRefusal: Equatable {
                       standardLocation: Bool) -> LinkRefusal? {
         guard !pinned else { return .pinned }
         guard !reserved else { return .reserved }
-        if let bundleID, LinkPolicy.isEdge(bundleID) { return .browser }
+        if let bundleID, LinkPolicy.isEdge(bundleID), !LinkPolicy.isBrowser(bundleID) { return .browser }
         guard regular, let bundleID, LinkPolicy.allows(bundleID) else { return .unsupported }
         return standardLocation ? nil : .location
     }

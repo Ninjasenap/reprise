@@ -164,7 +164,7 @@ extension AppDelegate {
                 let result: String
                 switch target {
                 case .unlinked:
-                    result = " " + (try self.desktop.toggleBinding(window, allowProfileCheck: true))
+                    result = " " + (try self.desktop.toggleBinding(window))
                 case .linked:
                     // The link may be old, so repeat the check for a workspace's own Edge profile.
                     guard self.desktop.browser.permitsOrdinaryBinding(
