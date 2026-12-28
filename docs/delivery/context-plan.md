@@ -41,6 +41,8 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
 - 12:54 CET. Installed 8bc43f0 passed standalone access, 16/16 shortcuts and dial checks. Placement, restore, minimize and unminimize passed. Five fast round trips preserved both fixtures without minimization. Ten visibility transactions averaged 19.9 ms, worst 27.2 ms. Five ordinary round trips preserved identities, frames and drafts. These figures measure fixture transactions only.
 - Codex paused at user request for Claude Code takeover. Diagnostics exited. No normal Reprise process was running at handoff. No new build required. Live acceptance is still open.
 
+- 12:57 CET. Claude Code took over at `9f00995`. The handoff branch on GitHub matches the local checkout, whose working tree was clean. Work continues on `claude/project-thread-i9cd6m`, based on that commit. A new baseline run and the installed identity check have started on the development Mac. No result is recorded yet, and P7 remains open.
+
 ## Live checklist and known limits
 
 - [x] Verify the candidate digest, current links and standalone permissions before testing.
