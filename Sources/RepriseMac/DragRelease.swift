@@ -40,7 +40,7 @@ enum DragRelease {
 
     /// Uses the raw size, because `CGRect.width` and `height` hide negative values.
     /// Far edges must be finite and distinct from the origin after rounding.
-    private static func valid(_ frame: CGRect) -> Bool {
+    static func valid(_ frame: CGRect) -> Bool {
         !frame.isNull && !frame.isInfinite && valid(frame.size)
             && frame.origin.x.isFinite && frame.origin.y.isFinite
             && frame.maxX.isFinite && frame.maxY.isFinite

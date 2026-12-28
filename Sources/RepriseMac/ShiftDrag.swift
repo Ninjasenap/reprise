@@ -327,7 +327,7 @@ public final class ShiftDrag {
             pressCount = input
             if let window = frontWindow(), allowed(window) {
                 let before = NSEvent.mouseLocation
-                if let frame = try? window.frame(), DragSafety.nearFrame(frame, point: point) {
+                if let frame = try? window.dragFrame(), DragSafety.nearFrame(frame, point: point) {
                     // AX focus lookup can finish after the first few points of a drag.
                     // Keep the original anchor and the earliest observed undo frame.
                     let baseline = DragBaseline(press: point, start: frame, before: before,
@@ -381,7 +381,7 @@ public final class ShiftDrag {
            let frame = attempt.acquire(window, replacing: gesture?.window, same: { $0.same(as: $1) },
                                        frame: { window in
                                            guard allowed(window) else { return nil }
-                                           return try? window.frame()
+                                           return try? window.dragFrame()
                                        }, live: { recoveryInput() }) {
             // The setting may have changed during the AX reads.
             guard modifier() == selected else { cancel(); return }
@@ -518,7 +518,7 @@ public final class ShiftDrag {
         }
         return DragRelease.check(
             attempt: attempt, expectedSize: current.frame.size, previous: &previous, live: live,
-            frame: { try current.window.readFrame() }, focused: { stillFocused(current) },
+            frame: { try current.window.dragFrame() }, focused: { stillFocused(current) },
             proven: { frame, prior in
                 proven(current, frame: frame, at: point)
                     || current.baseline?.confirmed(to: frame, point: point, previous: prior, attempt: attempt) == true
@@ -533,7 +533,7 @@ public final class ShiftDrag {
     }
 
     private func previewMoving(_ current: Gesture) -> Bool {
-        guard let frame = try? current.window.frame() else { return false }
+        guard let frame = try? current.window.dragFrame() else { return false }
         // Read the pointer after AX, so a slow call cannot put the frame ahead of it.
         let point = NSEvent.mouseLocation
         if proven(current, frame: frame, at: point)
@@ -552,7 +552,7 @@ public final class ShiftDrag {
     }
 
     private func finishAdjustment(_ current: Gesture, at point: CGPoint, input: UInt32) {
-        guard ManagedWindow.trusted, let frame = try? current.window.frame(),
+        guard ManagedWindow.trusted, let frame = try? current.window.dragFrame(),
               DragSafety.manuallyAdjusted(from: current.frame, to: frame, anchor: current.anchor, point: point),
               stillFocused(current),
               // AX calls can be slow, so check trust, the setting and live input last.

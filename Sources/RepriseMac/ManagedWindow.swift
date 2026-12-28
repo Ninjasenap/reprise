@@ -221,9 +221,30 @@ public final class ManagedWindow {
         return frame
     }
 
-    /// Only a missing AX reading is retryable. Malformed data remains a hard
-    /// failure even if a later read might produce a plausible rectangle.
-    func readFrame() throws -> CGRect? {
+    /// Ask for a single set of attributes during a drag. A delayed call must
+    /// not authorize a replacement process or a new window owner.
+    func dragFrame() throws -> CGRect? {
+        try DragFrameRead.read(
+            verify: verifyWindowOwner,
+            copy: {
+                var values: CFArray?
+                let status = AXUIElementCopyMultipleAttributeValues(
+                    element, DragFrameSample.attributes as CFArray,
+                    AXCopyMultipleAttributeOptions(rawValue: 0), &values
+                )
+                return (status, values)
+            },
+            legacy: { key in
+                var raw: CFTypeRef?
+                let result = AXUIElementCopyAttributeValue(element, key as CFString, &raw)
+                return (result, raw)
+            },
+            primaryTop: primaryTop
+        )
+    }
+
+    /// Keep non-drag window operations on their existing individual reads.
+    private func readFrame() throws -> CGRect? {
         guard alive else { throw Failure.unavailable }
         let position: AXValue
         let size: AXValue
@@ -500,14 +521,14 @@ extension ManagedWindow {
     private func requireVisibleMembers(_ members: [ManagedWindow]) throws {
         let eligible = try VisibilityBatch.eligible(
             members,
-            verify: { member in try member.verifyVisibilityOwner() },
+            verify: { member in try member.verifyWindowOwner() },
             read: { member in try member.readVisibilitySample() },
             observe: { member, minimized in member.dock.observe(minimized: minimized) }
         )
         guard eligible else { throw Failure.unsupported }
     }
 
-    private func verifyVisibilityOwner() throws {
+    private func verifyWindowOwner() throws {
         guard Self.trusted else { throw Failure.permission }
         guard sameProcess else { throw Failure.unavailable }
         var owner: pid_t = 0

@@ -42,6 +42,8 @@ When the first frame read starts after the pointer has moved, a secondary anchor
 
 A missing position or size during a drop may be retried on the same focused handle within the existing time and attempt limits. A gap breaks consecutive-frame evidence. A malformed frame, size change, focus loss or new press aborts. A complete intervening click also invalidates a delayed manual learning observation.
 
+Use one fresh AX request for the role, position and size during each drag frame sample. Recheck permission, process and window owner after the request. Validate both geometry slots before treating a missing coordinate as retryable. Never mix samples or treat a failed operation as a valid frame. Only an unimplemented batch call without returned data permits a fresh set of individual reads with the same checks. Exercise missing and malformed combinations, late owner loss, coordinate overflow and failure at release.
+
 **ZONE-06** A keyboard-only route can place the focused window in a single zone. VoiceOver announces the zone name or number, display and outcome. Verify a drop in zone 2 and undo with no changes to any other window. Change focus while the menu is open or move the target to a different display. The original command must not redirect to that window or display.
 
 ## Proposed defaults and manual checks
