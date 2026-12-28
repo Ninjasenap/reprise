@@ -116,6 +116,7 @@ import Testing
             let help = ShortcutGuide(failures: failures).help(gesture: gesture)
             #expect(help.contains("Studio 26/37/37 · Bara den här gången"))
             #expect(help.contains("Spara layout här 26/37/37"))
+            #expect(help.contains("Spara mall 26/37/37 som Skrivrum"))
             #expect(help.contains("arbetsytans standard"))
             #expect(help.contains("tills Reprise avslutas"))
             #expect(help.contains(gesture))

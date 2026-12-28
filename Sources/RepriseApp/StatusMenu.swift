@@ -164,11 +164,11 @@ extension AppDelegate {
         add("Kopiera underlag för alla…", to: all) { try $0.copyConfiguration(.all) }
         add("Granska förslag för alla…", to: all) { try $0.reviewConfiguration(.all, display: display) }
         ai.addItem(.separator())
-        add("Ångra AI-ändring…", to: ai) { owner in
+        add("Ångra inställningsändring…", to: ai) { owner in
             guard !owner.opening else { throw Desktop.Problem.changed }
             let revision = desktop.revision
             let summary = try ConfigurationReview.summary(from: desktop.book, to: desktop.previewUndo())
-            guard owner.prompt("Ångra AI-ändringen?", message: "Fönster och Edge-profiler lämnas orörda.",
+            guard owner.prompt("Ångra den senaste inställningsändringen?", message: "Fönster och Edge-profiler lämnas orörda.",
                                button: "Ångra", cancel: true, document: summary) != nil else { return }
             try desktop.undoConfiguration(expected: revision)
             owner.inform("Inställningarna har återställts")

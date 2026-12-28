@@ -57,6 +57,7 @@ import Testing
     @Test(arguments: [
         "Spara layout här 26/37/37 i två rader som Planering",
         "Skapa layout 50/50 som Översikt",
+        "Spara mall 26/37/37 som Skrivrum",
     ])
     func previewMatchesCLIBody(_ text: String) throws {
         var input = arguments(text)
@@ -107,6 +108,7 @@ import Testing
             ("revision", 9_007_199_254_740_992), ("revision", Int64.max),
             ("width", 0), ("width", 1), ("width", 65537), ("height", 1), ("height", Int.max),
             ("project", syntheticMarker), ("project", 1), ("project", Data()),
+            ("command", "Spara mall här 26/37/37"),
             ("command", ""), ("command", "   "), ("command", syntheticMarker), ("command", "Spara layout 50/49"),
             ("command", syntheticMarker + "\n"), ("command", "Spara layout 50/50" + String(repeating: " ", count: 495)),
             ("command", NSNull()), ("command", Date(timeIntervalSince1970: 0)), (syntheticMarker, syntheticMarker),

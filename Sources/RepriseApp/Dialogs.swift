@@ -75,7 +75,7 @@ extension AppDelegate {
         var draft = ""
         // Layout requests need the captured display, so they are only offered when it exists.
         var hint = scope == .active && display != nil
-            ? "Skriv 26/37/37 för arbetsytans standard eller ”Spara layout här 26/37/37” för skärmen ovan. Du kan även klistra in ett JSON-förslag eller hela det oförändrade layoutresultatet från Reprises verktyg."
+            ? "Skriv 26/37/37 för arbetsytans standard, ”Spara layout här 26/37/37” för skärmen eller ”Spara mall 26/37/37 som Skrivrum” för senare bruk. Du kan också klistra in ett JSON-förslag eller ett oförändrat layoutresultat från Reprise."
             : "Klistra in enbart JSON. Nästa steg visar vad som skulle ändras."
         let proposal: Desktop.EditorProposal
         review: while true {

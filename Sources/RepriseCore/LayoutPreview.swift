@@ -29,10 +29,10 @@ package struct LayoutPreview: Encodable, Sendable {
     private let zones: [Zone]
 
     package init?(project: UUID, revision: Int64, template: ZoneTemplate, width: CGFloat, height: CGFloat,
-                  currentDisplay: Bool = false) {
+                  currentDisplay: Bool = false, saveOnly: Bool = false) {
         // Range checks also reject NaN and infinity.
         let usable: ClosedRange<CGFloat> = 1...65_536
-        guard revision > 0, template.presetLayout == nil,
+        guard !(currentDisplay && saveOnly), revision > 0, template.presetLayout == nil,
               usable.contains(width), usable.contains(height) else { return nil }
         let frames = template.frames(in: CGRect(x: 0, y: 0, width: width, height: height))
         // An empty result means the grid does not fit.
@@ -41,7 +41,7 @@ package struct LayoutPreview: Encodable, Sendable {
 
         self.template = template
         var change: [String: String] = [
-            "op": "zones",
+            "op": saveOnly ? "saveTemplate" : "zones",
             "id": project.uuidString,
             "name": template.name,
             "widths": template.widths.map { String($0) }.joined(separator: "/"),
@@ -60,7 +60,7 @@ package struct LayoutPreview: Encodable, Sendable {
         guard let command = LayoutCommand.request(request.command) else { return nil }
         self.init(project: request.project, revision: request.revision, template: command.template,
                   width: CGFloat(request.width), height: CGFloat(request.height),
-                  currentDisplay: command.currentDisplay)
+                  currentDisplay: command.currentDisplay, saveOnly: command.saveOnly)
     }
 
     /// The exact change set that `ConfigurationProposal` accepts for local approval.

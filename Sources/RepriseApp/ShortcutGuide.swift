@@ -63,6 +63,7 @@ struct ShortcutGuide: Sendable {
             Studio 26/37/37 · Bara den här gången
             Spara layout här 26/37/37 · Bara på den här skärmen
             Utelämna ”här” för arbetsytans standard.
+            Spara mall 26/37/37 som Skrivrum · Använd senare
             """,
             [gesture, "Ändra gesten i Layout."].filter { !$0.isEmpty }.joined(separator: " "),
             "Vid byte döljs kopplade fönster som inte är fästa. Kopplingarna gäller tills Reprise avslutas."

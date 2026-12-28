@@ -11,17 +11,19 @@ extension AppDelegate {
         case displayFull = "Arbetsytan har redan egna layouter för 8 skärmar. Välj Följ arbetsytans standard i Layout på en av dem och försök igen."
         case unchanged = "Layouten är redan sparad och används som standard i arbetsytan."
         case unchangedDisplay = "Layouten är redan sparad och används på den här skärmen."
+        case unchangedSaved = "Layouten finns redan bland arbetsytans sparade layouter. Inget har ändrats."
         case invalid = "Layouten kunde inte förberedas. Inget har sparats."
         var errorDescription: String? { rawValue }
     }
 
-    /// Review a layout for the active workspace, or only its current display, and
-    /// save it only after explicit approval.
+    /// Review a layout for the active workspace, only its current display, or only its
+    /// saved list, and save it only after explicit approval.
     func previewLayout(_ request: LayoutCommand.Request, on screen: NSScreen, expected: Int64) throws {
         guard desktop != nil, !opening, !modal else { throw LayoutApprovalProblem.busy }
         guard desktop.revision == expected else { throw Desktop.Problem.changed }
 
         let template = request.template
+        let saveOnly = request.saveOnly
         let project = desktop.active
         let options = project.options
         let visit = desktop.visit
@@ -48,9 +50,14 @@ extension AppDelegate {
         let displayKey = display?.id.uuidString
         let override = key.flatMap { options.byDisplay[$0] }
 
-        let current = display == nil ? options.custom : override
-        guard current != template || !options.saved.contains(template) else {
-            throw display == nil ? LayoutApprovalProblem.unchanged : LayoutApprovalProblem.unchangedDisplay
+        if saveOnly {
+            // Only the list matters here, whether or not the layout is in use.
+            guard !options.saved.contains(template) else { throw LayoutApprovalProblem.unchangedSaved }
+        } else {
+            let current = display == nil ? options.custom : override
+            guard current != template || !options.saved.contains(template) else {
+                throw display == nil ? LayoutApprovalProblem.unchanged : LayoutApprovalProblem.unchangedDisplay
+            }
         }
         let existing = options.saved.first { $0.name.lowercased() == template.name.lowercased() }
         guard existing != nil || options.saved.count < 12 else { throw LayoutApprovalProblem.full }
@@ -61,7 +68,8 @@ extension AppDelegate {
 
         guard let preview = LayoutPreview(project: project.id, revision: expected, template: template,
                                           width: area.width, height: area.height,
-                                          currentDisplay: request.currentDisplay) else {
+                                          currentDisplay: request.currentDisplay,
+                                          saveOnly: saveOnly) else {
             throw LayoutApprovalProblem.size
         }
         let plan: ConfigurationProposal
@@ -71,24 +79,23 @@ extension AppDelegate {
         } catch Desktop.Problem.invalidProposal {
             throw LayoutApprovalProblem.invalid
         }
-        // The dialog must describe exactly what the plan would store.
-        guard plan.boundDisplay == display?.id,
-              let result = plan.after.projects.first(where: { $0.id == project.id }),
-              result.options.saved.contains(template) else {
-            throw LayoutApprovalProblem.invalid
-        }
-        if let displayKey {
-            var intended = options.byDisplay
-            intended[displayKey] = template
-            guard result.options.byDisplay == intended, result.options.custom == options.custom else {
-                throw LayoutApprovalProblem.invalid
-            }
+        // Reconstruct the exact catalogue change allowed by the user's command.
+        var intended = desktop.book
+        var intendedOptions = options
+        if saveOnly {
+            intendedOptions.saved.removeAll { $0.name.lowercased() == template.name.lowercased() }
+            intendedOptions.saved.insert(template, at: 0)
         } else {
-            guard result.options.custom == template else { throw LayoutApprovalProblem.invalid }
+            try intendedOptions.setTemplate(template, display: displayKey)
         }
+        try intended.setOptions(intendedOptions, for: project.id)
+        guard plan.revision == expected, plan.before == desktop.book, plan.boundDisplay == display?.id,
+              plan.after == intended else { throw LayoutApprovalProblem.invalid }
 
-        let alert = Self.layoutAlert(template, project: project, replaced: replaced, override: override,
-                                     area: area.size, displayName: display?.name)
+        let alert = saveOnly
+            ? Self.savedTemplateAlert(template, project: project, replaced: replaced, area: area.size)
+            : Self.layoutAlert(template, project: project, replaced: replaced, override: override,
+                               area: area.size, displayName: display?.name)
         guard withDialog({ alert.runModal() == .alertFirstButtonReturn }) == true else { return }
 
         guard desktop != nil, !opening, desktop.revision == expected, desktop.visit == visit,
@@ -99,7 +106,9 @@ extension AppDelegate {
         try desktop.confirmCatalogue()
         try display?.verify(generation: displayGeneration)
         try desktop.applyConfiguration(plan, verifiedDisplay: display?.id)
-        if display != nil {
+        if saveOnly {
+            inform("Sparad i listan · " + template.name)
+        } else if display != nil {
             inform("Sparad för skärmen · " + template.name)
         } else {
             inform(override == nil ? "Standard sparad · " + template.name
@@ -129,13 +138,18 @@ extension AppDelegate {
                                                       override: override)
             approveTitle = replaced == nil ? "Spara som standard" : "Ersätt och spara"
         }
-        alert.accessoryView = LayoutDiagram(template: template, width: area.width, height: area.height)
+        return finishLayoutAlert(alert, template: template, area: area, replacing: replaced != nil,
+                                 title: approveTitle)
+    }
 
-        let approve = alert.addButton(withTitle: approveTitle)
+    static func finishLayoutAlert(_ alert: NSAlert, template: ZoneTemplate, area: CGSize,
+                                  replacing: Bool, title: String) -> NSAlert {
+        alert.accessoryView = LayoutDiagram(template: template, width: area.width, height: area.height)
+        let approve = alert.addButton(withTitle: title)
         let decline = alert.addButton(withTitle: "Avbryt")
         decline.keyEquivalent = "\u{1b}"
         // The request can arrive while the user is typing, so Return must never approve it.
-        approve.hasDestructiveAction = replaced != nil
+        approve.hasDestructiveAction = replacing
         alert.layout()
         approve.keyEquivalent = ""
         alert.window.defaultButtonCell = nil
@@ -192,7 +206,7 @@ extension AppDelegate {
         return lines.joined(separator: "\n")
     }
 
-    private static func layoutDetails(_ template: ZoneTemplate) -> String {
+    static func layoutDetails(_ template: ZoneTemplate) -> String {
         let ratios = template.presetLayout == .thirds ? "tre lika breda kolumner"
             : template.widths.map(String.init).joined(separator: "/")
         let rows = template.rows == 1 ? "1 rad" : "2 rader"

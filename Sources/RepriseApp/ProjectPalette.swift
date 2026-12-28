@@ -288,8 +288,11 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         if editingLayout && table.selectedRow < 0 {
             let action: String
             if let request = LayoutCommand.request(field.stringValue) {
-                action = request.currentDisplay ? "Endast den här skärmen · Retur förhandsvisar"
-                    : "Arbetsytans standard · Retur förhandsvisar"
+                action = switch request.target {
+                case .display: "Endast den här skärmen · Retur förhandsvisar"
+                case .workspace: "Arbetsytans standard · Retur förhandsvisar"
+                case .saved: "Bara mall · Retur förhandsvisar"
+                }
             } else {
                 action = "1 eller 2 rader · 2 till 6 kolumner · Minst 10 % var · Totalt 100 %"
             }

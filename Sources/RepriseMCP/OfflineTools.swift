@@ -18,7 +18,8 @@ enum OfflineTools {
             "command": [
                 "type": "string", "minLength": 1, "maxLength": 512,
                 "description": "Swedish, up to 512 UTF-8 bytes. Use “Spara layout 50/50” for the workspace "
-                    + "or “Spara layout här 26/37/37 i två rader som Planering” for the current display.",
+                    + "default, “Spara layout här 26/37/37 i två rader som Planering” for this display "
+                    + "or “Spara mall 26/37/37 som Skrivrum” to save a template for later without applying it.",
             ],
             "width": side,
             "height": side,

@@ -1,6 +1,7 @@
 import Foundation
 
 /// Swedish grammar for saving a layout, e.g. "Spara layout 26/37/37 i två rader som Planering",
+/// for saving a template without applying it, e.g. "Spara mall 26/37/37 som Skrivrum",
 /// and for the bare grid of a one-time recall, e.g. "26/37/37 i två rader".
 package enum LayoutCommand {
     private typealias Scalars = Substring.UnicodeScalarView
@@ -8,30 +9,46 @@ package enum LayoutCommand {
     private static let maximumBytes = 512
     private static let forbidden = CharacterSet.controlCharacters.union(.newlines)
 
-    /// A valid save command and its display target.
-    package struct Request: Equatable, Sendable {
-        package let template: ZoneTemplate
-        /// True only when "här" explicitly targets the current display.
-        package let currentDisplay: Bool
+    package enum Target: Equatable, Sendable {
+        case workspace, display, saved
     }
 
-    /// Claims anything that starts like a layout command, even when `request` would reject it.
+    /// A valid save command and its target.
+    package struct Request: Equatable, Sendable {
+        package let template: ZoneTemplate
+        package let target: Target
+        package var currentDisplay: Bool { target == .display }
+        package var saveOnly: Bool { target == .saved }
+
+        package init(template: ZoneTemplate, target: Target) {
+            self.template = template
+            self.target = target
+        }
+    }
+
+    /// Claim a layout or template command even when `request` would reject it.
     package static func recognizes(_ text: String) -> Bool {
         payload(text, gap: { $0.properties.isWhitespace || forbidden.contains($0) }) != nil
     }
 
-    /// Default layouts only. Reject explicit display targets to avoid silently discarding them.
+    /// Workspace layouts only. Reject other targets to avoid silently discarding them.
     package static func parse(_ text: String) -> ZoneTemplate? {
-        guard let request = Self.request(text), !request.currentDisplay else { return nil }
+        guard let request = Self.request(text), request.target == .workspace else { return nil }
         return request.template
     }
 
     /// Returns the template and its target only when the whole text is a valid command.
     package static func request(_ text: String) -> Request? {
         guard isPlainAndBounded(text),
-              var rest = payload(text, gap: { $0 == " " }), rest.first == " " else { return nil }
-        // The target is only recognized immediately after "layout".
-        let currentDisplay = take("här", from: &rest)
+              let command = payload(text, gap: { $0 == " " }), command.rest.first == " " else { return nil }
+        var rest = command.rest
+        // Only "layout" can consume "här". A display target after "mall" fails the grid grammar.
+        let target: Target
+        if command.saveOnly {
+            target = .saved
+        } else {
+            target = take("här", from: &rest) ? .display : .workspace
+        }
         _ = take("med", from: &rest)
         guard let (widths, rows) = takeGrid(from: &rest) else { return nil }
 
@@ -45,7 +62,7 @@ package enum LayoutCommand {
             name = rows == 2 ? "\(label) · 2" : label
         }
         guard let template = try? ZoneTemplate(name: name, widths: widths, rows: rows) else { return nil }
-        return Request(template: template, currentDisplay: currentDisplay)
+        return Request(template: template, target: target)
     }
 
     /// Returns an unsaved template when the whole suffix is widths and optional rows.
@@ -108,8 +125,10 @@ package enum LayoutCommand {
         return tail
     }
 
-    /// Reserve a layout command even when its grid is incomplete.
-    private static func payload(_ text: String, gap: (Unicode.Scalar) -> Bool) -> Scalars? {
+    /// Reserve a layout or template command even when its grid is incomplete.
+    private static func payload(
+        _ text: String, gap: (Unicode.Scalar) -> Bool
+    ) -> (rest: Scalars, saveOnly: Bool)? {
         func next(_ word: String, after rest: Scalars) -> Scalars? {
             guard let separator = rest.first, gap(separator) else { return nil }
             return dropPrefix(word, from: rest.drop(while: gap))
@@ -118,6 +137,8 @@ package enum LayoutCommand {
         guard let verb = dropPrefix("skapa", from: start) ?? dropPrefix("spara", from: start) else { return nil }
         let article = next("en", after: verb) ?? verb
         let adjective = next("ny", after: article) ?? article
-        return next("layout", after: adjective)
+        if let rest = next("layout", after: adjective) { return (rest, false) }
+        guard let rest = next("mall", after: adjective) else { return nil }
+        return (rest, true)
     }
 }

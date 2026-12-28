@@ -208,6 +208,8 @@ public enum ConfigurationSchema {
         let project = "One UUID in uppercase or lowercase from an approved snapshot."
         let revision = "Positive Int64 from that snapshot. Rechecked only in the app."
         let command = "Spara layout 26/37/37 i två rader som Planering"
+        let savedTemplateCommand = "Spara mall 26/37/37 som Skrivrum"
+        let savedTemplateEffect = "Proposes only a saved template. The workspace default and display layouts stay in use."
         let maxCommandBytes = 512
         let dimensions = "Usable width and height in integer points, 1 to 65536. Each cell needs at least one point on each axis."
         let result = "Numbered zones from the top left. Review the proposal object or the unchanged preview text separately in the active workspace editor."

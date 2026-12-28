@@ -240,6 +240,7 @@ extension ProjectPaletteEditorTests {
         let cases: [(request: String, name: String, columns: Int, rows: Int)] = [
             ("Spara layout 26/37/37 i två rader som Planering Å", "Planering Å", 3, 2),
             ("Skapa layout 50/50 som Kvartal", "Kvartal", 2, 1),
+            ("Spara mall 26/37/37 i två rader som Skrivrum", "Skrivrum", 3, 2),
             ("Spara layout här 26/37/37 som Skärm Å", "Skärm Å", 3, 1)
         ]
         for example in cases {
@@ -250,13 +251,15 @@ extension ProjectPaletteEditorTests {
                 // The session must already be torn down when the callback runs.
                 if let current { self.expectClosed(current) } else { Issue.record("Layout committed before Return") }
                 #expect(request.currentDisplay == example.request.contains(" här "))
+                #expect(request.saveOnly == example.request.contains(" mall "))
                 layouts.append(request.template)
             }, selected: { selected.append($0) })
             current = session
             let editor = try focus(session)
             type(example.request, into: editor)
             #expect(session.field.stringValue == example.request)
-            let scope = example.request.contains(" här ") ? "Endast den här skärmen" : "Arbetsytans standard"
+            let scope = example.request.contains(" mall ") ? "Bara mall"
+                : (example.request.contains(" här ") ? "Endast den här skärmen" : "Arbetsytans standard")
             let root = try #require(session.panel.contentView)
             #expect(labels(in: root).contains { $0.contains(scope) })
             #expect(session.table.selectedRow == -1)

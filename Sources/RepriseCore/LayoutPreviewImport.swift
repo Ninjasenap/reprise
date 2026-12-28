@@ -7,6 +7,7 @@ private struct LayoutPreviewCandidate: Decodable {
     }
 
     struct Change: Decodable {
+        let op: String
         let name: String
         let widths: String
         let rows: String
@@ -36,12 +37,14 @@ extension LayoutPreview {
         let envelope = data[first...last]
         guard let candidate = try? JSONDecoder().decode(LayoutPreviewCandidate.self, from: envelope),
               candidate.proposal.changes.count == 1, let change = candidate.proposal.changes.first,
-              change.display == nil || change.display == "current",
+              (change.op == "zones" && (change.display == nil || change.display == "current"))
+                || (change.op == "saveTemplate" && change.display == nil),
               let widths = ZoneTemplate.parseWidths(change.widths),
               let rows = Int(change.rows),
               let template = try? ZoneTemplate(name: change.name, widths: widths, rows: rows),
               let preview = LayoutPreview(project: project, revision: revision, template: template,
-                                          width: width, height: height, currentDisplay: change.display != nil),
+                                          width: width, height: height, currentDisplay: change.display != nil,
+                                          saveOnly: change.op == "saveTemplate"),
               let canonical = try? preview.encoded(),
               // Byte comparison rejects duplicate keys, changes to geometry or flags,
               // and spelling differences that a decoder would otherwise discard.
