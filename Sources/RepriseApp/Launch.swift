@@ -10,10 +10,11 @@ struct Launch {
         application.setActivationPolicy(.accessory)
         #if DEBUG
         let args = CommandLine.arguments
-        if let mode = args.dropFirst().first, ["--check-windows", "--fixture-window"].contains(mode) {
+        if let mode = args.dropFirst().first, ["--check-windows", "--fixture-window", "--check-switch"].contains(mode) {
             application.finishLaunching()
             do {
                 if mode == "--fixture-window" { try WindowCheck.host() }
+                else if mode == "--check-switch" { try WindowCheck.switchProjects() }
                 else { try WindowCheck.run() }
             } catch {
                 print("Window check unavailable · \(error)")

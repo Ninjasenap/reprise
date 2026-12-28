@@ -44,7 +44,7 @@ while IFS= read -r library; do
     [[ $library == /System/Library/Frameworks/* || $library == /usr/lib/* ]] || fail 'Unexpected linked library'
 done <<< "$imports"
 # Scan the linked executable itself so a build flag regression cannot silently ship fixtures.
-if grep -aE -- '--check-(windows|access|shortcuts|dial)|--fixture-window|Reprise-Edge-|/Users/[^/]+/|reprise-probe' "$binary" >/dev/null; then
+if grep -aE -- '--check-(windows|switch|access|shortcuts|dial)|--fixture-window|Reprise-Edge-|/Users/[^/]+/|reprise-probe' "$binary" >/dev/null; then
     fail 'Found test mode, probe or local user path in the app'
 else
     [[ $? == 1 ]] || fail 'Payload check failed'

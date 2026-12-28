@@ -180,14 +180,29 @@ public final class ManagedWindow {
         try requireStandardWindow()
         guard try minimized() != value else { return }
         try requireWritable(kAXMinimizedAttribute)
-        try apply(kAXMinimizedAttribute, value ? kCFBooleanTrue : kCFBooleanFalse)
-        // A successful AX write can precede the Dock animation's state update.
-        let deadline = ContinuousClock.now + .milliseconds(240)
-        while ContinuousClock.now < deadline {
-            if try minimized() == value { return }
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        guard try minimized() == value else { throw Failure.unconfirmed }
+        try requireStandardWindow()
+        try DockConfirmation.change(to: value, verifyOwner: {
+            guard Self.trusted else { throw Failure.permission }
+            var owner: pid_t = 0
+            guard sameProcess, AXUIElementGetPid(element, &owner) == .success,
+                  owner == pid else { throw Failure.unavailable }
+        }, write: {
+            AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString,
+                                         value ? kCFBooleanTrue : kCFBooleanFalse)
+        }, read: {
+            @MainActor func sample(_ key: String) throws -> CFTypeRef? {
+                var raw: CFTypeRef?
+                let result = AXUIElementCopyAttributeValue(element, key as CFString, &raw)
+                return try DockConfirmation.sample(result, raw)
+            }
+            guard let role = try sample(kAXRoleAttribute) else { return nil }
+            guard role as? String == kAXWindowRole else { throw Failure.unavailable }
+            guard let raw = try sample(kAXMinimizedAttribute) else { return nil }
+            guard CFGetTypeID(raw) == CFBooleanGetTypeID(), let flag = raw as? Bool else {
+                throw DockConfirmation.Failure.invalidValue
+            }
+            return flag
+        })
     }
 
     public func raise() throws {
@@ -261,7 +276,7 @@ public final class ManagedWindow {
 
     private func apply(_ key: String, _ value: CFTypeRef) throws {
         try requireStandardWindow()
-        if key != kAXMinimizedAttribute, try boolean(kAXMinimizedAttribute) { throw Failure.unsupported }
+        if try boolean(kAXMinimizedAttribute) { throw Failure.unsupported }
         guard AXUIElementSetAttributeValue(element, key as CFString, value) == .success else {
             throw Failure.unconfirmed
         }
