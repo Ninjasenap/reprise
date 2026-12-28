@@ -23,7 +23,13 @@ final class BrowserDelivery {
     private enum State { case idle, active, delivered, blocked }
 
     private var state = State.idle
-    private let transport: Transport
+    // A recovered window can be shown again, but it never gains a link transport.
+    private let transport: Transport?
+
+    private init() { transport = nil }
+
+    static func recovered() -> BrowserDelivery { BrowserDelivery() }
+    var isRecovered: Bool { transport == nil }
 
     init(transport: Transport) {
         self.transport = transport
@@ -38,6 +44,7 @@ final class BrowserDelivery {
     func deliver(
         _ resources: ProjectResources, to pid: pid_t, check: @MainActor () throws -> Void
     ) async throws -> Bool {
+        guard let transport else { return false }
         let links = Self.links(in: resources)
         guard !links.isEmpty else { return false }
         guard pid > 0 else { throw Failure.denied }

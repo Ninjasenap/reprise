@@ -60,6 +60,20 @@ private final class Probe {
         #expect(BrowserDelivery.links(in: fallback) == [chat])
     }
 
+    @Test func recoveredWindowsNeverStartDeliveryEvenWhenLinksChange() async throws {
+        let delivery = BrowserDelivery.recovered()
+        var preflightCalls = 0
+        for tabs in [[first, second], [second], [], [first]] {
+            let resources = try ProjectResources(tabs: tabs, chat: chat, document: nil)
+            let sent = try await delivery.deliver(resources, to: 4242) {
+                preflightCalls += 1
+                throw CancellationError()
+            }
+            #expect(!sent && delivery.isRecovered)
+        }
+        #expect(preflightCalls == 0)
+    }
+
     @Test func sendsInOrderOnceEvenIfLinksChange() async throws {
         let probe = Probe()
         let delivered = try await probe.deliver([first, second, chat])

@@ -37,6 +37,7 @@ final class Desktop {
         case wrongOwner = "Det fönstret hör till en annan arbetsyta."
         case alreadyLinked = "Dokumentet är redan kopplat. Du kan välja det under Fönster här."
         case protectedProfile = "Projektets Edge-profil hör till sin egen arbetsyta."
+        case possibleProfile = "Det kan vara en arbetsytas Edge-profil. Byt till rätt arbetsyta och använd Återkoppla Edge-fönstret. Om profilen är låst av en annan instans behöver du kontrollera den först."
         case inUse = "Koppla loss arbetsytans fönster innan du tar bort den."
         case incomplete = "Några fönster kunde inte återställas. Kontrollera Dock."
         case unsupported = "Appen kunde inte bekräfta placeringen. Reprise försökte återställa den."
@@ -199,10 +200,14 @@ final class Desktop {
         group.touch(current)
     }
 
-    func toggleBinding(_ captured: Window? = nil) throws -> String {
+    func needsProfileReview(_ window: Window) -> Bool {
+        group.owner(of: canonical(window)) == nil && browser.needsProfileCheck(window)
+    }
+
+    func toggleBinding(_ captured: Window, allowProfileCheck: Bool = false) throws -> String {
         manualGeneration &+= 1
         prune()
-        let current = try captured.map { canonical($0) } ?? front()
+        let current = canonical(captured)
         guard current.stillFocused() else { throw Problem.noWindow }
         if let owner = group.owner(of: current) {
             guard owner == book.active else { throw Problem.wrongOwner }
@@ -212,6 +217,14 @@ final class Desktop {
             return "\(current.appName) har kopplats loss"
         }
         if let source = browser.sessionOwner(of: current), source != book.active { throw Problem.protectedProfile }
+        if browser.needsProfileCheck(current) {
+            guard allowProfileCheck else { throw Problem.possibleProfile }
+            try confirmCatalogue()
+            guard browser.permitsOrdinaryBinding(current, projects: book.projects.map(\.id)) else {
+                throw Problem.possibleProfile
+            }
+            guard current.stillFocused() else { throw Problem.noWindow }
+        }
         group.bind(current, to: book.active)
         return "\(current.appName) tillhör nu \(active.name)"
     }
@@ -267,6 +280,24 @@ final class Desktop {
             try window.setMinimized(hide)
         })
         placements.remove { $0.same(as: current) }
+    }
+
+    func canRecoverBrowser(_ candidate: Window) -> Bool {
+        browser.canReview(candidate, project: book.active) && unclaimedBrowser(candidate)
+    }
+
+    private func unclaimedBrowser(_ candidate: Window) -> Bool {
+        BrowserRecoveryGate.isUnclaimed(candidate, among: group.all) { $0.sameApplication(as: $1) }
+    }
+
+    /// Called only in the browser's synchronous commit after its final window checks.
+    func recoverBrowser(_ window: Window, project: UUID) throws {
+        guard active.id == project, Window.trusted else { throw Problem.changed }
+        guard browser.sessionOwner(of: window) == nil, unclaimedBrowser(window) else {
+            throw Problem.alreadyLinked
+        }
+        try group.recover(window, in: project, pin: false)
+        manualGeneration &+= 1
     }
 
     /// Relink the reviewed, already visible document. Never launch, reveal or raise a window.

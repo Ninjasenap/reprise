@@ -4,7 +4,7 @@ import Darwin
 import RepriseCore
 import Security
 
-/// Explicit, local Edge sessions. Never adopt a running browser after a handoff or restart.
+/// A normal open never adopts a running browser. Explicit recovery cannot send links.
 @MainActor
 public final class ProjectBrowser {
     private struct Session {
@@ -21,7 +21,8 @@ public final class ProjectBrowser {
         case identity = "Reprise kunde inte verifiera Microsoft Edge i mappen Program."
         case policy = "macOS eller en Edge-policy hindrar Reprise från att välja en separat profil."
         case profile = "Reprise kunde inte bekräfta att projektets profilmapp är privat."
-        case locked = "Projektets Edge-profil är låst. Kontrollera om projektfönstret redan är öppet."
+        case absent = "Projektets Edge-profil finns inte på den här datorn."
+        case locked = "Projektets Edge-profil är låst. Är fönstret redan öppet efter omstart av Reprise? Välj det i Edge och använd Återkoppla Edge-fönstret i Reprises meny."
         case launch = "Reprise kunde inte starta Microsoft Edge."
         case uncertain = "Reprise kunde inte bekräfta projektets Edge-fönster. Kontrollera Dock innan du försöker igen."
 
@@ -35,6 +36,34 @@ public final class ProjectBrowser {
     private var pending = Set<UUID>()
 
     public init() {}
+
+    private static func requireLaunchPolicy() throws {
+        // LaunchServices ignores command arguments from a sandboxed caller.
+        guard let task = SecTaskCreateFromSelf(nil),
+              SecTaskCopyValueForEntitlement(task, "com.apple.security.app-sandbox" as CFString, nil) == nil,
+              ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil,
+              !CFPreferencesAppValueIsForced("UserDataDir" as CFString, Self.bundleID as CFString)
+        else { throw Failure.policy }
+    }
+
+    /// Menu hint only. Do not inspect a profile or verify the executable before consent.
+    package func canReview(_ candidate: ManagedWindow, project: UUID) -> Bool {
+        candidate.hasBundleIdentifier(Self.bundleID) && !pending.contains(project)
+            && sessions[project]?.app.isTerminated != false && sessionOwner(of: candidate) == nil
+    }
+
+    package func needsProfileCheck(_ window: ManagedWindow) -> Bool {
+        window.hasBundleIdentifier(Self.bundleID) && sessionOwner(of: window) == nil
+    }
+
+    /// Only after approval of a generic link. A lock can disqualify an ordinary
+    /// binding, but it can never grant a dedicated session or delivery permission.
+    package func permitsOrdinaryBinding(_ window: ManagedWindow, projects: [UUID]) -> Bool {
+        guard pending.isEmpty, needsProfileCheck(window),
+              let pid = window.processIdentifier(for: Self.bundleID) else { return false }
+        return !Profile.mayBeDedicated(pid: pid, projects: projects, root: .applicationSupportDirectory)
+            && window.processIdentifier(for: Self.bundleID) == pid
+    }
 
     /// Keep all windows of a known dedicated browser instance with that project's profile.
     package func sessionOwner(of window: ManagedWindow) -> UUID? {
@@ -58,12 +87,7 @@ public final class ProjectBrowser {
             },
             verify: {
                 self.sessions[project] = nil
-                // LaunchServices ignores command arguments from a sandboxed caller.
-                guard let task = SecTaskCreateFromSelf(nil),
-                      SecTaskCopyValueForEntitlement(task, "com.apple.security.app-sandbox" as CFString, nil) == nil,
-                      ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil,
-                      !CFPreferencesAppValueIsForced("UserDataDir" as CFString, Self.bundleID as CFString)
-                else { throw Failure.policy }
+                try Self.requireLaunchPolicy()
                 try await Self.verifyInstallation(Self.bundle, Self.executable)
             },
             prepare: { () throws -> Profile in
@@ -110,7 +134,13 @@ public final class ProjectBrowser {
             },
             retain: { self.sessions[project] = $0 }
         )
-        return try await resolve(session, project: project, stillCurrent: stillCurrent)
+        let window = try await resolve(session, project: project, stillCurrent: stillCurrent)
+        // Record only the first verified window after a fresh launch. Unsupported
+        // storage disables recovery and must never cause a second browser launch.
+        if session.window == nil, !session.delivery.isRecovered {
+            try? session.profile.recordLaunch(pid: session.app.processIdentifier, launched: session.launched)
+        }
+        return window
     }
 
     private static func requireCurrent(_ stillCurrent: @MainActor () -> Bool) throws {
@@ -189,6 +219,11 @@ public final class ProjectBrowser {
                     guard ManagedWindow.trusted else { throw Failure.permission }
                     try session.profile.validate()
                     guard session.profile.ownsLock(pid: pid) else { throw Failure.uncertain }
+                    if session.delivery.isRecovered {
+                        guard session.profile.matchesLaunch(pid: pid, launched: session.launched) else {
+                            throw Failure.uncertain
+                        }
+                    }
                     return window
                 }
                 if session.window != nil { throw Failure.uncertain }
@@ -235,7 +270,8 @@ public final class ProjectBrowser {
               NSRunningApplication(processIdentifier: pid)?.isEqual(app) == true,
               let cached = session.window, cached.same(as: window),
               window.belongs(to: app), try !window.minimized() else { throw Failure.uncertain }
-        guard let sole = try Self.uniqueWindow(in: app, cached: cached), sole.same(as: window)
+        guard try window.positionFrame(requireSoleSurface: true) != nil,
+              let sole = try Self.uniqueWindow(in: app, cached: cached), sole.same(as: window)
         else { throw Failure.uncertain }
         try session.profile.validate()
         guard session.profile.ownsLock(pid: pid), !app.isTerminated, !Task.isCancelled else { throw Failure.uncertain }
@@ -317,6 +353,7 @@ public final class ProjectBrowser {
             self.project = project
             let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY
             var fd = Darwin.open(root.path, flags)
+            if !create, fd < 0, errno == ENOENT { throw Failure.absent }
             guard fd >= 0 else { throw Failure.profile }
             var handles = [FileHandle(fileDescriptor: fd, closeOnDealloc: true)]
             var info = stat()
@@ -326,6 +363,7 @@ public final class ProjectBrowser {
             for name in ["Reprise", "Browser", project.uuidString] {
                 if create, mkdirat(fd, name, 0o700) != 0, errno != EEXIST { throw Failure.profile }
                 fd = openat(fd, name, flags)
+                if !create, fd < 0, errno == ENOENT { throw Failure.absent }
                 guard fd >= 0 else { throw Failure.profile }
                 handles.append(FileHandle(fileDescriptor: fd, closeOnDealloc: true))
                 guard fstat(fd, &info) == 0, Self.privateMode(info) else { throw Failure.profile }
@@ -354,14 +392,168 @@ public final class ProjectBrowser {
         }
 
         func ownsLock(pid: pid_t) -> Bool {
-            var info = stat()
-            guard pid > 0, fstatat(fd, "SingletonLock", &info, AT_SYMLINK_NOFOLLOW) == 0,
-                  info.st_uid == geteuid(), info.st_mode & S_IFMT == S_IFLNK else { return false }
-            var bytes = [UInt8](repeating: 0, count: Int(PATH_MAX))
-            let count = readlinkat(fd, "SingletonLock", &bytes, bytes.count)
-            let suffix = "-\(pid)".utf8
-            return count > suffix.count && count < bytes.count && !bytes.prefix(count).contains(UInt8(ascii: "/"))
-                && bytes.prefix(count).suffix(suffix.count).elementsEqual(suffix)
+            pid > 0 && (try? readLock())?.pid == pid
         }
+    }
+}
+
+extension ProjectBrowser {
+    /// Opaque evidence for one approval. It holds the project's profile lock until it is confirmed
+    /// or released, and it can be confirmed at most once.
+    @MainActor
+    package final class Review {
+        fileprivate let owner: ProjectBrowser
+        fileprivate let project: UUID
+        fileprivate let app: NSRunningApplication
+        fileprivate let launched: Date
+        fileprivate let window: ManagedWindow
+        fileprivate var profile: Profile?
+        fileprivate var frame: CGRect?
+
+        fileprivate init(
+            owner: ProjectBrowser, project: UUID, app: NSRunningApplication,
+            launched: Date, window: ManagedWindow
+        ) {
+            self.owner = owner
+            self.project = project
+            self.app = app
+            self.launched = launched
+            self.window = window
+        }
+    }
+
+    /// Inspect the exact window the user selected. Nothing is linked, focused or launched.
+    package func reviewOpen(
+        project: UUID,
+        candidate: ManagedWindow,
+        stillCurrent: @MainActor () -> Bool
+    ) async throws -> Review {
+        try Self.requireCurrent(stillCurrent)
+        guard pending.insert(project).inserted else { throw Failure.locked }
+        defer { pending.remove(project) }
+        return try await validateRecovery(stillCurrent: stillCurrent) {
+            try self.makeReview(project: project, candidate: candidate)
+        }
+    }
+
+    /// Repeat every check after the second approval, then link and retain the same window.
+    /// A failed attempt releases the profile lock and requires a new review.
+    package func confirmOpen(
+        _ review: Review,
+        stillCurrent: @MainActor () -> Bool,
+        confirmCatalogue: @MainActor () throws -> Void,
+        link: @MainActor (ManagedWindow) throws -> Void
+    ) async throws {
+        guard review.owner === self else { throw Failure.changed }
+        let project = review.project
+        // Every session change for this project requires the same reservation, so neither
+        // open(project:stillCurrent:) nor another confirmation can interleave.
+        guard pending.insert(project).inserted else { throw Failure.locked }
+        defer { pending.remove(project) }
+        defer { review.profile = nil }
+        guard review.frame != nil, let profile = review.profile else { throw Failure.changed }
+
+        try await validateRecovery(stillCurrent: stillCurrent) {
+            try self.requireProcess(review)
+            try self.requireProfile(review)
+            return review
+        }
+        // A slow SQLite read can outlive the window. Run it before the last
+        // visibility check. Do not suspend again before committing the link.
+        try BrowserRecoveryGate.commit(
+            stillCurrent: stillCurrent, confirmCatalogue: confirmCatalogue,
+            recheck: {
+                _ = try visibleFrame(review)
+                return review.window
+            },
+            link: link,
+            retain: { selected in
+                // A recovered browser never receives links, since earlier delivery is unknown.
+                sessions[project] = Session(app: review.app, launched: review.launched, profile: profile,
+                                            window: selected, delivery: .recovered())
+            }
+        )
+    }
+
+    @discardableResult
+    private func validateRecovery(
+        stillCurrent: @MainActor () -> Bool,
+        inspect: @MainActor () throws -> Review
+    ) async throws -> Review {
+        let review = try await BrowserRecoveryGate.validate(
+            stillCurrent: stillCurrent,
+            inspect: inspect,
+            verify: { (candidate: Review) async throws -> Void in
+                let pid = candidate.app.processIdentifier
+                let bundle = Self.bundle
+                let executable = Self.executable
+                try await Task.detached(priority: .userInitiated) {
+                    try await Self.verifyInstallation(bundle, executable)
+                    try Self.verifyRunning(pid)
+                }.value
+            },
+            recheck: { (candidate: Review) throws -> Void in
+                candidate.frame = try self.visibleFrame(candidate)
+            }
+        )
+        try Self.requireCurrent(stillCurrent)
+        return review
+    }
+
+    /// Resolve only the process behind the selected window, then lock its existing profile.
+    private func makeReview(project: UUID, candidate: ManagedWindow) throws -> Review {
+        guard ManagedWindow.trusted else { throw Failure.permission }
+        let matches = NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID)
+            .filter { candidate.belongs(to: $0) }
+        guard matches.count == 1, let app = matches.first, let launched = app.launchDate
+        else { throw Failure.uncertain }
+        let review = Review(owner: self, project: project, app: app, launched: launched, window: candidate)
+        try requireProcess(review)
+        // Only a terminated session can remain here. Release its profile lock before taking a new one.
+        sessions[project] = nil
+        let profile = try Profile(root: .applicationSupportDirectory, project: project, create: false)
+        guard flock(profile.fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure.locked }
+        review.profile = profile
+        try requireProfile(review)
+        return review
+    }
+
+    /// Local identity and ownership checks. No Accessibility messages are sent to the process.
+    private func requireProcess(_ review: Review) throws {
+        guard ManagedWindow.trusted else { throw Failure.permission }
+        try Self.requireLaunchPolicy()
+        guard review.owner === self, sessions[review.project]?.app.isTerminated != false,
+              sessionOwner(of: review.window) == nil else { throw Failure.changed }
+        let app = review.app
+        let pid = app.processIdentifier
+        guard pid > 0, !app.isTerminated, app.isFinishedLaunching, !app.isHidden,
+              app.launchDate == review.launched,
+              app.bundleIdentifier == Self.bundleID, app.bundleURL?.path == Self.bundle.path,
+              app.executableURL?.path == Self.executable.path,
+              NSRunningApplication(processIdentifier: pid)?.isEqual(app) == true,
+              review.window.belongs(to: app) else { throw Failure.uncertain }
+    }
+
+    private func requireProfile(_ review: Review) throws {
+        guard let profile = review.profile else { throw Failure.changed }
+        let pid = review.app.processIdentifier
+        // A mark match includes a fresh check of the directory chain and exact lock owner.
+        guard profile.matchesLaunch(pid: pid, launched: review.launched)
+        else { throw Failure.uncertain }
+    }
+
+    /// The selected window must be the only one, visible, and unchanged since any earlier review.
+    private func visibleFrame(_ review: Review) throws -> CGRect {
+        try requireProcess(review)
+        try requireProfile(review)
+        guard let frame = try review.window.positionFrame(requireSoleSurface: true),
+              NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }),
+              let sole = try Self.uniqueWindow(in: review.app, cached: review.window),
+              sole.same(as: review.window) else { throw Failure.uncertain }
+        guard review.frame == nil || review.frame == frame else { throw Failure.changed }
+        // Accessibility reads can be slow. Confirm that the process and profile survived them.
+        try requireProcess(review)
+        try requireProfile(review)
+        return frame
     }
 }

@@ -193,6 +193,14 @@ public final class ManagedWindow {
         return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .invalidUIElement
     }
 
+    func hasBundleIdentifier(_ identifier: String) -> Bool {
+        app.bundleIdentifier == identifier
+    }
+
+    func processIdentifier(for identifier: String) -> pid_t? {
+        hasBundleIdentifier(identifier) && sameProcess ? pid : nil
+    }
+
     func belongs(to candidate: NSRunningApplication) -> Bool {
         candidate.isEqual(app) && candidate.processIdentifier == pid && candidate.launchDate == launched
     }
@@ -516,7 +524,11 @@ extension ManagedWindow {
         guard let surfaces = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] else {
             throw Failure.unavailable
         }
-        let statusLevel = Int(CGWindowLevelForKey(.statusWindow))
+        try verifySurfaces(pid: pid, frames: expected, primaryTop: top, surfaces: surfaces)
+    }
+
+    private static func verifySurfaces(pid: pid_t, frames: [CGRect], primaryTop top: CGFloat,
+                                       surfaces: [[String: Any]]) throws {
         // AppKit maintains several off-screen backing surfaces for each menu bar.
         // Match their actual screen geometry, never an approximate "small window" rule.
         let menuBars = NSScreen.screens.compactMap { screen -> CGRect? in
@@ -525,6 +537,12 @@ extension ManagedWindow {
             guard height > 0, height <= 64 else { return nil }
             return CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: height)
         }
+        try verifySurfaces(pid: pid, frames: frames, primaryTop: top, surfaces: surfaces,
+                           menuBars: menuBars, statusLevel: Int(CGWindowLevelForKey(.statusWindow)))
+    }
+
+    static func verifySurfaces(pid: pid_t, frames expected: [CGRect], primaryTop top: CGFloat,
+                               surfaces: [[String: Any]], menuBars: [CGRect], statusLevel: Int) throws {
         var frames = expected
         for surface in surfaces {
             guard (surface[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid else { continue }
@@ -555,16 +573,21 @@ extension ManagedWindow {
 }
 
 extension ManagedWindow {
-    /// Only for an explicit session checkpoint. A hidden or minimized window is excluded.
+    /// For explicit checkpoints and recovery. A hidden or minimized window is excluded.
     /// An ambiguous surface (including a different Space) stops the review.
-    package func positionFrame() throws -> CGRect? {
+    package func positionFrame(requireSoleSurface: Bool = false) throws -> CGRect? {
         guard alive else { throw Failure.unavailable }
         if try minimized() || applicationHidden() { return nil }
         try requireStandardWindow()
         let current = try frame()
+        let top = try primaryTop()
         guard let surfaces = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]],
-              try Self.uniquelyVisible(pid: pid, frame: current, primaryTop: primaryTop(), surfaces: surfaces),
-              try !minimized(), try !applicationHidden(), try frame() == current
+              Self.uniquelyVisible(pid: pid, frame: current, primaryTop: top, surfaces: surfaces)
+        else { throw Failure.unavailable }
+        if requireSoleSurface {
+            try Self.verifySurfaces(pid: pid, frames: [current], primaryTop: top, surfaces: surfaces)
+        }
+        guard try !minimized(), try !applicationHidden(), try frame() == current
         else { throw Failure.unavailable }
         return current
     }

@@ -140,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try desktop.place(target, zone: zone, generation: displayGeneration)
                 inform("Placerat i zon \(zone + 1) · " + target.display.localizedName)
             case 6: try desktop.undoPlacement()
-            case 7: inform(try desktop.toggleBinding())
+            case 7: try toggleWindowBinding(desktop.front())
             case 12:
                 guard let handle = desktop.pinCandidate(for: try desktop.front())?.window else { throw Desktop.Problem.noGroup }
                 inform(try desktop.togglePin(handle))

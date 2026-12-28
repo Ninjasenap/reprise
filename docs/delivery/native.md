@@ -41,6 +41,16 @@ With window-control permission, the palette lets you review the actual paths and
 
 Edge link delivery requires existing macOS Automation permission and never prompts for it. Reprise sends the link list at most once per retained Edge session. An uncertain send stops retries. Acceptance by Edge does not verify page loads or sign-in. Use **Avbryt öppningen** in the status menu to stop pending work. Reprise checks the active request before opening Edge and again before adopting the window or sending links. LaunchServices or another app may already have accepted a request. Cancellation leaves created documents and open windows intact. Reprise waits for the current operation to end before accepting a new opening. If the operation is interrupted, check the workspace and any windows already opened.
 
+### Reconnect a running Edge window
+
+1. After restarting Reprise, switch to the workspace that originally launched Edge. Bring its one unlinked browser window to the front.
+2. In the status menu, choose **Återkoppla Edge-fönstret…**. Approve a local check. Reprise checks the signed process, private profile directory, lock and visible window without reading tab contents.
+3. Confirm the selected window separately. Reprise links it without moving, raising or pinning it. The saved URL list is never sent to that recovered session. The next fresh session can receive the list after the normal approval.
+
+Reprise records a 32-byte continuity mark in an extended attribute on the private profile directory after verifying the first window at launch. This binds the project, directory identity, process lifetime and lock metadata. The mark is a local consistency check. It cannot authenticate an account, identify earlier tabs or prove that the window survived unchanged. Software running as the same user may be able to modify local evidence. No recovery mark is included in AI settings. Removing a project leaves the profile and its metadata in place.
+
+Only sessions started by a build that records a matching mark can be recovered. An unsupported filesystem, an unusual lock name or timestamp, another visible or off-screen window, a changed lock, a hidden app or another instance holding the directory can prevent recovery. Reprise never removes an Edge lock. To link an ordinary Edge window using Hyper + W, confirm a check of the current catalogue's profile locks. A potential dedicated session is refused on this path. This check cannot identify profiles of projects already deleted from the catalogue.
+
 ## Adjust layouts and settings
 
 Use **Layout** and **Anpassa zoner…** to type `26/37/37`, drag dividers or adjust percentages with the keyboard. On a display with 5120 usable points, this gives widths of 1331, 1895 and 1894 points. Named layouts take two to six columns of at least 10% each, totalling 100%, with one or two equal rows. Each workspace supports twelve saved layouts and eight display overrides. Reprise uses the display override first, then the workspace custom layout, then its base preset.

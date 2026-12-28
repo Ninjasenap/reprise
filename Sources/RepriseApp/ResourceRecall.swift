@@ -48,7 +48,7 @@ enum ResourceRecall {
                 // A successful delivery does not prove that the pages have loaded.
                 status.append(delivered
                     ? "Länkarna har skickats till arbetsytans Edge-fönster. Kontrollera att sidorna har laddats."
-                    : "Arbetsytans Edge-fönster visas. Länkarna skickades inte igen.")
+                    : "Arbetsytans Edge-fönster visas. Inga länkar skickades vid det här bytet.")
             }
         } catch {
             // A stale workspace takes precedence over any error it caused.
@@ -67,7 +67,7 @@ enum ResourceRecall {
             sections.append("Dokument som visas i Word\n" + document.path)
         }
         if !resources.tabs.isEmpty {
-            sections.append("Webbsidor som öppnas i Edge\n" + resources.tabs.joined(separator: "\n"))
+            sections.append("Sparade webbsidor för Edge\n" + resources.tabs.joined(separator: "\n"))
         }
         if let chat = resources.chat {
             sections.append("Chatt som öppnas på webben i Edge, inte i ChatGPT-appen\n" + chat)
@@ -76,7 +76,9 @@ enum ResourceRecall {
             sections.append("""
             Edge använder en separat profil för arbetsytan. Profilen sparas på datorn och finns kvar \
             när du stänger Edge eller Reprise. Den är inte ett eget konto, och du kan behöva logga in \
-            på webbplatserna. Länkarna skickas högst en gång till samma Edge-fönster.
+            på webbplatserna. Länkarna skickas högst en gång till samma Edge-fönster. \
+            Efter en återkoppling behåller Reprise de öppna flikarna och skickar inga länkar \
+            till den sessionen. En ny session kan öppnas om den tidigare har avslutats.
             """)
         }
         sections.append("""

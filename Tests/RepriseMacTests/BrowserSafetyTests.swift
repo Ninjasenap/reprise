@@ -118,7 +118,9 @@ struct BrowserSafetyTests {
             let profile = try Profile(root: root, project: project)
             let lock = profile.url.appendingPathComponent("SingletonLock")
             #expect(!profile.ownsLock(pid: 42))
-            for (target, valid) in [("fixture-42", true), ("fixture-142", false), ("-42", false), ("dir/a-42", false)] {
+            for (target, valid) in [("fixture-42", true), ("fixture-142", false), ("-42", false),
+                                    ("dir/a-42", false), ("..-42", false), ("-x-42", false),
+                                    ("host--42", false), ("fixture-042", false)] {
                 try files.createSymbolicLink(atPath: lock.path, withDestinationPath: target)
                 #expect(profile.ownsLock(pid: 42) == valid)
                 try files.removeItem(at: lock)

@@ -61,7 +61,7 @@ extension AppDelegate {
         }
         add("Koppla eller lossa fönster    Hyper + W", to: menu) { owner in
             guard let front else { throw Desktop.Problem.noWindow }
-            owner.inform(try desktop.toggleBinding(front))
+            try owner.toggleWindowBinding(front)
         }.isEnabled = front != nil
         let local = submenu("Fönster här", in: menu)
         let windows = desktop.localWindows()
@@ -121,6 +121,12 @@ extension AppDelegate {
         }
         add("Öppna projektets Edge-fönster", to: menu) { $0.openBrowser() }
             .isEnabled = !opening && ManagedWindow.trusted
+        let edge = add("Återkoppla Edge-fönstret…", to: menu) { owner in
+            guard let front else { throw Desktop.Problem.noWindow }
+            owner.reviewOpenBrowser(front)
+        }
+        edge.isEnabled = !opening && ManagedWindow.trusted && front.map(desktop.canRecoverBrowser) == true
+        edge.toolTip = "Efter en omstart av Reprise, välj först projektets enda öppna Edge-fönster. Inga länkar skickas."
         add("Nytt Word-dokument…", to: menu) { try $0.newDocument() }
             .isEnabled = !opening && ManagedWindow.trusted
         add("Projektets resurser…", to: menu) { try $0.editResources() }.isEnabled = !opening
