@@ -67,13 +67,13 @@ struct ConfigurationReviewTests {
     }
 
     @Test func sameNameReplacementIsExplicitAndShowsBothIDs() throws {
-        let book = try ProjectBook(names: ["A", "B"])
+        let book = try ProjectBook(names: ["A", "B", "C"])
         let old = book.projects[1]
         let plan = try review(#"""
         {"op":"remove","id":"\#(old.id)"},
         {"op":"create","name":"B"}
         """#, in: book)
-        let new = plan.after.projects[1]
+        let new = try #require(plan.after.projects.last)
         let blocks = ConfigurationReview.summary(plan).components(separatedBy: "\n\n")
         try #require(blocks.count == 2)
         #expect(new.id != old.id)
@@ -209,9 +209,9 @@ struct ConfigurationReviewTests {
 
     @Test func removalAndSanitizedUndoShowAllAffectedOptions() throws {
         let old = try privateOptions("removed", display: UUID())
-        let book = try applying(old, to: ProjectBook(names: ["A", "B"]), at: 1)
+        let book = try applying(old, to: ProjectBook(names: ["A", "B", "C"]), at: 1)
         let plan = try review(#"{"op":"remove","id":"\#(book.projects[1].id)"}"#, in: book)
-        #expect(plan.after.projects.count == 1)
+        #expect(plan.after.projects.count == 2)
         var sanitized = old
         sanitized.learning = false
         #expect(old.history != .empty && sanitized.history == .empty)

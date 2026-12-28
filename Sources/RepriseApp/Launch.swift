@@ -41,6 +41,14 @@ struct Launch {
             }
             return
         }
+        if let mode = args.dropFirst().first, ["--check-drag", "--fixture-drag"].contains(mode) {
+            application.finishLaunching()
+            do { try mode == "--check-drag" ? DragCheck.run() : DragCheck.host() } catch {
+                print("Drag check unavailable · \(error)")
+                exit(1)
+            }
+            return
+        }
         if args.dropFirst().first == "--check-shortcuts" {
             application.finishLaunching()
             let hotkeys = HotKeys()

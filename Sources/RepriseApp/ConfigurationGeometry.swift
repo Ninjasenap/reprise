@@ -33,6 +33,9 @@ struct ConfigurationGeometry: Equatable {
                 lines.append("Tidigare namn  \(ConfigurationReview.quotedName(old.name))")
             }
             lines.append("Resultat på skärmen  \(result.summary)")
+            if let heights = ConfigurationReview.splitLabel(result.template) {
+                lines.append("Höjder på skärmen  \(heights)")
+            }
             if defaultChanged, !overrideChanged, override != nil {
                 lines.append("Skärmens egen layout gäller fortfarande. Den nya standarden används inte här.")
             } else if previous.template == result.template {

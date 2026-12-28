@@ -54,6 +54,10 @@ struct OfflineSession {
 
     private var phase = Phase.new
     private var usedIDs = Set<Data>()
+    /// Present only when the process was started with `--context`.
+    private let context: ContextTools?
+
+    init(context: ContextTools? = nil) { self.context = context }
 
     var isExhausted: Bool { usedIDs.count >= Self.maxRetainedIDs }
 
@@ -103,7 +107,7 @@ struct OfflineSession {
             return [
                 "protocolVersion": Self.protocolVersion,
                 "capabilities": ["tools": ["listChanged": false]],
-                "serverInfo": ["name": "reprise-offline", "version": "1"],
+                "serverInfo": ["name": context == nil ? "reprise-offline" : "reprise-context", "version": "1"],
             ]
         case "ping":
             _ = try Self.params(message, allowing: [])
@@ -111,7 +115,7 @@ struct OfflineSession {
         case "tools/list":
             guard phase == .ready else { throw Failure.notReady }
             _ = try Self.params(message, allowing: [])
-            return ["tools": OfflineTools.list]
+            return ["tools": OfflineTools.list + (context == nil ? [] : ContextTools.list)]
         case "tools/call":
             guard phase == .ready else { throw Failure.notReady }
             // The adapter advertises no task capability. Run the call synchronously.
@@ -119,7 +123,8 @@ struct OfflineSession {
             guard let name = params["name"] as? String, !name.isEmpty,
                   let arguments = (params["arguments"] ?? [String: Any]()) as? [String: Any]
             else { throw Failure.params }
-            guard let result = try OfflineTools.call(name: name, arguments: arguments) else {
+            guard let result = try OfflineTools.call(name: name, arguments: arguments)
+                ?? context?.call(name: name, arguments: arguments) else {
                 throw Failure.unknownTool
             }
             return result

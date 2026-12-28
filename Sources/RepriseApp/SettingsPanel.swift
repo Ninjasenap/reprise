@@ -1,0 +1,380 @@
+import AppKit
+import SwiftUI
+
+/// Presents settings in one app-modal panel. The caller owns dialog state and activation.
+@MainActor
+enum SettingsPanel {
+    // Fits the tallest tab and the footer within the visible area of a 1280x720 display.
+    private static let initialSize = NSSize(width: 780, height: 580)
+    private static let minimumSize = NSSize(width: 680, height: 560)
+
+    static func show(owner: AppDelegate) {
+        guard NSApp.modalWindow == nil else { return }
+
+        let panel = SettingsWindow(
+            contentRect: NSRect(origin: .zero, size: initialSize),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "Inställningar för Reprise"
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+
+        let root = SettingsRoot(owner: owner) { [weak panel] in
+            panel?.performClose(nil)
+        }
+        let host = NSHostingController(rootView: root)
+        // The panel controls its own size, so tab changes must not resize it.
+        host.sizingOptions = []
+        panel.contentViewController = host
+        panel.contentMinSize = minimumSize
+        panel.setContentSize(initialSize)
+        panel.center()
+
+        let lifecycle = SettingsLifecycle()
+        panel.delegate = lifecycle
+        defer {
+            // Detach first so cleanup cannot stop an unrelated modal session.
+            panel.delegate = nil
+            panel.close()
+            panel.contentViewController = nil
+        }
+        _ = withExtendedLifetime(lifecycle) {
+            NSApp.runModal(for: panel)
+        }
+    }
+}
+
+private final class SettingsWindow: NSPanel {
+    override func cancelOperation(_ sender: Any?) {
+        performClose(sender)
+    }
+}
+
+@MainActor
+private final class SettingsLifecycle: NSObject, NSWindowDelegate {
+    private var stopped = false
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        // A nested alert must finish before its parent can close.
+        NSApp.modalWindow === sender
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard !stopped else { return }
+        stopped = true
+        NSApp.stopModal()
+
+        // Wake the modal loop when closing did not originate in an AppKit event.
+        if let event = NSEvent.otherEvent(
+            with: .applicationDefined,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            subtype: 0,
+            data1: 0,
+            data2: 0
+        ) {
+            NSApp.postEvent(event, atStart: false)
+        }
+    }
+}
+
+@MainActor
+private struct SettingsRoot: View {
+    let owner: AppDelegate
+    let close: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TabView {
+                SettingsShortcutTab(owner: owner)
+                    .tabItem { Label("Kortkommandon", systemImage: "keyboard") }
+                SettingsZoneTab(owner: owner)
+                    .tabItem { Label("Zoner", systemImage: "rectangle.split.3x1") }
+                SettingsWorkspaceTab(owner: owner)
+                    .tabItem { Label("Arbetsytor", systemImage: "rectangle.3.group") }
+                ThemeSettingsView()
+                    .tabItem { Label("Utseende", systemImage: "paintpalette") }
+                AnimationSettingsView()
+                    .tabItem { Label("Animationer", systemImage: "sparkles") }
+            }
+            .padding([.horizontal, .top], 16)
+            .padding(.bottom, 12)
+
+            Divider()
+
+            HStack(spacing: 12) {
+                Label(
+                    "Kortkommandon som inte har sparats försvinner när du stänger.",
+                    systemImage: "info.circle"
+                )
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 12)
+
+                Button("Stäng", action: close)
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+@MainActor
+struct SettingsShortcutTab: View {
+    private enum Feedback: Equatable {
+        case success(String)
+        case warning(String)
+        case failure(String)
+
+        var text: String {
+            switch self {
+            case .success(let text), .warning(let text), .failure(let text):
+                text
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .success: "checkmark.circle.fill"
+            case .warning: "exclamationmark.triangle.fill"
+            case .failure: "xmark.octagon.fill"
+            }
+        }
+    }
+
+    private let owner: AppDelegate
+    private let loadFailed: Bool
+    @State private var draft: ShortcutSettings
+    @State private var saved: ShortcutSettings
+    @State private var failures: [UInt32]
+    @State private var feedback: Feedback?
+
+    init(owner: AppDelegate) {
+        self.owner = owner
+        loadFailed = owner.shortcutLoadFailed
+        _draft = State(initialValue: owner.shortcutSettings)
+        _saved = State(initialValue: owner.shortcutSettings)
+        _failures = State(initialValue: owner.failures)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            if loadFailed { loadWarning }
+            shortcutList
+            footer
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onChange(of: draft) { _, _ in
+            feedback = nil
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Kortkommandon", systemImage: "keyboard")
+                .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+
+            Text(
+                "Välj modifierare och A till Z, en siffra eller Tab. "
+                    + "Ändringarna börjar gälla när du sparar."
+            )
+
+            Text(
+                "Tangenterna följer den fysiska placeringen på ett amerikanskt "
+                    + "ANSI-tangentbord. Med en annan layout kan tecknet på "
+                    + "tangenten vara ett annat. Hyper + V är reserverat "
+                    + "och kan inte användas här."
+            )
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var loadWarning: some View {
+        Label(
+            "De sparade kortkommandona kunde inte läsas. "
+                + "Stäng inställningarna och försök igen från Reprise-menyn.",
+            systemImage: "exclamationmark.triangle.fill"
+        )
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var rowIndices: Range<Int> {
+        0..<min(draft.choices.count, ShortcutSettings.actions.count)
+    }
+
+    private var shortcutList: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(rowIndices, id: \.self) { index in
+                    if index > 0 { Divider().padding(.leading, 12) }
+                    // Disable rows, not the scroll view, so the list still scrolls.
+                    row(index).disabled(loadFailed)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(Color(nsColor: .separatorColor))
+        }
+    }
+
+    private func row(_ index: Int) -> some View {
+        let action = ShortcutSettings.actions[index]
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text(action)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Picker(
+                    "Modifierare för \(action)",
+                    selection: $draft.choices[index].modifiers
+                ) {
+                    ForEach(ShortcutSettings.Modifiers.allCases, id: \.self) { value in
+                        Text(value.label).tag(value)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                // Long modifier names keep their full width instead of clipping.
+                .fixedSize()
+                .frame(minWidth: 210, alignment: .trailing)
+
+                Text("+")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+
+                Picker(
+                    "Tangent för \(action)",
+                    selection: $draft.choices[index].key
+                ) {
+                    ForEach(ShortcutSettings.keys, id: \.self) { key in
+                        Text(key).tag(key)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(width: 76)
+            }
+
+            if let text = registrationFailure(index) {
+                Label(text, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let feedback {
+                Label(feedback.text, systemImage: feedback.symbol)
+                    .font(.callout.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 12) {
+                Button("Återställ standard", systemImage: "arrow.counterclockwise") {
+                    draft = .defaults
+                    feedback = nil
+                }
+                .disabled(loadFailed || draft == .defaults)
+                .help("Ändrar bara utkastet tills du sparar.")
+
+                Spacer(minLength: 12)
+
+                if draft != saved {
+                    Label("Osparade ändringar", systemImage: "pencil.circle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+
+                Button("Spara kortkommandon", action: save)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(!canSave)
+            }
+        }
+    }
+
+    private var canSave: Bool {
+        // The menu owns retries, so an unchanged set is never registered again here.
+        !loadFailed && draft != saved
+    }
+
+    private func registrationFailure(_ index: Int) -> String? {
+        // Failure values are matched against the stable HotKeys binding id.
+        // A failed load says nothing about whether a single shortcut is occupied.
+        guard !loadFailed,
+              HotKeys.bindings.indices.contains(index),
+              saved.choices.indices.contains(index),
+              failures.contains(HotKeys.bindings[index].id)
+        else { return nil }
+
+        let choice = saved.choices[index]
+        return "Det sparade kortkommandot \(choice.modifiers.label) + \(choice.key) "
+            + "kunde inte aktiveras. Det kan vara upptaget av en annan app."
+    }
+
+    private func save() {
+        guard canSave else { return }
+
+        do {
+            try owner.saveShortcuts(draft)
+            refreshSaved()
+            draft = saved
+            if failures.isEmpty {
+                report(.success("Kortkommandona har sparats."))
+            } else {
+                report(.warning(
+                    "Kortkommandona har sparats, men alla kunde inte aktiveras. "
+                        + "Se raderna med varningar."
+                ))
+            }
+        } catch {
+            refreshSaved()
+            report(.failure(failureText(for: error)))
+        }
+    }
+
+    private func failureText(for error: any Error) -> String {
+        // Only known app errors carry text written for the user.
+        if error is ShortcutSettings.Problem || error is ShortcutStore.Failure {
+            return error.localizedDescription
+        }
+        return "Kortkommandona kunde inte sparas. "
+            + "Dina ändringar finns kvar här. Försök igen."
+    }
+
+    private func refreshSaved() {
+        saved = owner.shortcutSettings
+        failures = owner.failures
+    }
+
+    private func report(_ value: Feedback) {
+        feedback = value
+        AccessibilityNotification.Announcement(value.text).post()
+    }
+}

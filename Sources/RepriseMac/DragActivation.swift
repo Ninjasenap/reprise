@@ -1,18 +1,15 @@
-/// Decides which preview evidence is available for the current press.
+/// Decides whether zones are visible for the current press.
 @MainActor
 enum DragActivation {
-    /// Promote any pending shortcut and mark the gesture verified only on `.show`.
-    /// `.hint` permits a provisional preview on a curved path and cannot authorize a drop.
-    enum Result: Equatable { case hide, wait, cancel, hint, show }
+    /// Promote any pending shortcut only on `.show`.
+    enum Result: Equatable { case hide, wait, cancel, show }
 
-    /// `moving` and `focused` may block on AX, so live input is checked again after each call.
-    /// Both preview callbacks reuse the existing read. Neither may issue an AX request.
+    /// `focused` may block on AX, so live input is checked again after each call. It returns nil
+    /// while the pressed window cannot be confirmed yet, and false when it must not be used.
     static func evaluate(verified: Bool, active: Bool, latched: Bool, pending: Bool,
                          live: () -> Bool, held: () -> Bool,
-                         moving: () -> Bool, focused: () -> Bool,
-                         retryBaseline: () -> Void = {}, hint: () -> Bool = { false }) -> Result {
-        // Read the button before the context. An unchanged input counter then
-        // proves that the button state belongs to this press, not a later one.
+                         moving: () -> Bool, focused: () -> Bool?) -> Result {
+        // Read the button before the context, so a lost context always wins.
         func interruption() -> Result? {
             let down = held()
             guard live() else { return .cancel }
@@ -23,26 +20,13 @@ enum DragActivation {
         if let stop = interruption() { return stop }
         guard active || latched || pending else { return .hide }
         if verified && !pending { return .show }
+        // Nothing is shown before the window has followed the pointer.
+        guard verified || moving() else { return interruption() ?? .wait }
+        if let stop = interruption() { return stop }
 
-        var result = Result.show
-        if !verified {
-            let moved = moving()
-            if let stop = interruption() { return stop }
-            if !moved {
-                // AX motion may still trail the pointer, so the caller can retry.
-                // Only a directly held modifier may preview before that proof.
-                guard !latched else { return .wait }
-                guard !pending, hint() else {
-                    // A retry can only help later probes. This one still lacks motion.
-                    retryBaseline()
-                    return .wait
-                }
-                result = .hint
-            }
-        }
-
-        // A real focus change is final, even if the button was released meanwhile.
-        guard focused() else { return .cancel }
-        return interruption() ?? result
+        // A refused window or a real focus change is final, even if the button was released meanwhile.
+        guard let answer = focused() else { return interruption() ?? .wait }
+        guard answer else { return .cancel }
+        return interruption() ?? .show
     }
 }

@@ -20,7 +20,10 @@ final class LayoutDiagram: NSView {
     override var intrinsicContentSize: NSSize { diagramSize }
 
     init(template: ZoneTemplate, width: CGFloat, height: CGFloat, compact: Bool = false) {
-        diagramSize = NSSize(width: 440, height: compact ? 92 : 145)
+        // A 10 % cell in a 200 pt canvas leaves 14 pt inside its border, enough for an 11 pt number.
+        let independent = template.hasIndependentSplits
+        let canvasHeight: CGFloat = independent ? 200 : (compact ? 66 : 96)
+        diagramSize = NSSize(width: 440, height: canvasHeight + (compact ? 26 : 49))
         super.init(frame: NSRect(origin: .zero, size: diagramSize))
         for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
             setContentHuggingPriority(.required, for: axis)
@@ -40,10 +43,11 @@ final class LayoutDiagram: NSView {
             return
         }
 
-        let canvas = compact ? NSRect(x: 4, y: 22, width: 432, height: 66)
-                             : NSRect(x: 4, y: 45, width: 432, height: 96)
+        let canvas = NSRect(x: 4, y: compact ? 22 : 45, width: 432, height: canvasHeight)
         let cells = template.frames(in: canvas)
-        let numberFont = NSFont.monospacedDigitSystemFont(ofSize: compact ? 16 : 18, weight: .semibold)
+        let tight = independent && cells.contains { $0.height < 30 }
+        let numberSize: CGFloat = tight ? 11 : (compact ? 16 : 18)
+        let numberFont = NSFont.monospacedDigitSystemFont(ofSize: numberSize, weight: .semibold)
         for (index, cell) in cells.enumerated() {
             addCell(in: cell.insetBy(dx: 3, dy: 3))
             addLabel("\(index + 1)", font: numberFont, in: cell)
@@ -58,16 +62,24 @@ final class LayoutDiagram: NSView {
                      in: NSRect(x: cell.minX, y: compact ? 2 : 24, width: cell.width, height: 18))
         }
 
-        let rows = template.rows == 1 ? "1 rad" : "\(template.rows) rader"
+        let rows = independent ? "\(template.zoneCount) zoner"
+            : (template.rows == 1 ? "1 rad" : "\(template.rows) rader")
         let summary = "Användbar bredd \(Self.points(width)) · \(rows)"
         if !compact {
-            addLabel(summary, font: .systemFont(ofSize: 12),
+            let caption = independent
+                ? "Bredd \(Self.points(width)) · Höjder \(template.heightText.replacingOccurrences(of: ";", with: " · "))\u{a0}%"
+                : summary
+            addLabel(caption, font: .systemFont(ofSize: independent ? 11 : 12),
                      in: NSRect(x: canvas.minX, y: 2, width: canvas.width, height: 18))
         }
 
         let columns = zip(zones, percentages)
             .enumerated()
-            .map { index, pair in "Kolumn \(index + 1) är \(Self.points(pair.0.width)) bred (\(pair.1))" }
+            .map { index, pair -> String in
+                let column = "Kolumn \(index + 1) är \(Self.points(pair.0.width)) bred (\(pair.1))"
+                guard independent else { return column }
+                return "\(column). \(Self.heightDescription(column: index, template: template, zones: zones))"
+            }
             .joined(separator: ". ")
         setAccessibilityLabel("Zondiagram. \(summary). \(columns).")
     }
@@ -80,7 +92,7 @@ final class LayoutDiagram: NSView {
         box.setAccessibilityElement(false)
         box.boxType = .custom
         box.titlePosition = .noTitle
-        box.cornerRadius = 8
+        box.cornerRadius = min(8, frame.height / 3)
         box.borderWidth = 1.25
         box.borderColor = Self.outline
         box.fillColor = Self.tint
@@ -97,6 +109,16 @@ final class LayoutDiagram: NSView {
         let height = min(ceil(label.intrinsicContentSize.height), area.height)
         label.frame = NSRect(x: area.minX, y: area.midY - height / 2, width: area.width, height: height)
         addSubview(label)
+    }
+
+    /// Describes one column from top to bottom, using the same zone numbers as the diagram.
+    private static func heightDescription(column: Int, template: ZoneTemplate, zones: [CGRect]) -> String {
+        let columnIndices = template.columnIndices
+        let indices = columnIndices.indices.filter { columnIndices[$0] == column }
+        let parts = zip(indices, template.heights[column]).map { zone, percentage in
+            "zon \(zone + 1) är \(points(zones[zone].height)) hög (\(percentage)\u{a0}%)"
+        }
+        return "Uppifrån och ned gäller att " + parts.joined(separator: ", ")
     }
 
     /// Formats without integer conversion, which would trap on very large values.

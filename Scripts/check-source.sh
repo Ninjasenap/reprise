@@ -22,7 +22,11 @@ deps=$(swift package show-dependencies --format json)
 direct=$(printf '%s' "$deps" | plutil -extract dependencies json -o - - | tr -d '[:space:]') \
     || fail 'Cannot read the Swift dependency list'
 [[ $direct == '[]' ]] || fail 'Unexpected third-party Swift dependencies'
-swift test -Xswiftc -warnings-as-errors
+# Without the helper, the paired process tests are skipped.
+swift build --product reprise-mcp -Xswiftc -warnings-as-errors
+helper="$(swift build --show-bin-path)/reprise-mcp"
+[[ -x $helper ]] || fail 'Missing MCP helper for the paired tests'
+REPRISE_CONTEXT_TEST_BINARY="$helper" swift test -Xswiftc -warnings-as-errors
 Tests/Scripts/verify-distribution.sh
 Scripts/build-app.sh
 app=artifacts/Reprise.app
@@ -44,7 +48,7 @@ while IFS= read -r library; do
     [[ $library == /System/Library/Frameworks/* || $library == /usr/lib/* ]] || fail 'Unexpected linked library'
 done <<< "$imports"
 # Scan the linked executable itself so a build flag regression cannot silently ship fixtures.
-if grep -aE -- '--check-(windows|switch|fast-switch|access|shortcuts|dial)|--fixture-window|Reprise-Edge-|/Users/[^/]+/|reprise-probe' "$binary" >/dev/null; then
+if grep -aE -- '--check-(windows|switch|fast-switch|access|shortcuts|dial|drag)|--fixture-(window|drag)|Reprise-Edge-|/Users/[^/]+/|reprise-probe' "$binary" >/dev/null; then
     fail 'Found test mode, probe or local user path in the app'
 else
     [[ $? == 1 ]] || fail 'Payload check failed'

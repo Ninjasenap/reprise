@@ -17,15 +17,18 @@ Later he asks “Ta fram fönster för att jag ska kunna jobba med projekt A”.
 | Manual placement | Drag with a modifier to place one window. Use a layout shortcut to arrange a group. One undo reverses the placement. | [ZONE-01 through ZONE-06](interaction.md) |
 | Recall and learning | Resume the saved arrangement per project and screen setup. The agent can explain its choices, respect a correction and recover from an interrupted request. | [AI-01 through AI-10](intelligence.md) |
 | AI configuration | Every setting can be changed manually or proposed by an authorised agent. Review and undo approved changes locally. SQLite preserves settings across restarts. | [CFG-01 through CFG-07](intelligence.md#ai-configuration-of-all-settings) |
+| Workflow and settings | Customize shortcuts and appearance, share selected windows and control optional system changes explicitly. | [Proposed targets](workflow-settings.md) · [current behaviour](../workflow-settings.md) |
 | Release quality | Reproduce the build from clean source, assess data access and recovery, verify the binary and document independent findings against the tested revision. | [Final release checks](../delivery/release-review.md) |
 
 The first configuration work covers project creation, renaming, layout changes and removal. Preview, approval, undo and SQLite migration are in progress. See the [configuration work items](../delivery/work-items.md#configuration-checks) for the remaining coverage.
+
+The current source already departs from some earlier rules, including those on window sharing and system animation settings. The [proposed amendments](workflow-settings.md#changes-to-earlier-criteria) list the affected criteria. Implemented code does not mean that a criterion has been accepted or met.
 
 ## What “separate” means
 
 A **project** stores the intended resources. A **workspace** is its live set of windows. A **session** includes app state such as the active profile and account. A window that looks independent can still share storage or a process.
 
-For each app, record separate results for independent windows, reopening the right content, profile or account separation, and closing locally. A shared login is acceptable only for a project that permits one. A fallback must be visible and chosen. A required isolation level that cannot be met blocks that operation. Do not describe a browser fallback as native app support.
+For each app, record separate results for independent windows, reopening the right content, profile or account separation, and closing locally. A shared login is acceptable only for a project that permits one. Sharing one window, or using the same Edge profile in several workspaces, provides no account separation. A fallback must be visible and chosen. A required isolation level that cannot be met blocks that operation. Do not describe a browser fallback as native app support.
 
 ## Feasibility decision
 

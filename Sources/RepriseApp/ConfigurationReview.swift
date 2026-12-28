@@ -43,6 +43,8 @@ enum ConfigurationReview {
         • Hela svaret får vara högst 16 384 byte i UTF-8. Lägg inte till fält eller upprepa nycklar. Förslaget kan inte slå på inlärning, byta arbetsyta, styra appar eller köra kommandon. Jag granskar det lokalt i Reprise.
         • Gissa aldrig vad som saknas i projektlistan. Beskriv vad jag behöver göra lokalt om något saknas.
 
+        \(splitInstructions)
+
         \(extraInstructions)
 
         Maskinläsbara regler för förslaget
@@ -53,6 +55,19 @@ enum ConfigurationReview {
 
         \(String(decoding: snapshot, as: UTF8.self))
         """
+    }
+
+    /// Static guidance for independent column splits. It must never contain project or device data.
+    static var splitInstructions: String {
+        #"""
+        Olika höjder i varje kolumn
+
+        {"op":"zones","id":"<id>","name":"<mallnamn>","widths":"26/37/37","heights":"100|60/40|25/25/50"}
+        {"op":"saveTemplate","id":"<id>","name":"<mallnamn>","widths":"26/37/37","heights":"100|60/40|25/25/50"}
+
+        • I zones och saveTemplate kan du ersätta rows med heights. Ange alltid exakt ett av fälten. Använd rows när alla kolumner har samma antal lika höga rader och heights när kolumnerna delas olika.
+        • Skriv höjderna i hela procent. Lodstreck skiljer kolumnerna från vänster till höger och snedstreck skiljer höjderna uppifrån och ned. Ange lika många kolumner som i widths. Summan i varje kolumn ska vara 100. Skriv 100 för en odelad kolumn. Använd inga mellanslag.
+        """#
     }
 
     /// Show only the net changes, keyed by stable identity even when a name is reused.
@@ -95,6 +110,7 @@ enum ConfigurationReview {
                 lines.append("Om du ångrar borttagningen är inlärningen avstängd och historiken borta.")
             }
             lines += describeStoredOptions(old.options)
+            lines += describeSplits(from: old, to: nil)
             blocks.append(lines.joined(separator: "\n"))
         }
 
@@ -116,6 +132,7 @@ enum ConfigurationReview {
                     let details = describeOptions(from: old, to: item)
                     // Never hide a change that the detailed description does not cover.
                     lines += details.isEmpty ? ["Arbetsytans privata inställningar ändras."] : details
+                    lines += describeSplits(from: old, to: item)
                 }
             } else {
                 lines = [
@@ -124,6 +141,7 @@ enum ConfigurationReview {
                     layoutLine(item)
                 ]
                 lines += describeStoredOptions(item.options)
+                lines += describeSplits(from: nil, to: item)
                 lines.append("Inga appar eller länkar öppnas.")
             }
             lines.append("Id  \(item.id)")
@@ -133,6 +151,45 @@ enum ConfigurationReview {
             blocks.append(lines.joined(separator: "\n"))
         }
         return blocks
+    }
+
+    /// Exact heights per column, or nil when a plain count of equal rows already describes the grid.
+    static func splitLabel(_ template: ZoneTemplate) -> String? {
+        let heights = template.heights
+        guard !heights.allSatisfy({ $0 == [100] }), !heights.allSatisfy({ $0 == [50, 50] }) else { return nil }
+        let columns = heights.enumerated().map { index, column in
+            "kolumn \(index + 1): " + column.map { String($0) }.joined(separator: "/")
+        }
+        return columns.joined(separator: ", ") + " procent, uppifrån och ned"
+    }
+
+    /// A row count alone would hide different heights, so spell them out for every changed grid.
+    /// The result can contain display identifiers and private names and must stay local.
+    private static func describeSplits(from old: ProjectBook.Project?, to new: ProjectBook.Project?) -> [String] {
+        var lines: [String] = []
+        func add(_ place: String, _ before: ZoneTemplate?, _ after: ZoneTemplate?) {
+            if let label = before.flatMap(splitLabel) { lines.append("Tidigare höjder för \(place)  \(label)") }
+            if let label = after.flatMap(splitLabel) { lines.append("Nya höjder för \(place)  \(label)") }
+        }
+
+        let before = old?.options, after = new?.options
+        if before?.custom != after?.custom {
+            add("arbetsytans rutnät", before?.custom, after?.custom)
+        }
+        let displays = Set((before?.byDisplay ?? [:]).keys).union((after?.byDisplay ?? [:]).keys).sorted()
+        for display in displays where before?.byDisplay[display] != after?.byDisplay[display] {
+            // Without its own grid, the display follows the project.
+            add("skärm \(quotedName(display))", old?.template(for: display), new?.template(for: display))
+        }
+        let saved = before?.saved ?? [], next = after?.saved ?? []
+        for template in saved {
+            let match = next.first { $0.name.lowercased() == template.name.lowercased() }
+            if match != template { add("sparad mall \(quotedName(template.name))", template, match) }
+        }
+        for template in next where !saved.contains(where: { $0.name.lowercased() == template.name.lowercased() }) {
+            add("sparad mall \(quotedName(template.name))", nil, template)
+        }
+        return lines
     }
 
     private static func layoutLine(_ project: ProjectBook.Project) -> String {

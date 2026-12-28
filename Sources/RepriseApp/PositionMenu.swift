@@ -65,7 +65,8 @@ extension AppDelegate {
                 _ = owner.prompt("Fönsterlägena stämmer redan", message: counts, button: "OK")
                 return
             }
-            let undo = owner.failures.contains(6) ? "Välj Ångra placering i menyn." : "Ångra med Hyper + Z."
+            // Shortcuts are configurable, so point to the menu command instead of a key.
+            let undo = "Välj Ångra placering i menyn för att ångra."
             let message = counts + "\n\nSamma kopplade fönster måste vara synliga. De använda skärmarna"
                 + " måste ha lika stor arbetsyta som vid sparandet. Inga fönster öppnas. " + undo
             guard owner.prompt("Återställ fönsterlägen?", message: message, button: "Återställ",

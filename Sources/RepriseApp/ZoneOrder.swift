@@ -6,9 +6,9 @@ struct ZoneOrder: Equatable, Sendable {
     let indices: [Int]
 
     init(template: ZoneTemplate) {
-        let count = template.widths.count * template.rows
-        // With three zones, the middle one goes to the most recently used window.
-        indices = count == 3 ? [1, 0, 2] : Array(0..<count)
+        // With three full-height columns, the middle one goes to the most recently used window.
+        let isThreeColumns = template.widths.count == 3 && template.rows == 1
+        indices = isThreeColumns ? [1, 0, 2] : Array(0..<template.zoneCount)
     }
 
     var guidance: String {
@@ -17,7 +17,11 @@ struct ZoneOrder: Equatable, Sendable {
             return "Zon 1 till \(indices.count), rad för rad. Senast använda fönster först. \(surplus)"
         }
         let numbers = indices.map { String($0 + 1) }
-        let list = numbers.dropLast().joined(separator: ", ") + " och " + numbers[numbers.count - 1]
+        guard let last = numbers.last else { return surplus }
+        guard numbers.count > 1 else {
+            return "Senast använda fönster placeras i zon \(last). \(surplus)"
+        }
+        let list = numbers.dropLast().joined(separator: ", ") + " och " + last
         return "Fönstren placeras i zon \(list), senast använda först. \(surplus)"
     }
 

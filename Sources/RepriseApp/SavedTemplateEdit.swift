@@ -26,7 +26,12 @@ extension Desktop {
             change["op"] = "saveTemplate"
             change["name"] = template.name
             change["widths"] = template.widths.map { "\($0)" }.joined(separator: "/")
-            change["rows"] = String(template.rows)
+            // A proposal carries either rows or heights, never both.
+            if template.hasIndependentSplits {
+                change["heights"] = template.proposalHeights
+            } else {
+                change["rows"] = String(template.rows)
+            }
             try options.saveTemplate(template)
         case .forget(let template):
             guard current.saved.contains(template) else { throw Problem.changed }

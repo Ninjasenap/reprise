@@ -105,17 +105,6 @@ struct DialItem: Identifiable {
     }
 }
 
-private enum Ink {
-    static let base = Color(red: 0.095, green: 0.101, blue: 0.126)
-    static let stroke = Color(white: 0.42)
-    static let peach = Color(red: 1, green: 0.82, blue: 0.61)
-    static let current = [Color(red: 0.10, green: 0.40, blue: 0.85),
-                          Color(red: 0.07, green: 0.34, blue: 0.81)]
-    static let paper = Color(white: 0.96)
-    static let quiet = Color(white: 0.79)
-    static let panel = Color(red: 0.166, green: 0.18, blue: 0.216)
-}
-
 private struct Slice: Shape {
     let centre: Double
     let spread: Double
@@ -143,9 +132,16 @@ struct KransView: View {
     let active: UUID
     let state: Krans
     var mode: DialMode = .switchProject
+    /// Overrides the saved theme, for previews and tests.
+    var theme: DialTheme? = nil
     let select: (Int) -> Void
     let changePage: () -> Void
     let cancel: () -> Void
+
+    private var palette: DialPalette {
+        DialPalette(theme: theme ?? ThemeLibrary.shared.current,
+                    highContrast: items.first { $0.id == active }?.project.options.highContrast == true)
+    }
 
     private var target: DialItem? {
         if let index = state.candidate { return items[index] }
@@ -153,50 +149,52 @@ struct KransView: View {
     }
 
     var body: some View {
+        let ink = palette
         GeometryReader { proxy in
             let d = proxy.size.width
             let spread = 2 * Double.pi / Double(state.indices.count)
             let labels = SectorName.labels(items.map(\.project.name))
             ZStack {
-                Circle().fill(Ink.base).overlay(Circle().strokeBorder(Ink.stroke, lineWidth: 1))
+                Circle().fill(ink.base.color).overlay(Circle().strokeBorder(ink.stroke.color, lineWidth: 1))
                 ForEach(Array(state.indices), id: \.self) { i in
                     let angle = Double(i - state.indices.lowerBound) * spread - .pi / 2
-                    sector(i, label: labels[i], angle: angle, spread: spread, diameter: d)
+                    sector(i, label: labels[i], angle: angle, spread: spread, diameter: d, ink: ink)
                 }
                 if let target {
                     VStack(spacing: 5) {
                         Text(mode.hubLabel(isActive: target.id == active))
-                            .font(.system(size: 11, weight: .semibold)).tracking(1.45).foregroundStyle(Ink.peach)
+                            .font(.system(size: 11, weight: .semibold)).tracking(1.45).foregroundStyle(ink.accent.color)
                             .lineLimit(1).minimumScaleFactor(0.8)
                         Text(target.project.name)
                             .font(.system(size: 23, weight: .semibold)).multilineTextAlignment(.center)
                             .lineLimit(3).minimumScaleFactor(0.52).truncationMode(.middle)
                         Text(mode.hubDetail(isActive: target.id == active, countLabel: target.countLabel))
-                            .font(.system(size: 13)).foregroundStyle(Ink.quiet)
+                            .font(.system(size: 13)).foregroundStyle(ink.quiet.color)
                             .lineLimit(1).minimumScaleFactor(0.8)
                         if state.hasOverflow {
                             Button(action: changePage) {
                                 Label("Sida \(state.page + 1) av 2", systemImage: "arrow.right.circle")
                                     .font(.system(size: 12, weight: .medium))
                                     .padding(.horizontal, 8).padding(.vertical, 4)
-                                    .background(Ink.panel, in: Capsule())
+                                    .background(ink.panel.color, in: Capsule())
                             }.buttonStyle(.plain).accessibilityLabel("Visa nästa grupp")
                         }
                     }
                     .frame(width: d * 0.335).frame(width: d * 0.405, height: d * 0.405)
-                    .background(LinearGradient(colors: [Ink.panel, Ink.base], startPoint: .top, endPoint: .bottom), in: Circle())
-                    .overlay(Circle().stroke(Ink.stroke, lineWidth: 1))
+                    .background(LinearGradient(colors: [ink.panel.color, ink.base.color],
+                                               startPoint: .top, endPoint: .bottom), in: Circle())
+                    .overlay(Circle().stroke(ink.stroke.color, lineWidth: 1))
                     .accessibilityElement(children: .contain)
                 }
             }
-            .foregroundStyle(Ink.paper)
+            .foregroundStyle(ink.paper.color)
         }
-        .environment(\.colorScheme, .dark)
-        .contrast(items.first { $0.id == active }?.project.options.highContrast == true ? 1.65 : 1)
+        .environment(\.colorScheme, ink.isDark ? .dark : .light)
         .accessibilityAction(.escape, cancel)
     }
 
-    private func sector(_ index: Int, label: String, angle: Double, spread: Double, diameter d: CGFloat) -> some View {
+    private func sector(_ index: Int, label: String, angle: Double, spread: Double, diameter d: CGFloat,
+                        ink: DialPalette) -> some View {
         let item = items[index]
         let active = item.id == active
         let enabled = mode.allows(item.id, active: self.active)
@@ -204,14 +202,13 @@ struct KransView: View {
         let slice = Slice(centre: angle, spread: spread)
         let x = cos(angle), y = sin(angle)
         let compact = state.indices.count > 6
-        let normal = [Color(red: 0.24, green: 0.26, blue: 0.31), Ink.panel]
-        let highlight = [Color(red: 1, green: 0.925, blue: 0.82), Ink.peach]
-        let fill = active ? Ink.current : (hot ? highlight : normal)
+        let fill = active ? ink.activeFill : (hot ? ink.candidateFill : ink.sectorFill)
+        let foreground = active ? ink.onActive : (hot ? ink.onCandidate : ink.paper)
         return Button { select(index) } label: {
             ZStack {
-                slice.fill(LinearGradient(colors: fill,
+                slice.fill(LinearGradient(colors: fill.map(\.color),
                                           startPoint: .topLeading, endPoint: .bottomTrailing))
-                slice.stroke(hot ? Ink.paper : Ink.stroke, lineWidth: hot ? 2.8 : 0.75)
+                slice.stroke(hot ? ink.paper.color : ink.stroke.color, lineWidth: hot ? 2.8 : 0.75)
                 VStack(spacing: 6) {
                     Image(systemName: item.project.symbol).font(.system(size: compact ? 20 : 23))
                         .frame(height: 26)
@@ -219,7 +216,7 @@ struct KransView: View {
                             if active {
                                 Image(systemName: "checkmark.circle.fill")
                                     .symbolRenderingMode(.palette)
-                                    .foregroundStyle(Ink.base, Ink.paper)
+                                    .foregroundStyle(ink.activeCheck.color, ink.onActive.color)
                                     .font(.system(size: 18, weight: .semibold))
                                     .offset(x: x > 0.55 ? -23 : 23, y: -7)
                             }
@@ -227,7 +224,7 @@ struct KransView: View {
                     Text(label).font(.system(size: compact ? 13 : 15, weight: .semibold))
                         .lineLimit(1).minimumScaleFactor(0.82).truncationMode(.middle)
                 }
-                .foregroundStyle(hot && !active ? Ink.base : Ink.paper)
+                .foregroundStyle(foreground.color)
                 .frame(width: d * (compact ? 0.184 : 0.226))
                 .position(x: d * (0.5 + 0.35*x), y: d * (0.5 + 0.35*y))
             }.contentShape(slice)
@@ -246,7 +243,12 @@ struct KompassView: View {
     let item: DialItem
     var mode: DialMode = .switchProject
     var allowsRecall = false
-    private let colors = [Color(red: 0.52, green: 0.73, blue: 1), Ink.peach, Color(red: 0.74, green: 0.7, blue: 0.94)]
+    /// Overrides the saved theme, for previews and tests.
+    var theme: DialTheme? = nil
+
+    private var ink: DialPalette {
+        DialPalette(theme: theme ?? ThemeLibrary.shared.current, highContrast: item.project.options.highContrast)
+    }
 
     /// The controller supplies availability for this invocation, including held and busy state.
     var recallHint: String? {
@@ -254,33 +256,38 @@ struct KompassView: View {
     }
 
     private var zoneDiagram: some View {
-        GeometryReader { box in
+        let ink = self.ink
+        return GeometryReader { box in
             let zones = item.template.frames(in: CGRect(origin: .zero, size: box.size))
             let narrowest = zones.map(\.width).min() ?? 0
             let compact = item.template.rows > 1 || narrowest < 28
-            let gap: CGFloat = compact ? 3 : 4
+            let gap: CGFloat = item.template.rows > 2 ? 2 : (compact ? 3 : 4)
             ForEach(zones.indices, id: \.self) { i in
                 let zone = zones[i]
-                RoundedRectangle(cornerRadius: compact ? 4 : 6)
-                    .fill(colors[i % colors.count].gradient)
+                // Short cells shrink their number, and slivers leave it to the accessibility text.
+                let height = max(1, zone.height - gap)
+                RoundedRectangle(cornerRadius: min(compact ? 4 : 6, height / 3))
+                    .fill(ink.zoneFill(i))
                     .overlay {
                         HStack(spacing: 4) {
-                            Text(verbatim: "\(i + 1)")
-                                .font(.system(size: compact ? 12 : 17, weight: .bold))
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                .foregroundStyle(Ink.base)
-                            if zone.width >= 54 {
+                            if height >= 8 {
+                                Text(verbatim: "\(i + 1)")
+                                    .font(.system(size: min(compact ? 12 : 17, height * 0.8), weight: .bold))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .foregroundStyle(ink.zoneInk(i))
+                            }
+                            if zone.width >= 54, height >= 14 {
                                 Text(share(for: i))
                                     .font(.system(size: 10, weight: .semibold))
                                     .monospacedDigit()
-                                    .foregroundStyle(Ink.base.opacity(0.9))
+                                    .foregroundStyle(ink.zoneInk(i))
                                     .lineLimit(1)
                             }
                         }
                     }
-                    .frame(width: max(1, zone.width - gap), height: max(1, zone.height - gap))
+                    .frame(width: max(1, zone.width - gap), height: height)
                     // Zone frames use macOS coordinates, so flip y to keep the top row on top.
                     .position(x: zone.midX, y: box.size.height - zone.midY)
             }
@@ -291,15 +298,28 @@ struct KompassView: View {
         .accessibilityAddTraits(.isImage)
     }
 
-    private func share(for index: Int) -> String {
+    /// The width of the zone's column. Row-major numbering skips columns without a cell in that row.
+    func share(for index: Int) -> String {
         let template = item.template
-        return template.presetLayout == .thirds ? "⅓" : "\(template.widths[index % template.widths.count]) %"
+        return template.presetLayout == .thirds ? "⅓" : "\(template.widths[template.columnIndices[index]]) %"
     }
 
     /// The top row comes first, matching the layout and keyboard picker.
     var zoneDescription: String {
         let template = item.template
         let columns = template.widths.count
+        if template.rows > 2 || template.needsHeightDetails {
+            let details = template.widths.indices.map { column -> String in
+                let zones = template.columnIndices.indices.filter { template.columnIndices[$0] == column }
+                let intro = "Kolumn \(column + 1), \(template.widths[column]) procent bred"
+                if zones.count == 1 { return "\(intro), zon \(zones[0] + 1) i full höjd." }
+                let cells = zip(zones, template.heights[column]).map { zone, height in
+                    "zon \(zone + 1) med \(height) procent av höjden"
+                }
+                return "\(intro), uppifrån \(cells.joined(separator: ", "))."
+            }
+            return "\(template.name). \(columns) kolumner. " + details.joined(separator: " ")
+        }
         let rows = template.rows == 1
             ? "1 rad med zon 1 till \(columns)"
             : "2 rader. Överst zon 1 till \(columns), nederst zon \(columns + 1) till \(columns * 2)"
@@ -310,6 +330,7 @@ struct KompassView: View {
     }
 
     var body: some View {
+        let ink = self.ink
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Text(mode.actionName.uppercased()).tracking(0.6)
@@ -320,15 +341,15 @@ struct KompassView: View {
                 }
             }
             .font(.system(size: 10, weight: .semibold))
-            .lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(Ink.quiet)
+            .lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(ink.quiet.color)
             Text(item.project.name).font(.system(size: 21, weight: .semibold))
                 .lineLimit(2).minimumScaleFactor(0.7).truncationMode(.middle)
             zoneDiagram
             if item.apps.isEmpty {
-                Label("Inga kopplade fönster", systemImage: "macwindow").foregroundStyle(Ink.quiet)
+                Label("Inga kopplade fönster", systemImage: "macwindow").foregroundStyle(ink.quiet.color)
                 if mode == .switchProject {
                     Text("Menyn · Koppla eller lossa fönster")
-                        .font(.system(size: 12)).foregroundStyle(Ink.quiet)
+                        .font(.system(size: 12)).foregroundStyle(ink.quiet.color)
                         .lineLimit(1).minimumScaleFactor(0.9)
                 }
             } else {
@@ -341,10 +362,10 @@ struct KompassView: View {
             }
             Spacer(minLength: 0)
         }
-        .font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.paper)
+        .font(.system(size: 13, weight: .medium)).foregroundStyle(ink.paper.color)
         .padding(18).frame(width: 248, height: 236, alignment: .topLeading)
-        .background(Ink.base, in: RoundedRectangle(cornerRadius: 23))
-        .overlay(RoundedRectangle(cornerRadius: 23).strokeBorder(Ink.stroke))
+        .background(ink.base.color, in: RoundedRectangle(cornerRadius: 23))
+        .overlay(RoundedRectangle(cornerRadius: 23).strokeBorder(ink.stroke.color))
     }
 }
 

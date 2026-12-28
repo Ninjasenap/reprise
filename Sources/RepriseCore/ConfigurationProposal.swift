@@ -10,6 +10,9 @@ public struct ConfigurationProposal: Sendable {
 
     package enum Failure: Error { case invalid, stale, unchanged }
 
+    /// Applies only to proposed removals. ProjectBook itself still accepts a single project.
+    private static let minimumProjectsAfterRemoval = 2
+
     private struct Request: Decodable {
         let version: Int
         let revision: Int64
@@ -151,11 +154,14 @@ public struct ConfigurationProposal: Sendable {
             try setLayout(raw, for: id, in: &book)
         case "remove":
             try book.remove(id)
+            // Checked per operation so a later create cannot justify replacing one of the last two projects.
+            // Books that already hold one project stay readable and editable.
+            guard book.projects.count >= minimumProjectsAfterRemoval else { throw Failure.invalid }
         case "zones", "saveTemplate":
-            guard let name = change["name"], let raw = change["widths"], let rows = change["rows"],
+            guard let name = change["name"], let raw = change["widths"],
                   let widths = ZoneTemplate.parseWidths(raw)
             else { throw Failure.invalid }
-            let template = try ZoneTemplate(name: name, widths: widths, rows: integer(rows))
+            let template = try grid(name: name, widths: widths, rows: change["rows"], heights: change["heights"])
             if change["op"] == "saveTemplate" {
                 try updateOptions(of: id, in: &book) { try $0.saveTemplate(template) }
             } else {
@@ -212,6 +218,38 @@ public struct ConfigurationProposal: Sendable {
         default:
             throw Failure.invalid
         }
+    }
+
+    /// Accepts either equal rows or explicit heights, never both and never neither.
+    private static func grid(name: String, widths: [Int], rows: String?, heights: String?) throws -> ZoneTemplate {
+        switch (rows, heights) {
+        case (let rows?, nil):
+            return try ZoneTemplate(name: name, widths: widths, rows: integer(rows))
+        case (nil, let raw?):
+            guard let heights = parseHeights(raw, columns: widths.count) else { throw Failure.invalid }
+            let template = try ZoneTemplate(name: name, widths: widths, heights: heights)
+            // Reject any normalization that would change the reviewed geometry.
+            guard template.widths == widths, template.heights == heights else { throw Failure.invalid }
+            return template
+        default:
+            throw Failure.invalid
+        }
+    }
+
+    /// Parses "100|60/40|25/25/50". Pipes separate columns from left to right and slashes separate
+    /// heights from the top down. Only canonical ASCII integers are accepted, without any spaces.
+    /// ZoneTemplate's limits on cell size and count apply here too.
+    package static func parseHeights(_ raw: String, columns: Int) -> [[Int]]? {
+        // The shared parser is lenient, so require the canonical bytes. Comparing strings would
+        // accept canonically equivalent Unicode.
+        guard let heights = ZoneTemplate.parseHeights(raw, columns: columns),
+              heightsText(heights).utf8.elementsEqual(raw.utf8) else { return nil }
+        return heights
+    }
+
+    /// The canonical inverse of `parseHeights`.
+    package static func heightsText(_ heights: [[Int]]) -> String {
+        ZoneTemplate.heightsText(heights, separator: "|")
     }
 
     /// Accepts a preset name or width shorthand. Shorthand leaves the preset fallback untouched.

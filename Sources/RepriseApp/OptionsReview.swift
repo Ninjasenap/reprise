@@ -197,8 +197,7 @@ extension ConfigurationReview {
     private static func describeTemplate(_ template: ZoneTemplate) -> String {
         if let preset = template.presetLayout { return "Förval  \(preset.label)" }
         let widths = template.widths.map { "\($0)" }.joined(separator: "/")
-        let rows = template.rows == 1 ? "1 rad" : "\(template.rows) rader"
-        return "\(quotedName(template.name)), bredder \(widths) procent, \(rows)"
+        return "\(quotedName(template.name)), bredder \(widths) procent, \(template.splitSummary)"
     }
 
     private static func describeDisplay(_ display: String, in project: ProjectBook.Project) -> String {

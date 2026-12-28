@@ -43,8 +43,7 @@ enum LearnedLayoutReview {
     private static func details(_ template: ZoneTemplate) -> String {
         // Built-in thirds are equal, although their stored percentages are rounded.
         let columns = template.presetLayout == .thirds ? "tre lika breda kolumner" : ratios(template.widths)
-        let rows = template.rows == 1 ? "1 rad" : "\(template.rows) rader"
-        return "\(ConfigurationReview.quotedName(template.name)) · \(columns) · \(rows)"
+        return "\(ConfigurationReview.quotedName(template.name)) · \(columns) · \(template.splitSummary)"
     }
 
     private static func ratios(_ widths: [Int]) -> String {

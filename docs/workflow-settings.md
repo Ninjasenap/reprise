@@ -1,0 +1,100 @@
+# Workflow and settings
+
+This page describes behaviour in the current source. It is not evidence of a tested or released build. The [proposed targets](criteria/workflow-settings.md) go further in several places.
+
+## Settings panel
+
+Open **Inställningar…** from the status menu. The panel has five tabs.
+
+| Tab | What it changes |
+| --- | --- |
+| **Kortkommandon** | Key and modifiers for each global shortcut. Changes apply after **Spara kortkommandon**. Duplicates and Hyper + V are rejected. If a new shortcut cannot be registered, Reprise tries to restore the previous set. |
+| **Zoner** | Change the drag modifier for the active workspace. The selection takes effect immediately. |
+| **Arbetsytor** | Create, rename and remove workspaces. At least two must remain. Unlink a workspace's windows before removing it. Files and browser profiles stay on the Mac. |
+| **Utseende** | Theme for Krans and Kompass. |
+| **Animationer** | One macOS window animation setting, plus links to System Settings. |
+
+Keys follow physical positions on an ANSI keyboard, so the printed character can differ on other layouts.
+
+### Theme presets
+
+The presets are Reprise, Forest, Darcula, macOS Dark, macOS Light, Nord, Dracula, Solarized Light, Solarized Dark, Gruvbox and Tokyo Night. **Skapa eget tema** starts from the selected theme. A custom theme can be saved only when it passes the contrast checks. Presets cannot be edited or deleted.
+
+### macOS animations
+
+**Animera fönster som öppnas** changes `NSAutomaticWindowAnimationsEnabled`, a global preference for the current macOS account. It affects some windows in other apps too, and running apps may need to be reopened.
+
+Reprise asks before each change, saves the previous value and reads the result back. It refuses managed or unexpected values. Quitting Reprise does not restore the setting. Turn it back on in the same tab.
+
+Reprise only reads **Minska rörelse** and does not change the Dock. This setting does not remove Dock, Mission Control or Space animations.
+
+## Window shortcut cycle
+
+Hyper + Tab is the default shortcut for **Växla mellan fönster**. Each press moves to the next available window on the active workspace. Linked windows come first, followed by eligible apps with unlinked windows. Focusing an unlinked window does not link it.
+
+- For an unlinked app, only its own focused window is considered.
+- Hidden apps and minimized windows are skipped. An app with a window owned by another workspace does not contribute unlinked windows.
+- **Växla fönster på arbetsytan** in the status menu lists the same choices by app name, without window titles.
+
+This does not replace Command + Tab, which still shows every app.
+
+## Sharing a window
+
+Focus a linked window and choose workspaces under **Dela mellan arbetsytor**. This shows the same window in each of them, including its content, account and unsaved changes. It does not create a separate session.
+
+Each workspace can have its own zone for the window under **Zon på** followed by the workspace name. Reprise uses it at the next switch if the display and layout still match. Otherwise the window keeps its position. Sharing lasts until Reprise quits, unless it is part of a [saved link](#saved-window-links).
+
+Pinned windows, the project's dedicated Edge window and documents saved as a workspace resource cannot be shared.
+
+## Saved window links
+
+Linking a window with Hyper + W or **Koppla eller lossa fönster** also saves the link when the app is eligible and has one unambiguous window. There is no extra prompt. Saving a link does not allow Reprise to open the app. Other links last until Reprise quits.
+
+Unlinking the same way deletes the app's saved link for that workspace. It also withdraws that workspace's choice to open the app under **Arbetsytans appar**. Other workspaces keep theirs. Closing the window or app, or quitting Reprise, keeps the saved link.
+
+Once a link is saved, changes to sharing and zones update it automatically. Moving the window to another workspace moves the saved link too.
+
+Use the manual commands for windows that are already linked but not saved, or when Reprise reports that a saved link could not be updated.
+
+- **Spara arbetsytans kopplingar…** reviews every window linked to the active workspace in one step. The dialog lists what will be saved and why any window is skipped. Choose **Spara** to confirm.
+- **Sparade fönsterkopplingar** handles one app at a time. **Kom ihåg [app] på [arbetsyta]…** saves the front app, **Uppdatera regeln för [app]…** replaces its rule and **Använd sparad delning för [app]…** applies the saved sharing now. **Glöm [app-ID] · [arbetsyta]…** removes a rule.
+
+After a restart, Reprise tries the active workspace's rules at startup, after an ordinary workspace switch and when an app launches. Rules for other workspaces wait until you switch to each one. Until then their windows are unlinked, can stay visible and are missing from workspaces they were shared with. Reviewed and assistant-planned switches do not trigger saved links.
+
+- The app must already be running as a single copy with exactly one ordinary, visible window. Hidden, minimized or multiple windows are not linked.
+- A rule stores the app, not the document, so the window can show different content than when it was saved.
+- Linking does not move or focus the window. Saved zones apply at a later switch, with the same display and layout checks as above.
+- Each app can have one rule, owned by one workspace. Only signed apps directly in `/Applications` qualify. Edge, Apple apps, background apps and pinned windows are excluded. Saved [Edge profiles](#existing-edge-profiles) and document references are separate settings.
+- A rule owned by another workspace is never replaced. The new link then lasts for the session only.
+- A rule is not updated if the app has several linked windows or saving fails. Reprise says so and keeps the earlier rule. After a move or an ended share, that rule is paused until Reprise restarts. To use it again sooner, save the linked window again with **Spara arbetsytans kopplingar…** or under **Sparade fönsterkopplingar**.
+- A rule left by a removed workspace blocks new saves for that app and is never overwritten. Choose **Glöm [app-ID] · Borttagen arbetsyta…** first, then save again.
+- If **Arbetsytans appar** opens and links the app first, saved sharing is not applied automatically. Use **Använd sparad delning för [app]…**.
+
+## Shift during a drag
+
+Shift can be pressed before or during a window drag. Reprise keeps the original press position and earliest observed frame, so a late press or a briefly delayed window read need not end the gesture. A preview alone never permits a drop. The key must be held at release, and the movement must be verified for the same focused window. Escape cancels.
+
+Each workspace can use other keys or turn this off under **Zoner vid dragning** in the layout menu.
+
+## Independent column splits
+
+In **Anpassa zoner…**, choose **Egna** under **Rader**. Enter heights from top to bottom, with `/` between zones and `;` between columns. For widths `26/37/37`, the heights `100;60/40;100` split only the middle column.
+
+Each column must total 100. A zone needs at least 10%, with up to 6 zones per column and 12 in total. Assistant proposals can use the same splits through [`heights`](configuration-splits.md).
+
+## Existing Edge profiles
+
+**Befintlig Edge-profil** links a workspace to an ordinary Edge profile by its directory name. Several workspaces can use the same profile, but they then share logins, cookies, history and extensions.
+
+**Öppna nytt Edge-fönster** requests a window in that profile. **Öppna vid byte hit om Edge är stängt** is off by default. Link the new window yourself. The dedicated project profile under **Öppna projektets Edge-fönster** is separate and unchanged. See [profile limits and storage](edge-profiles.md).
+
+## Extensions pending
+
+These areas are still being extended. Do not rely on their details as a stable contract.
+
+- **Agent review.** **Planera fönster med AI** exchanges a window plan with an assistant by copy and paste, or through **Dela med lokal MCP-klient…** with a helper started in [`--context` mode](context-mcp.md). The user selects what to share and approves the plan locally in both cases. **Hämta förslag** opens a queued plan for review and does not apply it by itself. Reprise does not contact an AI service. See the [handoff notes](agent-handoff.md).
+- **Optional resume.** Under **Arbetsytans appar**, selected apps can be opened when the user switches to a workspace. This is opt-in. When Reprise can verify a fresh launch with exactly one eligible window, it attempts to link it. It does not restore documents or positions. A saved window link alone never opens an app. See [resume rules](resume-apps.md).
+
+## Local storage
+
+Settings are stored in separate files under `~/Library/Application Support/Reprise/`. [Security and privacy](../SECURITY.md#what-stays-on-disk) lists their contents. The undo action for configuration changes covers the project catalogue only, not shortcuts, themes, profile links, resume choices, saved window links or the macOS animation setting.

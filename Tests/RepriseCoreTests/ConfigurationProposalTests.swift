@@ -53,12 +53,47 @@ struct ConfigurationProposalTests {
     }
 
     @Test func removalOfActiveProjectStaysInThePreview() throws {
-        let book = try ProjectBook(names: ["A", "B"])
+        let book = try ProjectBook(names: ["A", "B", "C"])
         let data = request(#"{"op":"remove","id":"\#(book.active)"}"#)
         let plan = try ConfigurationProposal.preview(data, in: book, revision: 1)
         #expect(plan.before.active == book.projects[0].id)
         #expect(plan.after.active == book.projects[1].id)
-        #expect(plan.after.projects.count == 1)
+        #expect(plan.after.projects == Array(book.projects.dropFirst()))
+    }
+
+    @Test func removalCannotLeaveFewerThanTwoProjectsAtAnyStep() throws {
+        func remove(_ project: ProjectBook.Project) -> String { #"{"op":"remove","id":"\#(project.id)"}"# }
+        let create = #"{"op":"create","name":"New"}"#
+        let pair = try ProjectBook(names: ["A", "B"])
+        let trio = try ProjectBook(names: ["A", "B", "C"])
+        let rejected = [
+            (pair, remove(pair.projects[0])),
+            (pair, remove(pair.projects[1])),
+            (pair, remove(pair.projects[1]) + "," + create),
+            (trio, remove(trio.projects[1]) + "," + remove(trio.projects[2]))
+        ]
+        for (book, changes) in rejected {
+            #expect(throws: ConfigurationProposal.Failure.invalid) {
+                try ConfigurationProposal.preview(request(changes), in: book, revision: 1)
+            }
+        }
+        let replaced = try ConfigurationProposal.preview(
+            request(create + "," + remove(pair.projects[1])), in: pair, revision: 1).after
+        #expect(replaced.projects.map(\.name) == ["A", "New"])
+    }
+
+    @Test func singleProjectBooksStayReadableAndEditable() throws {
+        let original = try ProjectBook(names: ["Only"])
+        let book = try JSONDecoder().decode(ProjectBook.self, from: JSONEncoder().encode(original))
+        #expect(book == original)
+        #expect(try !ConfigurationProposal.snapshot(book, revision: 1).isEmpty)
+        let rename = request(#"{"op":"rename","id":"\#(book.active)","name":"Renamed"}"#)
+        let after = try ConfigurationProposal.preview(rename, in: book, revision: 1).after
+        #expect(after.projects.map(\.name) == ["Renamed"])
+        // The proposal limit must not leak into the model used by the manual UI.
+        var manual = try ProjectBook(names: ["A", "B"])
+        try manual.remove(manual.projects[1].id)
+        #expect(manual.projects.map(\.name) == ["A"])
     }
 
     @Test func rejectsInvalidEnvelopesAndAmbiguousJSON() throws {

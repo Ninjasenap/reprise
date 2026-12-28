@@ -94,10 +94,10 @@ final class ZonePickerController {
         let zones = template.frames(in: area)
         // One point of slack absorbs floating point error at the outer edges.
         let bounds = area.insetBy(dx: -1, dy: -1)
-        guard !zones.isEmpty, zones.count == template.widths.count * template.rows,
+        guard !zones.isEmpty, zones.count == template.zoneCount,
               zones.count == labels.count,
               zones.allSatisfy({ Self.isUsable($0) && bounds.contains($0) }),
-              let keys = ZonePickerKeys(columns: template.widths.count, rows: template.rows),
+              let keys = ZonePickerKeys(template: template),
               valid(), session == nil else { return nil }
         let current = Session(zones: zones, labels: labels, display: display, keys: keys,
                               valid: valid, commit: commit)

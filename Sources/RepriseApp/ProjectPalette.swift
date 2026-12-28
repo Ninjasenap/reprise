@@ -293,6 +293,10 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
 
     private func diagram(_ layout: ZoneTemplate) -> String {
         let columns = layout.widths.map { "\($0) %" }.joined(separator: "  ·  ")
+        if layout.hasIndependentSplits {
+            let heights = layout.heightText.replacingOccurrences(of: ";", with: " · ")
+            return columns + "     Höjder \(heights) %"
+        }
         return columns + (layout.rows == 2 ? "     Två rader" : "     En rad")
     }
 
@@ -328,8 +332,9 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
             return
         }
         if command, table.selectedRow < 0, let grid = temporaryGrid {
-            let rows = grid.rows == 1 ? "1 rad" : "\(grid.rows) rader"
-            let count = grid.rows * grid.widths.count
+            let rows = grid.hasIndependentSplits ? "\(grid.widths.count) kolumner"
+                : grid.rows == 1 ? "1 rad" : "\(grid.rows) rader"
+            let count = grid.zoneCount
             footer.stringValue = "Engångslayout · \(count) zoner i \(rows) · Retur förhandsvisar · Pil ned väljer arbetsyta"
             return
         }
@@ -435,7 +440,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         let layout = paletteLabel(item.template.name, size: 12, weight: .medium)
         layout.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         layout.setContentHuggingPriority(.required, for: .horizontal)
-        let split = item.template.rows == 2 || item.template.widths.count > 3
+        let split = item.template.hasIndependentSplits || item.template.rows == 2 || item.template.widths.count > 3
             ? "square.grid.3x2" : item.template.widths.count == 2 ? "rectangle.split.2x1" : "rectangle.split.3x1"
         let content = NSStackView(views: [paletteSymbol(item.project.symbol, size: 20, width: 30), titles,
                                           paletteSymbol(split, size: 14, width: 22), layout])

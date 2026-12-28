@@ -20,7 +20,7 @@ When space permits, Kompass appears beside Krans after a pause of 420 ms by defa
 | Control + Command + K (⌃⌘K) or Hyper + K | Open Krans, then use arrows and Return or click. |
 | Hyper + B | Return to the previous workspace. Press again to switch back. |
 | Hyper + E or Hyper + F | Search workspaces and preview resources. |
-| Hyper + W | Link or unlink the focused standard window. |
+| Hyper + W | Link or unlink the focused standard window. Eligible links are [saved automatically](../restore-links.md), and unlinking forgets them. |
 | Hyper + P | Pin a linked window across workspaces or unpin it from its owning workspace. |
 | Hyper + G | Preview the numbered zones, then move one focused window with Return. |
 | Hyper + 1 | Place the front window in the second zone of a three-column layout, otherwise the first. |
@@ -97,7 +97,7 @@ To keep a layout for later, choose **Spara bara som mall** in **Anpassa zoner…
 
 Reprise checks the window after a placement, including when a position or size is temporarily missing. A match returns immediately. Waiting between reads is limited to 155 ms, with one more such allowance after a correction. The application can take additional time to answer. A new click interrupts further writes in a placement or undo.
 
-If a placement fails partway through, Reprise attempts to reverse the changes. After an incomplete rollback, check the windows and use **Ångra placering** if it is available. It retries only the outstanding changes it can still identify. A new manual adjustment can prevent undo. During a drag, undo uses the first position Reprise could observe. An application can respond after the drag has already started.
+If a placement fails partway through, Reprise attempts to reverse the changes. After an incomplete rollback, check the windows and use **Ångra placering** if it is available. It retries only the outstanding changes it can still identify. A new manual adjustment can prevent undo. After a drag, undo returns to the position and size the window had when you pressed the mouse button.
 
 ### Create a layout from search
 
@@ -178,6 +178,8 @@ swift build -c release --product reprise-mcp
 printf '%s\n' "$(swift build -c release --show-bin-path)/reprise-mcp"
 ```
 
+This section describes the default offline mode, without arguments. The separate opt-in `--context` mode adds three tools for a [paired exchange with Reprise](../context-mcp.md). See the [delivery plan](context-plan.md) for its status.
+
 A trusted client can launch that exact path without arguments over [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). Use [initialization](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) for protocol `2025-11-25` and send `notifications/initialized` before `tools/list` or `tools/call`. The app does not register a client, start the helper or connect to a model.
 
 | Tool | Arguments | JSON in `content[0].text` on success |
@@ -191,7 +193,7 @@ For example, pass the following synthetic arguments to `reprise_preview_layout` 
 {"version":1,"project":"ABCDEF01-2345-4678-9ABC-DEF012345678","revision":7,"command":"Spara layout här 26/37/37 i två rader som Planering","width":5120,"height":1415}
 ```
 
-Use only information approved for the client and any model it uses. They can see all supplied arguments and responses. The helper does not read local project data. It has no apply, status or undo operation. To use a result, check `isError` first. Review the nested `proposal` or the full unmodified preview text from `content[0].text` in Reprise. Do not paste the JSON-RPC wrapper. The local review resolves the display and validates the current revision.
+Use only information approved for the client and any model it uses. They can see all supplied arguments and responses. In this mode the helper receives no project data from Reprise. Neither mode has an apply, status or undo operation. To use a result, check `isError` first. Review the nested `proposal` or the full unmodified preview text from `content[0].text` in Reprise. Do not paste the JSON-RPC wrapper. The local review resolves the display and validates the current revision.
 
 Each UTF-8 input line must contain one object of at most 32768 bytes, excluding LF or CRLF. Use unique keys, at most 16 levels of nesting and no NUL characters. Invalid framing closes the process with exit 65. Unparseable or ambiguous objects receive a generic error without a request ID. Use distinct IDs of up to 128 UTF-8 bytes without control characters or safe integers. Both integer IDs and positive revisions have a maximum absolute value of 9007199254740991. Start a new process after 1024 distinct request IDs. The helper exits after sending the last reply or when the client closes its input.
 
@@ -203,10 +205,11 @@ Use full Xcode with Swift 6.2 or newer and the macOS SDK. Run these commands fro
 Scripts/check-source.sh
 swift run -c debug Reprise --check-dial
 swift run -c debug Reprise --check-shortcuts
+swift run -c debug Reprise --check-drag
 open artifacts/Reprise.app
 ```
 
-The build script verifies an ad hoc local signature. The app is neither notarized nor distributed by a signing service. Put a single copy at a stable path before authorizing it. A rebuild may require fresh authorization. Close other copies before running the shortcut check. Debug-only checks are excluded from the local release bundle. The dial check uses invented data, writes a new temporary PNG and prints its path. Regenerate the icon with `swift Scripts/make-icon.swift`.
+The build script verifies an ad hoc local signature. The app is neither notarized nor distributed by a signing service. Put a single copy at a stable path before authorizing it. A rebuild may require fresh authorization. Close other copies before running the shortcut check. The drag check moves the pointer over its own test windows and waits until the mouse and keyboard are idle. Debug-only checks are excluded from the local release bundle. The dial check uses invented data, writes a new temporary PNG and prints its path. Regenerate the icon with `swift Scripts/make-icon.swift`.
 
 ## Permissions, switching and recovery
 
@@ -214,23 +217,21 @@ The build script verifies an ad hoc local signature. The app is neither notarize
 
 **Drag monitoring.** Reprise observes left mouse events and samples modifiers and Escape without recording input history. Caps Lock and numeric pad flags are ignored. Shift and each key of the selected combination exclude a drag from local learning when observed. If a mouse monitor cannot start, the menu shows a warning. Reopening the menu retries registration. During an observed drag a layout shortcut can wait for the first verified move. Keep the mouse button down until the numbered preview appears. A pending shortcut alone cannot place a window.
 
-During a drag, Reprise requests four visibility attributes together and then asks the original app for its exact focused window. It checks ownership on both sides of each request. This reduces the number of round trips on apps that support batched reads. The existing drop deadline still applies. If a slow app cannot confirm the drop, try **Hyper + G** and choose the same zone by number.
+When you press the mouse button, Reprise looks up the topmost ordinary window at that point in the public window list. It reads the owner, window number and bounds, never a title. This works for background windows and does not wait for the app. While you drag, it follows only that window and compares it with the recent path of the pointer. Zones appear when the window has followed the pointer for 10 points and the selected modifier is held. They stay until you release the modifier or the mouse button.
 
-The first drag event with the selected modifier can start a preview immediately. For curved motion the preview can also check one preceding pointer sample from this gesture, up to 50 ms old and 64 points away. It is discarded on cancellation, release or verification. It cannot authorize a shortcut, drop or learning observation.
+macOS can hold a window at the edge of another window or the menu bar, and the window can then stay at a changed distance from the pointer. This does not affect the zones. Selecting text, dragging a file or resizing a window never shows them.
 
-A fresh second or third click can start a zone drag. These clicks never train a layout preference. During initial focus acquisition, up to one point of pointer jitter can be ignored. A real movement or layout shortcut locks the original window for that gesture.
+Before the first preview, Reprise asks the frontmost app for its focused window and requires that its frame matches the dragged one and no other window of the app. An app that answers slowly can delay the first preview. A window that Reprise cannot confirm, or that belongs to another workspace, shows no zones.
 
-If the pointer is still moving while the initial frame is read, the next existing preview check can establish a stable reference. This only works if it sees the identical frame and a steady pointer on the same press within the original time limit. A subsequent move must still demonstrate that the window followed the pointer. The first observed frame remains the undo position.
+A fresh second or third click can start a zone drag. These clicks never train a layout preference. Up to one point of pointer jitter is ignored.
 
-A drop requires confirmed movement of the same focused window and unchanged size. A missing position or size may be checked again up to three times, 20 ms apart, with the original 120 ms deadline. A confirmed first read needs no extra wait. The deadline prevents a late placement but cannot interrupt a blocking call to another app. A very short Escape press between samples can be missed. Fast drags before focus settles may be skipped.
-
-Each drag frame sample requests the window role, position and size together. An app that explicitly reports the batch operation as unimplemented without returning data gets individual reads. The reader checks the owner after every request. Malformed coordinates, an invalid role or a failed batch cannot prove motion. The change reduces AX request count on the batch path. Its effect on drop reliability and latency needs real-window tests.
+A drop requires that the window has come to rest at the end of the drag, which is checked for up to 120 ms. The app then has up to one second to confirm the same focused window. A new press or Escape cancels. After a drag shorter than half a second, placement waits until the system has counted that press. If a slow app cannot confirm the drop, try **Hyper + G** and choose the same zone by number. A very short Escape press between samples can be missed.
 
 **Workspace visibility.** Reprise hides a whole app only when every window belongs to the outgoing workspace and none is pinned or minimized. It checks the exact AX window set and window state on both sides of one WindowServer scan. Each pass reads four state attributes together per window. Missing or invalid values can stop the switch. Frame and ownership checks are separate. A stable mismatch such as another unlinked window uses individual Dock operations. A manually hidden app, a late change or an inconclusive check can stop a switch. If that happens, show the app again and retry. A new window can still appear after the final check. Reprise attempts to roll back failed visibility changes. A focus failure after saving does not undo the switch.
 
 **Switch timing.** Open **Fönsterlägen** and choose **Senaste byte** after a workspace change. The most recent attempt stays in memory only. The total starts before the first focus lookup and runs through destination focus or failure, including recovery attempts. **Förberedelser** measures remembering the current focus and checking links for closed windows. They exclude opening the dial, preparing a selection, launching resources and animation after confirmation. The Dock count covers forward requests that returned a confirmation ticket. The time also includes status reads, waiting for confirmation and any Dock rollback. A failed setter can leave an uncertain state without returning a ticket. Requests can overlap, but macOS may still animate them serially.
 
-**Session boundaries.** Window links, pins, recent focus and placement undo are held in memory. Reprise attempts to release its own hides on quit. After a failure try **Visa alla dolda projektfönster**. After a crash check the Dock and relink manually. If the project already has a saved local Word document, switch to its workspace and choose **Återkoppla öppet Word-dokument…**. This command looks for an existing visible window after a separate local confirmation. It refuses to open files or reveal hidden windows. Confirm the document again and optionally pin it across all workspaces. Reprise rechecks the signed app, process lifetime, local file identity, window handle and visibility. Missing document attributes, conflicting paths or duplicate geometry can prevent recovery. No prior window identity or pin is inferred. Reprise never identifies a window by title. Workspaces do not isolate accounts, intercept Dock launches, take over Spaces or guarantee independent app sessions.
+**Session boundaries.** Live window links, pins, recent focus and placement undo are held in memory. [Saved rules](../restore-links.md) can relink eligible app windows after a restart. Reprise attempts to release its own hides on quit. After a failure try **Visa alla dolda projektfönster**. After a crash check the Dock and manually relink any window that was not restored. If the project already has a saved local Word document, switch to its workspace and choose **Återkoppla öppet Word-dokument…**. This command looks for an existing visible window after a separate local confirmation. It refuses to open files or reveal hidden windows. Confirm the document again and optionally pin it across all workspaces. Reprise rechecks the signed app, process lifetime, local file identity, window handle and visibility. Missing document attributes, conflicting paths or duplicate geometry can prevent recovery. No prior window identity or pin is inferred. Reprise never identifies a window by title. Workspaces do not isolate accounts, intercept Dock launches, take over Spaces or guarantee independent app sessions.
 
 **Storage.** The private catalogue is `~/Library/Application Support/Reprise/reprise.sqlite`. Directory and file modes are 0700 and 0600. It stores ordered projects, stable IDs, icons, layouts, active selection and options including private paths, links and opted-in history. Treat the database as sensitive. Names are limited to 40 characters and 256 UTF-8 bytes.
 

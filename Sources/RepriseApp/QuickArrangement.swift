@@ -24,7 +24,7 @@ enum QuickArrangement {
             let current = try read()
             guard current == expected,
                   expected.display.matches([current.display]),
-                  template.frames(in: expected.display.area).count == template.widths.count * template.rows
+                  template.frames(in: expected.display.area).count == template.zoneCount
             else { throw Desktop.Problem.changed }
         }
 

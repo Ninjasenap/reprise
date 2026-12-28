@@ -15,7 +15,7 @@ private final class Probe {
     var live = true
     var held = true
     var moves = true
-    var focus = true
+    var focus: Bool? = true
     var lossWhileMoving: Loss?
     var lossWhileFocusing: Loss?
     private(set) var movingReads = 0
@@ -95,6 +95,23 @@ struct DragActivationTests {
         #expect(probe.evaluate(verified: true, pending: true) == (focus ? .show : .cancel))
         #expect(probe.movingReads == 0)
         #expect(probe.focusReads == 1)
+    }
+
+    @Test func anUnconfirmedWindowWaitsAndIsAskedAgain() {
+        let probe = Probe()
+        probe.focus = nil
+        #expect(probe.evaluate(active: true) == .wait)
+        #expect(probe.evaluate(active: true) == .wait)
+        probe.focus = true
+        #expect(probe.evaluate(active: true) == .show)
+        #expect(probe.focusReads == 3)
+    }
+
+    @Test func nothingIsShownBeforeTheWindowMoves() {
+        let probe = Probe()
+        probe.moves = false
+        #expect(probe.evaluate(active: true) == .wait)
+        #expect(probe.focusReads == 0)
     }
 
     @Test func lostFocusCancelsUnverifiedDrag() {

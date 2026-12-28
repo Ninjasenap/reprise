@@ -44,17 +44,40 @@ extension AppDelegate {
             add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
             return
         }
+        addSharing(to: menu, front: front)
+        addSaveWorkspace(to: menu)
+        addRestoreMenu(to: menu, front: front)
+        addAgentMenu(to: menu)
+        addContextSuggestions(to: menu)
+        addProfileMenu(to: menu)
+        addProfileBinding(to: menu, front: front)
+        addResumeMenu(to: menu, front: front)
+        addCycleMenu(to: menu)
         let edit = submenu("Arbetsytor", in: menu)
         add("Ny arbetsyta…", to: edit) { try $0.editProject(new: true) }.isEnabled = items.count < ProjectBook.maximumProjects
         add("Byt namn på aktiv arbetsyta…", to: edit) { try $0.editProject(new: false) }
         add("Ta bort aktiv arbetsyta…", to: edit) { owner in
             let project = desktop.active
-            guard owner.prompt("Ta bort \(project.name)?", message: "Endast en arbetsyta utan kopplade fönster kan tas bort. Eventuella Edge-profiler och deras data blir kvar på datorn.",
+            // Recheck at execution because the menu may show an older catalogue.
+            let revision = desktop.revision
+            let visit = desktop.visit
+            guard desktop.book.projects.count > SettingsProjects.minimum else {
+                owner.inform("Reprise behöver minst två arbetsytor.")
+                return
+            }
+            guard owner.prompt("Ta bort \(project.name)?", message: "Endast en arbetsyta utan kopplade fönster kan tas bort. "
+                                + "Arbetsytans bibliotek, sparade resurser och inlärda historik försvinner. "
+                                + "Eventuella Edge-profiler och deras data blir kvar på datorn.",
                                button: "Ta bort", cancel: true, destructive: true) != nil else { return }
-            let raised = try desktop.removeActive(expected: project.id)
+            let raised = try SettingsProjects.apply(
+                .remove(project.id),
+                to: desktop,
+                revision: revision,
+                visit: visit
+            )
             owner.updateLabel()
             if !raised { owner.inform("Arbetsytan togs bort. Kontrollera fönsterfokus.") }
-        }.isEnabled = items.count > 1 && !opening
+        }.isEnabled = items.count > SettingsProjects.minimum && !opening
         menu.addItem(.separator())
         if !ManagedWindow.trusted {
             add("Aktivera fönsterstyrning…", to: menu) { $0.explainAccess() }
@@ -62,10 +85,13 @@ extension AppDelegate {
             add("Zoner vid dragning fungerar inte. Öppna menyn igen för ett nytt försök.", to: menu) { _ in }
                 .isEnabled = false
         }
-        add("Koppla eller lossa fönster" + shortcuts.suffix(7), to: menu) { owner in
+        let binding = add("Koppla eller lossa fönster" + shortcuts.suffix(7), to: menu) { owner in
             guard let front else { throw Desktop.Problem.noWindow }
             try owner.toggleWindowBinding(front)
-        }.isEnabled = front != nil
+        }
+        binding.isEnabled = front != nil
+        binding.toolTip = "En vanlig signerad app med ett enda tydligt fönster sparas när du kopplar det. "
+            + "Lossar du fönstret glöms kopplingen och valet att öppna appen på den här arbetsytan."
         let local = submenu("Fönster här", in: menu)
         if windows.isEmpty { add("Inga kopplade fönster", to: local) { _ in }.isEnabled = false }
         for window in windows {
@@ -199,8 +225,14 @@ extension AppDelegate {
             let review = add("Granska projekt i Krans…", to: menu) { $0.showDial(held: false, review: true) }
             review.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: nil)
             review.toolTip = "Välj vilka resurser som ska öppnas och om fönster ska ordnas."
+            add("Inställningar…", to: menu) { $0.showSettings() }
+                .image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         }
-        if !shortcuts.unavailable.isEmpty && !opening {
+        if shortcutLoadFailed && !opening {
+            let reload = add("Läs in genvägarna igen", to: menu) { $0.retryShortcuts() }
+            reload.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
+            reload.toolTip = "Genvägarna kunde inte läsas in och är avstängda. Den sparade filen är orörd."
+        } else if !shortcuts.unavailable.isEmpty && !opening {
             let count = shortcuts.unavailable.count
             let title = count == 1 ? "Försök aktivera 1 genväg igen" : "Försök aktivera \(count) genvägar igen"
             let retry = add(title, to: menu) { $0.retryShortcuts() }
@@ -209,9 +241,13 @@ extension AppDelegate {
         }
     }
 
+    // A restore changes the revision, which would invalidate every open menu command.
+    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
+
     // AppKit still owns menu tracking during this callback. Release captured
     // handles on a later turn unless another opening already replaced the items.
     func menuDidClose(_ menu: NSMenu) {
+        menuOpen = false
         let generation = menuGeneration
         DispatchQueue.main.async { [weak self, weak menu] in
             guard self?.menuGeneration == generation else { return }

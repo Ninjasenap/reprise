@@ -53,8 +53,8 @@ enum OfflineTools {
         }
     }
 
-    private static func descriptor(
-        _ name: String, _ description: String, properties: [String: [String: Any]]
+    static func descriptor(
+        _ name: String, _ description: String, properties: [String: [String: Any]], readOnly: Bool = true
     ) -> [String: Any] {
         [
             "name": name,
@@ -63,11 +63,11 @@ enum OfflineTools {
                 "type": "object", "properties": properties, "required": properties.keys.sorted(),
                 "additionalProperties": false,
             ] as [String: Any],
-            "annotations": ["readOnlyHint": true, "destructiveHint": false, "openWorldHint": false],
+            "annotations": ["readOnlyHint": readOnly, "destructiveHint": false, "openWorldHint": false],
         ]
     }
 
-    private static func result(_ text: String, isError: Bool) -> [String: Any] {
+    static func result(_ text: String, isError: Bool) -> [String: Any] {
         ["content": [["type": "text", "text": text]], "isError": isError]
     }
 
