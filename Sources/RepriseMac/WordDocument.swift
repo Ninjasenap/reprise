@@ -5,16 +5,18 @@ import Security
 
 @MainActor
 package enum WordDocument {
-    private enum Failure: String, LocalizedError {
+    package enum Failure: String, LocalizedError {
         case permission = "Reprise saknar åtkomst till fönsterstyrning."
         case file = "Välj en lokal Word-fil i formatet .docx. Filen måste finnas på datorn och får inte vara en länk."
         case identity = "Reprise kunde inte verifiera Microsoft Word i mappen Program."
         case uncertain = "Reprise kunde inte identifiera ett enda Word-fönster för dokumentet. Kontrollera Word."
+        case notVisible = "Visa Word och dokumentet på det här skrivbordet. Ett minimerat eller dolt fönster kan inte återkopplas."
+        case notUnique = "Visa dokumentet i ett eget Word-fönster. Flera kopior eller ett annat fönster utan en tydlig dokumentadress kan hindra återkopplingen."
         case changed = "Arbetsytan eller dokumentet har ändrats. Försök igen."
         case pending = "Reprise väntar redan på dokumentet i Word."
         case launch = "Reprise kunde inte bekräfta att Word öppnade dokumentet. Kontrollera Word."
 
-        var errorDescription: String? { rawValue }
+        package var errorDescription: String? { rawValue }
     }
 
     private nonisolated static let bundleID = "com.microsoft.Word"
@@ -22,6 +24,150 @@ package enum WordDocument {
     private nonisolated static let bundle = URL(fileURLWithPath: "/Applications/Microsoft Word.app", isDirectory: true)
     private nonisolated static let binary = bundle.appendingPathComponent("Contents/MacOS/Microsoft Word", isDirectory: false)
     private static var pending = Set<LocalFile.Identity>()
+
+    /// Metadata that changes when the file at a verified path is replaced or modified.
+    struct ExecutableStamp: Equatable, Sendable {
+        private let device: dev_t
+        private let inode: ino_t
+        private let size: off_t
+        private let modified: [Int]
+        private let changed: [Int]
+
+        init(_ url: URL) throws {
+            guard LocalFile.localPath(url.path) else { throw Failure.identity }
+            let fd = Darwin.open(url.path, O_EVTONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
+            guard fd >= 0 else { throw Failure.identity }
+            defer { close(fd) }
+            var info = stat()
+            var volume = statfs()
+            guard fstat(fd, &info) == 0, fstatfs(fd, &volume) == 0,
+                  LocalFile.local(volume.f_flags), info.st_mode & S_IFMT == S_IFREG,
+                  info.st_flags & UInt32(SF_DATALESS) == 0 else { throw Failure.identity }
+            device = info.st_dev
+            inode = info.st_ino
+            size = info.st_size
+            modified = [info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec]
+            changed = [info.st_ctimespec.tv_sec, info.st_ctimespec.tv_nsec]
+        }
+    }
+
+    struct ProcessState: Equatable {
+        var pid: pid_t
+        var launched: Date?
+        var bundleID: String?
+        var bundlePath: String?
+        var binaryPath: String?
+        /// Fully launched, not terminated and not hidden.
+        var isReady: Bool
+
+        func require(_ original: ProcessState) throws {
+            guard self == original, pid > 0, launched != nil, isReady,
+                  bundleID == WordDocument.bundleID, bundlePath == WordDocument.bundle.path,
+                  binaryPath == WordDocument.binary.path
+            else { throw Failure.identity }
+        }
+    }
+
+    struct Observation<Handle> {
+        let executable: ExecutableStamp
+        let handle: Handle
+    }
+
+    /// Opaque evidence retained while a person reviews the recovery.
+    @MainActor
+    package struct Review {
+        fileprivate let file: LocalFile
+        fileprivate let app: NSRunningApplication
+        fileprivate let process: ProcessState
+        fileprivate let observation: Observation<ManagedWindow>
+    }
+
+    /// Finds an already open document. Never launches Word or opens the file.
+    package static func reviewOpen(_ document: URL, stillCurrent: @MainActor () -> Bool) async throws -> Review {
+        try requireScope(stillCurrent: stillCurrent, trusted: { ManagedWindow.trusted })
+        let file = try LocalFile(document)
+        guard let app = try soleApplication(), !app.isHidden else { throw Failure.notVisible }
+        let process = processState(of: app)
+        let observation = try await recover(file: file, app: app, process: process,
+                                            after: nil, stillCurrent: stillCurrent)
+        return Review(file: file, app: app, process: process, observation: observation)
+    }
+
+    /// Repeats every check and requires the file, process, executable and window that were reviewed.
+    package static func confirmOpen(_ review: Review,
+                                    stillCurrent: @MainActor () -> Bool) async throws -> ManagedWindow {
+        try await recover(file: review.file, app: review.app, process: review.process,
+                          after: review.observation, stillCurrent: stillCurrent).handle
+    }
+
+    private static func recover(file: LocalFile, app: NSRunningApplication,
+                                process: ProcessState, after previous: Observation<ManagedWindow>?,
+                                stillCurrent: @MainActor () -> Bool) async throws -> Observation<ManagedWindow> {
+        try requireScope(stillCurrent: stillCurrent, trusted: { ManagedWindow.trusted })
+        // Held per call only, so an abandoned review never blocks the document.
+        guard pending.insert(file.identity).inserted else { throw Failure.pending }
+        defer { pending.remove(file.identity) }
+        let pid = process.pid
+
+        return try await inspect(after: previous, stillCurrent: stillCurrent, trusted: { ManagedWindow.trusted },
+                                 validate: {
+            try processState(of: app).require(process)
+            guard try soleApplication()?.isEqual(app) == true,
+                  let running = NSRunningApplication(processIdentifier: pid),
+                  running.isEqual(app) else { throw Failure.identity }
+            try processState(of: running).require(process)
+            try file.validate()
+        }, stamp: {
+            try ExecutableStamp(binary)
+        }, verify: {
+            try await Task.detached(priority: .userInitiated) {
+                try verifyInstallation()
+                try verifyRunning(pid)
+            }.value
+        }, lookup: {
+            do {
+                let window = try ManagedWindow.recoverableDocument(in: app, file: file.url)
+                guard window.belongs(to: app), window.represents(document: file.url) else { throw Failure.uncertain }
+                return window
+            } catch { throw Failure.notUnique }
+        }, same: { $0.same(as: $1) })
+    }
+
+    private static func processState(of app: NSRunningApplication) -> ProcessState {
+        ProcessState(pid: app.processIdentifier, launched: app.launchDate, bundleID: app.bundleIdentifier,
+                     bundlePath: app.bundleURL?.path, binaryPath: app.executableURL?.path,
+                     isReady: app.isFinishedLaunching && !app.isTerminated && !app.isHidden)
+    }
+
+    private static func requireScope(stillCurrent: @MainActor () -> Bool, trusted: @MainActor () -> Bool) throws {
+        guard !Task.isCancelled, stillCurrent() else { throw Failure.changed }
+        guard trusted() else { throw Failure.permission }
+    }
+
+    /// Shared by review and confirmation. The stamp predates signature verification
+    /// and must still match afterwards, or match the reviewed stamp on confirmation.
+    static func inspect<Handle>(after previous: Observation<Handle>?,
+                                stillCurrent: @MainActor () -> Bool, trusted: @MainActor () -> Bool,
+                                validate: () throws -> Void, stamp: () throws -> ExecutableStamp,
+                                verify: () async throws -> Void, lookup: () throws -> Handle,
+                                same: (Handle, Handle) -> Bool) async throws -> Observation<Handle> {
+        try requireScope(stillCurrent: stillCurrent, trusted: trusted)
+        let executable = try previous?.executable ?? stamp()
+
+        func checkpoint() throws {
+            try requireScope(stillCurrent: stillCurrent, trusted: trusted)
+            try validate()
+            guard try stamp() == executable else { throw Failure.identity }
+        }
+
+        try checkpoint()
+        try await verify()
+        try checkpoint()
+        let handle = try lookup()
+        if let previous, !same(previous.handle, handle) { throw Failure.uncertain }
+        try checkpoint()
+        return Observation(executable: executable, handle: handle)
+    }
 
     package static func open(_ document: URL, stillCurrent: @MainActor () -> Bool) async throws -> ManagedWindow {
         func checkScope() throws {
@@ -292,6 +438,21 @@ package enum WordDocument {
         }
     }
 
+    /// AX and the file picker can encode the same Swedish name differently.
+    /// Require canonically equal paths and a live match of both metadata descriptors.
+    nonisolated static func sameRecoveryFile(_ lhs: URL, _ rhs: URL) -> Bool {
+        guard lhs.isFileURL, rhs.isFileURL, lhs.path == rhs.path,
+              ManagedWindow.documentMatches(lhs.absoluteString, rhs),
+              ManagedWindow.documentMatches(rhs.absoluteString, lhs),
+              (try? ProjectResources(tabs: [], chat: nil,
+                                    document: URL(fileURLWithPath: lhs.path, isDirectory: false))) != nil,
+              let (first, original) = try? LocalFile.inspect(lhs) else { return false }
+        defer { close(first) }
+        guard let (second, other) = try? LocalFile.inspect(rhs) else { return false }
+        defer { close(second) }
+        return original == other
+    }
+
     /// Pin the inode until AX confirms the document. Never read document contents.
     final class LocalFile {
         struct Identity: Hashable {
@@ -299,7 +460,7 @@ package enum WordDocument {
             let inode: ino_t
         }
 
-        private let url: URL
+        fileprivate let url: URL
         private let descriptor: Int32
         let identity: Identity
 
@@ -350,7 +511,7 @@ package enum WordDocument {
             return true
         }
 
-        private static func inspect(_ url: URL) throws -> (Int32, Identity) {
+        fileprivate static func inspect(_ url: URL) throws -> (Int32, Identity) {
             guard localPath(url.path) else { throw Failure.file }
             let fd = Darwin.open(url.path, O_EVTONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
             guard fd >= 0 else { throw Failure.file }

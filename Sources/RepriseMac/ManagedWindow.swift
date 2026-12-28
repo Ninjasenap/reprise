@@ -537,3 +537,101 @@ extension ManagedWindow {
         guard frames.isEmpty else { throw Failure.unsupported }
     }
 }
+
+extension ManagedWindow {
+    /// Strict read-only lookup for recovery. Any doubt about any window refuses the whole lookup.
+    package static func recoverableDocument(in app: NSRunningApplication, file: URL) throws -> ManagedWindow {
+        guard let launched = app.launchDate, !app.isHidden else { throw Failure.unavailable }
+        let live = try elements(in: app)
+        // A missing or unreadable document attribute throws here instead of being skipped.
+        let documents: [String?] = try live.map { try read(kAXDocumentAttribute, from: $0) as? String }
+        guard let index = recoverableIndex(documents, file: file, sameFile: WordDocument.sameRecoveryFile)
+        else { throw Failure.unavailable }
+        let windows = live.map {
+            ManagedWindow(app: app, pid: app.processIdentifier, launched: launched, element: $0, fixture: nil)
+        }
+        let window = windows[index]
+        try window.requireStandardWindow()
+        guard try !window.applicationHidden(), try !window.minimized() else { throw Failure.unavailable }
+        let frame = try window.frame()
+        guard NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }),
+              let surfaces = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]],
+              try uniquelyVisible(pid: window.pid, frame: frame, primaryTop: window.primaryTop(), surfaces: surfaces)
+        else { throw Failure.unavailable }
+        // A second enumeration rejects duplicate handles and windows added or lost during inspection.
+        try window.requireExactWindows(windows)
+        let current = try live.map { try read(kAXDocumentAttribute, from: $0) as? String }
+        try window.requireStandardWindow()
+        // A new spelling on the final read would require a new identity check.
+        guard documents == current, try window.frame() == frame, try !window.minimized(),
+              try !window.applicationHidden(), !app.isHidden, window.alive,
+              let original = documents[index],
+              let final = try read(kAXDocumentAttribute, from: window.element) as? String,
+              original.utf8.elementsEqual(final.utf8), window.sameProcess
+        else { throw Failure.unavailable }
+        return window
+    }
+
+    /// Returns the only match, or nil if any location is missing, malformed or possibly an alias.
+    nonisolated static func recoverableIndex(
+        _ documents: [String?], file: URL, sameFile: (URL, URL) -> Bool = { _, _ in false }
+    ) -> Int? {
+        guard file.baseURL == nil, isCanonicalFileURL(file.absoluteString, path: file.path) else { return nil }
+        var match: (index: Int, location: URL)?
+        for (index, document) in documents.enumerated() {
+            // A remote URL might refer to the cloud copy of this same file.
+            guard let raw = document, raw.utf8.count <= 4096,
+                  let location = URL(string: raw, encodingInvalidCharacters: false),
+                  documentMatches(raw, location), location.path.hasPrefix("/"),
+                  isCanonicalFileURL(raw, path: location.path),
+                  location.path.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
+                  !location.path.contains("\\"),
+                  !location.path.contains(/%[0-9a-fA-F]{2}/) else { return nil }
+            let parts = location.path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
+            guard !parts.contains(where: { ["", ".", ".."].contains($0) }) else { return nil }
+            if documentMatches(raw, file) {
+                guard match == nil else { return nil }
+                match = (index, location)
+            } else if location.lastPathComponent.lowercased() == file.lastPathComponent.lowercased() {
+                // The same name elsewhere may be a case variant, symlink or firmlink alias.
+                return nil
+            }
+        }
+        // Swift considers composed and decomposed names equal. Only probe a byte-different
+        // spelling after the entire window list establishes one unambiguous candidate.
+        guard let match, match.location.path.utf8.elementsEqual(file.path.utf8)
+                || sameFile(match.location, file) else { return nil }
+        return match.index
+    }
+
+    private nonisolated static func isCanonicalFileURL(_ raw: String, path: String) -> Bool {
+        // URL(fileURLWithPath:) may decompose the name before percent encoding it on macOS.
+        var components = URLComponents()
+        components.scheme = "file"
+        components.host = ""
+        components.path = path
+        return components.string?.utf8.elementsEqual(raw.utf8) == true
+    }
+
+    /// Off-screen surfaces count as duplicates, since they may be windows on another Space.
+    static func uniquelyVisible(pid: pid_t, frame: CGRect, primaryTop top: CGFloat,
+                                surfaces: [[String: Any]]) -> Bool {
+        guard pid > 0, top.isFinite, valid(frame) else { return false }
+        var found = false
+        for surface in surfaces {
+            guard let owner = surface[kCGWindowOwnerPID as String] as? NSNumber else { return false }
+            guard owner.int32Value == pid else { continue }
+            guard let layer = surface[kCGWindowLayer as String] as? Int,
+                  let alpha = surface[kCGWindowAlpha as String] as? Double,
+                  let raw = surface[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary) else { return false }
+            guard layer == 0 else { continue }
+            guard valid(bounds) else { return false }
+            guard matches(flipped(bounds, primaryTop: top), frame) else { continue }
+            guard !found, alpha > 0, alpha <= 1, surface[kCGWindowIsOnscreen as String] as? Bool == true
+            else { return false }
+            found = true
+        }
+        return found
+    }
+}

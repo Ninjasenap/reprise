@@ -55,15 +55,49 @@ public struct ConfigurationProposal: Sendable {
     }
 
     public static func snapshot(_ book: ProjectBook, revision: Int64) throws -> Data {
+        try encode(book.projects, revision: revision)
+    }
+
+    /// Exposes only the selected project, in the same redacted format as the full snapshot.
+    public static func snapshot(_ book: ProjectBook, revision: Int64, only project: UUID) throws -> Data {
+        try encode([selected(project, in: book)], revision: revision)
+    }
+
+    /// The caller must review removals and recheck the revision before saving.
+    public static func preview(_ data: Data, in book: ProjectBook, revision: Int64) throws -> ConfigurationProposal {
+        try review(parse(data, revision: revision), in: book, revision: revision)
+    }
+
+    /// Checks every operation against the selected project before applying any of them.
+    /// The result still holds full books for local approval, so do not return it to the proposing agent.
+    public static func preview(_ data: Data, in book: ProjectBook, revision: Int64,
+                               only project: UUID) throws -> ConfigurationProposal {
+        _ = try selected(project, in: book)
+        let changes = try parse(data, revision: revision)
+        for change in changes {
+            guard ConfigurationSchema.acceptsFields(change),
+                  let op = change["op"], ConfigurationSchema.supportsSingleProject(op),
+                  let raw = change["id"], raw.utf8.count == 36, UUID(uuidString: raw) == project
+            else { throw Failure.invalid }
+        }
+        return try review(changes, in: book, revision: revision)
+    }
+
+    private static func selected(_ id: UUID, in book: ProjectBook) throws -> ProjectBook.Project {
+        guard let project = book.projects.first(where: { $0.id == id })
+        else { throw ProjectBook.Failure.unknownProject }
+        return project
+    }
+
+    private static func encode(_ projects: [ProjectBook.Project], revision: Int64) throws -> Data {
         guard revision > 0 else { throw Failure.invalid }
-        let items = book.projects.map(Snapshot.Item.init)
+        let items = projects.map(Snapshot.Item.init)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try encoder.encode(Snapshot(revision: revision, projects: items))
     }
 
-    /// The caller must review removals and recheck the revision before saving.
-    public static func preview(_ data: Data, in book: ProjectBook, revision: Int64) throws -> ConfigurationProposal {
+    private static func parse(_ data: Data, revision: Int64) throws -> [[String: String]] {
         guard data.count <= ConfigurationSchema.maxBytes, revision > 0,
               let request = try? JSONDecoder().decode(Request.self, from: data),
               request.version == ConfigurationSchema.version,
@@ -72,8 +106,13 @@ public struct ConfigurationProposal: Sendable {
             throw Failure.invalid
         }
         guard request.revision == revision else { throw Failure.stale }
+        return request.changes
+    }
+
+    private static func review(_ changes: [[String: String]], in book: ProjectBook,
+                               revision: Int64) throws -> ConfigurationProposal {
         var next = book
-        for change in request.changes {
+        for change in changes {
             try apply(change, to: &next)
         }
         guard next != book else { throw Failure.unchanged }

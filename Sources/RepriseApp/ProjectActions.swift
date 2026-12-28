@@ -26,15 +26,47 @@ extension AppDelegate {
 
     private func previewRecall(_ request: String, screen: NSScreen, expected: Int64) throws {
         guard desktop.revision == expected, !opening else { throw Desktop.Problem.changed }
-        guard let plan = LocalRecall.parse(request, in: desktop.book),
-              let target = desktop.items(display: screen.repriseKey).first(where: { $0.id == plan.target }) else {
-            _ = prompt("Okänd eller tvetydig arbetsyta", message: "Välj arbetsytan i Krans.", button: "OK")
+        let generation = displayGeneration
+        let candidates = LocalRecall.candidates(request, in: desktop.book)
+        let choices = RecallChoice.choices(candidates, in: desktop.book)
+        guard !choices.isEmpty else {
+            if prompt("Vilken arbetsyta vill du ta fram?",
+                      message: "Kontrollera namnet och layouten. Du kan till exempel skriva Studio 26/37/37.",
+                      button: "Sök igen", cancel: true) != nil { recall() }
             return
         }
-        let resources = target.project.options.resources
         let key = screen.repriseKey
         let area = screen.visibleFrame
-        let generation = displayGeneration
+        let decision = try withDialogSequence {
+            try decideRecall(choices, screen: screen, generation: generation, expected: expected)
+        }
+        guard let decision else { return }
+        func sameDisplay() -> Bool {
+            displayGeneration == generation && NSScreen.screens.contains(screen)
+                && screen.repriseKey == key && screen.visibleFrame == area
+        }
+        guard desktop.revision == expected, !opening, sameDisplay() else { throw Desktop.Problem.changed }
+        try desktop.confirmCatalogue()
+        try executeRecall(decision, screen: screen, sameDisplay: sameDisplay)
+    }
+
+    private struct RecallDecision {
+        let target: DialItem
+        let placement: RecallPlacement
+        let layout: ZoneTemplate?
+        let openResources: Bool
+        let missingWindows: Bool
+    }
+
+    private func decideRecall(_ choices: [RecallChoice], screen: NSScreen, generation: UInt64,
+                              expected: Int64) throws -> RecallDecision? {
+        guard let plan = choices.count == 1 ? choices.first?.plan : clarifyRecall(choices) else { return nil }
+        guard desktop.revision == expected, !opening, displayGeneration == generation,
+              NSScreen.screens.contains(screen),
+              let target = desktop.items(display: screen.repriseKey).first(where: { $0.id == plan.target })
+        else { throw Desktop.Problem.changed }
+        let resources = target.project.options.resources
+        let key = screen.repriseKey
         let placement = RecallPlacement(project: target.project, display: key, explicit: plan.template)
         let list = target.apps.isEmpty ? "Inga kopplade fönster" : target.apps.joined(separator: ", ")
         let available = ManagedWindow.trusted
@@ -50,15 +82,19 @@ extension AppDelegate {
         guard prompt(target.project.name, message: list + "\n\n" + detail,
                      button: openResources ? "Byt och öppna" : "Byt arbetsyta",
                      cancel: true, document: summary, alternative: alternate,
-                     onAlternative: { openResources = false }, option: canArrange ? arrange : nil) != nil else { return }
+                     onAlternative: { openResources = false }, option: canArrange ? arrange : nil) != nil else { return nil }
         let layout = canArrange && arrange.state == .on ? placement.template : nil
-        func sameDisplay() -> Bool {
-            displayGeneration == generation && NSScreen.screens.contains(screen)
-                && screen.repriseKey == key && screen.visibleFrame == area
-        }
-        guard desktop.revision == expected, !opening, sameDisplay() else {
-            throw Desktop.Problem.changed
-        }
+        return RecallDecision(target: target, placement: placement, layout: layout,
+                              openResources: openResources, missingWindows: available && placement.isExplicit && !canArrange)
+    }
+
+    private func executeRecall(_ decision: RecallDecision, screen: NSScreen,
+                               sameDisplay: @escaping @MainActor () -> Bool) throws {
+        let target = decision.target
+        let resources = target.project.options.resources
+        let placement = decision.placement
+        let layout = decision.layout
+        let openResources = decision.openResources
         if (openResources || layout != nil) && !ManagedWindow.trusted { throw Desktop.Problem.noPermission }
         try switchTo(target.id)
         guard openResources else {
@@ -66,7 +102,7 @@ extension AppDelegate {
                 guard sameDisplay(), NSEvent.pressedMouseButtons & 1 == 0 else { throw Desktop.Problem.changed }
                 try desktop.arrange(on: screen, template: layout)
                 inform("Ordnat · " + placement.summary)
-            } else if available && (layout != nil || placement.isExplicit && !canArrange) {
+            } else if layout != nil || decision.missingWindows {
                 inform("Inga kopplade fönster att ordna. Koppla med Hyper + W.")
             }
             return

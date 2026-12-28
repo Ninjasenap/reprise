@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var displayGeneration: UInt64 = 0
     private var monitoring = false
     var modal = false
+    var reviewingDialogs = false
     private let directory = URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
     private(set) lazy var drag = ShiftDrag(layout: { [weak self] screen in
         self?.desktop.active.template(for: screen.repriseKey) ?? .preset(.focus)

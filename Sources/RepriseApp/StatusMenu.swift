@@ -124,6 +124,9 @@ extension AppDelegate {
         add("Nytt Word-dokument…", to: menu) { try $0.newDocument() }
             .isEnabled = !opening && ManagedWindow.trusted
         add("Projektets resurser…", to: menu) { try $0.editResources() }.isEnabled = !opening
+        let relink = add("Återkoppla öppet Word-dokument…", to: menu) { $0.reviewOpenDocument() }
+        relink.isEnabled = !opening && ManagedWindow.trusted && desktop.active.options.resources.document != nil
+        relink.toolTip = "Välj först ett dokument under Projektets resurser. Word och dokumentet måste vara öppna."
         addLayouts(to: menu, display: screenBeforeMenu, target: target)
         addLearning(to: menu, display: screenBeforeMenu)
         add("Ångra placering        Hyper + Z", to: menu) { _ in try desktop.undoPlacement() }.isEnabled = desktop.canUndo
@@ -132,8 +135,12 @@ extension AppDelegate {
         }
         menu.addItem(.separator())
         let ai = submenu("Konfigurera med AI", in: menu)
-        add("Kopiera underlag…", to: ai) { try $0.copyConfiguration() }
-        add("Granska förslag…", to: ai) { try $0.reviewConfiguration() }.isEnabled = !opening
+        add("Kopiera underlag för aktiv arbetsyta…", to: ai) { try $0.copyConfiguration(.active) }
+        add("Granska förslag för aktiv arbetsyta…", to: ai) { try $0.reviewConfiguration(.active) }
+        let all = submenu("Alla arbetsytor", in: ai)
+        add("Kopiera underlag för alla…", to: all) { try $0.copyConfiguration(.all) }
+        add("Granska förslag för alla…", to: all) { try $0.reviewConfiguration(.all) }
+        ai.addItem(.separator())
         add("Ångra AI-ändring…", to: ai) { owner in
             guard !owner.opening else { throw Desktop.Problem.changed }
             let revision = desktop.revision

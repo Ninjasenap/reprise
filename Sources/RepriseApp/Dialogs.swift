@@ -3,45 +3,88 @@ import RepriseCore
 import RepriseMac
 
 extension AppDelegate {
-    func withDialog<T>(_ body: () -> T?) -> T? {
-        guard !modal else { return nil }
-        drag.cancel()
-        dial.cancel()
-        palette.cancel()
+    /// Keep a single focus owner across a sequence of local decisions.
+    func withDialogSequence<T>(_ body: () throws -> T) rethrows -> T {
+        guard !reviewingDialogs else { return try body() }
         let prior = NSWorkspace.shared.frontmostApplication
-        modal = true
+        reviewingDialogs = true
         defer {
-            modal = false
+            reviewingDialogs = false
             if NSRunningApplication.current.isActive, prior != .current {
                 prior?.activate(from: .current, options: [])
             }
         }
-        NSApp.activate()
-        return body()
+        return try body()
     }
 
-    func copyConfiguration() throws {
-        let text = try ConfigurationReview.prompt(desktop.book, revision: desktop.revision)
-        guard prompt("Kopiera underlag till urklipp?",
-                     message: "Underlaget visar arbetsytornas namn, ID:n, grundlayouter, inställningar och om de har resurser. Adresser, sökvägar och historik utelämnas. Urklippshistorik och andra enheter kan spara texten. Dela den bara med en AI som du litar på.",
+    func withDialog<T>(_ body: () -> T?) -> T? {
+        guard !modal else { return nil }
+        return withDialogSequence {
+            drag.cancel()
+            dial.cancel()
+            palette.cancel()
+            modal = true
+            defer { modal = false }
+            NSApp.activate()
+            return body()
+        }
+    }
+
+    enum ConfigurationScope { case active, all }
+
+    func copyConfiguration(_ scope: ConfigurationScope) throws {
+        let revision = desktop.revision
+        let visit = desktop.visit
+        let text = try scope == .active
+            ? ConfigurationReview.activePrompt(desktop.book, revision: revision)
+            : ConfigurationReview.prompt(desktop.book, revision: revision)
+        let title = scope == .active ? "Kopiera underlag för \(desktop.active.name)?" : "Kopiera underlag för alla arbetsytor?"
+        let contents = scope == .active
+            ? "Underlaget visar bara den aktiva arbetsytans namn, ID, inställningar, antal layouter och om det finns resurser."
+            : "Underlaget visar namn, ID, inställningar, antal layouter och om det finns resurser för alla arbetsytor."
+        guard prompt(title,
+                     message: contents + " Adresser, sökvägar och historik utelämnas. Urklippshistorik och andra enheter kan spara texten. Dela den bara med en AI som du litar på.",
                      button: "Kopiera", cancel: true, document: text) != nil else { return }
+        guard desktop.visit == visit, desktop.revision == revision else { throw Desktop.Problem.changed }
+        try desktop.confirmCatalogue()
         let board = NSPasteboard.general
         board.clearContents()
         guard board.setString(text, forType: .string) else { throw Desktop.Problem.clipboard }
         inform("Kopierat · Lägg till din fråga hos din AI")
     }
 
-    func reviewConfiguration() throws {
-        guard !opening, let input = prompt("Granska AI-förslag",
-                    message: "Klistra in enbart JSON från din AI. Nästa steg visar vad som skulle ändras.",
-                    button: "Förhandsvisa", cancel: true, document: "", editable: true) else { return }
-        guard input.utf8.count <= ConfigurationSchema.maxBytes else { throw Desktop.Problem.invalidProposal }
-        let plan = try desktop.previewConfiguration(Data(input.utf8))
+    func reviewConfiguration(_ scope: ConfigurationScope) throws {
+        try withDialogSequence { try reviewProposal(scope) }
+    }
+
+    private func reviewProposal(_ scope: ConfigurationScope) throws {
+        let project = scope == .active ? desktop.active.id : nil
+        let revision = desktop.revision
+        let visit = desktop.visit
+        let title = scope == .active ? "Granska förslag för \(desktop.active.name)" : "Granska förslag för alla arbetsytor"
+        let limits = scope == .active ? "Förslaget får bara ändra den aktiva arbetsytan."
+            : "Förslaget kan ändra flera arbetsytor, skapa nya och ta bort befintliga."
+        var draft = ""
+        var hint = "Klistra in enbart JSON. Nästa steg visar vad som skulle ändras."
+        let plan: ConfigurationProposal
+        while true {
+            guard !opening, let input = prompt(title, message: limits + " " + hint,
+                        button: "Förhandsvisa", cancel: true, document: draft, editable: true) else { return }
+            guard input.utf8.count <= ConfigurationSchema.maxBytes else { throw Desktop.Problem.invalidProposal }
+            guard !opening, desktop.revision == revision, desktop.visit == visit else { throw Desktop.Problem.changed }
+            do {
+                plan = try desktop.previewConfiguration(Data(input.utf8), only: project)
+                break
+            } catch Desktop.Problem.invalidProposal {
+                draft = input
+                hint = "Inget har sparats. Kontrollera JSON, arbetsytans ID och att förslaget gör en tillåten ändring. Ta bort eventuella kodblock."
+            }
+        }
         guard prompt("Tillämpa ändringarna?",
                      message: "Fönster och Edge-profiler lämnas orörda. Du kan ångra innan nästa ändring, byte eller avslut. Avstängd inlärning och raderad historik återställs inte.",
                      button: "Tillämpa", cancel: true,
                      document: ConfigurationReview.summary(plan)) != nil else { return }
-        guard !opening else { throw Desktop.Problem.changed }
+        guard !opening, desktop.revision == revision, desktop.visit == visit else { throw Desktop.Problem.changed }
         try desktop.applyConfiguration(plan)
         inform("Inställningarna har sparats")
     }

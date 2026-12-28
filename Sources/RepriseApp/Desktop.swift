@@ -32,6 +32,7 @@ final class Desktop {
         case pinned = "Lossa fästet på fönstrets ursprungliga arbetsyta först."
         case consent = "Aktivera inlärning manuellt på arbetsytan."
         case wrongOwner = "Det fönstret hör till en annan arbetsyta."
+        case alreadyLinked = "Dokumentet är redan kopplat. Du kan välja det under Fönster här."
         case protectedProfile = "Projektets Edge-profil hör till sin egen arbetsyta."
         case inUse = "Koppla loss arbetsytans fönster innan du tar bort den."
         case incomplete = "Några fönster kunde inte återställas. Kontrollera Dock."
@@ -53,6 +54,13 @@ final class Desktop {
         let initial = try store.loadOrMigrate(names: ["Atlas", "Studio", "Analys", "Skriva", "Kod", "Arkiv"])
         book = initial.book
         revision = initial.revision
+    }
+
+    /// Detect another instance changing or retiring the project during a local review.
+    /// Do not silently adopt a different catalogue when live handles may exist.
+    func confirmCatalogue() throws {
+        guard let stored = try? store.reload(), stored.revision == revision,
+              stored.book == book else { throw Problem.changed }
     }
 
     private func persist(_ next: ProjectBook) throws {
@@ -80,10 +88,15 @@ final class Desktop {
         }
     }
 
-    func previewConfiguration(_ data: Data) throws -> ConfigurationProposal {
+    func previewConfiguration(_ data: Data, only project: UUID? = nil) throws -> ConfigurationProposal {
+        if let project, project != book.active { throw Problem.changed }
         let proposal: ConfigurationProposal
         do {
-            proposal = try ConfigurationProposal.preview(data, in: book, revision: revision)
+            if let project {
+                proposal = try ConfigurationProposal.preview(data, in: book, revision: revision, only: project)
+            } else {
+                proposal = try ConfigurationProposal.preview(data, in: book, revision: revision)
+            }
         } catch ConfigurationProposal.Failure.stale { throw Problem.staleProposal }
         catch { throw Problem.invalidProposal }
         try validateConfiguration(proposal.after)
@@ -245,6 +258,21 @@ final class Desktop {
             try window.setMinimized(hide)
         })
         undo.removeAll { $0.handle.same(as: current) }
+    }
+
+    /// Relink the reviewed, already visible document. Never launch, reveal or raise a window.
+    func recover(_ handle: Window, document: URL, project: UUID, pin: Bool) throws {
+        guard active.id == project, active.options.resources.document == document,
+              Window.trusted, handle.represents(document: document) else { throw Problem.changed }
+        let window = canonical(handle)
+        if let owner = group.owner(of: window) {
+            throw owner == project ? Problem.alreadyLinked : Problem.wrongOwner
+        }
+        guard try linkedDocument(document) == nil else { throw Problem.alreadyLinked }
+        guard window.represents(document: document), try !window.minimized(),
+              try !window.applicationHidden() else { throw Problem.changed }
+        try group.recover(window, in: project, pin: pin)
+        manualGeneration &+= 1
     }
 
     func bindProjectWindow(_ handle: Window, to id: UUID) throws {

@@ -28,7 +28,7 @@ Bind a delayed window only to its original request and never pull focus back aft
 
 **WS-08** A local close affects only this workspace's unpinned windows. Honor save prompts and cancellation. Never quit a shared process during switching or local close. Label app-wide quit separately and disclose its scope.
 
-**WS-09** On normal exit, release managed windows. After a crash, all content must remain reachable without a working Reprise process. Offer recovery on relaunch. Reattach only unambiguous matches. Fail the second of three moves. Restore the previous placement where safe or report a partial result with each window reachable. Test missing documents, revoked permissions and unsupported windows separately.
+**WS-09** On normal exit, release managed windows. After a crash, all content must remain reachable without a working Reprise process. Offer recovery on relaunch. Reattach only unambiguous matches. For an already open saved Word document, require consent before lookup and again before linking. Reject changed or ambiguous documents, executables, processes, windows and visibility. An explicit recovery must never open, raise or move the window. Any pin needs new approval. Fail the second of three moves. Restore the previous placement where safe or report a partial result with each window reachable. Test missing documents, revoked permissions and unsupported windows separately.
 
 ## Session evidence and workspace lifecycle
 

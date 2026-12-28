@@ -195,12 +195,25 @@ public enum ConfigurationSchema {
             "savedCount": "Number of saved templates, as a decimal string."
         ]
         let settings = ConfigurationSchema.settings
-        let operations = ConfigurationSchema.operations
+        let operations: [Operation]
     }
 
     public static func encoded() throws -> Data {
+        try encoded(singleProject: false)
+    }
+
+    package static func encoded(singleProject: Bool) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-        return try encoder.encode(Document())
+        let allowed = singleProject ? operations.filter { supportsSingleProject($0.op) } : operations
+        return try encoder.encode(Document(operations: allowed))
+    }
+
+    /// Opt in deliberately. Adding a catalogue operation never expands the scoped export.
+    static func supportsSingleProject(_ operation: String) -> Bool {
+        switch operation {
+        case "rename", "layout", "zones", "clearZones", "preferences", "resources": true
+        default: false
+        }
     }
 }

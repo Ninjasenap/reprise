@@ -52,6 +52,16 @@ public final class WindowGroup<Handle: AnyObject> {
         entries.first { $0.handle === handle }?.state == .unowned
     }
 
+    /// Recovery may only add a previously unclaimed, verified canonical handle.
+    /// Never change an existing owner, pin, hidden state or focus order.
+    package func recover(_ window: Handle, in project: UUID, pin: Bool) throws {
+        guard !switching else { throw Failure.busy }
+        guard owner(of: window) == nil else { throw Failure.invalidMove }
+        let entry = Entry(window, in: project)
+        entry.pinned = pin
+        entries.append(entry)
+    }
+
     public func bind(_ window: Handle, to id: UUID) {
         guard !switching else { return }
         if let entry = entries.first(where: { $0.handle === window }) {

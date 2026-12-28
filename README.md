@@ -4,7 +4,7 @@
 
 Reprise is a native macOS project in early development. The aim is to select a project on a dial, drag windows into zones, or ask an agent to restore a workspace. The same local rules should govern all three paths.
 
-**Development in progress. No supported binary release.** Reprise builds as a menu bar app. Open the Krans dial, pause on a project for the Kompass preview, and select it to switch linked windows. Use Shift during a drag to preview drop zones. The project catalogue lives in local SQLite. The **Konfigurera med AI** menu lets you review, approve and undo project and layout proposals from an assistant of your choice. Reprise has no connected model. Read the [native guide and limits](docs/delivery/native.md) and [feasibility results](docs/delivery/phase-zero.md).
+**Development in progress. No supported binary release.** Reprise builds as a menu bar app. Open the Krans dial, pause on a project for the Kompass preview, and select it to switch linked windows. Use Shift during a drag to preview drop zones. The project catalogue lives in local SQLite. In **Konfigurera med AI**, review changes to the active project, or choose **Alla arbetsytor** for a catalogue-wide proposal. Both paths use local approval and undo. Reprise has no connected model. Read the [native guide and limits](docs/delivery/native.md) and [feasibility results](docs/delivery/phase-zero.md).
 
 Read the [security and data handling notes](SECURITY.md) and [release blockers](docs/delivery/release-review.md) before granting any access. A full desktop permission may expose all of your data. Start with the unprivileged dial in a test account.
 
@@ -17,7 +17,7 @@ Scripts/check-source.sh
 open artifacts/Reprise.app
 ```
 
-Hyper combines Control, Option, Shift and Command. Press Control + Command + K or Hyper + K to open Krans. Hyper + E opens the searchable list. Try `Studio 26/37/37` for a one-time arrangement. Use **Layout** and **Anpassa zoner…** to save those widths directly. Link a focused window with Hyper + W. Repeat on another project, then switch between them. Accessibility permission is required for cross-app window control. Reprise hides an app when it can account for all its windows on one workspace. For shared apps it minimizes individual windows to the Dock, which can still animate. Live links last until you quit.
+Hyper combines Control, Option, Shift and Command. Press Control + Command + K or Hyper + K to open Krans. Hyper + E opens the searchable list. Try `Studio 26/37/37` for a one-time arrangement. Use **Layout** and **Anpassa zoner…** to save those widths directly. Link a focused window with Hyper + W. Repeat on another project, then switch between them. Accessibility permission is required for cross-app window control. Reprise hides an app when it can account for all its windows on one workspace. For shared apps it minimizes individual windows to the Dock, which can still animate. Live links last until you quit. After restarting, **Återkoppla öppet Word-dokument…** can offer to relink a unique visible window for an already saved local document. Unsupported or ambiguous matches need manual linking.
 
 For an assistant integration, run `swift run Reprise --configuration-schema` to print the supported settings and operations as JSON without reading a project, opening the UI or requesting desktop access. See the [approval flow](docs/delivery/native.md#configure-with-an-assistant). The schema version describes the proposal format independently of binary versioning.
 

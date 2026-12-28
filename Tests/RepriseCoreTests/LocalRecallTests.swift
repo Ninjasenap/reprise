@@ -124,6 +124,7 @@ struct LocalRecallTests {
             let request = try #require(LocalRecall.parse(command, in: book))
             #expect(request.target == book.projects[0].id)
             #expect(request.template?.widths == [26, 37, 37])
+            #expect(LocalRecall.candidates(command, in: book) == [request])
         }
         for command in ["Arets mal 26/37/37", "Årets mål \u{FF12}\u{FF16}/37/37",
                         "Årets mål 26\u{FF0F}37\u{FF0F}37", "Årets mål 26\u{301}/37/37"] {
@@ -209,11 +210,15 @@ struct LocalRecallTests {
             let exact = try #require(LocalRecall.parse("Studio layout Skrivbord", in: book))
             #expect(exact.target == literal.id)
             #expect(exact.template == nil)
+            #expect(LocalRecall.candidates("Studio layout Skrivbord", in: book) == [exact])
 
             var options = ProjectOptions.empty
             options.saved = [desk]
             try book.setOptions(options, for: studio.id)
             for command in ["Studio layout Skrivbord", "projekt studio layout skrivbord", phrase + "Studio layout Skrivbord"] {
+                let found = LocalRecall.candidates(command, in: book)
+                #expect(found.map(\.target) == book.projects.map(\.id))
+                #expect(found.map(\.template) == names.map { $0 == "Studio" ? desk : nil })
                 #expect(LocalRecall.parse(command, in: book) == nil)
             }
             let sized = try #require(LocalRecall.parse("Studio layout Skrivbord halvor", in: book))
@@ -237,5 +242,42 @@ struct LocalRecallTests {
         #expect(sized.rows == 1)
         #expect(LocalRecall.parse("Studio layout halvor", in: book)?.template == options.saved[0])
         #expect(LocalRecall.parse("Studio layout 26/37/37", in: book)?.template == options.saved[1])
+    }
+
+    @Test func candidatesKeepProjectOrderForUnicodeAndNumericReadings() throws {
+        let numeric = try ZoneTemplate(name: "26/37/37", widths: [26, 37, 37], rows: 1)
+        for (base, suffix, template) in [("Årets mål", "halvor", ZoneTemplate.preset(.halves)),
+                                        ("Atlas", "26/37/37", numeric)] {
+            let literal = base + " " + suffix
+            for names in [[base, literal], [literal, base]] {
+                let book = try ProjectBook(names: names)
+                for command in [literal.uppercased(), phrase + literal] {
+                    let found = LocalRecall.candidates(command, in: book)
+                    #expect(found.map(\.target) == book.projects.map(\.id))
+                    #expect(found.map(\.template) == names.map { $0 == base ? template : nil })
+                    #expect(LocalRecall.parse(command, in: book) == nil)
+                }
+            }
+        }
+    }
+
+    @Test func candidatesCollectAllLiteralPrefixReadings() throws {
+        let names = ["Atlas", "projekt Atlas", "projekt Atlas halvor", "Atlas halvor"]
+        for ordered in [names, Array(names.reversed())] {
+            let book = try ProjectBook(names: ordered)
+            let found = LocalRecall.candidates("projekt Atlas halvor", in: book)
+            #expect(found.map(\.target) == book.projects.map(\.id))
+            #expect(found.map(\.layout) == ordered.map { $0.hasSuffix(" halvor") ? nil : .halves })
+        }
+    }
+
+    @Test func candidatesRejectInvalidInput() throws {
+        let book = try ProjectBook(names: ["Atlas", "Atlas Nord"])
+        for command in ["", "   ", "Atl", "Saknas", "Atlas 26/37/38", "Atlas layout Saknas", "Atlas halvor extra"] {
+            #expect(LocalRecall.candidates(command, in: book).isEmpty)
+        }
+        let single = LocalRecall.candidates(" atlas ", in: book)
+        #expect(single.map(\.target) == [book.projects[0].id])
+        #expect(single.first == LocalRecall.parse("Atlas", in: book))
     }
 }

@@ -11,7 +11,14 @@ public struct LocalRecall: Equatable, Sendable {
     /// Match complete commands so a literal project name can contain a prefix or layout word.
     /// Two valid readings require clarification, regardless of project order.
     public static func parse(_ command: String, in book: ProjectBook) -> LocalRecall? {
-        interpret(command, projects: book.projects).request
+        let requests = candidates(command, in: book)
+        return requests.count == 1 ? requests[0] : nil
+    }
+
+    /// Every valid reading of a complete command, in source project order without duplicates.
+    /// Unknown layouts do not create candidates.
+    public static func candidates(_ command: String, in book: ProjectBook) -> [LocalRecall] {
+        interpret(command, projects: book.projects).requests
     }
 
     /// Keep a command intact even when another project's name starts with it.
@@ -21,12 +28,12 @@ public struct LocalRecall: Equatable, Sendable {
     }
 
     private static func interpret(_ command: String, projects: [ProjectBook.Project])
-        -> (request: LocalRecall?, preserve: Bool) {
+        -> (requests: [LocalRecall], preserve: Bool) {
         let input = command.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let phrase = "ta fram fönster för att jag ska kunna jobba med "
         let prefixes = ["", "projekt ", phrase, phrase + "projekt "]
 
-        var result: LocalRecall?
+        var requests: [LocalRecall] = []
         var resemblesLayout = false
         for project in projects {
             let name = project.name.lowercased()
@@ -49,11 +56,11 @@ public struct LocalRecall: Equatable, Sendable {
                 } else {
                     continue
                 }
-                guard result == nil else { return (nil, true) }
-                result = LocalRecall(target: project.id, template: template)
+                let request = LocalRecall(target: project.id, template: template)
+                if !requests.contains(request) { requests.append(request) }
             }
         }
-        return (result, result != nil || resemblesLayout)
+        return (requests, !requests.isEmpty || resemblesLayout)
     }
 
     /// Reads a lowercased layout word, percentage list or complete saved name from the matched project.

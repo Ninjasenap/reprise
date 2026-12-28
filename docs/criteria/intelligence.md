@@ -2,7 +2,7 @@
 
 ## Required behaviour
 
-**AI-01** For “Ta fram fönster för att jag ska kunna jobba med projekt A”, an agent returns a project reference and optional layout instructions. Reprise resolves one stable ID within the authorised context. An unknown or ambiguous name prompts one clarifying question before anything moves.
+**AI-01** For “Ta fram fönster för att jag ska kunna jobba med projekt A”, an agent returns a project reference and optional layout instructions. Reprise resolves one stable ID within the authorised context. An unknown or ambiguous name prompts one clarifying question before anything moves. Present distinct exact readings in project order with no preselection. Cancellation must not move any windows or open resources. An invalid layout must never become a different project by prefix completion.
 
 **AI-02** Given the same request, saved state, windows and displays, the local planner produces the same ordered actions. Preview shows what to reuse, open, position or skip without changing anything. An unambiguous recall can run in one command. Local recall works without a model, network or platform account.
 
@@ -39,7 +39,7 @@ Layout shortcuts such as Hyper + 3 are one-off overrides. Neither these nor auto
 
 **CFG-03** Show a local before and after preview with scope, affected projects, conflicts and removal consequences. Preview has no effects. Require explicit human approval of the exact proposal before applying any agent change, including undo. Recheck permissions and revision at apply time under AI-09 and AI-10. Cancellation, changed proposals and revoked grants leave settings unchanged. Configuration cannot switch workspaces or change live windows. Reject removal of an active project or one with attached windows.
 
-**CFG-04** Manual configuration and the entire review, apply and undo flow work offline without a model. By default no private content leaves the Mac. Show exactly what a user would share before exporting any settings, including project names. Use scoped references for sensitive resources. Keep secrets out of proposals, exports and logs. An agent cannot approve its own access, grant macOS permissions or bypass local consent for learning or sharing.
+**CFG-04** Manual configuration and the entire review, apply and undo flow work offline without a model. By default no private content leaves the Mac. Show exactly what a user would share before exporting any settings, including project names. Use scoped references for sensitive resources. Keep secrets out of proposals, exports and logs. Provide a single-workspace export and review separately from whole-catalogue operations. At a fixed revision, edits to unrelated projects must not affect a scoped export. Reject every out-of-scope operation before applying a scoped proposal, including operations whose net effect cancels out. An agent cannot approve its own access, grant macOS permissions or bypass local consent for learning or sharing.
 
 **CFG-05** Store settings in a private local SQLite database with a versioned schema and typed records. Persist project IDs, names, order, symbols, layouts and active selection together. Start at revision 1. Each accepted batch compares its expected revision and advances it exactly once in the same transaction. After a conflict or interruption, reload and verify the committed state. Never silently overwrite a newer edit or report a partial batch as saved.
 

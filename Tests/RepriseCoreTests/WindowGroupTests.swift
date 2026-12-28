@@ -23,6 +23,26 @@ struct WindowGroupTests {
     private let source = UUID()
     private let target = UUID()
 
+    @Test func recoveryLeavesExistingOwnersFocusAndPinsUntouched() throws {
+        let existing = Window(1), document = Window(2), other = Window(3)
+        group.bind(existing, to: source)
+        try group.recover(document, in: source, pin: false)
+        try group.recover(other, in: target, pin: true)
+        #expect(group.owner(of: document) == source)
+        #expect(group.visibleWindows(in: source).map(\.number) == [1, 2, 3])
+        #expect(group.visibleWindows(in: target).map(\.number) == [3])
+        #expect(throws: WindowGroup<Window>.Failure.invalidMove) {
+            try group.recover(document, in: source, pin: true)
+        }
+        #expect(throws: WindowGroup<Window>.Failure.invalidMove) {
+            try group.recover(other, in: source, pin: false)
+        }
+        #expect(!group.isPinned(document))
+        #expect(group.isPinned(other))
+        #expect(group.owner(of: other) == target)
+        #expect(group.all.map(\.number) == [1, 2, 3])
+    }
+
     @Test func identityAndRecencySurviveRebinding() {
         let a = Window(1), b = Window(2), c = Window(3)
         group.bind(a, to: source)
