@@ -20,7 +20,7 @@ When space permits, Kompass appears beside Krans after a pause of 420 ms by defa
 | Control + Command + K (⌃⌘K) or Hyper + K | Open Krans, then use arrows and Return or click. |
 | Hyper + B | Return to the previous workspace. Press again to switch back. |
 | Hyper + E or Hyper + F | Search workspaces and preview resources. |
-| Hyper + W | Link or unlink the focused standard window. Eligible links are [saved automatically](../restore-links.md), and unlinking forgets them. |
+| Hyper + W | Link or unlink the focused standard window. A window owned by another workspace is [shown here too](../workflow-settings.md#sharing-a-window). Eligible links are [saved automatically](../restore-links.md), and unlinking forgets them. |
 | Hyper + P | Pin a linked window across workspaces or unpin it from its owning workspace. |
 | Hyper + G | Preview the numbered zones, then move one focused window with Return. |
 | Hyper + 1 | Place the front window in the second zone of a three-column layout, otherwise the first. |

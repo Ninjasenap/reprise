@@ -46,7 +46,8 @@ The command is not offered without a rule owned by the active workspace, for exc
 ## Existing links and removals
 
 - If the window is already linked, for example by the resume feature, its sharing is left alone. A notice points to **Använd sparad delning**, which requires confirmation and replaces the current sharing and zones.
-- An explicit unlink with Hyper + W or the menu deletes the app's saved rule for that workspace. It also deletes that workspace's approval to open and link the app under **Arbetsytans appar**, if there is one. Rules and approvals owned by other workspaces are kept.
+- Hyper + W or the menu on a window owned by another workspace shares it with the active workspace instead of creating a rule. An existing rule of the owner gets the new share. Without one, the share lasts for the session only, and the notice says so. The same command again ends only that share and updates the rule.
+- An explicit unlink with Hyper + W or the menu in the owner's workspace deletes the app's saved rule for that workspace. It also deletes that workspace's approval to open and link the app under **Arbetsytans appar**, if there is one. Rules and approvals owned by other workspaces are kept.
 - Closing the window or app, removing stale links and quitting Reprise are not unlinks. They keep the rule.
 - Changing sharing or a zone in the menu updates an existing rule without a prompt. Moving the window to another workspace moves the rule there, but not an approval under **Arbetsytans appar**. Without a saved rule, these changes last for the session only.
 - The rule is not updated if the app has several linked windows or saving fails. The live change still applies, a message explains this and the earlier rule remains. After a move or an ended share, that rule is not used again until Reprise restarts or the user approves it again.

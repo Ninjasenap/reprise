@@ -195,6 +195,18 @@ public final class WindowGroup<Handle: AnyObject> {
         entries.first { $0.handle === handle }?.shares ?? []
     }
 
+    /// The user may bring back a window that Reprise minimized. A fresh read that shows it ends the
+    /// obligation to restore it. An uncertain window is never settled, since a hide may still land.
+    package func settleRestored(_ handle: Handle, read: (Handle) throws -> Bool) throws {
+        guard !switching else { throw Failure.busy }
+        guard let entry = entries.first(where: { $0.handle === handle }) else { throw Failure.invalidShare }
+        guard entry.state != .unowned else { return }
+        guard entry.state == .owned, try !read(handle) else { throw Failure.unconfirmedWrite }
+        // The read can block and reenter the group.
+        guard !switching, entry.state == .owned, entries.contains(where: { $0 === entry }) else { throw Failure.busy }
+        entry.state = .unowned
+    }
+
     /// Only the owner can change sharing, and only while the window has no outstanding
     /// Dock change. Ending a share also forgets its zone, and the last one forgets all zones.
     package func setShared(_ handle: Handle, with target: UUID, _ value: Bool, in owner: UUID) throws {

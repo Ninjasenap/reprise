@@ -82,6 +82,8 @@ final class Desktop {
     enum Problem: String, LocalizedError {
         case noWindow = "Välj först ett vanligt fönster i en annan app."
         case pinned = "Lossa fästet på fönstrets ursprungliga arbetsyta först."
+        case pinnedEverywhere = "Fönstret är fäst och visas redan på alla arbetsytor. Lossa fästet på fönstrets ursprungliga arbetsyta om du vill välja arbetsytor."
+        case notVisible = "Reprise kunde inte bekräfta att fönstret visas. Visa fönstret och försök igen. Hjälper det inte, byt arbetsyta och försök igen."
         case shared = "Sluta dela fönstret med andra arbetsytor först."
         case dedicated = "Fönstret är reserverat för en arbetsyta och kan inte delas."
         case consent = "Aktivera inlärning manuellt på arbetsytan."
@@ -287,6 +289,15 @@ final class Desktop {
         group.owner(of: canonical(window)) == nil && browser.needsProfileCheck(window)
     }
 
+    /// A first link and a further workspace both widen where an ordinary Edge window appears.
+    func needsBindingConsent(_ window: Window) -> Bool {
+        guard browser.needsProfileCheck(window) else { return false }
+        switch try? Self.linkAction(for: canonical(window), in: book.active, group: group) {
+        case .link, .join: return true
+        case .unlink, .leave, nil: return false
+        }
+    }
+
     /// Counts shared and isolated project windows. A window that cannot be read counts as present.
     func hasLinkedEdgeWindow(in project: UUID) -> Bool {
         group.members(in: project).contains { browser.isEdge($0) && !$0.closed }
@@ -297,9 +308,14 @@ final class Desktop {
         prune()
         let current = canonical(captured)
         guard current.stillFocused() else { throw Problem.noWindow }
-        if let owner = group.owner(of: current) {
-            guard owner == book.active else { throw Problem.wrongOwner }
-            guard !group.isPinned(current) else { throw Problem.pinned }
+        switch try Self.linkAction(for: current, in: book.active, group: group) {
+        case .link: break
+        case .join: return try joinSharing(current, allowProfileCheck: allowProfileCheck)
+        case .leave: return try leaveSharing(current)
+        case .unlink:
+            let owner = book.active
+            let shares = group.shares(of: current)
+            let shared = book.projects.filter { shares.contains($0.id) }.map(\.name)
             pendingLinks.cancel {
                 $0 === current || ($0.sameApplication(as: current) && group.owner(of: $0) == owner)
             }
@@ -307,7 +323,7 @@ final class Desktop {
             noteRemoval(of: current, from: owner)
             placements.remove { $0.same(as: current) }
             let removed = try forgetSavedLinks(of: current, owner: owner)
-            return "\(current.appName) har kopplats loss" + (removed ? " och den sparade kopplingen är borttagen" : "")
+            return Self.unlinkedMessage(app: current.appName, owner: active.name, shared: shared, removed: removed)
         }
         if let source = browser.sessionOwner(of: current), source != book.active { throw Problem.protectedProfile }
         if browser.needsProfileCheck(current) {
@@ -641,6 +657,8 @@ extension Desktop {
         let pinned: Bool
         /// Known without file access. Sharing performs the complete check again.
         let reserved: Bool
+
+        func includes(_ workspace: UUID) -> Bool { owner == workspace || workspaces.contains(workspace) }
     }
 
     /// Nil for a window without an explicit link. Reads only process-local state.
@@ -651,6 +669,113 @@ extension Desktop {
         for id in shares.union([owner]) { zones[id] = group.zone(of: window, in: id) }
         return Sharing(owner: owner, workspaces: shares, zones: zones, pinned: group.isPinned(window),
                        reserved: browser.sessionOwner(of: window) != nil)
+    }
+
+    /// What the link command means for a window in the active workspace.
+    enum LinkAction: Equatable {
+        case link, unlink
+        /// The window belongs to `owner`. The active workspace starts or stops showing it.
+        case join(owner: UUID), leave(owner: UUID)
+    }
+
+    static func linkAction<Handle: AnyObject>(
+        for handle: Handle, in active: UUID, group: WindowGroup<Handle>
+    ) throws -> LinkAction {
+        guard let owner = group.owner(of: handle) else { return .link }
+        guard !group.isPinned(handle) else { throw owner == active ? Problem.pinned : Problem.pinnedEverywhere }
+        if owner == active { return .unlink }
+        return group.isMember(handle, of: active) ? .leave(owner: owner) : .join(owner: owner)
+    }
+
+    /// Changes only the active workspace's own share and returns the unchanged owner. `minimized` must be
+    /// a fresh read that also covers a hidden app. `confirm` runs last, after every blocking read.
+    static func changeMembership<Handle: AnyObject>(
+        _ handle: Handle, joining: Bool, in active: UUID, group: WindowGroup<Handle>,
+        minimized: (Handle) throws -> Bool, confirm: () throws -> Void
+    ) throws -> UUID {
+        let action = try linkAction(for: handle, in: active, group: group)
+        let owner: UUID
+        switch action {
+        case .join(let id) where joining: owner = id
+        case .leave(let id) where !joining: owner = id
+        default: throw Problem.changed
+        }
+        do { try group.settleRestored(handle, read: minimized) } catch { throw Problem.notVisible }
+        try confirm()
+        guard try linkAction(for: handle, in: active, group: group) == action else { throw Problem.changed }
+        try group.setShared(handle, with: active, joining, in: owner)
+        return owner
+    }
+
+    private func changeMembership(_ window: Window, joining: Bool, visit: UUID, generation: UInt64) throws -> UUID {
+        try Self.changeMembership(window, joining: joining, in: book.active, group: group, minimized: {
+            // Read both. A window in a hidden app is not minimized, but it is not visible either.
+            let minimized = try $0.minimized()
+            return try $0.applicationHidden() || minimized
+        }, confirm: {
+            guard window.stillFocused() else { throw Problem.noWindow }
+            guard self.visit == visit, manualGeneration == generation else { throw Problem.changed }
+        })
+    }
+
+    private func joinSharing(_ window: Window, allowProfileCheck: Bool) throws -> String {
+        let start = (visit: visit, generation: manualGeneration)
+        if browser.needsProfileCheck(window) {
+            guard allowProfileCheck else { throw Problem.possibleProfile }
+            try confirmCatalogue()
+        }
+        try requireShareable(window)
+        let owner = try changeMembership(window, joining: true, visit: start.visit, generation: start.generation)
+        // A failed save throws its own text, which says that the change applies now.
+        let saved = try followSavedLink(of: window, from: owner) || pendingLinks.contains(window)
+        return Self.joinedMessage(app: window.appName, owner: workspaceName(owner) ?? "en annan arbetsyta",
+                                  here: active.name, saved: saved)
+    }
+
+    private func leaveSharing(_ window: Window) throws -> String {
+        let owner = try changeMembership(window, joining: false, visit: visit, generation: manualGeneration)
+        noteRemoval(of: window, from: owner)
+        placements.remove { $0.same(as: window) }
+        try followSavedLink(of: window, from: owner)
+        return Self.leftMessage(app: window.appName, owner: workspaceName(owner) ?? "en annan arbetsyta",
+                                here: active.name)
+    }
+
+    /// A menu row for a workspace that shows a shared window without owning it. Never starts sharing.
+    func endSharingHere(_ window: Window, from source: UUID) throws -> String {
+        guard source == book.active else { throw Problem.changed }
+        manualGeneration &+= 1
+        guard window.stillFocused() else { throw Problem.noWindow }
+        return try leaveSharing(window)
+    }
+
+    static func joinedMessage(app: String, owner: String, here: String, saved: Bool) -> String {
+        "\(app) är nu kopplat till både \(owner) och \(here). Det är samma fönster med samma innehåll och konto."
+            + (saved ? "" : " Delningen gäller tills Reprise avslutas.")
+    }
+
+    static func leftMessage(app: String, owner: String, here: String) -> String {
+        "\(app) är inte längre kopplat till \(here). Fönstret är fortfarande öppet och tillhör \(owner)."
+    }
+
+    static func unlinkedMessage(app: String, owner: String, shared: [String], removed: Bool) -> String {
+        let rule = removed ? " och den sparade kopplingen är borttagen" : ""
+        guard !shared.isEmpty else { return "\(app) har kopplats loss" + rule }
+        return "\(app) har kopplats loss från \(owner) och alla arbetsytor som delade fönstret: "
+            + shared.joined(separator: ", ") + (removed ? ". Den sparade kopplingen är borttagen." : ".")
+    }
+
+    /// Every blocking check before a window may appear in more workspaces.
+    private func requireShareable(_ window: Window) throws {
+        guard browser.sessionOwner(of: window) == nil else { throw Problem.protectedProfile }
+        // An ordinary Edge link may be old, so check the profile again before widening access.
+        if browser.needsProfileCheck(window) {
+            guard browser.permitsOrdinaryBinding(window, projects: book.projects.map(\.id))
+            else { throw Problem.possibleProfile }
+        }
+        guard !book.projects.contains(where: {
+            $0.options.resources.document.map(window.represents) == true
+        }) else { throw Problem.dedicated }
     }
 
     private func requireSharingOwner(_ window: Window, source: UUID, target: UUID) throws {
@@ -672,17 +797,7 @@ extension Desktop {
         let start = (visit: visit, generation: manualGeneration)
         try requireSharingOwner(window, source: source, target: target)
         guard source != target else { throw Problem.changed }
-        if enabled {
-            guard browser.sessionOwner(of: window) == nil else { throw Problem.protectedProfile }
-            // An ordinary Edge link may be old, so check the profile again before widening access.
-            if browser.needsProfileCheck(window) {
-                guard browser.permitsOrdinaryBinding(window, projects: book.projects.map(\.id))
-                else { throw Problem.possibleProfile }
-            }
-            guard !book.projects.contains(where: {
-                $0.options.resources.document.map(window.represents) == true
-            }) else { throw Problem.dedicated }
-        }
+        if enabled { try requireShareable(window) }
         try confirmSharing(window, source: source, target: target,
                            visit: start.visit, generation: start.generation)
         try group.setShared(window, with: target, enabled, in: source)
@@ -803,22 +918,17 @@ extension Desktop {
     }
 
     /// The live change has already succeeded. Without a saved rule there is nothing to update; a
-    /// pending save reads the current state when it commits.
-    private func followSavedLink(of window: Window, from source: UUID) throws {
+    /// pending save reads the current state when it commits. Returns whether a rule now matches.
+    @discardableResult
+    private func followSavedLink(of window: Window, from source: UUID) throws -> Bool {
         guard let live = sharing(for: window), !live.pinned,
-              let id = process(of: window)?.bundleIdentifier, ResumePolicy.allows(id) else { return }
-        do {
-            guard try autoLink.rule(for: id, owner: source) != nil else { return }
-            // The rule describes one window. Do not guess which of several linked windows it means.
-            guard !group.all.contains(where: { $0 !== window && $0.sameApplication(as: window) && !$0.closed })
-            else { throw AutoLinkFailure.severalWindows }
-            guard try autoLink.follow(id, from: source, to: live.owner,
-                                      live: .init(shares: live.workspaces, zones: live.zones))
-            else { throw AutoLinkFailure.notUpdated }
-        } catch let failure as AutoLinkFailure {
-            throw failure
-        } catch { throw AutoLinkFailure.notUpdated }
+              let id = process(of: window)?.bundleIdentifier, ResumePolicy.allows(id) else { return false }
+        guard try autoLink.followLive(
+            id, from: source, to: live.owner, live: .init(shares: live.workspaces, zones: live.zones),
+            several: { group.all.contains { $0 !== window && $0.sameApplication(as: window) && !$0.closed } }
+        ) else { return false }
         allowRestoring(id, in: live.owner)
+        return true
     }
 
     /// Checks the window now, while it is focused. The signature check runs off the main thread, so the

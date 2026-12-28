@@ -40,17 +40,30 @@ This does not replace Command + Tab, which still shows every app.
 
 ## Sharing a window
 
-Focus a linked window and choose workspaces under **Dela mellan arbetsytor**. This shows the same window in each of them, including its content, account and unsaved changes. It does not create a separate session.
+Focus a window that belongs to another workspace and use Hyper + W or **Koppla eller lossa fönster**. The active workspace then shows it too. You can also focus a linked window in the workspace that owns it and choose workspaces under **Dela mellan arbetsytor**. Both show the same window in each workspace, including its content, account and unsaved changes. They do not create a separate session.
+
+What the link command does depends on where the window belongs:
+
+| Window | Result |
+| --- | --- |
+| Not linked | Linked to the active workspace, which becomes its owner. |
+| Owned by another workspace | Also shown here. The owner stays the same and no extra dialog appears, except for Edge. |
+| Already shown here by another owner | No longer linked here. The owner, other workspaces and the open window stay. |
+| Owned by the active workspace | Unlinked. A shared window then leaves every workspace, and the notice names them. |
+
+An ordinary Edge window asks for consent and a profile lock check before it appears in a further workspace. If Reprise minimized the window and you brought it back from the Dock, Reprise first confirms that it is visible. A hidden window, or one whose state is unclear, is refused.
+
+In a workspace that shows the window without owning it, **Dela mellan arbetsytor** only offers to stop sharing there. Other workspaces and zones are changed in the owner's workspace.
 
 Each workspace can have its own zone for the window under **Zon på** followed by the workspace name. Reprise uses it at the next switch if the display and layout still match. Otherwise the window keeps its position. Sharing lasts until Reprise quits, unless it is part of a [saved link](#saved-window-links).
 
-Pinned windows, the project's dedicated Edge window and documents saved as a workspace resource cannot be shared.
+A pinned window already appears on every workspace. Pinned windows, the project's dedicated Edge window and documents saved as a workspace resource cannot be shared.
 
 ## Saved window links
 
 Linking a window with Hyper + W or **Koppla eller lossa fönster** also saves the link when the app is eligible and has one unambiguous window. There is no extra prompt. Saving a link does not allow Reprise to open the app. Other links last until Reprise quits.
 
-Unlinking the same way deletes the app's saved link for that workspace. It also withdraws that workspace's choice to open the app under **Arbetsytans appar**. Other workspaces keep theirs. Closing the window or app, or quitting Reprise, keeps the saved link.
+Unlinking the same way in the workspace that owns the window deletes the app's saved link for that workspace. It also withdraws that workspace's choice to open the app under **Arbetsytans appar**. Other workspaces keep theirs. Closing the window or app, or quitting Reprise, keeps the saved link.
 
 Once a link is saved, changes to sharing and zones update it automatically. Moving the window to another workspace moves the saved link too.
 

@@ -91,7 +91,9 @@ extension AppDelegate {
         }
         binding.isEnabled = front != nil
         binding.toolTip = "En vanlig signerad app med ett enda tydligt fönster sparas när du kopplar det. "
-            + "Lossar du fönstret glöms kopplingen och valet att öppna appen på den här arbetsytan."
+            + "Hör fönstret till en annan arbetsyta visas samma fönster även här. Gör om valet för att sluta visa det här. "
+            + "Lossar du fönstret på arbetsytan det hör till försvinner det från alla, och kopplingen och valet att "
+            + "öppna appen där glöms."
         let local = submenu("Fönster här", in: menu)
         if windows.isEmpty { add("Inga kopplade fönster", to: local) { _ in }.isEnabled = false }
         for window in windows {

@@ -5,6 +5,7 @@ import RepriseMac
 
 enum ProfileBindingFailure: String, LocalizedError {
     case notEdge = "Välj först ett vanligt Edge-fönster och öppna menyn igen."
+    case elsewhere = "Fönstret hör till en annan arbetsyta. Koppla det hit med Koppla eller lossa fönster först."
 
     var errorDescription: String? { rawValue }
 }
@@ -14,9 +15,10 @@ enum ProfileBindingTarget: Equatable {
     case unlinked, linked
 
     /// Process-local values only. Profile locks are checked after the user confirms.
-    static func assess(owner: UUID?, active: UUID, session: UUID?, ordinaryEdge: Bool) throws -> Self {
+    /// `member` is true if the active workspace owns the window or shares it.
+    static func assess(owner: UUID?, member: Bool, session: UUID?, ordinaryEdge: Bool) throws -> Self {
         guard session == nil else { throw Desktop.Problem.protectedProfile }
-        if let owner, owner != active { throw Desktop.Problem.wrongOwner }
+        guard owner == nil || member else { throw ProfileBindingFailure.elsewhere }
         guard ordinaryEdge else { throw ProfileBindingFailure.notEdge }
         return owner == nil ? .unlinked : .linked
     }
@@ -34,17 +36,19 @@ final class ProfileBindingLog<Handle: AnyObject> {
     private var entries: [Entry] = []
 
     func record(_ handle: Handle, workspace: UUID, profile: ProfileBook.Profile) {
-        entries.removeAll { $0.handle == nil || $0.handle === handle }
+        entries.removeAll { $0.handle == nil || ($0.handle === handle && $0.workspace == workspace) }
         entries.append(Entry(handle: handle, workspace: workspace, profile: profile))
     }
 
     /// Drops every entry whose window link or profile mapping no longer matches the confirmation.
-    func confirmed(for handle: Handle, in book: ProfileBook, owner: (Handle) -> UUID?) -> ProfileBook.Profile? {
+    /// A shared window is confirmed separately in each workspace, since each has its own mapping.
+    func confirmed(for handle: Handle, workspace: UUID, in book: ProfileBook,
+                   isMember: (Handle, UUID) -> Bool) -> ProfileBook.Profile? {
         entries.removeAll { entry in
             guard let known = entry.handle else { return true }
-            return owner(known) != entry.workspace || book.profile(for: entry.workspace) != entry.profile
+            return !isMember(known, entry.workspace) || book.profile(for: entry.workspace) != entry.profile
         }
-        return entries.first { $0.handle === handle }?.profile
+        return entries.first { $0.handle === handle && $0.workspace == workspace }?.profile
     }
 }
 
@@ -108,16 +112,17 @@ extension AppDelegate {
     }
 
     private func confirmedProfile(for window: ManagedWindow, in book: ProfileBook) -> ProfileBook.Profile? {
-        profileBindingLog.confirmed(for: window, in: book) { known in
-            known.applicationEnded ? nil : self.desktop.sharing(for: known)?.owner
+        profileBindingLog.confirmed(for: window, workspace: desktop.active.id, in: book) { known, workspace in
+            !known.applicationEnded && self.desktop.sharing(for: known)?.includes(workspace) == true
         }
     }
 
     private func profileBindingTarget(_ window: ManagedWindow) throws -> ProfileBindingTarget {
-        let owner = desktop.sharing(for: window)?.owner
+        let state = desktop.sharing(for: window)
+        let owner = state?.owner
         // needsProfileReview also rejects a second handle for a window that is already linked.
         let ordinary = owner == nil ? desktop.needsProfileReview(window) : desktop.browser.needsProfileCheck(window)
-        return try .assess(owner: owner, active: desktop.active.id,
+        return try .assess(owner: owner, member: state?.includes(desktop.active.id) == true,
                            session: desktop.browser.sessionOwner(of: window), ordinaryEdge: ordinary)
     }
 
@@ -170,7 +175,7 @@ extension AppDelegate {
                     result = ""
                 }
                 // Record only the exact handle that Desktop now holds.
-                guard self.desktop.sharing(for: window)?.owner == workspace.id else { throw Desktop.Problem.changed }
+                guard self.desktop.sharing(for: window)?.includes(workspace.id) == true else { throw Desktop.Problem.changed }
                 self.profileBindingLog.record(window, workspace: workspace.id, profile: profile)
                 self.inform("Du bekräftade \(profile.label) (\(profile.directory.name))." + result)
             }

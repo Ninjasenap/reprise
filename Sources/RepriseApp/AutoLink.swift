@@ -85,6 +85,21 @@ struct AutoLink {
         return true
     }
 
+    /// After a live change that has already succeeded. Returns false without a rule. Every failure says
+    /// that the change applies now, so the caller must not undo it.
+    func followLive(_ bundleID: String, from source: UUID, to owner: UUID, live: RestoreRules.Plan,
+                    several: () -> Bool) throws -> Bool {
+        do {
+            guard try rule(for: bundleID, owner: source) != nil else { return false }
+            // The rule describes one window. Do not guess which of several linked windows it means.
+            guard !several() else { throw AutoLinkFailure.severalWindows }
+            guard try follow(bundleID, from: source, to: owner, live: live) else { throw AutoLinkFailure.notUpdated }
+            return true
+        } catch let failure as AutoLinkFailure {
+            throw failure
+        } catch { throw AutoLinkFailure.notUpdated }
+    }
+
     /// Only for an explicit unlink, never when a window closes or Reprise quits.
     @discardableResult
     func remove(_ bundleID: String, owner: UUID) throws -> Bool {
@@ -114,6 +129,8 @@ final class AutoLinkPending<Handle: AnyObject> {
         entries[ObjectIdentifier(handle)] = (handle, token)
         return token
     }
+
+    func contains(_ handle: Handle) -> Bool { entries[ObjectIdentifier(handle)] != nil }
 
     /// A rule covers a whole app, so an unlink also cancels saves for the app's other windows.
     func cancel(where matches: (Handle) -> Bool) {

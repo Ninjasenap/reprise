@@ -104,6 +104,9 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 **SHARE-02 Selected sharing.** If independence is unavailable, offer to share one exact window among projects the user selects. Never default to all projects.
 
 - Share one window between Alfa and Beta, but not a third project, `Gamma`. It must be absent from Gamma's switcher and layout.
+- Linking the window with the shortcut or menu in Beta shares it with Beta, without an error or an extra dialog, and names both projects. Repeating it ends only Beta's share. In Alfa it unlinks the window everywhere and names the projects affected.
+- Repeat after Alfa's window was minimized by a switch and brought back from the Dock in Beta. A hidden or uncertain window must be refused.
+- A pinned window, a dedicated Edge window and a project's saved document are refused with a reason. An ordinary Edge window still requires consent and a profile check.
 - State that content, account and unsaved edits are shared. Never offer sharing where the project requires isolation.
 
 **SHARE-03 Zone per project.** A shared window remembers a separate zone for each project and display. Move it only after rechecking its identity.

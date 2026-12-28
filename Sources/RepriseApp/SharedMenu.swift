@@ -21,7 +21,18 @@ extension AppDelegate {
         let projects = desktop.book.projects
         guard state.owner == source else {
             let owner = projects.first { $0.id == state.owner }?.name ?? "en annan arbetsyta"
-            note("Hör till " + owner + ". Ändra delningen där.")
+            guard !state.pinned else { note("Fäst på alla arbetsytor från " + owner); return }
+            guard state.workspaces.contains(source) else {
+                note("Hör till " + owner + ". Välj Koppla eller lossa fönster för att visa det här också.")
+                return
+            }
+            let here = desktop.active.name
+            let row = add("Sluta dela med " + here, to: sharing) { owner in
+                owner.drag.cancel()
+                owner.inform(try owner.desktop.endSharingHere(front, from: source))
+            }
+            row.toolTip = front.appName + " · Fönstret lämnas öppet och finns kvar på övriga arbetsytor."
+            note("Hör till " + owner + ". Övriga arbetsytor och zoner ändras där.")
             return
         }
         guard !state.pinned else { note("Lossa fästet för att välja arbetsytor"); return }

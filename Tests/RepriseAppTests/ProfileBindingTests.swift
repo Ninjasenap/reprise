@@ -20,18 +20,20 @@ struct ProfileBindingTests {
     }
 
     @Test func onlyOrdinaryEdgeInTheActiveWorkspaceIsAccepted() throws {
-        #expect(try ProfileBindingTarget.assess(owner: nil, active: home, session: nil, ordinaryEdge: true) == .unlinked)
-        #expect(try ProfileBindingTarget.assess(owner: home, active: home, session: nil, ordinaryEdge: true) == .linked)
-        #expect(throws: Desktop.Problem.wrongOwner) {
-            try ProfileBindingTarget.assess(owner: other, active: home, session: nil, ordinaryEdge: true)
+        #expect(try ProfileBindingTarget.assess(owner: nil, member: false, session: nil, ordinaryEdge: true) == .unlinked)
+        #expect(try ProfileBindingTarget.assess(owner: home, member: true, session: nil, ordinaryEdge: true) == .linked)
+        // Shared with the active workspace by another owner.
+        #expect(try ProfileBindingTarget.assess(owner: other, member: true, session: nil, ordinaryEdge: true) == .linked)
+        #expect(throws: ProfileBindingFailure.elsewhere) {
+            try ProfileBindingTarget.assess(owner: other, member: false, session: nil, ordinaryEdge: true)
         }
         #expect(throws: ProfileBindingFailure.notEdge) {
-            try ProfileBindingTarget.assess(owner: nil, active: home, session: nil, ordinaryEdge: false)
+            try ProfileBindingTarget.assess(owner: nil, member: false, session: nil, ordinaryEdge: false)
         }
         // A dedicated browser is refused even in its own workspace.
         for session in [home, other] {
             #expect(throws: Desktop.Problem.protectedProfile) {
-                try ProfileBindingTarget.assess(owner: home, active: home, session: session, ordinaryEdge: false)
+                try ProfileBindingTarget.assess(owner: home, member: true, session: session, ordinaryEdge: false)
             }
         }
     }
@@ -41,8 +43,8 @@ struct ProfileBindingTests {
         let log = ProfileBindingLog<Handle>()
         let window = Handle(), sibling = Handle()
         log.record(window, workspace: home, profile: profile)
-        #expect(log.confirmed(for: sibling, in: book) { _ in home } == nil)
-        #expect(log.confirmed(for: window, in: book) { _ in home } == profile)
+        #expect(log.confirmed(for: sibling, workspace: home, in: book) { home == $1 } == nil)
+        #expect(log.confirmed(for: window, workspace: home, in: book) { home == $1 } == profile)
     }
 
     @Test func lostOrMovedLinkDropsTheConfirmationForGood() throws {
@@ -51,9 +53,25 @@ struct ProfileBindingTests {
             let log = ProfileBindingLog<Handle>()
             let window = Handle()
             log.record(window, workspace: home, profile: profile)
-            #expect(log.confirmed(for: window, in: book) { _ in owner } == nil)
-            #expect(log.confirmed(for: window, in: book) { _ in home } == nil)
+            #expect(log.confirmed(for: window, workspace: home, in: book) { owner == $1 } == nil)
+            #expect(log.confirmed(for: window, workspace: home, in: book) { home == $1 } == nil)
         }
+    }
+
+    @Test func aSharedWindowIsConfirmedPerWorkspace() throws {
+        var (book, profile) = try linkedBook(home)
+        let second = try book.add(label: "Privat", directory: "Default")
+        try book.link(other, to: second.id)
+        let log = ProfileBindingLog<Handle>()
+        let window = Handle()
+        log.record(window, workspace: home, profile: profile)
+        #expect(log.confirmed(for: window, workspace: other, in: book) { _, _ in true } == nil)
+        log.record(window, workspace: other, profile: second)
+        #expect(log.confirmed(for: window, workspace: home, in: book) { _, _ in true } == profile)
+        #expect(log.confirmed(for: window, workspace: other, in: book) { _, _ in true } == second)
+        // Ending one share drops only that confirmation.
+        #expect(log.confirmed(for: window, workspace: other, in: book) { $1 == home } == nil)
+        #expect(log.confirmed(for: window, workspace: home, in: book) { $1 == home } == profile)
     }
 
     @Test func changedMappingDropsTheConfirmation() throws {
@@ -70,8 +88,8 @@ struct ProfileBindingTests {
             let log = ProfileBindingLog<Handle>()
             let window = Handle()
             log.record(window, workspace: home, profile: profile)
-            #expect(log.confirmed(for: window, in: book) { _ in home } == nil)
-            #expect(log.confirmed(for: window, in: original) { _ in home } == nil)
+            #expect(log.confirmed(for: window, workspace: home, in: book) { home == $1 } == nil)
+            #expect(log.confirmed(for: window, workspace: home, in: original) { home == $1 } == nil)
         }
     }
 
