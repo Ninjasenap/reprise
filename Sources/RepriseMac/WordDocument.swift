@@ -81,6 +81,9 @@ package enum WordDocument {
         fileprivate let app: NSRunningApplication
         fileprivate let process: ProcessState
         fileprivate let observation: Observation<ManagedWindow>
+
+        /// Recheck the retained inode immediately before the local save.
+        package func validateFile() throws { try file.validate() }
     }
 
     /// Finds an already open document. Never launches Word or opens the file.
@@ -92,6 +95,57 @@ package enum WordDocument {
         let observation = try await recover(file: file, app: app, process: process,
                                             after: nil, stillCurrent: stillCurrent)
         return Review(file: file, app: app, process: process, observation: observation)
+    }
+
+    /// Call only after explicit permission. The link is read once the original window's
+    /// process is verified, and recovery must then find that same window and executable.
+    package static func reviewLinked(_ window: ManagedWindow,
+                                     stillCurrent: @MainActor () -> Bool) async throws -> (file: URL, review: Review) {
+        try requireScope(stillCurrent: stillCurrent, trusted: { ManagedWindow.trusted })
+        guard let app = try soleApplication(), window.belongs(to: app) else { throw Failure.identity }
+        guard !app.isHidden else { throw Failure.notVisible }
+        let process = processState(of: app)
+        let (file, original) = try await inspectLinked(window, stillCurrent: stillCurrent,
+                                                       trusted: { ManagedWindow.trusted }, validate: {
+            try requireProcess(process, of: app)
+            guard window.belongs(to: app) else { throw Failure.identity }
+        }, stamp: {
+            try ExecutableStamp(binary)
+        }, verify: {
+            try await verifySignature(process.pid)
+        }, address: { try window.linkedWordAddress(stillCurrent: stillCurrent) })
+        let observation = try await recover(file: file, app: app, process: process,
+                                            after: original, stillCurrent: stillCurrent)
+        return (file.url, Review(file: file, app: app, process: process, observation: observation))
+    }
+
+    /// Pin the file only after revalidating the signed address lookup. Pass the original
+    /// handle and executable stamp to the independent visible-window lookup.
+    static func inspectLinked<Handle>(_ window: Handle, stillCurrent: @MainActor () -> Bool,
+                                      trusted: @MainActor () -> Bool, validate: () throws -> Void,
+                                      stamp: () throws -> ExecutableStamp, verify: () async throws -> Void,
+                                      address: () throws -> URL) async throws -> (LocalFile, Observation<Handle>) {
+        let link: Observation<URL> = try await inspect(
+            after: nil, stillCurrent: stillCurrent, trusted: trusted, validate: validate,
+            stamp: stamp, verify: verify, lookup: {
+                try requireScope(stillCurrent: stillCurrent, trusted: trusted)
+                do { return try address() } catch {
+                    try requireScope(stillCurrent: stillCurrent, trusted: trusted)
+                    throw Failure.notUnique
+                }
+            }, same: { $0 == $1 })
+        try requireScope(stillCurrent: stillCurrent, trusted: trusted)
+        let reported = link.handle
+        guard reported.baseURL == nil, ManagedWindow.parseWordAddress(reported.absoluteString) != nil
+        else { throw Failure.file }
+        let storage = URL(fileURLWithPath: reported.path, isDirectory: false)
+        let file = try LocalFile(storage)
+        if !reported.absoluteString.utf8.elementsEqual(storage.absoluteString.utf8) {
+            guard sameRecoveryFile(reported, storage) else { throw Failure.file }
+            try file.validate()
+        }
+        try requireScope(stillCurrent: stillCurrent, trusted: trusted)
+        return (file, Observation(executable: link.executable, handle: window))
     }
 
     /// Repeats every check and requires the file, process, executable and window that were reviewed.
@@ -135,19 +189,12 @@ package enum WordDocument {
 
         return try await inspect(after: previous, stillCurrent: stillCurrent, trusted: { ManagedWindow.trusted },
                                  validate: {
-            try processState(of: app).require(process)
-            guard try soleApplication()?.isEqual(app) == true,
-                  let running = NSRunningApplication(processIdentifier: pid),
-                  running.isEqual(app) else { throw Failure.identity }
-            try processState(of: running).require(process)
+            try requireProcess(process, of: app)
             try file.validate()
         }, stamp: {
             try ExecutableStamp(binary)
         }, verify: {
-            try await Task.detached(priority: .userInitiated) {
-                try verifyInstallation()
-                try verifyRunning(pid)
-            }.value
+            try await verifySignature(pid)
         }, lookup: {
             do {
                 let window: ManagedWindow?
@@ -161,6 +208,21 @@ package enum WordDocument {
                 return window
             } catch { throw Failure.notUnique }
         }, same: { $0.same(as: $1) })
+    }
+
+    private static func requireProcess(_ process: ProcessState, of app: NSRunningApplication) throws {
+        try processState(of: app).require(process)
+        guard try soleApplication()?.isEqual(app) == true,
+              let running = NSRunningApplication(processIdentifier: process.pid),
+              running.isEqual(app) else { throw Failure.identity }
+        try processState(of: running).require(process)
+    }
+
+    private static func verifySignature(_ pid: pid_t) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            try verifyInstallation()
+            try verifyRunning(pid)
+        }.value
     }
 
     private static func processState(of app: NSRunningApplication) -> ProcessState {

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import RepriseCore
 
 /// An exact, live window selected by the user. Never reacquire a lost window by title or frame.
 @MainActor
@@ -7,6 +8,8 @@ public final class ManagedWindow {
     public static var trusted: Bool { AXIsProcessTrusted() }
 
     public let appName: String
+    /// Menu disclosure only. A bundle identifier proves neither signature nor ownership.
+    package let isWordCandidate: Bool
     /// Opaque for the lifetime of this exact handle. Never persist an AX object or a window title.
     package let roleID = UUID()
     private let app: NSRunningApplication
@@ -32,6 +35,7 @@ public final class ManagedWindow {
         self.launched = launched
         self.element = element
         appName = Self.displayName(app.localizedName)
+        isWordCandidate = app.bundleIdentifier == "com.microsoft.Word"
     }
 
     nonisolated static func displayName(_ name: String?) -> String {
@@ -111,6 +115,60 @@ public final class ManagedWindow {
     package func represents(document: URL) -> Bool {
         guard alive, let raw = try? Self.read(kAXDocumentAttribute, from: element) as? String else { return false }
         return Self.documentMatches(raw, document) && sameProcess
+    }
+
+    /// The caller must obtain consent and verify this exact signed process first.
+    /// WordDocument must still pin the file and confirm a unique match to this handle.
+    func linkedWordAddress(stillCurrent: @MainActor () -> Bool) throws -> URL {
+        try Self.readWordAddress(verify: {
+            try verifyWordWindow()
+            guard stillCurrent() else { throw Failure.unavailable }
+        }, read: { try Self.read($0, from: element) })
+    }
+
+    private func verifyWordWindow() throws {
+        guard isWordCandidate, fixture == nil else { throw Failure.unsupported }
+        try verifyWindowOwner()
+        guard !app.isHidden, try !applicationHidden() else { throw Failure.unavailable }
+        try DragFocus.requireVisible(
+            verify: verifyWindowOwner, copy: copyVisibility,
+            legacy: { try Self.read($0, from: element) }, observe: { _ in }
+        )
+    }
+
+    static func readWordAddress(
+        verify: () throws -> Void, read: (String) throws -> CFTypeRef
+    ) throws -> URL {
+        try Task.checkCancellation()
+        try verify()
+        try Task.checkCancellation()
+        let reply = Result { try read(kAXDocumentAttribute) }
+        try verify()
+        try Task.checkCancellation()
+        guard let value = try? reply.get(), CFGetTypeID(value) == CFStringGetTypeID(),
+              let raw = value as? String, let address = parseWordAddress(raw) else { throw Failure.unsupported }
+        return address
+    }
+
+    /// Keep the spelling Word reported until both spellings can be checked against the file.
+    nonisolated static func parseWordAddress(_ raw: String) -> URL? {
+        guard raw.utf8.count <= 4_096, raw.hasPrefix("file:///"),
+              let path = raw.dropFirst("file://".count).removingPercentEncoding,
+              path.rangeOfCharacter(from: CharacterSet(charactersIn: "%?#:\\").union(.controlCharacters)) == nil,
+              !path.unicodeScalars.contains(where: {
+                  $0.properties.isDefaultIgnorableCodePoint || $0 == "\u{FFFD}"
+              }) else { return nil }
+        // A combining mark can join a slash into one Character and hide a preceding "..".
+        let parts = path.unicodeScalars.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        guard let root = parts.first, ![".file", ".vol", "net", "network"].contains(String(root).lowercased()),
+              !parts.contains(where: { ["", ".", ".."].contains(String($0)) }) else { return nil }
+        guard isCanonicalFileURL(raw, path: path),
+              let reported = URL(string: raw, encodingInvalidCharacters: false),
+              reported.absoluteString.utf8.elementsEqual(raw.utf8) else { return nil }
+        let storage = URL(fileURLWithPath: path, isDirectory: false)
+        guard documentMatches(raw, storage),
+              (try? ProjectResources(tabs: [], chat: nil, document: storage)) != nil else { return nil }
+        return reported
     }
 
     /// Snapshot all handles, including windows that do not yet expose a document URL.

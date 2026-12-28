@@ -270,6 +270,12 @@ final class Desktop {
         return (current, group.isPinned(current))
     }
 
+    /// Metadata only. File lookup is separately approved and signature-checked.
+    func canRememberWord(_ window: Window) -> Bool {
+        window.isWordCandidate && !window.applicationEnded && group.unowned(window)
+            && pinCandidate(for: window)?.pinned == false
+    }
+
     func togglePin(_ window: Window) throws -> String {
         manualGeneration &+= 1
         guard group.owner(of: window) == book.active else { throw Problem.wrongOwner }

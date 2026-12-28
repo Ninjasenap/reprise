@@ -133,6 +133,20 @@ extension AppDelegate {
         add("Nytt Word-dokument…", to: menu) { try $0.newDocument() }
             .isEnabled = !opening && ManagedWindow.trusted
         add("Projektets resurser…", to: menu) { try $0.editResources() }.isEnabled = !opening
+        if let front, front.isWordCandidate {
+            let manual = desktop.manualGeneration
+            let display = displayGeneration
+            let remember = add("Kom ihåg öppet Word-dokument…", to: menu) { owner in
+                guard owner.desktop.manualGeneration == manual, owner.displayGeneration == display else {
+                    throw Desktop.Problem.changed
+                }
+                try owner.rememberLinkedWord(front)
+            }
+            remember.isEnabled = ManagedWindow.trusted && desktop.canRememberWord(front)
+            remember.toolTip = remember.isEnabled
+                ? "Granska sökvägen och spara den i den aktiva arbetsytan."
+                : "Koppla först Word-fönstret till den aktiva arbetsytan. Fönstret får inte vara fäst."
+        }
         let relink = add("Återkoppla öppet Word-dokument…", to: menu) { $0.reviewOpenDocument() }
         relink.isEnabled = !opening && ManagedWindow.trusted && desktop.active.options.resources.document != nil
         relink.toolTip = "Välj först ett dokument under Projektets resurser. Word och dokumentet måste vara öppna."

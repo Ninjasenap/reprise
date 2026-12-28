@@ -116,4 +116,50 @@ struct ResourceOpeningTests {
         await opening.waitForCurrent()
         expectIdle(opening)
     }
+
+    @Test func followUpSeesAnIdleSlotAndCanStartNewWork() async throws {
+        let opening = ResourceOpening()
+        let next = Gate()
+        var after = 0
+        let admitted = opening.startWithFollowUp {
+            #expect(opening.id != nil)
+            return {
+                self.expectIdle(opening)
+                after += 1
+                let successor = opening.start { next.open() }
+                #expect(successor)
+            }
+        }
+        try #require(admitted)
+        let first = try #require(opening.id)
+        await opening.waitForCurrent()
+        #expect(after == 1)
+        #expect(!opening.cancel(first))
+        await opening.waitForCurrent()
+        #expect(next.isOpen)
+        expectIdle(opening)
+    }
+
+    @Test func cancellationDropsFollowUpEvenIfTheLookupIgnoresIt() async throws {
+        let opening = ResourceOpening()
+        let started = Gate()
+        let release = Gate()
+        let after = Gate()
+        defer { release.open() }
+        let admitted = opening.startWithFollowUp {
+            started.open()
+            await release.wait()
+            return { after.open() }
+        }
+        try #require(admitted)
+        await started.wait()
+        let id = try #require(opening.id)
+        #expect(opening.cancel(id))
+        let rejected = opening.startWithFollowUp { after.open(); return nil }
+        #expect(!rejected)
+        release.open()
+        await opening.waitForCurrent()
+        expectIdle(opening)
+        #expect(!after.isOpen)
+    }
 }
