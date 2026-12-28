@@ -15,7 +15,8 @@ extension AppDelegate {
         get {
             if let known = objc_getAssociatedObject(self, &profileControllerKey) as? ProfileController { return known }
             let directory = URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
-            let created = ProfileController(store: ProfileStore(directory: directory), launcher: .live)
+            let created = ProfileController(store: ProfileStore(directory: directory), launcher: .live,
+                                            access: EdgeFolderAccess(defaults: .standard))
             self.profileController = created
             return created
         }
@@ -40,6 +41,10 @@ extension AppDelegate {
         }
         section.addItem(.separator())
 
+        if profileController.access.blocked {
+            add("macOS hindrar läsning av Edges mapp…", to: section) { $0.explainEdgeFolderBlocked() }
+                .isEnabled = ready
+        }
         let open = add("Öppna nytt Edge-fönster", to: section) { owner in
             guard let linked else { throw ProfileBook.Failure.missing }
             try owner.openProfile(linked, expected: book)
@@ -54,6 +59,10 @@ extension AppDelegate {
                                    message: "När du själv byter till arbetsytan öppnas ett nytt fönster i profilen, men bara om Edge är helt stängt. Även projektens separata Edge-fönster räknas som öppna.\n\n" + Self.profileSharingNotice,
                                    button: "Aktivera", cancel: true) != nil else { return }
             }
+            if !reopens, let linked {
+                guard try owner.readingEdgeFolder({ try owner.profileController.check(linked.directory) }) != nil
+                else { return }
+            }
             try owner.editProfiles(book, workspace: workspace.id) { try $0.setReopen(!reopens, for: workspace.id) }
             owner.inform(reopens ? "Edge öppnas inte längre vid byte." : "Edge öppnas vid byte hit om Edge är stängt.")
         }
@@ -66,6 +75,10 @@ extension AppDelegate {
                 guard owner.prompt("Öppna Edge vid byte till \(workspace.name), även när Edge är igång?",
                                    message: Self.alongsideMessage + "\n\n" + Self.profileSharingNotice,
                                    button: "Aktivera", cancel: true) != nil else { return }
+            }
+            if !opens, let linked {
+                guard try owner.readingEdgeFolder({ try owner.profileController.check(linked.directory) }) != nil
+                else { return }
             }
             try owner.editProfiles(book, workspace: workspace.id) { try $0.setAlongside(!opens, for: workspace.id) }
             owner.inform(opens ? "Edge öppnas inte längre vid byte när Edge är igång."
@@ -153,6 +166,14 @@ extension AppDelegate {
                     && controller?.alongside(workspace, isolated: isolated) == .allowed
             }
         }
+        // The first access makes macOS ask, which must never happen as a side effect of a switch.
+        let access = profileController.access
+        guard !access.needsExplanation else {
+            if mode == .explicit || !profileController.edgeRunning, access.shouldNotice() {
+                inform(Self.edgeFolderUnasked)
+            }
+            return
+        }
         profileController.launch(profile.directory, mode: mode, workspace: workspace, isolated: isolated,
                                  stillCurrent: current) { [weak self] result in
             switch result {
@@ -166,12 +187,15 @@ extension AppDelegate {
     private func openProfile(_ profile: ProfileBook.Profile, expected book: ProfileBook) throws {
         guard !opening, !modal else { throw Desktop.Problem.changed }
         guard try profileController.load() == book else { throw ProfileStore.Failure.changed }
+        guard prepareEdgeFolder() else { return }
         profileController.launch(profile.directory, mode: .explicit, workspace: desktop.active.id,
                                  isolated: desktop.browser.isolatedProcesses,
                                  stillCurrent: profileScope(desktop.active.id)) { [weak self] result in
             switch result {
             case .success: self?.informProfileRequested(profile)
-            case .failure(let error): self?.perform { throw error }
+            case .failure(let error):
+                if error as? ProfileLauncher.Failure == .blocked { self?.explainEdgeFolderBlocked() }
+                else { self?.perform { throw error } }
             }
         }
     }

@@ -38,7 +38,7 @@ extension AppDelegate {
     /// Scans once, after the user has chosen the menu item. Nothing is saved before the last approval.
     func pickProfile(_ book: ProfileBook, workspace: ProjectBook.Project) throws {
         try withDialogSequence {
-            let found = try ProfilePicker.scan()
+            guard let found = try readingEdgeFolder({ try ProfilePicker.scan() }) else { return }
             guard !found.isEmpty else { throw ProfilePicker.Failure.empty }
             let choices = ProfileChoice.choices(found, book: book,
                                                 workspaces: desktop.book.projects.map { (id: $0.id, name: $0.name) },

@@ -12,10 +12,12 @@ final class ProfileController {
     /// The Edge processes that were running when each workspace last had a window requested.
     private var requested: [UUID: Set<ProfileLauncher.Running>] = [:]
     private var noticed: Set<UUID> = []
+    let access: EdgeFolderAccess
 
     /// Create during startup, since `atStart` is recorded here.
-    init(store: ProfileStore, launcher: ProfileLauncher) {
+    init(store: ProfileStore, launcher: ProfileLauncher, access: EdgeFolderAccess = EdgeFolderAccess()) {
         self.store = store
+        self.access = access
         self.launcher = launcher
         atStart = launcher.running()
     }
@@ -41,6 +43,11 @@ final class ProfileController {
         }
         return running.isDisjoint(with: before) ? .allowed : .used
     }
+
+    var edgeRunning: Bool { !launcher.running().isEmpty }
+
+    /// Existence only, as before a launch.
+    func check(_ directory: ProfileDirectory) throws { try launcher.check(directory) }
 
     /// True once for each workspace.
     func shouldNotice(_ workspace: UUID) -> Bool { noticed.insert(workspace).inserted }
@@ -83,6 +90,11 @@ final class ProfileController {
                 result = .failure(error)
                 // Edge may have opened a window anyway, so this also counts as a request.
                 if error as? ProfileLauncher.Failure == .launch { self.note(workspace, before, isolated: isolated) }
+            }
+            switch result {
+            case .success(.requested): self.access.record(nil)
+            case .success(.alreadyRunning): break
+            case .failure(let error): self.access.record(error)
             }
             guard !Task.isCancelled else { return }
             if case .failure(let error) = result, error as? ProfileLauncher.Failure == .stale { return }

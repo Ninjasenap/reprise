@@ -194,6 +194,20 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 
 **PRIV-02 Local removal.** Users can delete custom themes, profile assignments, grants and saved resource references. Undo and database recovery never reactivate a revoked grant.
 
+## System access
+
+**ACCESS-01 Ask at launch.** Without window control, an ordinary launch lets macOS show its own request, at most once. A grant takes effect without a restart or opening the menu.
+
+- Launch without access. One system dialog appears and Krans does not cover it. Grant access and confirm that a notice appears and drag zones work.
+- Launch with access, and run each diagnostic mode without it. No dialog appears.
+- Decline. Krans still works, and the menu opens the exact settings page.
+
+**ACCESS-02 Explain before reading Edge's folder.** macOS may ask about data from other apps only right after a choice that needs it and one explanation.
+
+- Switch to a workspace that opens a profile automatically before anything has been explained. Nothing is read or opened, and a notice says what to choose.
+- Decline in macOS. Nothing is saved or opened, and both the dialog and the menu row lead to **Filer och mappar**.
+- Never recommend Full Disk Access. Never change a privacy setting or retry a refusal by another route.
+
 ## Combined acceptance run
 
 1. Create Alfa and Beta with different themes, uneven column splits and one shared synthetic window. Relaunch and verify every setting.

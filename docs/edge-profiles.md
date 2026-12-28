@@ -32,11 +32,21 @@ Reprise cannot see which profile an unlinked window uses, and never infers it fr
 
 Only directories owned by the current user and named exactly `Default` or `Profile N` are listed. Symlinked profiles are skipped, and a symlink anywhere in the root path stops the scan. More than 4096 entries or 128 matching directories is an error, not a shortened list. Scan results are not stored.
 
-macOS can refuse the scan because the folder belongs to another app. This happened in the installed app on 28 December 2026, while the same scan worked from a terminal. Reprise then says that macOS blocks the reading and points to **Lägg till profil…**. It does not ask for wider access. The check before a launch opens the chosen directory and may be refused in the same way. In that case Edge is not started. Whether that happens in the installed app has not been tested.
+macOS can refuse the scan because the folder belongs to another app. This happened in the installed app on 28 December 2026, while the same scan worked from a terminal. The check before a launch opens the chosen directory and may be refused in the same way. In that case Edge is not started. See [Folder access](#folder-access).
 
 Each row shows the directory name, any label saved in Reprise and how many current workspaces use it. Nothing is preselected. Choosing a saved profile reuses its reference. The directory is checked again just before saving.
 
 To identify a directory, the user opens Edge in the intended profile, enters `edge://version` in the address bar and reads the last component of the profile path. The dialog explains this in Swedish.
+
+## Folder access
+
+Apple documents no way to request access to another app's data in advance, and no usage text for it. macOS asks by itself at the first real access. Reprise therefore makes that access only right after the user has chosen something that needs it: **Välj bland profiler på datorn…**, **Öppna nytt Edge-fönster** or turning on one of the two opening choices. One dialog explains it first. Cancelling reads nothing. The explanation is shown once and remembered in the app's preferences.
+
+An automatic opening at a switch never makes the first access. Reprise says once per launch what to choose instead. This also applies to choices turned on in an earlier version.
+
+If macOS refuses, nothing is opened or saved. A dialog offers **Öppna inställningar**, which opens **Integritet och säkerhet > Filer och mappar**. At an automatic opening only a notice is shown. The menu row **macOS hindrar läsning av Edges mapp…** opens the same dialog until an access succeeds. Reprise never retries by another route and does not need **Full skivtillgång**.
+
+The settings page was identified from system files on macOS 27.4 and has not been opened from Reprise. If macOS forgets an earlier answer, for example after a build with another signature, it may ask again without the explanation.
 
 ## Launch boundary
 

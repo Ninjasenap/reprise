@@ -12,6 +12,8 @@ struct ProfileMenuTests {
         var processes: Set<ProfileLauncher.Running> = []
         var opened: [[String]] = []
         var failure: ProfileLauncher.Failure?
+        var checked = 0
+        var refusal: ProfileLauncher.Failure?
         private var next: pid_t = 100
 
         var running: Bool { !processes.isEmpty }
@@ -25,7 +27,7 @@ struct ProfileMenuTests {
         }
     }
 
-    private func withApp(alreadyRunning: Bool = false,
+    private func withApp(alreadyRunning: Bool = false, access: EdgeFolderAccess = EdgeFolderAccess(),
                          _ test: @MainActor (AppDelegate, ProfileStore, Edge) async throws -> Void) async throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -35,8 +37,12 @@ struct ProfileMenuTests {
         if alreadyRunning { edge.start() }
         let store = ProfileStore(directory: root)
         app.profileController = ProfileController(store: store, launcher: ProfileLauncher(
-            processes: { edge.processes }, verify: {}, requireDirectory: { _ in },
-            open: { try edge.open($0) }))
+            processes: { edge.processes }, verify: {},
+            requireDirectory: { _ in
+                edge.checked += 1
+                if let refusal = edge.refusal { throw refusal }
+            },
+            open: { try edge.open($0) }), access: access)
         try await test(app, store, edge)
     }
 
@@ -257,6 +263,39 @@ struct ProfileMenuTests {
             let pid = try #require(edge.processes.first?.pid)
             #expect(app.profileController.alongside(UUID(), isolated: [pid]) == .allowed)
             #expect(app.profileController.alongside(UUID(), isolated: []) == .unknown)
+        }
+    }
+
+    @Test func aSwitchNeverMakesTheFirstAccess() async throws {
+        let name = "test.reprise." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let access = EdgeFolderAccess(defaults: defaults)
+        try await withApp(access: access) { app, store, edge in
+            try link(app, store, reopen: true, alongside: true)
+            await visit(app)
+            #expect(edge.checked == 0 && edge.opened.isEmpty)
+            access.explained()
+            await visit(app)
+            #expect(edge.checked == 1 && edge.opened.count == 1)
+        }
+    }
+
+    @Test func aDenialAddsAMenuRowUntilAccessWorks() async throws {
+        try await withApp { app, store, edge in
+            try link(app, store, reopen: true)
+            @MainActor func row() throws -> NSMenuItem? {
+                let menu = NSMenu()
+                app.addProfileMenu(to: menu)
+                return try #require(menu.items.first?.submenu).item(withTitle: "macOS hindrar läsning av Edges mapp…")
+            }
+            #expect(try row() == nil)
+            edge.refusal = .blocked
+            await visit(app)
+            #expect(try row() != nil && edge.opened.isEmpty)
+            edge.refusal = nil
+            await visit(app)
+            #expect(try row() == nil && edge.opened.count == 1)
         }
     }
 

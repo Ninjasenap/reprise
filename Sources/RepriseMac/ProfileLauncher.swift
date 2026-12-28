@@ -99,6 +99,9 @@ package struct ProfileLauncher {
         ["--profile-directory=" + directory.name, "--new-window"]
     }
 
+    /// The same check as the last step before a launch. The first call can make macOS ask the user.
+    package func check(_ directory: ProfileDirectory) throws { try requireDirectory(directory) }
+
     /// Includes isolated project browsers. Reads process identity only, never windows.
     package func running() -> Set<Running> { processes() }
 

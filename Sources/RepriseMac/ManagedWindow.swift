@@ -7,6 +7,12 @@ import RepriseCore
 public final class ManagedWindow {
     public static var trusted: Bool { AXIsProcessTrusted() }
 
+    /// Lets macOS show its own request. Returns at once, and the user's answer never changes this result.
+    /// The key is the documented value of `kAXTrustedCheckOptionPrompt`, a global that Swift 6 cannot read safely.
+    package static func requestAccess() {
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
     public let appName: String
     /// Menu disclosure only. A bundle identifier proves neither signature nor ownership.
     package let isWordCandidate: Bool

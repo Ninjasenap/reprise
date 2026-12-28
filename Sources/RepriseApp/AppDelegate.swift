@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var menuGeneration: UInt64 = 0
     var menuOpen = false
     private var wasTrusted = false
+    private let access = AccessRequest()
     /// A visit started by a reviewed or AI switch keeps exactly what was approved.
     private(set) var restoreBlockedVisit: UUID?
     private lazy var restoreSchedule = RestoreSchedule(state: { [weak self] in
@@ -91,7 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSWorkspace.didLaunchApplicationNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        if !CommandLine.arguments.contains("--quiet") { showDial(held: false) }
+        // The dial would cover or take focus from the system's own dialog.
+        let asked = access.requestAtLaunch()
+        if !asked, !CommandLine.arguments.contains("--quiet") { showDial(held: false) }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -110,6 +113,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Also covers startup, where this is the first check.
         if trusted, !wasTrusted { requestRestore() }
         wasTrusted = trusted
+        if trusted { access.stopWaiting() }
+        else if item != nil {
+            access.waitForGrant { [weak self] in
+                self?.checkPermission()
+                self?.inform("Fönsterstyrning är aktiv.")
+            }
+        }
     }
 
     /// Does nothing until launch has finished setting up the menu bar item.
@@ -484,11 +494,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func explainAccess() {
         guard prompt("Styr dina fönster",
-                     message: "Du kan använda Krans utan fönsterstyrning. På vissa versioner av macOS heter behörigheten Förbigå skydd för system och appar, på andra Hjälpmedel. Full kontroll ger möjlig åtkomst till alla dina data. Godkänn bara en version du litar på. Öppna sedan menyn igen.",
+                     message: "Du kan använda Krans utan fönsterstyrning. Slå på Reprise på sidan som öppnas. Den heter Förbigå skydd för system och appar i nyare versioner av macOS och Hjälpmedel i äldre. Behörigheten är bred och kan ge åtkomst till alla dina data, så godkänn bara en version du litar på. Reprise märker själv när du är klar. Full skivtillgång behövs inte.",
                      button: "Öppna inställningar", cancel: true) != nil else { return }
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") {
-            NSWorkspace.shared.open(url)
-        }
+        PrivacySettings.control.open()
     }
 
     func help() {
