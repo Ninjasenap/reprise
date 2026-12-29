@@ -616,16 +616,21 @@ extension AppDelegate {
     /// The app is running without any window. A new link is taken back if none comes.
     private func askForAssistant(_ app: LinkApp, name: String, process: NSRunningApplication, in project: UUID,
                                  added: Bool) {
-        let request = assistant.outcome?.id
+        let request = assistant.outcome?.id, visit = desktop.visit
         // Marked now, so that the switch does not ask the same app too.
         automaticLinks.reopened.opened(process.processIdentifier)
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let linked = await reopenWindow(of: app, process: process, in: project) { [weak self] app in
+            let wanted: @MainActor (LinkApp) -> Bool = { [weak self] app in
                 (try? self?.desktop.assistantLinks())?.contains { $0.app == app && $0.workspaces.contains(project) } == true
             }
+            let linked = await reopenWindow(of: app, process: process, in: project, wanted: wanted)
+            if linked { return automaticLinks.reopened.finished(process.processIdentifier, linked: true) }
+            let late = await lateWindow(of: process, in: project, visit: visit) { wanted(app) }
             automaticLinks.reopened.finished(process.processIdentifier, linked: true)
-            guard !linked, let desktop else { return }
+            if let late { return settleLate(late, name: name, in: project, request: request) }
+            // Undone or unlinked meanwhile, so there is nothing to report.
+            guard let desktop, wanted(app) else { return }
             if added, !desktop.hasWindow(of: process, in: project) {
                 try? desktop.forgetAssistantLink(app.bundleID, in: project)
                 if assistant.change?.project == project { assistant.change?.added.removeAll { $0 == app.bundleID } }
@@ -637,6 +642,36 @@ extension AppDelegate {
             }
             inform(text)
         }
+    }
+
+    /// Some apps, such as OpenClaw, need longer than a click in the Dock before their window stands still. Links it
+    /// when it comes, as long as the user stays in the workspace and is not in the middle of something. An undo or an
+    /// unlink in the meantime removes the saved link, and then nothing is linked.
+    private func lateWindow(of process: NSRunningApplication, in project: UUID, visit: UUID,
+                            wanted: @MainActor () -> Bool) async -> ManagedWindow? {
+        for _ in 0..<Self.lateLooks {
+            guard let desktop, desktop.active.id == project, desktop.visit == visit, !process.isTerminated,
+                  wanted() else { return nil }
+            if !assistant.working, await assistantReady(), desktop.visit == visit, wanted(),
+               !ManagedWindow.launchedWindows(in: process).isEmpty {
+                quietFocus()
+                defer { quietFocus() }
+                if let window = try? desktop.linkAssistantWindow(of: process, in: project) { return window }
+            }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return nil }
+        }
+        return nil
+    }
+
+    private static let lateLooks = 15
+
+    private func settleLate(_ window: ManagedWindow, name: String, in project: UUID, request: UUID?) {
+        quietFocus()
+        defer { quietFocus() }
+        desktop.placeAssistantWindows([window], all: false, input: .capture())
+        guard let request, let outcome = assistant.outcome, outcome.id == request else { return }
+        let placed = assistantPlacement([(window, name)], in: project)
+        assistant.settle(request, outcome.state, ([outcome.text] + placed).joined(separator: " "))
     }
 
     private typealias Found = (entry: AssistantApps.Entry, app: LinkApp?, window: ManagedWindow?)

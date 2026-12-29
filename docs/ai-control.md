@@ -49,7 +49,7 @@ Removing a workspace always needs a yes in Reprise. A question expires after 90 
 An assistant links apps by the same rules as a drag in Krans. In the active workspace, an app counts as linked only with a window in view:
 
 - A minimized or hidden window is brought out first. If that fails, a new link is taken back and the reply says so.
-- An app that is running without any window is asked for one. If none comes within six seconds, a new link is taken back. Reprise shows a notice, and `reprise_status` reports it.
+- An app that is running without any window is asked for one. If none is ready within six seconds, Reprise looks for another fifteen while the user stays in the workspace. After that a new link is taken back. Reprise shows a notice, and `reprise_status` reports it.
 - An app that does not answer, or has its windows on another Space, is never asked for a new window.
 - A closed app is saved and opened.
 
