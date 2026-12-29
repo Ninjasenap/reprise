@@ -37,7 +37,7 @@ extension AppDelegate {
                 owner.inform((shared ? "Inte längre kopplat till " : "Kopplat också till ") + project.name + ". " + note)
             }
             row.state = shared ? .on : .off
-            row.image = NSImage(systemSymbolName: project.symbol, accessibilityDescription: nil)
+            row.image = NSImage(systemSymbolName: project.icon, accessibilityDescription: nil)
             row.toolTip = front.appName + " · Samma fönster visas på de valda arbetsytorna."
         }
         if !state.workspaces.isEmpty {

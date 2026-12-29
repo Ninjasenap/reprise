@@ -442,7 +442,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         layout.setContentHuggingPriority(.required, for: .horizontal)
         let split = item.template.hasIndependentSplits || item.template.rows == 2 || item.template.widths.count > 3
             ? "square.grid.3x2" : item.template.widths.count == 2 ? "rectangle.split.2x1" : "rectangle.split.3x1"
-        let content = NSStackView(views: [paletteSymbol(item.project.symbol, size: 20, width: 30), titles,
+        let content = NSStackView(views: [paletteSymbol(item.project.icon, size: 20, width: 30), titles,
                                           paletteSymbol(split, size: 14, width: 22), layout])
         content.distribution = .fill
         content.spacing = 10

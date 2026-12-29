@@ -61,6 +61,11 @@ extension ConfigurationReview {
                                 before: old.dragModifier.label, after: new.dragModifier.label)
         }
 
+        if old.icon != new.icon {
+            func label(_ symbol: String?) -> String { WorkspaceIcon.choice(symbol)?.name ?? "Automatisk" }
+            lines += comparison("ikon", adjective: "Ny", before: label(old.icon), after: label(new.icon))
+        }
+
         lines += describeResources(from: old.resources, to: new.resources)
 
         if old.resources != new.resources || old.byDisplay != new.byDisplay {

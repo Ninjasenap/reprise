@@ -279,7 +279,7 @@ struct KransView: View {
                 let name = Self.label(item.project.name, short: label, sector: index - state.indices.lowerBound,
                                       sectors: state.indices.count, diameter: d)
                 VStack(spacing: Self.iconGap) {
-                    Image(systemName: item.project.symbol)
+                    Image(systemName: item.project.icon)
                         .font(.system(size: (compact ? 22 : 26) * min(1, d / 400), weight: .medium))
                         .frame(height: Self.iconHeight * min(1, d / 400))
                     DialLabelText(label: name.label)

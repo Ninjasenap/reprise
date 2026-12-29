@@ -26,8 +26,18 @@ public struct ProjectOptions: Equatable, Codable, Sendable {
         set { zoneGesture = newValue == .shift ? nil : newValue }
     }
 
+    /// The user's own icon. Omitted when automatic, like the gesture above.
+    private var symbol: String?
+    /// A symbol from `WorkspaceIcon.choices`, or nil for automatic. One that this version does not know is kept as it
+    /// is saved but reads as automatic, so that it cannot make the catalogue unreadable.
+    public var icon: String? {
+        get { WorkspaceIcon.choice(symbol)?.symbol }
+        set { symbol = WorkspaceIcon.choice(newValue)?.symbol }
+    }
+
     public func validate() throws {
         guard zoneGesture != .shift, learning || history == .empty,
+              (symbol?.utf8.count ?? 1) <= 128,
               byDisplay.count <= 8, saved.count <= 12, (150...1500).contains(previewDelay),
               byDisplay.keys.allSatisfy({ UUID(uuidString: $0)?.uuidString == $0 }),
               Set(saved.map { $0.name.lowercased() }).count == saved.count,

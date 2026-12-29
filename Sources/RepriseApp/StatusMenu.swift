@@ -35,7 +35,7 @@ extension AppDelegate {
         menu.addItem(.separator())
         for project in items {
             let option = add(project.project.name, to: menu) { try $0.switchTo(project.id) }
-            option.image = NSImage(systemSymbolName: project.project.symbol, accessibilityDescription: nil)
+            option.image = NSImage(systemSymbolName: project.project.icon, accessibilityDescription: nil)
             option.state = project.id == desktop.active.id ? .on : .off
             option.toolTip = project.countLabel
         }
@@ -142,7 +142,7 @@ extension AppDelegate {
                     owner.inform("Flyttat till " + destination.project.name + ". " + note)
                 }
                 row.toolTip = current.appName + " · Du stannar på " + desktop.active.name
-                row.image = NSImage(systemSymbolName: destination.project.symbol, accessibilityDescription: nil)
+                row.image = NSImage(systemSymbolName: destination.project.icon, accessibilityDescription: nil)
             }
             if move.items.isEmpty { add("Skapa först en annan arbetsyta", to: move) { _ in }.isEnabled = false }
         } else {

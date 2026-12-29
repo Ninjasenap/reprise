@@ -6,6 +6,8 @@ enum SettingsProjectAction: Equatable, Sendable {
     case create(String)
     case rename(UUID, String)
     case remove(UUID)
+    /// Nil is automatic.
+    case icon(UUID, String?)
 }
 
 @MainActor
@@ -39,6 +41,13 @@ enum SettingsProjects {
             return true
         case .rename(let id, let name):
             try desktop.edit { try $0.rename(id, to: name) }
+            return true
+        case .icon(let id, let symbol):
+            guard var options = desktop.book.projects.first(where: { $0.id == id })?.options else {
+                throw Desktop.Problem.changed
+            }
+            options.icon = symbol
+            try desktop.edit { try $0.setOptions(options, for: id) }
             return true
         case .remove(let id):
             guard desktop.book.projects.contains(where: { $0.id == id }) else {
@@ -104,6 +113,8 @@ struct SettingsWorkspaceTab: View {
     @State private var newName = ""
     @State private var editing: UUID?
     @State private var editedName = ""
+    /// The workspace whose icon is being chosen.
+    @State private var choosing: UUID?
     @State private var notice: WorkspaceNotice?
 
     init(owner: AppDelegate) {
@@ -149,7 +160,7 @@ struct SettingsWorkspaceTab: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Arbetsytor")
                     .font(.headline)
-                Text("Skapa, byt namn på eller ta bort arbetsytor.")
+                Text("Skapa, byt namn på eller ta bort arbetsytor. Klicka på ikonen för att byta den.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -170,9 +181,7 @@ struct SettingsWorkspaceTab: View {
         in snapshot: WorkspaceSnapshot
     ) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: project.symbol)
-                .frame(width: 24)
-                .accessibilityHidden(true)
+            iconButton(project, in: snapshot)
             if editing == project.id {
                 TextField("Namn på arbetsytan", text: $editedName)
                     .textFieldStyle(.roundedBorder)
@@ -202,9 +211,40 @@ struct SettingsWorkspaceTab: View {
         }
     }
 
+    /// The name as it would be saved, also while it is being typed.
+    private func shownName(_ project: ProjectBook.Project) -> String {
+        editing == project.id && !isBlank(editedName) ? editedName : project.name
+    }
+
+    private func iconButton(_ project: ProjectBook.Project, in snapshot: WorkspaceSnapshot) -> some View {
+        let name = shownName(project), chosen = project.options.icon
+        let symbol = WorkspaceIcon.symbol(for: name, chosen: chosen, stored: project.symbol)
+        return Button { choosing = choosing == project.id ? nil : project.id } label: {
+            Image(systemName: symbol).font(.system(size: 16)).frame(width: 30, height: 26)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        }
+        .help("Byt ikon")
+        .accessibilityLabel("Byt ikon för \(project.name)")
+        .accessibilityValue(WorkspaceIcon.choice(symbol)?.name ?? "Standard")
+        .popover(isPresented: Binding(get: { choosing == project.id },
+                                      set: { if !$0, choosing == project.id { choosing = nil } }),
+                 arrowEdge: .trailing) {
+            WorkspaceIconPicker(automatic: WorkspaceIcon.symbol(for: name, chosen: nil, stored: project.symbol),
+                                chosen: chosen) { choice in
+                perform(.icon(project.id, choice), from: snapshot,
+                        success: choice == nil ? "Ikonen följer namnet." : "Ikonen har ändrats.")
+            }
+        }
+    }
+
     private func createRow(_ snapshot: WorkspaceSnapshot) -> some View {
         let isFull = snapshot.projects.count >= SettingsProjects.maximum
         return HStack(spacing: 10) {
+            // What the name would give. Without a match, one that is free is used.
+            Image(systemName: WorkspaceIcon.automatic(for: newName) ?? "square.dashed").font(.system(size: 16))
+                .frame(width: 30, height: 26)
+                .foregroundStyle(WorkspaceIcon.automatic(for: newName) == nil ? .secondary : .primary)
+                .accessibilityHidden(true)
             TextField("Namn på ny arbetsyta", text: $newName)
                 .textFieldStyle(.roundedBorder)
                 .disabled(isFull)
