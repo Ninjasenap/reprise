@@ -25,6 +25,9 @@ struct AutomaticLinkGate {
         interrupted = nil
     }
 
+    /// The press behind the latest mark has been counted by now.
+    mutating func settle(_ input: InputCount) { baseline = input.presses }
+
     /// Reprise's own menu, dial or dialog came forward. Closing it returns to the app behind it.
     mutating func ownActivation() { interrupted = previous }
 

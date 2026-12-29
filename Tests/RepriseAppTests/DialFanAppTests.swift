@@ -200,12 +200,76 @@ struct DialFanAppTests {
 
     @Test func anOpenedAppComesForwardOnlyWhileTheUserWaits() {
         let visit = UUID()
-        let awaited = AwaitedApp(bundleID: "test.App", visit: visit, presses: 7)
+        var awaited = AwaitedApp(bundleID: "test.App", visit: visit)
+        // Linked before the settling time, whether or not the choice's own press has been counted.
         #expect(awaited.isStillWanted("TEST.app", visit: visit, presses: 7))
+        #expect(awaited.isStillWanted("test.app", visit: visit, presses: 8))
         #expect(!awaited.isStillWanted("test.other", visit: visit, presses: 7))
         #expect(!awaited.isStillWanted("test.app", visit: UUID(), presses: 7))
-        #expect(!awaited.isStillWanted("test.app", visit: visit, presses: 8))
+        awaited.settle(8)
+        #expect(awaited.isStillWanted("test.app", visit: visit, presses: 8))
+        // Only one time is right. A later press must cancel.
+        awaited.settle(9)
+        #expect(!awaited.isStillWanted("test.app", visit: visit, presses: 9))
+        #expect(!awaited.isStillWanted("test.app", visit: UUID(), presses: 8))
     }
+
+    /// macOS counts the click or Return that made the choice 70 to 430 ms late.
+    @Test func theChoicesOwnPressIsNeverNewInput() {
+        func input(_ presses: UInt32) -> InputCount { InputCount(presses: presses, secondsSince: 0.1) }
+        let start = ContinuousClock.now
+        var links = AutomaticLinkGate(), minimized = MinimizeGate()
+        func changed(_ presses: UInt32, _ time: Duration) -> Bool {
+            links.accepts(pid: 1, activated: true, launching: false, input: input(presses), now: start + time)
+        }
+        links.mark(input(7))
+        links.switched(now: start)
+        minimized.mark(input(7), now: start)
+        let early = changed(8, .milliseconds(300))
+        #expect(!early)
+        links.settle(input(8))
+        minimized.settle(input(8))
+        let late = changed(8, .seconds(1)), minimizedLate = minimized.accepts(input(8), now: start + .seconds(3))
+        #expect(!late && !minimizedLate)
+        // A second, real press counts, and the quiet time has not been extended.
+        let real = changed(9, .seconds(1))
+        #expect(real && minimized.accepts(input(9), now: start + .seconds(2)))
+        #expect(minimized.generation == 1)
+    }
+
+    #if DEBUG
+    @Test func aLatePressSettlesWithItsOwnChoiceOnly() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let delegate = AppDelegate(testing: try Desktop(directory: root))
+        let visit = UUID()
+        func input(_ presses: UInt32) -> InputCount { InputCount(presses: presses, secondsSince: 0) }
+        func wanted(_ presses: UInt32) -> Bool? {
+            delegate.awaitedApp?.isStillWanted("test.app", visit: visit, presses: presses)
+        }
+        delegate.automaticLinks.gate.mark(input(7))
+        delegate.minimizedLinks.gate.mark(input(7))
+        delegate.awaitedApp = AwaitedApp(bundleID: "test.app", visit: visit)
+        let choice = delegate.settleChoice(after: .zero, input: { input(8) })
+        // Before the count has settled, no focus change is the user's.
+        let early = delegate.automaticLinks.gate.accepts(pid: 1, activated: true, launching: false, input: input(8))
+        #expect(!early)
+        await choice.value
+        #expect(wanted(8) == true && wanted(9) == false)
+        let linked = delegate.automaticLinks.gate.accepts(pid: 1, activated: true, launching: false,
+                                                          input: input(8), now: .now + .seconds(1))
+        #expect(!linked)
+        #expect(!delegate.minimizedLinks.gate.accepts(input(8), now: .now + .seconds(3)))
+        // A new choice of the same app waits for its own press.
+        delegate.awaitedApp = AwaitedApp(bundleID: "test.app", visit: visit)
+        let first = delegate.settleChoice(after: .zero, input: { input(9) })
+        delegate.awaitedApp = AwaitedApp(bundleID: "test.app", visit: visit)
+        await first.value
+        #expect(wanted(10) == true)
+    }
+    #endif
 
     @Test func aChosenAppOpensEvenWhenReopeningIsOff() async throws {
         let suite = "DialFanAppTests." + UUID().uuidString
