@@ -621,14 +621,16 @@ extension AppDelegate {
         automaticLinks.reopened.opened(process.processIdentifier)
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let linked = await reopenWindow(of: app, process: process, in: project) { [weak self] app in
+            let wanted: @MainActor (LinkApp) -> Bool = { [weak self] app in
                 (try? self?.desktop.assistantLinks())?.contains { $0.app == app && $0.workspaces.contains(project) } == true
             }
+            let linked = await reopenWindow(of: app, process: process, in: project, wanted: wanted)
             if linked { return automaticLinks.reopened.finished(process.processIdentifier, linked: true) }
-            let late = await lateWindow(of: process, in: project, visit: visit)
+            let late = await lateWindow(of: process, in: project, visit: visit) { wanted(app) }
             automaticLinks.reopened.finished(process.processIdentifier, linked: true)
             if let late { return settleLate(late, name: name, in: project, request: request) }
-            guard let desktop else { return }
+            // Undone or unlinked meanwhile, so there is nothing to report.
+            guard let desktop, wanted(app) else { return }
             if added, !desktop.hasWindow(of: process, in: project) {
                 try? desktop.forgetAssistantLink(app.bundleID, in: project)
                 if assistant.change?.project == project { assistant.change?.added.removeAll { $0 == app.bundleID } }
@@ -643,11 +645,14 @@ extension AppDelegate {
     }
 
     /// Some apps, such as OpenClaw, need longer than a click in the Dock before their window stands still. Links it
-    /// when it comes, as long as the user stays in the workspace and is not in the middle of something.
-    private func lateWindow(of process: NSRunningApplication, in project: UUID, visit: UUID) async -> ManagedWindow? {
+    /// when it comes, as long as the user stays in the workspace and is not in the middle of something. An undo or an
+    /// unlink in the meantime removes the saved link, and then nothing is linked.
+    private func lateWindow(of process: NSRunningApplication, in project: UUID, visit: UUID,
+                            wanted: @MainActor () -> Bool) async -> ManagedWindow? {
         for _ in 0..<Self.lateLooks {
-            guard let desktop, desktop.active.id == project, desktop.visit == visit, !process.isTerminated else { return nil }
-            if !assistant.working, await assistantReady(), desktop.visit == visit,
+            guard let desktop, desktop.active.id == project, desktop.visit == visit, !process.isTerminated,
+                  wanted() else { return nil }
+            if !assistant.working, await assistantReady(), desktop.visit == visit, wanted(),
                !ManagedWindow.launchedWindows(in: process).isEmpty {
                 quietFocus()
                 defer { quietFocus() }
