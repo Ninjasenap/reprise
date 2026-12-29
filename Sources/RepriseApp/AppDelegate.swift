@@ -24,7 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The app that the user chose in the dial while it was closed.
     var awaitedApp: AwaitedApp?
     /// Windows to put away once the start has settled.
-    var leftovers: Leftovers?
+    var leftovers: Leftovers<ManagedWindow>?
+    var leftoverRetry: Task<Void, Never>?
     var menuGeneration: UInt64 = 0
     var menuOpen = false
     private var wasTrusted = false
@@ -79,10 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.terminate(nil)
             return
         }
-        if !note.isEmpty {
-            leftovers = Leftovers(note, visit: desktop.visit,
-                                  front: NSWorkspace.shared.frontmostApplication?.processIdentifier)
-        }
+        startLeftovers(note)
         // A saved link is confirmed only after a signature check, when the command itself has returned.
         desktop.linkNotice = { [weak self] in self?.inform($0) }
         LinkedCopies.isolated = { [weak self] in
@@ -166,6 +164,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func blockRestore(service: RestoreService = .shared) {
         restoreBlockedVisit = desktop.visit
         service.cancel()
+        leftoverRetry?.cancel()
+        leftovers?.end(.busy)
+        leftovers = nil
     }
 
     /// Never skipped while Reprise is busy, since the launch is announced only once. The schedule
@@ -188,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func appActivated(_ notification: Notification) {
         guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         else { return }
-        if app != .current { leftovers?.activated(app.processIdentifier) }
+        if app != .current { leftoverCameForward { $0.activated(app.processIdentifier, input: .current()) } }
         contextAppActivated(app)
         automaticAppActivated(app)
     }
@@ -545,6 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         restoreSchedule.cancel()
+        leftoverRetry?.cancel()
         contextSuggestions.clear()
         automaticLinks.stop()
         minimizedLinks.stop()

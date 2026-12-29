@@ -56,86 +56,213 @@ struct QuitNote {
     private static func remove(_ path: String) -> Bool { unlink(path) == 0 || errno == ENOENT }
 }
 
-/// The note while Reprise starts. Anything the user does meanwhile takes precedence.
-struct Leftovers {
+/// What the tidying after a restart needs from the desktop.
+@MainActor
+struct LeftoverDesk<Window> {
+    /// Why nothing can be put away now.
+    let blocked: () -> LeftoverCode?
+    /// Windows in view, each with the noted entries that can be it.
+    let find: ([HiddenWindow]) -> [(window: Window, noted: [HiddenWindow])]
+    /// Linked to the active workspace, or pinned.
+    let belongs: (Window) -> Bool
+    /// The window in use, or one of an app in front that does not say which window it is.
+    let inFront: (Window) -> Bool
+    let hide: ([Window]) -> Void
+    let concealed: (Window) -> Bool
+}
+
+/// The note while Reprise starts. A window leaves it only when it is confirmed out of view, when the user has chosen
+/// its app, or when the time runs out. Anything the user does meanwhile takes precedence.
+@MainActor
+final class Leftovers<Window> {
+    /// Between the attempts that follow once the saved links have been restored.
+    static var pauses: [Duration] { [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15)] }
+
     private(set) var windows: [HiddenWindow]
     let visit: UUID
     private let until: ContinuousClock.Instant
+    private let presses: UInt32
+    private let log: (LeftoverCode) -> Void
+    private var gate = AutomaticLinkGate()
     /// The app in front, until Reprise has seen another one.
     private var last: pid_t?
     private var visited: Set<pid_t> = []
+    /// Came forward just now. A press is counted a moment later.
+    private var undecided: [pid_t: ContinuousClock.Instant] = [:]
+    private var tried: [HiddenWindow: [Window]] = [:]
+    private var reasons: [HiddenWindow: LeftoverCode] = [:]
 
-    init(_ windows: [HiddenWindow], visit: UUID, front: pid_t?, now: ContinuousClock.Instant = .now) {
+    init(_ windows: [HiddenWindow], visit: UUID, front: pid_t?, input: InputCount, now: ContinuousClock.Instant = .now,
+         log: @escaping (LeftoverCode) -> Void = { _ in }) {
         self.windows = windows
         self.visit = visit
+        self.log = log
         last = front
+        presses = input.presses
         until = now + .seconds(QuitNote.lifetime)
+        gate.mark(input, now: now)
     }
 
+    var pids: Set<pid_t> { Set(windows.map(\.pid)) }
+
     /// Returning to the app that was in front all along is no choice.
-    mutating func activated(_ pid: pid_t) {
-        if pid != last { visited.insert(pid) }
+    func activated(_ pid: pid_t, input: InputCount, now: ContinuousClock.Instant = .now) {
+        if pid != last { cameForward(pid, input: input, now: now) }
         last = pid
     }
 
     /// Another window came forward within the app.
-    mutating func focusChanged(in pid: pid_t) { visited.insert(pid) }
-
-    /// Which windows may still be put away. An app that the user has turned to keeps all of its windows in view.
-    func remaining(visit: UUID, now: ContinuousClock.Instant = .now) -> [HiddenWindow] {
-        guard visit == self.visit, now < until else { return [] }
-        return windows.filter { !visited.contains($0.pid) }
+    func focusChanged(in pid: pid_t, input: InputCount, now: ContinuousClock.Instant = .now) {
+        cameForward(pid, input: input, now: now)
     }
 
-    /// Takes out what can be put away before the saved links are restored. Windows of the apps in `held` wait, since
-    /// a link may place them in view here.
-    mutating func takeEarly(held: Set<pid_t>, visit: UUID, now: ContinuousClock.Instant = .now) -> [HiddenWindow] {
-        let early = remaining(visit: visit, now: now).filter { !held.contains($0.pid) }
-        windows.removeAll(where: early.contains)
-        return early
+    /// macOS also moves focus by itself when the earlier run quits and shows its windows. As for automatic links, only
+    /// a press makes it a choice.
+    private func cameForward(_ pid: pid_t, input: InputCount, now: ContinuousClock.Instant) {
+        undecided[pid] = now
+        settle(input, now: now)
+    }
+
+    /// Call again when a press must have been counted.
+    func settle(_ input: InputCount, now: ContinuousClock.Instant = .now) {
+        for (pid, event) in undecided {
+            switch gate.verdict(event: event, launching: false, input: input, now: now) {
+            case .wait: continue
+            case .accept: visited.insert(pid)
+            case .refuse: break
+            }
+            undecided[pid] = nil
+        }
+    }
+
+    /// Puts away what can be put away now. Windows of the apps in `held` wait, since a link may place them in view here.
+    func attempt(held: Set<pid_t> = [], visit: UUID, input: InputCount, now: ContinuousClock.Instant = .now,
+                 desk: LeftoverDesk<Window>) {
+        guard visit == self.visit else { return end(.workspaceChanged) }
+        guard now < until else { return end(.late) }
+        settle(input, now: now)
+        confirm(desk)
+        leave(windows.filter { visited.contains($0.pid) }, .visited)
+        let waiting = windows.filter { held.contains($0.pid) || undecided[$0.pid] != nil }
+        note(waiting, .held)
+        let ready = windows.filter { !waiting.contains($0) }
+        guard !ready.isEmpty else { return }
+        if let code = desk.blocked() { return note(ready, code) }
+        let found = desk.find(ready)
+        note(ready.filter { entry in !found.contains { $0.noted.contains(entry) } }, .notFound)
+        var chosen: [(window: Window, noted: [HiddenWindow])] = []
+        for item in found {
+            if desk.belongs(item.window) { note(item.noted, .linkedHere) }
+            else if desk.inFront(item.window) {
+                // Whoever has typed or clicked since the start may be working in it.
+                if input.presses != presses { leave(item.noted, .visited) } else { note(item.noted, .inFront) }
+            } else { chosen.append(item) }
+        }
+        guard !chosen.isEmpty else { return }
+        for entry in chosen.flatMap(\.noted) { tried[entry] = [] }
+        for item in chosen { for entry in item.noted { tried[entry]?.append(item.window) } }
+        desk.hide(chosen.map(\.window))
+        gate.mark(input, now: now)
+        confirm(desk)
+        note(windows.filter { entry in chosen.contains { $0.noted.contains(entry) } }, .noEffect)
+    }
+
+    /// The last attempt is over.
+    func end(_ code: LeftoverCode) { leave(windows, code) }
+
+    /// Some windows are on their way when the attempt ends, so this is also the first step of the next one. Windows
+    /// that look alike are confirmed together.
+    private func confirm(_ desk: LeftoverDesk<Window>) {
+        leave(windows.filter { entry in tried[entry].map { !$0.isEmpty && $0.allSatisfy(desk.concealed) } ?? false }, .putAway)
+    }
+
+    private func leave(_ entries: [HiddenWindow], _ code: LeftoverCode) {
+        note(entries, code)
+        windows.removeAll(where: entries.contains)
+        for entry in entries { tried[entry] = nil }
+    }
+
+    /// Counts each reason once in a row for a window, not once for every attempt.
+    private func note(_ entries: [HiddenWindow], _ code: LeftoverCode) {
+        for entry in entries where reasons.updateValue(code, forKey: entry) != code { log(code) }
     }
 }
 
 extension AppDelegate {
-    /// Call before the saved links are restored, while Reprise is idle, and again after each of them. `rules` are the
+    func startLeftovers(_ note: [HiddenWindow]) {
+        guard !note.isEmpty else { return }
+        leftovers = Leftovers(note, visit: desktop.visit,
+                              front: NSWorkspace.shared.frontmostApplication?.processIdentifier, input: .current(),
+                              log: { [weak self] in self?.automaticLinks.count($0) })
+    }
+
+    /// An app or window came forward. The press behind it may not have been counted yet.
+    func leftoverCameForward(_ report: (Leftovers<ManagedWindow>) -> Void) {
+        guard let leftovers else { return }
+        report(leftovers)
+        Task { @MainActor [weak leftovers] in
+            try? await Task.sleep(for: AutomaticLinkGate.settling)
+            leftovers?.settle(.current())
+        }
+    }
+
+    /// Call before the saved links are restored, again after each of them and once they are done. `rules` are the
     /// links that remain to be restored.
-    func hideEarlyLeftovers(_ rules: [DurableLink]) {
-        guard let noted = leftovers.map({ Set($0.windows.map(\.pid)) }) else { return }
+    func hideLeftovers(before rules: [DurableLink] = []) {
+        guard let left = leftovers else { return }
+        let noted = left.pids
         let here = Set(rules.filter { $0.workspaces.contains(desktop.active.id) }.map(\.key))
-        let held = Set(NSWorkspace.shared.runningApplications.filter { app in
+        let held = here.isEmpty ? [] : Set(NSWorkspace.shared.runningApplications.filter { app in
             guard noted.contains(app.processIdentifier), let id = app.bundleIdentifier?.lowercased(), here.contains(id)
             else { return false }
             // Only an app with a single window gets its link back by itself.
             return ManagedWindow.ordinaryWindows(in: app).map { $0.count < 2 } ?? true
         }.map(\.processIdentifier))
-        hide(leftovers?.takeEarly(held: held, visit: desktop.visit) ?? [])
+        left.attempt(held: held, visit: desktop.visit, input: .current(), desk: leftoverDesk())
+        if left.windows.isEmpty { leftovers = nil }
     }
 
-    /// Call once the saved links have been restored, while Reprise is idle.
-    func hideLeftovers() {
+    /// Tries again with growing pauses what could not be put away at once.
+    func retryLeftovers() {
+        leftoverRetry?.cancel()
         guard let left = leftovers else { return }
-        leftovers = nil
-        hide(left.remaining(visit: desktop.visit))
+        leftoverRetry = Task { @MainActor [weak self] in
+            for pause in Leftovers<ManagedWindow>.pauses {
+                do { try await Task.sleep(for: pause) } catch { return }
+                guard let self, leftovers === left else { return }
+                hideLeftovers()
+            }
+            guard let self, leftovers === left else { return }
+            left.end(.late)
+            leftovers = nil
+        }
     }
 
-    private func hide(_ remaining: [HiddenWindow]) {
-        guard !remaining.isEmpty, desktop.linksAutomatically, ManagedWindow.trusted,
-              NSEvent.pressedMouseButtons == 0 else { return }
-        var windows = ManagedWindow.find(remaining)
-        if let app = NSWorkspace.shared.frontmostApplication, windows.contains(where: { $0.belongs(to: app) }) {
-            // The window in front is in use. If it cannot be told, leave the whole app.
-            let focused = try? ManagedWindow.focused(in: app)
-            windows.removeAll { window in window.belongs(to: app) && focused.map { $0.same(as: window) } ?? true }
-        }
-        guard !windows.isEmpty else { return }
+    private func leftoverDesk() -> LeftoverDesk<ManagedWindow> {
+        let front = NSWorkspace.shared.frontmostApplication
+        let focused = front.flatMap { try? ManagedWindow.focused(in: $0) }
+        return LeftoverDesk(blocked: { [self] in
+            if !desktop.linksAutomatically { return .switchedOff }
+            if restoreContext() == nil || menuOpen || dial.visible || palette.visible || zonePicker.active { return .busy }
+            return NSEvent.pressedMouseButtons == 0 ? nil : .buttonDown
+        }, find: ManagedWindow.find, belongs: { [self] in desktop.staysHere($0) }, inFront: { window in
+            guard let front, window.belongs(to: front) else { return false }
+            return focused.map { $0.same(as: window) } ?? true
+        }, hide: { [self] in putAwayAgain($0) }, concealed: { (try? Desktop.concealed($0)) == true })
+    }
+
+    private func putAwayAgain(_ windows: [ManagedWindow]) {
         // Restoring a link otherwise requires that the app's only window is in view.
-        for app in Set(windows.map(\.application)) {
-            if case .ready(let only) = ManagedWindow.soleWindow(in: app), windows.contains(where: { $0.same(as: only) }) {
-                RestoreService.shared.putAway(only, of: app)
-            }
+        let sole = Set(windows.map(\.application)).compactMap { app -> (NSRunningApplication, ManagedWindow)? in
+            guard case .ready(let only) = ManagedWindow.soleWindow(in: app), windows.contains(where: { $0.same(as: only) })
+            else { return nil }
+            return (app, only)
         }
         quietFocus()
         desktop.hideAgain(windows)
         quietFocus()
+        for (app, only) in sole where (try? Desktop.concealed(only)) == true {
+            RestoreService.shared.putAway(only, of: app)
+        }
     }
 }

@@ -118,16 +118,18 @@ If the app shows several windows, nothing is linked and one notice asks the user
 
 ### Windows that quitting brought back
 
-Quitting Reprise shows every window that it had hidden. If it starts again within five minutes, for example after an update, it puts the same windows away again. This happens once, when nothing else is in progress.
+Quitting Reprise shows every window that it had hidden. If it starts again within five minutes, for example after an update, it puts the same windows away again. A window that could not be put away is tried again after 1, 2, 4, 8 and 15 seconds, counted from when the saved links have been restored. It is done only when the window is confirmed out of view.
 
 The windows are put away as soon as Reprise has started and has access, before the saved links are restored. Windows of an app that is linked to the active workspace wait until its link has been restored, so they are not hidden and then shown again. Such apps are restored first, and an app with several windows does not wait, since its link is not restored by itself. Links of windows that have been put away are restored without showing them.
 
 The list comes from a small note, `hidden-windows.json`, that Reprise writes when it quits and deletes as soon as it starts. The note is used only if the active workspace is still the one from the start and **Koppla fönster automatiskt** is on. These windows are left in view:
 
 - windows linked here or pinned, and the focused window
-- all windows of an app that the user has turned to since the start
+- all windows of an app that the user has turned to since the start, with a click or key press. macOS also moves focus by itself when Reprise quits, and that does not count.
 - windows in a process that has been restarted
 - windows that cannot be told apart, see [limits](#limits)
+
+**Fönsterlägen → Automatisk koppling, utfall…** also counts how many windows were put away and why others were not. It holds reasons only, never names.
 
 Quitting again brings the rest back as usual. **Visa alla dolda projektfönster** writes no note. Without a valid note nothing is hidden.
 

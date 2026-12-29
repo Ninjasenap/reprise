@@ -79,8 +79,8 @@ extension ManagedWindow {
         return Array(result)
     }
 
-    /// The noted windows that are open in the very same processes.
-    package static func find(_ noted: [HiddenWindow]) -> [ManagedWindow] {
+    /// The noted windows that are open in the very same processes, each with the entries that can be it.
+    package static func find(_ noted: [HiddenWindow]) -> [(window: ManagedWindow, noted: [HiddenWindow])] {
         let live = Set(noted).filter {
             NSRunningApplication(processIdentifier: $0.pid)?.launchDate?.timeIntervalSinceReferenceDate == $0.started
         }
@@ -91,7 +91,10 @@ extension ManagedWindow {
         let windows = open.found.filter { window in !open.silent.contains { window.belongs(to: $0) } }
         let frames = windows.map { window in (try? window.dragFrame()).flatMap { $0 } }
         let read = HiddenWindowMatch.readable(zip(windows, frames).map { ($0.pid, $1) })
-        return HiddenWindowMatch.chosen(read.map { (windows[$0].pid, frames[$0]!) }, among: DragSurface.onscreen(),
-                                        noted: live).map { windows[read[$0]] }
+        let known = read.map { (pid: windows[$0].pid, frame: frames[$0]!) }
+        let surfaces = DragSurface.onscreen(), numbers = HiddenWindowMatch.numbers(known, among: surfaces)
+        return HiddenWindowMatch.chosen(known, among: surfaces, noted: live).map { index in
+            (windows[read[index]], live.filter { $0.pid == known[index].pid && numbers[index]?.contains($0.number) == true })
+        }
     }
 }

@@ -238,6 +238,7 @@ extension AppDelegate {
     func restoreLinksIfNeeded(service: RestoreService = .shared) {
         guard let desktop else { return }
         service.cancel()
+        leftoverRetry?.cancel()
         let visit = desktop.visit
         let project = desktop.active.id
         let display = displayGeneration
@@ -247,6 +248,7 @@ extension AppDelegate {
                                           known: Set(desktop.book.projects.map(\.id)),
                                           everywhere: desktop.linksAutomatically)
         } catch {
+            leftovers?.end(.unreadable)
             leftovers = nil
             inform("Sparade fönsterkopplingar kunde inte läsas säkert. Inga fönster kopplades.")
             return
@@ -259,8 +261,10 @@ extension AppDelegate {
                     && self.displayGeneration == display
             }
             var result = RestoreResult()
-            if self.leftovers != nil, await self.waitUntilIdle(current) { self.hideEarlyLeftovers(rules) }
-            let noted = Set(self.leftovers?.windows.map(\.pid) ?? [])
+            // A newer pass tries by itself, and so does the one that follows when access has been granted.
+            defer { if !Task.isCancelled, ManagedWindow.trusted { self.retryLeftovers() } }
+            if self.leftovers != nil, await self.waitUntilIdle(current) { self.hideLeftovers(before: rules) }
+            let noted = self.leftovers?.pids ?? []
             // Apps whose windows wait to be put away come first, so that they are not left in view.
             let first = noted.isEmpty ? rules : RestorePace.ordered(rules) { rule in
                 !LinkedCopies.running(rule.app.bundleID).contains { noted.contains($0.processIdentifier) }
@@ -272,8 +276,8 @@ extension AppDelegate {
             for (index, rule) in ordered.enumerated() {
                 guard current() else { return }
                 defer {
-                    if self.leftovers?.windows.isEmpty == false, current(), self.restoreContext() != nil {
-                        self.hideEarlyLeftovers(Array(ordered[(index + 1)...]))
+                    if self.leftovers != nil, current(), self.restoreContext() != nil {
+                        self.hideLeftovers(before: Array(ordered[(index + 1)...]))
                     }
                 }
                 // Nothing to wait for unless exactly one ordinary copy is running.
