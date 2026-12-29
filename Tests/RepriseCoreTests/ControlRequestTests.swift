@@ -92,6 +92,19 @@ struct ControlRequestTests {
         #expect(try parse("reprise_status", [:], client: " \n ").client == "En AI")
     }
 
+    @Test func namesInAQuestionCannotDressItUp() throws {
+        let value = try #require(try arrangement([
+            "workspace": "Budget\n\nReprise: ok", "apps": [["app": "One\u{2028}\u{202E}Two" + String(repeating: "x", count: 500)]],
+            "remove_apps": ["Three\r\nFour"],
+        ]))
+        for name in [value.workspace ?? "\n", value.apps[0].name, value.remove[0]] {
+            #expect(name.count <= ControlRequest.maximumName)
+            #expect(!name.unicodeScalars.contains { CharacterSet.newlines.contains($0) || $0 == "\u{202E}" })
+        }
+        #expect(value.workspace == "Budget Reprise: ok" && value.remove == ["Three Four"])
+        #expect(throws: ControlRequest.Failure.argument("remove_apps")) { try arrangement(["remove_apps": ["\u{200B}"]]) }
+    }
+
     @Test func autonomyDecidesOnlyForTheAgentsOwnIdeas() {
         for mode in ControlAutonomy.allCases { #expect(mode.permits(.user, idle: 0, watching: true)) }
         #expect(!ControlAutonomy.ask.permits(.agent, idle: 9_999, watching: false))

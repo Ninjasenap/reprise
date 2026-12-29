@@ -75,6 +75,7 @@ package struct ControlRequest: Equatable, Sendable {
     package static let maximumApps = 12
     package static let maximumReason = 200
     package static let maximumClient = 40
+    package static let maximumName = 100
 
     package let client: String
     package let action: Action
@@ -134,7 +135,7 @@ package struct ControlRequest: Equatable, Sendable {
         case .undo: return .undo
         case .findApps: return .findApps(try text(arguments, "query") ?? "")
         case .switchWorkspace:
-            guard let workspace = try text(arguments, "workspace"), !workspace.isEmpty
+            guard let workspace = try name(arguments, "workspace")
             else { throw Failure.argument("workspace") }
             return .switchWorkspace(workspace)
         case .arrange: return .arrange(try arrangement(arguments))
@@ -143,8 +144,7 @@ package struct ControlRequest: Equatable, Sendable {
     }
 
     private static func arrangement(_ arguments: [String: Any]) throws -> Arrangement {
-        let workspace = try text(arguments, "workspace")
-        if workspace?.isEmpty == true { throw Failure.argument("workspace") }
+        let workspace = try name(arguments, "workspace")
         let create = try flag(arguments, "create") ?? false
         guard !create || workspace != nil else { throw Failure.argument("workspace") }
 
@@ -165,16 +165,16 @@ package struct ControlRequest: Equatable, Sendable {
             guard let list = raw as? [[String: Any]], list.count <= maximumApps else { throw Failure.argument("apps") }
             for item in list {
                 guard Set(item.keys).isSubset(of: ["app", "zone", "display"]),
-                      let name = try text(item, "app"), !name.isEmpty else { throw Failure.argument("apps") }
+                      let name = try name(item, "app") else { throw Failure.argument("apps") }
                 apps.append(App(name: name, zone: try number(item, "zone", in: 1...ZoneTemplate.maximumZones),
                                 display: try number(item, "display", in: 1...16)))
             }
         }
         var remove: [String] = []
         if let raw = arguments["remove_apps"], !(raw is NSNull) {
-            guard let list = raw as? [String], list.count <= maximumApps, list.allSatisfy({ !$0.isEmpty })
-            else { throw Failure.argument("remove_apps") }
-            remove = list
+            guard let list = raw as? [String], list.count <= maximumApps else { throw Failure.argument("remove_apps") }
+            remove = list.compactMap { label($0, limit: maximumName) }
+            guard remove.count == list.count else { throw Failure.argument("remove_apps") }
         }
         guard create || layout != nil || !apps.isEmpty || !remove.isEmpty else { throw Failure.argument("apps") }
         return Arrangement(workspace: workspace, create: create, layout: layout, apps: apps, remove: remove,
@@ -207,6 +207,13 @@ package struct ControlRequest: Equatable, Sendable {
         guard let raw = values[key], !(raw is NSNull) else { return nil }
         guard let value = raw as? String, value.utf8.count <= 1_024 else { throw Failure.argument(key) }
         return value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A name can end up in a question to the user, so it gets the same treatment as other shown text.
+    private static func name(_ values: [String: Any], _ key: String) throws -> String? {
+        guard let raw = try text(values, key) else { return nil }
+        guard let name = label(raw, limit: maximumName) else { throw Failure.argument(key) }
+        return name
     }
 
     /// JSONSerialization represents numbers and booleans with the same class.

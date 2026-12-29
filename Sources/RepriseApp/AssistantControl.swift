@@ -108,6 +108,14 @@ final class AssistantControl {
         outcome?.text = text
     }
 
+    /// Nothing that follows from a change by an assistant is the user's choice, even if they are typing meanwhile.
+    /// Call before and after everything that moves focus or minimizes windows.
+    static func quiet(automatic: AutomaticLinkService, minimized: MinimizedLinkService) {
+        automatic.pause()
+        automatic.gate.switched()
+        minimized.pause()
+    }
+
     /// Any input counts, also moving the pointer. False positives only lead to a question.
     static var idleSeconds: Double {
         guard let any = CGEventType(rawValue: ~0) else { return 0 }
@@ -363,12 +371,19 @@ extension AppDelegate {
 // MARK: - Acting
 
 extension AppDelegate {
+    private func quietAssistant() {
+        contextSuggestions.quiet()
+        AssistantControl.quiet(automatic: automaticLinks, minimized: minimizedLinks)
+    }
+
     private func switchForAssistant(_ name: String) throws -> String {
         let project = try assistantProject(name)
         guard project.id != desktop.active.id else { return "\(project.name) är redan aktiv." }
         guard ManagedWindow.trusted else { throw Desktop.Problem.noPermission }
         let previous = desktop.active
         try desktop.confirmCatalogue()
+        quietAssistant()
+        defer { quietAssistant() }
         try switchTo(project.id)
         let text = "Bytte från \(previous.name) till \(project.name)."
         assistant.change = .init(summary: text, previous: previous.id, visit: desktop.visit)
@@ -446,8 +461,8 @@ extension AppDelegate {
         try desktop.confirmCatalogue()
         let plan = try assistantPlan(arrangement)
         let targets = zip(found, plan.zones).map { AssistantTarget(entry: $0.0, app: $0.1, zone: $1) }
-        quietFocus()
-        defer { quietFocus() }
+        quietAssistant()
+        defer { quietAssistant() }
 
         var change = AssistantControl.Change()
         // Recorded even if a later step fails, so that what was done can be undone.
@@ -648,9 +663,9 @@ extension AppDelegate {
     func undoForAssistant() throws -> String {
         guard let change = assistant.change else { throw AssistantFailure("Det finns inget att ångra.") }
         try desktop.confirmCatalogue()
-        quietFocus()
+        quietAssistant()
         defer {
-            quietFocus()
+            quietAssistant()
             updateLabel()
         }
         var left: [String] = []

@@ -1,5 +1,6 @@
 import Foundation
 import RepriseCore
+import RepriseMac
 import Testing
 @testable import RepriseApp
 
@@ -36,6 +37,40 @@ struct AssistantTests {
         #expect(next.enabled && next.autonomy == .ask)
         defaults.set("everything", forKey: AssistantControl.autonomyKey)
         #expect(next.autonomy == .idle)
+    }
+
+    /// Switch, arrange and undo all go through `quiet`. Both settings are on, and the user is typing meanwhile.
+    @Test func whatAnAssistantDoesIsNeverTheUsersChoice() throws {
+        let name = "test.assistant.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let automatic = AutomaticLinkService(defaults: defaults), minimized = MinimizedLinkService(defaults: defaults)
+        automatic.setEnabled(true)
+        minimized.setEnabled(true)
+        let typing = InputCount(presses: InputCount.current().presses &+ 1_000, secondsSince: 0)
+        let now = ContinuousClock.now
+        #expect(automatic.gate.accepts(pid: 1, activated: true, launching: false, input: typing, now: now))
+        #expect(minimized.gate.accepts(typing, now: now))
+        AssistantControl.quiet(automatic: automatic, minimized: minimized)
+        // A window came forward and another was minimized as a result of the change.
+        #expect(!automatic.gate.accepts(pid: 2, activated: true, launching: false, input: typing))
+        #expect(!automatic.gate.accepts(pid: 2, activated: false, launching: false, input: typing))
+        #expect(!minimized.gate.accepts(typing))
+        // The user's own choice afterwards counts again.
+        let later = ContinuousClock.now + .seconds(3)
+        #expect(automatic.gate.accepts(pid: 3, activated: true, launching: false, input: typing, now: later))
+        #expect(minimized.gate.accepts(typing, now: later))
+    }
+
+    /// The app unlinks before it minimizes, so the rule for minimized windows finds nothing to end.
+    @Test func aWindowThatAnAssistantUnlinksIsNotUnlinkedTwice() throws {
+        let group = WindowGroup<Window>(), window = Window(), a = UUID(), b = UUID()
+        try group.assign(window, to: a)
+        try group.assign(window, to: b)
+        #expect(try group.unlink(window, from: a))
+        #expect(Desktop.minimizedOutcome(of: window, in: a, group: group, reserved: false, ended: false,
+                                         minimized: { true }, hidden: { false }) == .ignored)
+        #expect(group.isMember(window, of: b))
     }
 
     @Test func anOldAnswerNeverReplacesANewerOutcome() {
