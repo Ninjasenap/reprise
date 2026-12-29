@@ -28,6 +28,30 @@ enum LinkRefusalCode: String, CaseIterable {
     }
 }
 
+/// What happened to a window that quitting had brought back, when Reprise started again.
+enum LeftoverCode: String, CaseIterable {
+    case putAway, visited, workspaceChanged, late, held, notFound, inFront, linkedHere, buttonDown, busy, noEffect
+    case switchedOff, unreadable
+
+    var text: String {
+        switch self {
+        case .putAway: "Lades undan igen"
+        case .visited: "Du hade valt appen"
+        case .workspaceChanged: "Arbetsytan byttes"
+        case .late: "Tiden gick ut"
+        case .held: "Väntade på en sparad koppling eller ett sent klick"
+        case .notFound: "Fönstret hittades inte eller kunde inte skiljas från ett annat"
+        case .inFront: "Fönstret låg längst fram, eller så gick det inte att avgöra"
+        case .linkedHere: "Hör hit eller är fäst"
+        case .buttonDown: "En musknapp var nedtryckt"
+        case .busy: "Reprise var upptaget eller saknade åtkomst"
+        case .noEffect: "Fönstret gick inte att lägga undan"
+        case .switchedOff: "Automatisk koppling är av"
+        case .unreadable: "Sparade kopplingar kunde inte läsas"
+        }
+    }
+}
+
 /// The latest outcomes of automatic linking. In memory only: time, code and the workspace's position.
 struct LinkLog {
     struct Entry: Equatable {
@@ -39,6 +63,10 @@ struct LinkLog {
 
     static let limit = 500
     private(set) var entries: [Entry] = []
+    /// Counts only.
+    private(set) var leftovers: [LeftoverCode: Int] = [:]
+
+    mutating func add(_ code: LeftoverCode) { leftovers[code, default: 0] += 1 }
 
     mutating func add(_ code: LinkRefusalCode?, workspace: Int, date: Date = Date()) {
         entries.append(Entry(date: date, code: code, workspace: workspace))
@@ -47,6 +75,12 @@ struct LinkLog {
 
     /// Counts for each outcome, with the workspaces as numbers from 1.
     var report: String {
+        let tidied = LeftoverCode.allCases.compactMap { code in leftovers[code].map { "\(code.text): \($0)" } }
+        return ([links] + (tidied.isEmpty ? [] : ["", "Fönster som skulle läggas undan efter omstart:"] + tidied))
+            .joined(separator: "\n")
+    }
+
+    private var links: String {
         guard !entries.isEmpty else { return "Inget fönster har prövats sedan Reprise startade." }
         func line(_ title: String, _ found: [Entry]) -> String {
             let places = Dictionary(grouping: found, by: \.workspace).sorted { $0.key < $1.key }

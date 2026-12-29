@@ -426,7 +426,7 @@ final class Desktop {
     }
 
     /// A window in a hidden app is not minimized, but it is not visible either.
-    private static func concealed(_ window: Window) throws -> Bool {
+    static func concealed(_ window: Window) throws -> Bool {
         let minimized = try window.minimized()
         return try window.applicationConcealed() || minimized
     }
@@ -968,6 +968,12 @@ final class Desktop {
     func bringForward(_ window: Window) -> Bool {
         guard !window.closed else { return false }
         return (try? focus(window)) != nil
+    }
+
+    /// Linked to the active workspace, or pinned.
+    func staysHere(_ window: Window) -> Bool {
+        let window = canonical(window)
+        return group.isMember(window, of: active.id) || group.isPinned(window)
     }
 
     /// Hides windows that were hidden when Reprise last quit, in the same way as a switch would. Windows that

@@ -152,6 +152,8 @@ final class AutomaticLinkService {
         }
     }
 
+    func count(_ code: LeftoverCode) { log.add(code) }
+
     /// A window went out of view, so coming back is a new choice.
     func putAway() { standing.set(nil, pid: nil) }
 
@@ -230,7 +232,7 @@ extension AppDelegate {
             service.putAway()
         }, changed: { [weak self] restored in
             guard let self else { return }
-            if let pid = automaticLinks.watch?.pid { leftovers?.focusChanged(in: pid) }
+            if let pid = automaticLinks.watch?.pid { leftoverCameForward { $0.focusChanged(in: pid, input: .current()) } }
             focusChanged(broughtBack: restored)
         })
         followFrontmost()
