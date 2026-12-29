@@ -831,8 +831,8 @@ extension AppDelegate {
         kontrollera att du verkligen har bett om det, utan litar på vad AI:n uppger. Den senaste ändringen går att ångra.
 
         AI:n kan se namnen på arbetsytorna, vilka appar som hör till dem, zonerna, skärmarnas mått, vilka appar som \
-        är installerade eller öppna och var deras synliga fönster ligger. Den kan inte läsa fönstertitlar eller innehåll, inte stänga fönster eller appar och inte ändra \
-        den här inställningen. Att ta bort en arbetsyta kräver alltid ditt ja.
+        är installerade eller öppna och var synliga fönster ligger. Den kan inte läsa fönstertitlar eller innehåll, inte \
+        stänga fönster eller appar och inte ändra den här inställningen. Att ta bort en arbetsyta kräver alltid ditt ja.
 
         Alla program som du själv kör på datorn kan använda kopplingen när den är på. Inget i Reprise är öppet mot \
         nätet, men AI:n skickar det den läser till sin egen tjänst.

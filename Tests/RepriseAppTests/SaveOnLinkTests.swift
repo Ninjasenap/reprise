@@ -82,6 +82,18 @@ struct SaveOnLinkTests {
         #expect(check(regular: false) == .unsupported && check(location: false) == .location)
     }
 
+    /// The mark in the property list does not matter. What counts is a place in the Dock, which the app has only while it
+    /// shows ordinary windows. Its panels and popovers are left out by their kind, in VisibilitySampleTests.
+    @Test func aMenuBarAppIsLinkedOnlyWhileItIsAnOrdinaryApp() {
+        let info: [String: Any] = ["LSUIElement": true]
+        #expect(ResumePolicy.isMenuBar(info) && !ResumePolicy.isBackground(info))
+        func check(regular: Bool) -> LinkRefusal? {
+            LinkRefusal.check(pinned: false, reserved: false, bundleID: "test.bar", regular: regular, standardLocation: true)
+        }
+        #expect(check(regular: true) == nil && check(regular: false) == .unsupported)
+        #expect(!AppDelegate.launchNeedsRestore(policy: .accessory, isCurrent: false))
+    }
+
     // MARK: Edge
 
     @Test func onlyOneProcessIsTheOrdinaryEdge() {
