@@ -116,9 +116,11 @@ This does not raise, reveal, move or resize the window. Zones apply at the next 
 
 If the app shows several windows, nothing is linked and one notice asks the user to bring the right one forward. That window is linked to the active workspace with the zone saved there. When a linked window is the app's only one, it gets all of the app's saved workspaces and zones.
 
+Restoring waits while the dial, a menu or a dialog is open, and assistants are told that Reprise is busy. The dial that opens by itself at launch therefore closes after ten seconds if nobody uses it. Moving the pointer over it starts the ten seconds again. A key, a click or scrolling in it keeps it open until it is closed, as does opening it yourself. Restoring then starts within about half a second of closing.
+
 ### Windows that quitting brought back
 
-Quitting Reprise shows every window that it had hidden. If it starts again within five minutes, for example after an update, it puts the same windows away again. A window that could not be put away is tried again after 1, 2, 4, 8 and 15 seconds, counted from when the saved links have been restored. It is done only when the window is confirmed out of view.
+Quitting Reprise shows every window that it had hidden. If it starts again within five minutes, for example after an update, it puts the same windows away again. A window that could not be put away is tried again after 1, 2, 4, 8 and 15 seconds, counted from when the saved links have been restored. It is done only when the window is confirmed out of view. Time while Reprise's own dial, menu or dialog is open counts neither toward the five minutes nor as an attempt, and the pauses start over when it closes. Closing it with a click or a key counts as using the window in front, which then stays in view.
 
 The windows are put away as soon as Reprise has started and has access, before the saved links are restored. Windows of an app that is linked to the active workspace wait until its link has been restored, so they are not hidden and then shown again. Such apps are restored first, and an app with several windows does not wait, since its link is not restored by itself. Links of windows that have been put away are restored without showing them.
 

@@ -115,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
         // The dial would cover or take focus from the system's own dialog.
         let asked = access.requestAtLaunch()
-        if !asked, !CommandLine.arguments.contains("--quiet") { showDial(held: false) }
+        if !asked, !CommandLine.arguments.contains("--quiet") { showDial(held: false, limit: DialController.launchLimit) }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -287,7 +287,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func showDial(held: Bool, review: Bool = false) {
+    /// `limit` closes a dial that the user did not ask for and does not use.
+    func showDial(held: Bool, review: Bool = false, limit: Duration? = nil) {
         guard !review || (!held && !opening) else { return }
         zonePicker.cancel()
         palette.cancel()
@@ -316,7 +317,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             let alternative = held || opening ? nil : reviewFromDial(on: display)
             dial.show(items, active: active, held: held, screen: display,
-                      links: ManagedWindow.trusted ? dialLinks(items, display: display.repriseKey) : nil, onRecall: alternative,
+                      links: ManagedWindow.trusted ? dialLinks(items, display: display.repriseKey) : nil,
+                      limit: limit, onRecall: alternative,
                       onWindow: { [weak self] id, window in
                 self?.perform { try self?.choose(window, in: id) }
             }, onSelect: { [weak self] id in

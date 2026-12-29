@@ -95,6 +95,11 @@ final class DialController {
     private var needsReload = false
     /// Showing or hiding a window can take the keyboard from the panel. Until then it is taken back.
     private var settling: Duration = .zero
+    /// How long a dial that opened by itself stays when nobody uses it.
+    static let launchLimit = Duration.seconds(10)
+    /// Set while the dial opened by itself and is unused, since an open dial holds up saved links and assistants.
+    private var limit: Duration?
+    private var closes: Duration = .zero
     private let ghost = DialGhost()
     private var time: Duration { clock.duration(to: .now) }
     var visible: Bool { state != nil && ring.isVisible }
@@ -134,8 +139,9 @@ final class DialController {
     }
 
     func show(_ choices: [DialItem], active: UUID, held: Bool, screen: NSScreen,
-              mode: DialMode = .switchProject, links: DialLinks? = nil, onRecall: ((UUID) -> Void)? = nil,
-              onWindow: ((UUID, DialWindow) -> Void)? = nil, onSelect: @escaping (UUID) -> Void) {
+              mode: DialMode = .switchProject, links: DialLinks? = nil, limit: Duration? = nil,
+              onRecall: ((UUID) -> Void)? = nil, onWindow: ((UUID, DialWindow) -> Void)? = nil,
+              onSelect: @escaping (UUID) -> Void) {
         if visible {
             if !held { cancel() }
             return
@@ -166,6 +172,7 @@ final class DialController {
         animates = Self.animates
         begin(choices, active: active, held: held, mode: mode, diameter: place.ring.width,
               opening: local(lastMouse), onRecall: onRecall, onWindow: onWindow, onSelect: onSelect)
+        close(after: limit)
         refresh()
         ring.makeKeyAndOrderFront(nil)
         let hint = mode == .switchProject && !held && onRecall != nil && !isBusy()
@@ -178,6 +185,11 @@ final class DialController {
                 try? await Task.sleep(for: .milliseconds(16))
             }
         }
+    }
+
+    private func close(after limit: Duration?) {
+        self.limit = limit
+        closes = time + (limit ?? .zero)
     }
 
     private static var animates: Bool {
@@ -207,7 +219,7 @@ final class DialController {
     /// Drive the same selection and delivery state without showing panels or installing a timer.
     func prepareForTesting(_ choices: [DialItem], active: UUID, held: Bool, mode: DialMode,
                            onRecall: ((UUID) -> Void)?, onWindow: ((UUID, DialWindow) -> Void)? = nil,
-                           links: DialLinks? = nil, onSelect: @escaping (UUID) -> Void) {
+                           links: DialLinks? = nil, limit: Duration? = nil, onSelect: @escaping (UUID) -> Void) {
         cancel()
         frame = CGRect(x: 0, y: 0, width: RingGeometry.preferred, height: RingGeometry.preferred)
         self.links = links
@@ -215,8 +227,12 @@ final class DialController {
         rowOrigin = CGPoint(x: 220 - (row?.size.width ?? 0) / 2, y: -160 - (row?.size.height ?? 0))
         begin(choices, active: active, held: held, mode: mode, diameter: RingGeometry.preferred, opening: .zero,
               onRecall: onRecall, onWindow: onWindow, onSelect: onSelect)
+        close(after: limit)
     }
 
+    /// Gives the panel a place without showing it.
+    func placeForTesting(_ panel: CGRect) { ring.setFrame(panel, display: false) }
+    var closesForTesting: Duration? { limit.map { _ in closes } }
     var stateForTesting: Krans? { state }
     /// The ring's upper left corner on the screen.
     var originForTesting: CGPoint { CGPoint(x: ring.frame.minX + frame.minX, y: ring.frame.maxY - frame.minY) }
@@ -241,6 +257,7 @@ final class DialController {
     }
 
     func press(at point: CGPoint) -> Bool {
+        limit = nil
         guard let state else { return false }
         if let row, CGRect(origin: rowOrigin, size: row.size).contains(point) {
             if let index = rowHit(point) { take(.app(index), at: point) }
@@ -499,6 +516,8 @@ final class DialController {
         let before = highlight, p = pointer()
         if p != lastMouse {
             lastMouse = p
+            // Moving over the dial gives more time. Only a key, a press or scrolling keeps it open.
+            if let limit, ring.frame.contains(p) { closes = time + limit }
             let point = local(p)
             state?.point(point, at: time)
             pointRow(point)
@@ -510,7 +529,7 @@ final class DialController {
             message = nil
             refresh()
         } else { updateShadow() }
-        if held && time > .seconds(20) { cancel() }
+        if held && time > .seconds(20) || limit != nil && time > closes { cancel() }
     }
 
     private func updateShadow() {
@@ -537,6 +556,7 @@ final class DialController {
     }
 
     private func stepSector(backwards: Bool) {
+        limit = nil
         guard grip == nil else { return }
         rowHot = nil
         message = nil
@@ -562,6 +582,7 @@ final class DialController {
 
     func key(_ code: UInt16, modifiers: NSEvent.ModifierFlags = [], isRepeat: Bool = false) {
         guard state != nil else { return }
+        limit = nil
         guard grip == nil else {
             // Escape ends the drag first and leaves the dial open.
             if code == 53 { endGrip() }
@@ -700,6 +721,7 @@ final class DialController {
         message = nil
         needsReload = false
         settling = .zero
+        limit = nil
         ghost.hide()
         ring.orderOut(nil)
         ring.contentView = nil
