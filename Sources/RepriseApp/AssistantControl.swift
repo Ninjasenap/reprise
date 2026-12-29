@@ -701,6 +701,15 @@ extension AppDelegate {
         if let project = change.project, desktop.book.projects.contains(where: { $0.id == project }) {
             for id in change.added { try desktop.unlinkAssistantApp(id, from: project, excluding: false) }
             if !change.added.isEmpty { automaticLinks.putAway() }
+            // Before the apps are shown again, since their zones belong to the earlier layout.
+            if let layout = change.layout, let current = desktop.book.projects.first(where: { $0.id == project })?.options {
+                if current.custom == layout.after.custom, current.byDisplay == layout.after.byDisplay {
+                    var options = current
+                    options.custom = layout.before.custom
+                    options.byDisplay = layout.before.byDisplay
+                    try desktop.edit { try $0.setOptions(options, for: project) }
+                } else { left.append("Zonerna har ändrats sedan dess och är kvar.") }
+            }
             for entry in change.removed {
                 let url = ResumeRunner.location(of: entry.app.bundleID)
                     ?? URL(fileURLWithPath: "/Applications/\(entry.app.bundleID).app")
@@ -712,14 +721,6 @@ extension AppDelegate {
                 left += showForAssistant([target], in: project, switched: false, added: [entry.app.bundleID])
             }
             for entry in change.zones { try desktop.setAssistantZone(entry.zone, of: entry.bundleID, in: project) }
-            if let layout = change.layout, let current = desktop.book.projects.first(where: { $0.id == project })?.options {
-                if current.custom == layout.after.custom, current.byDisplay == layout.after.byDisplay {
-                    var options = current
-                    options.custom = layout.before.custom
-                    options.byDisplay = layout.before.byDisplay
-                    try desktop.edit { try $0.setOptions(options, for: project) }
-                } else { left.append("Zonerna har ändrats sedan dess och är kvar.") }
-            }
             if change.created {
                 let empty = try desktop.assistantMembers(in: project).isEmpty
                     && !desktop.assistantLinks().contains { $0.workspaces.contains(project) }
