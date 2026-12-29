@@ -137,6 +137,8 @@ struct KransView: View {
     var theme: DialTheme? = nil
     /// Offers R for the highlighted workspace.
     var allowsRecall = false
+    /// An app is being dragged, so the middle tells where it would be linked.
+    var isLinking = false
     let select: (Int) -> Void
     let changePage: () -> Void
     let cancel: () -> Void
@@ -155,6 +157,11 @@ struct KransView: View {
 
     var recallHint: String? {
         mode == .switchProject && allowsRecall && state.candidate != nil && window == nil ? "R · Granska projekt" : nil
+    }
+
+    private func hubLabel(_ target: DialItem) -> String {
+        guard window == nil else { return target.project.name }
+        return isLinking && state.candidate != nil ? "KOPPLA TILL" : mode.hubLabel(isActive: target.id == active)
     }
 
     private var target: DialItem? {
@@ -176,7 +183,7 @@ struct KransView: View {
                 }
                 if let target {
                     VStack(spacing: 5) {
-                        Text(window == nil ? mode.hubLabel(isActive: target.id == active) : target.project.name)
+                        Text(hubLabel(target))
                             .font(.system(size: 12, weight: .semibold, design: DialText.design))
                             .tracking(window == nil ? 1.2 : 0)
                             .foregroundStyle(ink.accent.color)

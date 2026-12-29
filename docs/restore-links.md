@@ -4,11 +4,12 @@ Reprise remembers which workspaces an app belongs to, and one zone per workspace
 
 ## How a window is linked
 
-A window can belong to several workspaces. All of them are equal. There are three ways to link it to the active one:
+A window can belong to several workspaces. All of them are equal. There are four ways to link it to the active one:
 
 - **Bring it forward.** With **Koppla fönster automatiskt** on, which is the default, a window is linked once it has been in front for about 0.7 seconds after a click or key press. This works the same on every workspace, and also if the window was unlinked there before. A short notice at the window's top edge says so.
 - **Place it in a zone** by dragging, with the keyboard, from the menu or by arranging the workspace. This links it if needed and saves the zone for this workspace only. With the setting off, only windows already linked here keep a zone.
 - **Hyper + W** or **Koppla eller lossa fönster**. On a window that is already linked here, the first press changes nothing and says so. A second press on the same window within three seconds unlinks it from this workspace only and minimizes it. Choosing another window or workspace in between starts over.
+- **Click or drag it in Krans.** The row above the ring holds every open app. This links the app's windows rather than the one in front, and works for any workspace.
 
 A linked window is always in view on the active workspace. One that is put away there is [unlinked](#minimizing-a-linked-window), and one that was put away elsewhere is brought out by the switch.
 
@@ -22,7 +23,7 @@ A window that comes forward is not linked automatically if:
 
 macOS counts a press up to 430 ms after the window has come forward. Reprise waits half a second for it before deciding that nobody pressed anything.
 
-Closing a Reprise dialog returns focus to the app behind it, and that does not link. Neither does a window that is already in front when Reprise starts or when a workspace becomes active, however much the user types or clicks in it. Focus changes during the first half second after a switch count as part of the switch, except for a window that comes out of the Dock. Click another window first, or use one of the other two ways.
+Closing a Reprise dialog returns focus to the app behind it, and that does not link. Neither does a window that is already in front when Reprise starts or when a workspace becomes active, however much the user types or clicks in it. Focus changes during the first half second after a switch count as part of the switch, except for a window that comes out of the Dock. Click another window first, or use one of the other ways.
 
 **Fönsterlägen → Automatisk koppling, utfall…** counts how many windows were linked since Reprise started, and why the others were not, per workspace position. The list holds times, reasons and positions in memory only, never names or titles.
 
@@ -64,7 +65,11 @@ Builds without support for Edge refuse a list that contains it. They leave the f
 
 The file holds the bundle identifier, the signature identity, workspace IDs, the workspaces where the app was unlinked, and the zones with display ID and layout. Titles, documents, paths and window frames are not stored. A restored window may show a different document. Pins are never saved.
 
+An app can also be linked without a window, by dragging it in Krans to a workspace that is not active. Only the saved link is made then. A window comes when the user switches there, as for any app without one.
+
 ## Unlinking
+
+Dragging an icon out of a workspace's fan in Krans unlinks it from that workspace, also when it is not the active one. A window that no workspace shows any more stays hidden until the user brings it forward or Reprise quits.
 
 Hyper + W removes the window from the active workspace, also if it was first linked there. Other workspaces keep it. If no other window of the app is linked here, the app is saved as unlinked here. A restart does not link it here again, and a switch here no longer opens it. Bringing the window forward here is a new choice and links it again, since unlinking put it away.
 

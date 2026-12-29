@@ -244,7 +244,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if id == 1 || id == 2 || id == 9 {
             if !dial.visible { showDial(held: id == 1) }
-            else if id != 1 { dial.cancel() }
+            // After a drag the dial stays open without the key. Pressing it again closes the dial.
+            else if id != 1 || !dial.isHeld { dial.cancel() }
             return
         }
         guard !dial.visible, !palette.visible else { return }
@@ -309,7 +310,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                       onSelect: reviewFromDial(on: display))
         } else {
             let alternative = held || opening ? nil : reviewFromDial(on: display)
-            dial.show(items, active: active, held: held, screen: display, onRecall: alternative,
+            dial.show(items, active: active, held: held, screen: display,
+                      links: ManagedWindow.trusted ? dialLinks(items, display: display.repriseKey) : nil, onRecall: alternative,
                       onWindow: { [weak self] id, window in
                 self?.perform { try self?.choose(window, in: id) }
             }, onSelect: { [weak self] id in
@@ -476,12 +478,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func inform(_ message: String) {
+        // The dial covers the menu bar's notice, and shows what is linked now.
+        guard !dial.showsLinks else { return dial.report(message) }
         if let button = item?.button { notice.show(message, from: button) }
     }
 
     func inform(_ message: String, near window: ManagedWindow) { inform(message, at: try? window.frame()) }
 
     func inform(_ message: String, at frame: CGRect?) {
+        guard !dial.showsLinks else { return dial.report(message) }
         if let button = item?.button { notice.show(message, from: button, near: frame) }
     }
 

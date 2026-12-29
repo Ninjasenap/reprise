@@ -799,10 +799,20 @@ final class Desktop {
     func dialItems(_ items: [DialItem], saved: RestoreService = .shared) -> [DialItem] {
         // A window of an app without any open window is not open here either.
         let open = ManagedWindow.processesWithOpenWindows()
-        let items = items.map { item in
+        let shown = items.map { item in
             item.id != active.id ? item : item.inView { handle in
                 (handle as? Window).flatMap { open?.contains($0.application.processIdentifier) } ?? true
             }
+        }
+        let isolated = LinkedCopies.isolated()
+        let items = isolated.isEmpty ? shown : shown.map { item in
+            var next = item
+            for index in next.windows.indices {
+                guard let pid = (next.windows[index].handle as? Window)?.application.processIdentifier,
+                      isolated.contains(pid) else { continue }
+                next.windows[index].ownKey = DialApp.key(bundleID: nil, pid: pid, isolated: isolated)
+            }
+            return next
         }
         guard let rules = try? saved.store.load(), !rules.isEmpty else { return items }
         var running: [String: Bool] = [:]
@@ -814,6 +824,139 @@ final class Desktop {
                 return now
             }, removed: { wasRemoved($0, from: item.id) })
         }
+    }
+
+    /// The apps that are open now, for the row above the dial. `items` are what `dialItems` returned.
+    func openApps(_ items: [DialItem]) -> [DialApp] {
+        let open = ManagedWindow.processesWithOpenWindows(), isolated = LinkedCopies.isolated()
+        // Several windows count as pinned only if the app has no other.
+        let windows = items.flatMap(\.windows).filter { !$0.closed }
+        let apps = NSWorkspace.shared.runningApplications.compactMap { app -> DialApp? in
+            guard app.activationPolicy == .regular, !app.isTerminated, app != .current else { return nil }
+            let pid = app.processIdentifier, key = DialApp.key(bundleID: app.bundleIdentifier, pid: pid, isolated: isolated)
+            let entry = app.bundleIdentifier.flatMap { AppIcons.shared.entry(for: $0) }
+            let known = windows.filter { $0.key == key }
+            var refusal: DialRefusal? = isolated.contains(pid) ? .project : nil
+            if refusal == nil, !known.isEmpty, known.allSatisfy(\.pinned),
+               ManagedWindow.ordinaryWindows(in: app)?.allSatisfy({ group.isPinned(canonical($0)) }) != false {
+                refusal = .pinned
+            }
+            return DialApp(key: key, name: app.localizedName ?? entry?.name ?? "App", bundleID: app.bundleIdentifier,
+                           icon: entry?.icon ?? app.icon, process: app,
+                           dimmed: isOutOfView(app, open: open), refusal: refusal)
+        }
+        return DialApp.arranged(apps)
+    }
+
+    /// No window in view, and none that Reprise has put away for another workspace.
+    private func isOutOfView(_ app: NSRunningApplication, open: Set<pid_t>?) -> Bool {
+        guard let open, !open.contains(app.processIdentifier) else { return false }
+        return !group.linked.contains { $0.belongs(to: app) && (!group.unowned($0) || visibility.claims($0)) }
+    }
+
+    /// Links windows to a workspace that is not active. Nothing changes in view now. A switch there shows them.
+    func linkAway(_ captured: [Window], to target: UUID) throws -> String {
+        guard target != active.id, let name = workspaceName(target), !captured.isEmpty else { throw Problem.changed }
+        prune()
+        let windows = captured.map(canonical).filter { !group.isPinned($0) }
+        guard !windows.isEmpty else { throw Problem.pinnedEverywhere }
+        // Every check that can block comes before the first change.
+        for window in windows { try requireRestorable(window) }
+        manualGeneration &+= 1
+        for window in windows {
+            try Self.linkAway(window, to: target, active: active.id, zone: savedRule(for: window)?.zones[target], group: group)
+            dropped.removeAll { $0.workspace == target && $0.window.same(as: window) }
+            minimizedZones.forget(window, in: target)
+            if let id = linkedID(of: window) { allowRestoring(id, in: target) }
+        }
+        let saving = windows.map { startSavingLink(of: $0, brief: true) }.first { !$0.isEmpty }
+        return Self.linkedAwayMessage(app: windows[0].appName, to: name) + (saving.map { " " + $0 } ?? "")
+    }
+
+    static func linkedAwayMessage(app: String, to name: String) -> String {
+        "\(app) är kopplat till \(name) och visas när du byter dit."
+    }
+
+    static func linkAway<Handle: AnyObject>(_ handle: Handle, to target: UUID, active: UUID, zone: SharedZone?,
+                                            group: WindowGroup<Handle>) throws {
+        guard !group.isMember(handle, of: target) else { return }
+        if let owner = group.owner(of: handle) {
+            try group.setShared(handle, with: target, true, in: owner, away: true)
+        } else {
+            try group.recover(handle, in: target, sharedWith: [])
+        }
+        if let zone { try group.setZone(zone, for: handle, in: target) }
+    }
+
+    /// Links an app without a window to a workspace, by its saved link alone. A window comes when the user goes there.
+    func linkApp(_ app: LinkApp, name: String, to target: UUID, hadRule: Bool) throws -> String {
+        guard let workspace = workspaceName(target) else { throw Problem.changed }
+        try confirmCatalogue()
+        try autoLink.commit(app, live: .init(workspaces: [target], zones: [:]), removed: [], hadRule: hadRule,
+                            known: Set(book.projects.map(\.id)))
+        allowRestoring(app.bundleID, in: target)
+        return Self.linkedAwayMessage(app: name, to: workspace)
+    }
+
+    func savedApp(_ bundleID: String) throws -> LinkApp? { try autoLink.rule(for: bundleID)?.app }
+
+    /// Ends the link of these windows to any workspace. In the active one they are put away.
+    func unlink(_ captured: [Window], from target: UUID) throws -> String {
+        guard let name = workspaceName(target) else { throw Problem.changed }
+        prune()
+        let windows = captured.map(canonical).filter { group.isMember($0, of: target) }
+        guard !windows.isEmpty else { throw Problem.changed }
+        manualGeneration &+= 1
+        guard target != active.id else { return try windows.map(unlinkHere)[windows.count - 1] }
+        var siblings = false
+        for window in windows {
+            try Self.unlinkAway(window, from: target, group: group)
+            if group.owner(of: window) == nil { pendingLinks.cancel(window) }
+            minimizedZones.forget(window, in: target)
+            siblings = try forgetLink(of: window, in: target)
+        }
+        let last = windows[windows.count - 1]
+        return Self.unlinkedMessage(app: last.appName, here: name, siblings: siblings,
+                                    others: sharing(for: last) == nil ? "" : memberNames(of: last))
+    }
+
+    /// The window stays as it is. One that no workspace shows any more is remembered, so that quitting brings it back.
+    static func unlinkAway<Handle: AnyObject>(_ handle: Handle, from target: UUID, group: WindowGroup<Handle>) throws {
+        guard try group.unlink(handle, from: target) else { throw Problem.changed }
+        if group.owner(of: handle) == nil, !group.hasPlace(handle) { group.remember(handle, in: []) }
+    }
+
+    /// Ends the saved link of an app that has no window in the workspace.
+    func unlinkApp(_ bundleID: String, name: String, from target: UUID) throws -> String {
+        guard let workspace = workspaceName(target) else { throw Problem.changed }
+        try autoLink.remove(bundleID, from: target, excluding: true)
+        removedLinks[target, default: []].insert(bundleID.lowercased())
+        return Self.unlinkedMessage(app: name, here: workspace, siblings: false, others: "")
+    }
+
+    /// The window that the user used last. An app lists its main window first.
+    func latest(of windows: [Window]) -> Window? {
+        let open = windows.filter { !group.isPinned(canonical($0)) }
+        return open.first { (try? $0.minimized()) == false } ?? open.first
+    }
+
+    /// Windows to link when the whole app is linked to a workspace. Those the user has minimized stay in the Dock, unless
+    /// there is no other.
+    func toShow(_ windows: [Window]) -> [Window] {
+        let open = windows.filter { !group.isPinned(canonical($0)) }
+        let ready = open.filter { (try? $0.minimized()) == false || group.owner(of: canonical($0)) != nil }
+        return ready.isEmpty ? Array(open.prefix(1)) : ready
+    }
+
+    /// The app's windows that are linked to the workspace.
+    func windows(of app: NSRunningApplication, in workspace: UUID) -> [Window] {
+        group.members(in: workspace).filter { $0.belongs(to: app) }
+    }
+
+    /// A window that is pinned or belongs to a project's own Edge, and is in view here.
+    func standingWindow(of app: NSRunningApplication) -> Window? {
+        prune()
+        return group.visibleWindows(in: active.id).first { $0.belongs(to: app) }
     }
 
     /// The user chose this window in the dial, so a switch there focuses it first.
@@ -1147,6 +1290,26 @@ extension Desktop {
     /// Links a window that the user has asked for by app, wherever it was. It is brought into view first, and the
     /// link is made only once it is there.
     func linkShown(_ captured: Window, focus: Bool) throws -> String {
+        let text = try showAndLink(captured, focus: focus)
+        hideOthers(of: canonical(captured))
+        return text
+    }
+
+    /// As above for all of an app's windows. Only the first one has to succeed, since the link belongs to the app.
+    func linkShown(_ windows: [Window]) throws -> String {
+        guard let main = windows.first else { throw Problem.noWindow }
+        let text = try showAndLink(main, focus: false)
+        for window in windows.dropFirst() { _ = try? showAndLink(window, focus: false) }
+        hideOthers(of: canonical(main))
+        return text
+    }
+
+    /// Showing an app also shows its windows from other workspaces.
+    private func hideOthers(of window: Window) {
+        hideAgain(group.all.filter { $0 !== window && $0.sameApplication(as: window) })
+    }
+
+    private func showAndLink(_ captured: Window, focus: Bool) throws -> String {
         prune()
         let window = canonical(captured)
         guard !group.isPinned(window) else { throw Problem.pinnedEverywhere }
@@ -1160,10 +1323,7 @@ extension Desktop {
             // Reprise no longer has to bring it back.
             try? group.settleRestored(window, read: Self.concealed)
         }
-        let text = automaticNotice(window, saving: startSavingLink(of: window, brief: true))
-        // Showing an app also shows its windows from other workspaces.
-        hideAgain(group.all.filter { $0 !== window && $0.sameApplication(as: window) })
-        return text
+        return automaticNotice(window, saving: startSavingLink(of: window, brief: true))
     }
 
     /// A menu row for one of several workspaces.

@@ -398,14 +398,15 @@ public final class WindowGroup<Handle: AnyObject> {
     }
 
     /// Links the window to one more workspace, or ends that link. `source` is a workspace where the window is
-    /// already linked. A new link needs a window without an outstanding Dock change.
-    package func setShared(_ handle: Handle, with target: UUID, _ value: Bool, in source: UUID) throws {
+    /// already linked. A new link needs a window without an outstanding Dock change. `away` also allows one that
+    /// Reprise has put in the Dock, for a workspace that is not active. A switch there brings it back.
+    package func setShared(_ handle: Handle, with target: UUID, _ value: Bool, in source: UUID, away: Bool = false) throws {
         guard !switching else { throw Failure.busy }
         guard target != source, let entry = entries.first(where: { $0.handle === handle }),
               entry.isLinked(to: source), !entry.pinned else { throw Failure.invalidShare }
         guard entry.isLinked(to: target) != value else { return }
         guard value else { try unlink(handle, from: target); return }
-        guard entry.state == .unowned else { throw Failure.invalidShare }
+        guard entry.state == .unowned || away && entry.state == .owned else { throw Failure.invalidShare }
         focusRevision &+= 1
         entry.shares.insert(target)
         entry.guests.remove(target)
