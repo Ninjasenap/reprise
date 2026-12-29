@@ -1,6 +1,6 @@
 import AppKit
 
-/// Transient feedback beneath the menu bar item. It never takes focus or receives clicks.
+/// Transient feedback beneath the menu bar item, or at the top edge of the window it concerns. It never takes focus or receives clicks.
 @MainActor
 final class StatusNotice {
     private final class KeylessPanel: NSPanel {
@@ -39,13 +39,26 @@ final class StatusNotice {
         panel.contentView?.addSubview(label)
     }
 
-    func show(_ message: String, from button: NSStatusBarButton) {
+    /// At the window's title bar, above its content, so that it covers nothing being typed.
+    static func origin(for size: NSSize, at window: NSRect, in area: NSRect) -> NSPoint {
+        let above = window.maxY + 6
+        // A window at the top of the screen has no room above it.
+        let y = above + size.height <= area.maxY ? above : min(window.maxY, area.maxY) - size.height - 2
+        return NSPoint(x: max(area.minX, min(window.midX - size.width / 2, area.maxX - size.width)),
+                       y: max(area.minY, y))
+    }
+
+    /// `window` is where the user is looking. Without it, or if it is off screen, the menu bar item is used.
+    func show(_ message: String, from button: NSStatusBarButton, near window: NSRect? = nil) {
         hide()
         guard !message.isEmpty else { return }
         NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
             .announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue
         ])
-        guard let screen = button.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        let near = window.flatMap { frame in
+            NSScreen.screens.first { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }.map { (frame, $0) }
+        }
+        guard let screen = near?.1 ?? button.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let area = screen.visibleFrame.insetBy(dx: 8, dy: 6)
         let padding = NSSize(width: 14, height: 10)
         label.stringValue = message
@@ -55,16 +68,18 @@ final class StatusNotice {
         let size = NSSize(width: text.width + 2 * padding.width, height: text.height + 2 * padding.height)
         let anchor = button.window?.convertToScreen(button.convert(button.bounds, to: nil))
             ?? NSRect(x: area.maxX, y: area.maxY, width: 0, height: 0)
-        let x = max(area.minX, min(anchor.midX - size.width / 2, area.maxX - size.width))
-        let y = max(area.minY, min(anchor.minY - 6, area.maxY) - size.height)
-        panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: false)
+        let menu = NSPoint(
+            x: max(area.minX, min(anchor.midX - size.width / 2, area.maxX - size.width)),
+            y: max(area.minY, min(anchor.minY - 6, area.maxY) - size.height))
+        let origin = near.map { Self.origin(for: size, at: $0.0, in: area) } ?? menu
+        panel.setFrame(NSRect(origin: origin, size: size), display: false)
         box.frame = NSRect(origin: .zero, size: size)
         label.frame = NSRect(origin: NSPoint(x: padding.width, y: padding.height), size: text)
         panel.display()
         panel.invalidateShadow()
         panel.orderFrontRegardless()
         // A common-mode timer also fires while a menu or modal alert blocks the main queue.
-        let timer = Timer(timeInterval: 4, repeats: false) { [weak self] _ in
+        let timer = Timer(timeInterval: near == nil ? 4 : 2.5, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.hide() }
         }
         RunLoop.main.add(timer, forMode: .common)

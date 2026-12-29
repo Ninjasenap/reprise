@@ -3,37 +3,6 @@ import RepriseCore
 import RepriseMac
 
 extension AppDelegate {
-    /// An Edge process may belong to a reserved project after Reprise restarts.
-    /// Check only on an explicit first binding, never while building a menu.
-    func toggleWindowBinding(_ candidate: ManagedWindow) throws {
-        desktop.linkNotice = { [weak self] in self?.inform($0) }
-        guard desktop.needsProfileReview(candidate) else {
-            inform(try desktop.toggleBinding(candidate))
-            return
-        }
-        guard !opening, !modal, candidate.stillFocused() else { throw Desktop.Problem.changed }
-        let visit = desktop.visit
-        let manual = desktop.manualGeneration
-        let revision = desktop.revision
-        let display = displayGeneration
-        guard prompt(
-            "Koppla Edge-fönstret till \(desktop.active.name)?",
-            message: "Reprise kontrollerar låsen för arbetsytornas Edge-profiler så att en egen profil inte kopplas till fel arbetsyta. Inga flikar eller webbsidor läses. Ett vanligt Edge-fönster får behålla sin profil.",
-            button: "Kontrollera och koppla", cancel: true
-        ) != nil else { return }
-        // Let the confirmation panel return focus. Never substitute a different window.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.modal, !self.dial.visible, !self.palette.visible else { return }
-            self.perform {
-                guard !self.opening, self.displayGeneration == display,
-                      self.desktop.visit == visit, self.desktop.revision == revision,
-                      self.desktop.manualGeneration == manual, self.desktop.needsProfileReview(candidate)
-                else { throw Desktop.Problem.changed }
-                self.inform(try self.desktop.toggleBinding(candidate, allowProfileCheck: true))
-            }
-        }
-    }
-
     /// Only the window selected in the menu can be linked after both approvals.
     func reviewOpenBrowser(_ candidate: ManagedWindow) {
         guard !modal, !dial.visible, !palette.visible else { return }

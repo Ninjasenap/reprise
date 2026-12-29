@@ -4,10 +4,16 @@ import RepriseMac
 
 extension AppDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard let desktop else { return }
+        guard desktop != nil else { return }
         zonePicker.cancel()
         checkPermission()
         menuGeneration &+= 1
+        fillMenu(menu)
+    }
+
+    /// Commands for the work at hand. Everything that is a lasting choice is in the settings.
+    func fillMenu(_ menu: NSMenu) {
+        guard let desktop else { return }
         menu.removeAllItems()
         // Keep cancellation reachable even when the opening app is slow to answer AX.
         let front = opening ? nil : try? desktop.front()
@@ -35,7 +41,7 @@ extension AppDelegate {
         menu.addItem(.separator())
         for project in items {
             let option = add(project.project.name, to: menu) { try $0.switchTo(project.id) }
-            option.image = NSImage(systemSymbolName: project.project.symbol, accessibilityDescription: nil)
+            option.image = NSImage(systemSymbolName: project.project.icon, accessibilityDescription: nil)
             option.state = project.id == desktop.active.id ? .on : .off
             option.toolTip = project.countLabel
         }
@@ -44,40 +50,6 @@ extension AppDelegate {
             add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
             return
         }
-        addSharing(to: menu, front: front)
-        addSaveWorkspace(to: menu)
-        addRestoreMenu(to: menu, front: front)
-        addAgentMenu(to: menu)
-        addContextSuggestions(to: menu)
-        addProfileMenu(to: menu)
-        addProfileBinding(to: menu, front: front)
-        addResumeMenu(to: menu, front: front)
-        addCycleMenu(to: menu)
-        let edit = submenu("Arbetsytor", in: menu)
-        add("Ny arbetsyta…", to: edit) { try $0.editProject(new: true) }.isEnabled = items.count < ProjectBook.maximumProjects
-        add("Byt namn på aktiv arbetsyta…", to: edit) { try $0.editProject(new: false) }
-        add("Ta bort aktiv arbetsyta…", to: edit) { owner in
-            let project = desktop.active
-            // Recheck at execution because the menu may show an older catalogue.
-            let revision = desktop.revision
-            let visit = desktop.visit
-            guard desktop.book.projects.count > SettingsProjects.minimum else {
-                owner.inform("Reprise behöver minst två arbetsytor.")
-                return
-            }
-            guard owner.prompt("Ta bort \(project.name)?", message: "Endast en arbetsyta utan kopplade fönster kan tas bort. "
-                                + "Arbetsytans bibliotek, sparade resurser och inlärda historik försvinner. "
-                                + "Eventuella Edge-profiler och deras data blir kvar på datorn.",
-                               button: "Ta bort", cancel: true, destructive: true) != nil else { return }
-            let raised = try SettingsProjects.apply(
-                .remove(project.id),
-                to: desktop,
-                revision: revision,
-                visit: visit
-            )
-            owner.updateLabel()
-            if !raised { owner.inform("Arbetsytan togs bort. Kontrollera fönsterfokus.") }
-        }.isEnabled = items.count > SettingsProjects.minimum && !opening
         menu.addItem(.separator())
         if !ManagedWindow.trusted {
             add("Aktivera fönsterstyrning…", to: menu) { $0.explainAccess() }
@@ -85,17 +57,42 @@ extension AppDelegate {
             add("Zoner vid dragning fungerar inte. Öppna menyn igen för ett nytt försök.", to: menu) { _ in }
                 .isEnabled = false
         }
+        // These rows exist only while there is something to answer or undo.
+        addAssistantRows(to: menu)
+        addContextSuggestions(to: menu)
+        addLearningSuggestion(to: menu, display: screenBeforeMenu)
         let binding = add("Koppla eller lossa fönster" + shortcuts.suffix(7), to: menu) { owner in
             guard let front else { throw Desktop.Problem.noWindow }
-            try owner.toggleWindowBinding(front)
+            try owner.toggleLink(of: front)
         }
         binding.isEnabled = front != nil
-        binding.toolTip = "En vanlig signerad app med ett enda tydligt fönster sparas när du kopplar det. "
-            + "Lossar du fönstret glöms kopplingen och valet att öppna appen på den här arbetsytan."
-        let local = submenu("Fönster här", in: menu)
+        binding.toolTip = "Gäller bara den här arbetsytan och sparas direkt. Är fönstret redan kopplat lossar du det med "
+            + "två val inom tre sekunder. Det minimeras då. "
+            + "Hör fönstret också till en annan arbetsyta finns det kvar där när du lossar det här."
+        addLocalWindows(to: menu, items: items, windows: windows, front: front, shortcuts: shortcuts)
+        addPlacement(to: menu, display: screenBeforeMenu, target: target)
+        addProjectContent(to: menu, front: front)
+        addAgentMenu(to: menu)
+        menu.addItem(.separator())
+        add("Inställningar…", to: menu) { $0.showSettings() }
+            .image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        add("Kortkommandon och hjälp…", to: menu) { $0.help() }
+        add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
+    }
+
+    /// Which windows belong to the active workspace. The front one is named also when it does not.
+    private func addLocalWindows(to menu: NSMenu, items: [DialItem], windows: [LocalWindow<ManagedWindow>],
+                                 front: ManagedWindow?, shortcuts: ShortcutGuide) {
+        let local = submenu("Fönster här" + (windows.isEmpty ? "" : " (\(windows.count))"), in: menu)
         if windows.isEmpty { add("Inga kopplade fönster", to: local) { _ in }.isEnabled = false }
         for window in windows {
-            add(window.label, to: local) { try $0.desktop.focus(window.handle) }
+            let row = add(window.label, to: local) { try $0.desktop.focus(window.handle) }
+            row.image = NSImage(systemSymbolName: window.symbol, accessibilityDescription: nil)
+        }
+        if let front, !windows.contains(where: { $0.handle === front }) {
+            let row = add("Inte kopplat här: \(front.appName), främsta fönstret", to: local) { _ in }
+            row.image = NSImage(systemSymbolName: "macwindow.badge.plus", accessibilityDescription: nil)
+            row.isEnabled = false
         }
         local.addItem(.separator())
         let candidate = desktop.pinCandidate(for: front)
@@ -112,7 +109,19 @@ extension AppDelegate {
         } else {
             add("Välj ett kopplat fönster för att fästa det", to: local) { _ in }.isEnabled = false
         }
-        let move = submenu("Flytta kopplat fönster till…", in: menu)
+        addSharing(to: local, front: front)
+        addMove(to: local, items: items, front: front)
+        local.addItem(.separator())
+        addCycleMenu(to: local)
+        add("Visa alla dolda projektfönster", to: local) { owner in
+            if owner.desktop.release() > 0 { throw Desktop.Problem.incomplete }
+        }
+    }
+
+    private func addMove(to local: NSMenu, items: [DialItem], front: ManagedWindow?) {
+        guard let desktop else { return }
+        let candidate = desktop.pinCandidate(for: front)
+        let move = submenu("Flytta kopplat fönster till…", in: local)
         if let candidate, !candidate.pinned {
             let current = candidate.window
             let source = desktop.active.id
@@ -123,12 +132,13 @@ extension AppDelegate {
                     }
                     owner.drag.cancel()
                     owner.palette.cancel()
-                    owner.dial.show(items, active: source, held: false, screen: display, mode: .moveWindow) {
+                    owner.dial.show(owner.desktop.dialItems(items), active: source, held: false, screen: display, mode: .moveWindow) {
                         [weak owner] target in
                         guard let owner else { return }
                         owner.perform {
-                            try owner.desktop.move(current, from: source, to: target)
-                            owner.inform("Flyttat till " + (items.first { $0.id == target }?.project.name ?? "arbetsytan"))
+                            let note = try owner.desktop.move(current, from: source, to: target)
+                            owner.inform("Flyttat till " + (items.first { $0.id == target }?.project.name ?? "arbetsytan")
+                                + ". " + note)
                         }
                     }
                 }
@@ -137,31 +147,39 @@ extension AppDelegate {
             for destination in items where destination.id != source {
                 let row = add(destination.project.name, to: move) { owner in
                     owner.drag.cancel()
-                    try desktop.move(current, from: source, to: destination.id)
-                    owner.inform("Flyttat till " + destination.project.name)
+                    let note = try desktop.move(current, from: source, to: destination.id)
+                    owner.inform("Flyttat till " + destination.project.name + ". " + note)
                 }
                 row.toolTip = current.appName + " · Du stannar på " + desktop.active.name
-                row.image = NSImage(systemSymbolName: destination.project.symbol, accessibilityDescription: nil)
+                row.image = NSImage(systemSymbolName: destination.project.icon, accessibilityDescription: nil)
             }
             if move.items.isEmpty { add("Skapa först en annan arbetsyta", to: move) { _ in }.isEnabled = false }
         } else {
             add("Välj ett kopplat fönster utan projektprofil", to: move) { _ in }.isEnabled = false
         }
-        add("Öppna projektets Edge-fönster", to: menu) { $0.openBrowser() }
+    }
+
+    /// Opens and reconnects what the active workspace contains. What it contains is chosen in the settings.
+    private func addProjectContent(to menu: NSMenu, front: ManagedWindow?) {
+        let section = submenu("Projektets innehåll", in: menu)
+        let review = add("Granska projekt i Krans…", to: section) { $0.showDial(held: false, review: true) }
+        review.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: nil)
+        review.toolTip = "Välj vilka resurser som ska öppnas och om fönster ska ordnas."
+        section.addItem(.separator())
+        add("Öppna projektets Edge-fönster", to: section) { $0.openBrowser() }
             .isEnabled = !opening && ManagedWindow.trusted
-        let edge = add("Återkoppla Edge-fönstret…", to: menu) { owner in
+        let edge = add("Återkoppla Edge-fönstret…", to: section) { owner in
             guard let front else { throw Desktop.Problem.noWindow }
             owner.reviewOpenBrowser(front)
         }
         edge.isEnabled = !opening && ManagedWindow.trusted && front.map(desktop.canRecoverBrowser) == true
         edge.toolTip = "Efter en omstart av Reprise, välj först projektets enda öppna Edge-fönster. Inga länkar skickas."
-        add("Nytt Word-dokument…", to: menu) { try $0.newDocument() }
+        add("Nytt Word-dokument…", to: section) { try $0.newDocument() }
             .isEnabled = !opening && ManagedWindow.trusted
-        add("Projektets resurser…", to: menu) { try $0.editResources() }.isEnabled = !opening
         if let front, front.isWordCandidate {
             let manual = desktop.manualGeneration
             let display = displayGeneration
-            let remember = add("Kom ihåg öppet Word-dokument…", to: menu) { owner in
+            let remember = add("Kom ihåg öppet Word-dokument…", to: section) { owner in
                 guard owner.desktop.manualGeneration == manual, owner.displayGeneration == display else {
                     throw Desktop.Problem.changed
                 }
@@ -172,48 +190,9 @@ extension AppDelegate {
                 ? "Granska sökvägen och spara den i den aktiva arbetsytan."
                 : "Koppla först Word-fönstret till den aktiva arbetsytan. Fönstret får inte vara fäst."
         }
-        let relink = add("Återkoppla öppet Word-dokument…", to: menu) { $0.reviewOpenDocument() }
+        let relink = add("Återkoppla öppet Word-dokument…", to: section) { $0.reviewOpenDocument() }
         relink.isEnabled = !opening && ManagedWindow.trusted && desktop.active.options.resources.document != nil
-        relink.toolTip = "Välj först ett dokument under Projektets resurser. Word och dokumentet måste vara öppna."
-        addLayouts(to: menu, display: screenBeforeMenu, target: target)
-        addPositionMenu(to: menu)
-        addLearning(to: menu, display: screenBeforeMenu)
-        add("Ångra placering" + shortcuts.suffix(6), to: menu) { _ in try desktop.undoPlacement() }.isEnabled = desktop.canUndo
-        add("Visa alla dolda projektfönster", to: menu) { _ in
-            if desktop.release() > 0 { throw Desktop.Problem.incomplete }
-        }
-        menu.addItem(.separator())
-        let ai = submenu("Konfigurera med AI", in: menu)
-        let display = ConfigurationDisplay.capture(screenBeforeMenu, generation: displayGeneration)
-        let export = display.flatMap {
-            LayoutPreviewExport(project: desktop.active.id, revision: desktop.revision,
-                                visit: desktop.visit, display: $0)
-        }
-        let copy = add("Kopiera layoutunderlag…", to: ai) { owner in
-            guard let export else { throw Desktop.Problem.displayChanged }
-            try owner.copyLayoutPreview(export)
-        }
-        copy.isEnabled = export != nil
-        copy.toolTip = export == nil
-            ? "Reprise kunde inte bekräfta en skärm för förhandsvisning."
-            : "Granska ett exempel för MCP eller kommandoraden med arbetsytans ID och skärmens mått."
-        add("Kopiera underlag för aktiv arbetsyta…", to: ai) { try $0.copyConfiguration(.active) }
-        add("Granska förslag för aktiv arbetsyta…", to: ai) { try $0.reviewConfiguration(.active, display: display) }
-        let all = submenu("Alla arbetsytor", in: ai)
-        add("Kopiera underlag för alla…", to: all) { try $0.copyConfiguration(.all) }
-        add("Granska förslag för alla…", to: all) { try $0.reviewConfiguration(.all, display: display) }
-        ai.addItem(.separator())
-        add("Ångra inställningsändring…", to: ai) { owner in
-            guard !owner.opening else { throw Desktop.Problem.changed }
-            let revision = desktop.revision
-            let summary = try ConfigurationReview.summary(from: desktop.book, to: desktop.previewUndo())
-            guard owner.prompt("Ångra den senaste inställningsändringen?", message: "Fönster och Edge-profiler lämnas orörda.",
-                               button: "Ångra", cancel: true, document: summary) != nil else { return }
-            try desktop.undoConfiguration(expected: revision)
-            owner.inform("Inställningarna har återställts")
-        }.isEnabled = !opening && desktop.canUndoConfiguration
-        add("Kortkommandon och hjälp…", to: menu) { $0.help() }
-        add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
+        relink.toolTip = "Välj först ett dokument under Projektets resurser i Inställningar › Arbetsytor. Word och dokumentet måste vara öppna."
     }
 
     func addLaunchers(to menu: NSMenu, shortcuts: ShortcutGuide) {
@@ -221,13 +200,6 @@ extension AppDelegate {
             .image = MenuBarMark.make()
         add("Sök arbetsyta…" + shortcuts.searchSuffix, to: menu) { $0.recall() }
             .image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-        if !opening {
-            let review = add("Granska projekt i Krans…", to: menu) { $0.showDial(held: false, review: true) }
-            review.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: nil)
-            review.toolTip = "Välj vilka resurser som ska öppnas och om fönster ska ordnas."
-            add("Inställningar…", to: menu) { $0.showSettings() }
-                .image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-        }
         if shortcutLoadFailed && !opening {
             let reload = add("Läs in genvägarna igen", to: menu) { $0.retryShortcuts() }
             reload.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)

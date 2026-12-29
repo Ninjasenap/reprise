@@ -2,73 +2,93 @@ import AppKit
 import RepriseCore
 import RepriseMac
 
-enum RestoreFailure: LocalizedError, Equatable {
-    case conflict(String)
-    case invalid
-
-    var errorDescription: String? {
-        switch self {
-        case .conflict(let name): "Appen har redan en sparad koppling för \(name). Glöm den först."
-        case .invalid: "Kopplingen kunde inte sparas. Kontrollera appen, delningen och zonerna."
-        }
-    }
-}
-
-/// Pure decisions about saved rules. Nothing here reads a window or a process.
+/// Pure decisions about saved links. Nothing here reads a window or a process.
 enum RestoreRules {
     struct Plan: Equatable, Sendable {
-        let shares: Set<UUID>
+        let workspaces: Set<UUID>
         let zones: [UUID: SharedZone]
+
+        func removing(_ ids: Set<UUID>) -> Plan {
+            Plan(workspaces: workspaces.subtracting(ids), zones: zones.filter { !ids.contains($0.key) })
+        }
     }
 
     struct Key: Hashable, Sendable {
         let workspace: UUID
         let bundleID: String
 
-        init(_ app: ResumeApp) {
-            workspace = app.workspace
+        init(workspace: UUID, bundleID: String) {
+            self.workspace = workspace
             // LaunchServices compares identifiers without regard to case.
-            bundleID = app.bundleID.lowercased()
+            self.bundleID = bundleID.lowercased()
         }
     }
 
-    /// Rules owned by the active workspace. An app claimed by two existing workspaces is ambiguous.
-    static func eligible(_ rules: [DurableLink], active: UUID, known: Set<UUID>) -> [DurableLink] {
-        let live = rules.filter { known.contains($0.app.workspace) }
-        let claims = Dictionary(grouping: live) { $0.app.bundleID.lowercased() }
-        return live.filter {
-            $0.app.workspace == active && claims[$0.app.bundleID.lowercased()]?.count == 1
-        }
+    /// Links to the active workspace first. `everywhere` also includes apps that belong only elsewhere, so
+    /// they are hidden and shown with their own workspaces from the first switch.
+    static func eligible(_ rules: [DurableLink], active: UUID, known: Set<UUID>, everywhere: Bool) -> [DurableLink] {
+        guard known.contains(active) else { return [] }
+        let here = rules.filter { $0.workspaces.contains(active) }
+        guard everywhere else { return here }
+        return here + rules.filter { !$0.workspaces.contains(active) && !$0.workspaces.isDisjoint(with: known) }
     }
 
-    /// Removed workspaces are ignored. Without a remaining share there are no zones either.
+    /// Removed workspaces are ignored.
     static func plan(_ rule: DurableLink, known: Set<UUID>) -> Plan {
-        let owner = rule.app.workspace
-        let shares = rule.shares.intersection(known).subtracting([owner])
-        guard !shares.isEmpty else { return Plan(shares: [], zones: [:]) }
-        let members = shares.union([owner])
-        return Plan(shares: shares, zones: rule.zones.filter { members.contains($0.key) })
+        Plan(workspaces: rule.workspaces, zones: rule.zones).removing(rule.workspaces.subtracting(known))
     }
 
-    /// The other existing workspace that already has a rule for the same app.
-    static func conflict(_ app: ResumeApp, in rules: [DurableLink], known: Set<UUID>) -> UUID? {
-        rules.first {
-            $0.app.workspace != app.workspace && known.contains($0.app.workspace)
-                && $0.app.bundleID.lowercased() == app.bundleID.lowercased()
-        }?.app.workspace
+    /// Whether a rule needs another attempt, because Reprise became busy, the screen was locked or something changed in
+    /// the middle of this one. Everything else waits for the next start, switch or app launch.
+    static func isUnfinished(_ code: RestoreCode, busy: Bool, changed: Bool) -> Bool {
+        switch code {
+        case .busy, .interrupted, .refused: busy || changed
+        // Without answers from macOS the app only seems to have no window.
+        case .noWindow, .concealed: busy
+        default: false
+        }
     }
 
-    /// Replaces the same workspace's rule. The store holds one rule per app, so another owner's rule is
-    /// refused, never overwritten. Callers name existing owners through `conflict` first.
-    static func adding(_ rule: DurableLink, to rules: [DurableLink]) throws -> [DurableLink] {
-        let kept = removing(rule, from: rules)
-        guard !kept.contains(where: { $0.app.bundleID.lowercased() == rule.app.bundleID.lowercased() })
-        else { throw RestoreFailure.conflict("en borttagen arbetsyta") }
-        return kept + [rule]
+    /// What an unlinked window gets when it is linked in `active`. Only the app's sole window can stand for
+    /// everything saved. Any other window gets this workspace and its zone.
+    static func joining(_ rule: DurableLink?, active: UUID, sole: Bool, known: Set<UUID>) -> Plan {
+        guard let rule else { return Plan(workspaces: [active], zones: [:]) }
+        let saved = plan(rule, known: known)
+        let workspaces = sole ? saved.workspaces.union([active]) : [active]
+        return Plan(workspaces: workspaces, zones: saved.zones.filter { workspaces.contains($0.key) })
+    }
+}
+
+/// Running copies of a linked app. The projects' own Edge windows are separate processes with the same identifier,
+/// and never count as the ordinary Edge.
+@MainActor
+enum LinkedCopies {
+    private static let browser = "com.microsoft.edgemac"
+    static var isolated: @MainActor () -> Set<pid_t> = { [] }
+
+    static func running(_ bundleID: String) -> [NSRunningApplication] {
+        ordinary(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID), of: bundleID,
+                 isolated: isolated, pid: \.processIdentifier)
     }
 
-    static func removing(_ rule: DurableLink, from rules: [DurableLink]) -> [DurableLink] {
-        rules.filter { Key($0.app) != Key(rule.app) }
+    /// Looks for project browsers only when Edge itself is concerned and running.
+    static func ordinary<App>(_ all: [App], of bundleID: String, isolated: () -> Set<pid_t>,
+                              pid: (App) -> pid_t) -> [App] {
+        guard bundleID.lowercased() == browser, !all.isEmpty else { return all }
+        let isolated = isolated()
+        return all.filter { !isolated.contains(pid($0)) }
+    }
+
+    /// True if only the projects' own Edge is running. LaunchServices would otherwise hand a request to open the
+    /// ordinary Edge to that process.
+    static func needsNewInstance(_ bundleID: String) -> Bool {
+        needsNewInstance(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID), of: bundleID,
+                         isolated: isolated, pid: \.processIdentifier)
+    }
+
+    static func needsNewInstance<App>(_ all: [App], of bundleID: String, isolated: () -> Set<pid_t>,
+                                      pid: (App) -> pid_t) -> Bool {
+        !all.isEmpty && ordinary(all, of: bundleID, isolated: isolated, pid: pid).isEmpty
     }
 }
 
@@ -108,7 +128,7 @@ final class RestorePace {
     /// True only if the app is hidden or every window is confirmed minimized. Reads no titles and
     /// changes nothing. A failed read or an app without windows is not proof.
     static func concealed(_ app: NSRunningApplication) -> Bool {
-        if app.isHidden { return true }
+        if ManagedWindow.conceals(app) { return true }
         let application = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(application, 0.3)
         var value: CFTypeRef?
@@ -133,8 +153,8 @@ final class RestoreService {
 
     let store: DurableStore
     private var task: Task<Void, Never>?
-    // One settled process per rule. A relaunched app is a new process and gets a new attempt.
-    private var settled: [RestoreRules.Key: (app: NSRunningApplication, launched: Date?)] = [:]
+    // One settled process per app. A relaunched app is a new process and gets a new attempt.
+    private var settled: [String: (app: NSRunningApplication, launched: Date?)] = [:]
 
     init(store: DurableStore) { self.store = store }
 
@@ -151,20 +171,35 @@ final class RestoreService {
     func waitForCurrent() async { await task?.value }
 
     func isSettled(_ rule: DurableLink, _ process: NSRunningApplication) -> Bool {
-        guard let entry = settled[.init(rule.app)] else { return false }
+        guard let entry = settled[rule.key] else { return false }
         return entry.app.isEqual(process) && entry.launched == process.launchDate
     }
 
     func settle(_ rule: DurableLink, _ process: NSRunningApplication) {
-        settled[.init(rule.app)] = (process, process.launchDate)
+        settled[rule.key] = (process, process.launchDate)
+    }
+
+    /// The only window of each app that was put away at the start, before its link was restored.
+    private var away: [(app: NSRunningApplication, launched: Date?, window: ManagedWindow)] = []
+
+    func putAway(_ window: ManagedWindow, of app: NSRunningApplication) {
+        away.removeAll { $0.app.isEqual(app) || $0.app.isTerminated }
+        away.append((app, app.launchDate, window))
+    }
+
+    /// At most once. Whatever happens then, the ordinary rules apply afterwards.
+    func takeAway(in app: NSRunningApplication) -> ManagedWindow? {
+        guard let index = away.firstIndex(where: { $0.app.isEqual(app) }) else { return nil }
+        let entry = away.remove(at: index)
+        return entry.launched == app.launchDate && !entry.window.closed ? entry.window : nil
     }
 
     // Ambiguity never settles a rule, so the hint needs its own memory to avoid repeating at every switch.
-    private var hinted: [RestoreRules.Key: (app: NSRunningApplication, launched: Date?)] = [:]
+    private var hinted: [String: (app: NSRunningApplication, launched: Date?)] = [:]
 
     /// True once per rule and process.
     func shouldHint(_ rule: DurableLink, _ process: NSRunningApplication) -> Bool {
-        let key = RestoreRules.Key(rule.app)
+        let key = rule.key
         if let entry = hinted[key], entry.app.isEqual(process), entry.launched == process.launchDate { return false }
         hinted[key] = (process, process.launchDate)
         return true
@@ -174,8 +209,6 @@ final class RestoreService {
 extension AppDelegate {
     struct RestoreResult: Equatable {
         var linked: [String] = []
-        /// Already linked, but not shared as saved. Sharing is never widened silently.
-        var differing: [String] = []
         var failed: [String] = []
         /// Several windows. Only the user can say which one the rule means.
         var ambiguous: [String] = []
@@ -195,42 +228,44 @@ extension AppDelegate {
                               drag: drag.dragGeneration)
     }
 
-    static func restoreSummary(_ result: RestoreResult) -> String? {
+    static func restoreSummary(_ result: RestoreResult, automatic: Bool) -> String? {
         var parts: [String] = []
         if !result.linked.isEmpty {
             parts.append("Återkopplade \(result.linked.joined(separator: ", ")).")
         }
-        if !result.differing.isEmpty {
-            parts.append("\(result.differing.joined(separator: ", ")) är redan kopplat utan den sparade delningen. "
-                + "Granska den under Sparade fönsterkopplingar.")
-        }
         if !result.failed.isEmpty {
-            parts.append("Kunde inte bekräfta \(result.failed.joined(separator: ", ")). Regeln finns kvar.")
+            parts.append("Kunde inte bekräfta \(result.failed.joined(separator: ", ")). Kopplingen finns kvar.")
         }
         if !result.ambiguous.isEmpty {
-            parts.append("Flera fönster är öppna i \(result.ambiguous.joined(separator: ", ")). Välj rätt fönster och "
-                + "sedan Koppla valt fönster under Sparade fönsterkopplingar.")
+            parts.append("Flera fönster är öppna i \(result.ambiguous.joined(separator: ", ")). "
+                + (automatic ? "Ta fram det som hör hit, så kopplas det."
+                    : "Välj det som hör hit och använd Koppla eller lossa fönster."))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
-    /// Call after startup, a completed workspace change and an app launch by the resume feature.
+    /// Call after startup, a completed workspace change and an app launch.
     /// A new call replaces the pass in progress. Apps are never opened from here.
     func restoreLinksIfNeeded(service: RestoreService = .shared) {
         guard let desktop else { return }
         service.cancel()
+        leftoverRetry?.cancel()
         let visit = desktop.visit
         let project = desktop.active.id
         let display = displayGeneration
         let rules: [DurableLink]
         do {
             rules = RestoreRules.eligible(try service.store.load(), active: project,
-                                          known: Set(desktop.book.projects.map(\.id)))
+                                          known: Set(desktop.book.projects.map(\.id)),
+                                          everywhere: desktop.linksAutomatically)
         } catch {
+            leftovers?.end(.unreadable)
+            leftovers = nil
+            notedLinks = nil
             inform("Sparade fönsterkopplingar kunde inte läsas säkert. Inga fönster kopplades.")
             return
         }
-        guard !rules.isEmpty else { return }
+        guard !rules.isEmpty || startsUp else { return }
         service.start { [weak self] in
             guard let self else { return }
             let current: @MainActor () -> Bool = {
@@ -238,82 +273,137 @@ extension AppDelegate {
                     && self.displayGeneration == display
             }
             var result = RestoreResult()
-            let ordered = RestorePace.ordered(rules) { rule in
-                NSRunningApplication.runningApplications(withBundleIdentifier: rule.app.bundleID)
+            var unfinished = false
+            // A newer pass tries by itself, and so does the one that follows when access has been granted. The schedule
+            // waits until Reprise is no longer busy and the screen is unlocked.
+            defer {
+                if !Task.isCancelled, ManagedWindow.trusted {
+                    if unfinished || self.displayGeneration != display { self.requestRestore() }
+                    self.retryLeftovers()
+                }
+            }
+            if self.startsUp, await self.waitUntilIdle(current) { self.restoreAfterQuit(before: rules) }
+            let noted = self.leftovers?.pids ?? []
+            // Apps whose windows wait to be put away come first, so that they are not left in view.
+            let first = noted.isEmpty ? rules : RestorePace.ordered(rules) { rule in
+                !LinkedCopies.running(rule.app.bundleID).contains { noted.contains($0.processIdentifier) }
+            }
+            let ordered = RestorePace.ordered(first) { rule in
+                LinkedCopies.running(rule.app.bundleID)
                     .contains { RestorePace.launching($0.launchDate) }
             }
-            for rule in ordered {
+            for (index, rule) in ordered.enumerated() {
                 guard current() else { return }
+                defer {
+                    if self.startsUp, current(), self.restoreContext() != nil {
+                        self.restoreAfterQuit(before: Array(ordered[(index + 1)...]))
+                    }
+                }
                 // Nothing to wait for unless exactly one ordinary copy is running.
-                guard !self.desktop.wasRemoved(rule.app.bundleID, from: project),
-                      let process = self.restoreProcess(rule.app.bundleID),
-                      !service.isSettled(rule, process) else { continue }
-                guard await self.waitUntilIdle(current) else { return }
-                await self.restore(rule, process: process, service: service, current: current, result: &result)
+                guard let process = self.restoreProcess(rule.app.bundleID, onlyInstalled: false) else {
+                    self.automaticLinks.count(self.restoreObstacle(rule.app.bundleID), for: rule.key)
+                    continue
+                }
+                guard !service.isSettled(rule, process) else { continue }
+                guard !ResumeService.shared.isOpening(rule.app.bundleID) else {
+                    self.automaticLinks.count(.opening, for: rule.key)
+                    continue
+                }
+                guard await self.waitUntilIdle(current) else {
+                    self.automaticLinks.count(current() ? .busy : .interrupted, for: rule.key)
+                    unfinished = true
+                    return
+                }
+                let context = self.restoreContext()
+                let code = await self.restore(rule, process: process, service: service, current: current, result: &result)
+                self.automaticLinks.count(code, for: rule.key)
+                if RestoreRules.isUnfinished(code, busy: self.restoreState == .wait, changed: self.restoreContext() != context) {
+                    unfinished = true
+                }
             }
-            if current(), let text = Self.restoreSummary(result) { self.inform(text) }
+            if self.startsUp, await self.waitUntilIdle(current) { self.restoreAfterQuit() }
+            if current(), let text = Self.restoreSummary(result, automatic: self.desktop.linksAutomatically) { self.inform(text) }
         }
     }
 
-    /// A switch may also open an Edge window. Wait for it within the usual limit.
     private func waitUntilIdle(_ current: @MainActor () -> Bool) async -> Bool {
         for _ in 0..<ResumeBinding.attempts {
             guard current(), ManagedWindow.trusted else { return false }
-            if restoreContext() != nil { return true }
+            if restoreContext() != nil, !coversDesktop { return true }
             do { try await Task.sleep(for: ResumeBinding.interval) } catch { return false }
         }
         return false
     }
 
-    /// The only running copy, from the only installed copy directly in the Applications folder.
-    func restoreProcess(_ bundleID: String) -> NSRunningApplication? {
-        let copies = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-        guard copies.count == 1, let app = copies.first, app.bundleIdentifier == bundleID,
-              ResumePolicy.allows(bundleID), !app.isTerminated, app.launchDate != nil,
-              app.activationPolicy == .regular, let url = app.bundleURL,
-              ResumePolicy.isStandardLocation(url) else { return nil }
-        let installed = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID)
-            .filter(ResumePolicy.isStandardLocation)
-        return Set(installed.map(\.path)) == [url.path] ? app : nil
+    /// The only running copy, if it is in the application folders. Linking a window that is already open asks no more,
+    /// since the signature of this very copy is checked. With `onlyInstalled` it must also be the only installed copy,
+    /// as when Reprise opens the app or asks it for a window.
+    func restoreProcess(_ bundleID: String, onlyInstalled: Bool = true) -> NSRunningApplication? {
+        guard LinkPolicy.allows(bundleID),
+              let app = Self.soleCopy(LinkedCopies.running(bundleID), url: \.bundleURL,
+                                      installed: onlyInstalled ? { ResumeRunner.location(of: bundleID) } : nil),
+              app.bundleIdentifier == bundleID, !app.isTerminated, app.launchDate != nil,
+              app.activationPolicy == .regular else { return nil }
+        return app
     }
 
-    static func verifyRestore(_ app: ResumeApp, process: NSRunningApplication) async throws {
+    /// `installed` gives the only installed copy, and is nil if others do not matter.
+    static func soleCopy<App>(_ running: [App], url: (App) -> URL?, installed: (() -> URL?)?) -> App? {
+        guard running.count == 1, let app = running.first, let url = url(app), LinkPolicy.isStandardLocation(url)
+        else { return nil }
+        guard let installed else { return app }
+        return installed()?.path == url.path ? app : nil
+    }
+
+    /// Why `restoreProcess` finds nothing.
+    private func restoreObstacle(_ bundleID: String) -> RestoreCode {
+        switch LinkedCopies.running(bundleID).count {
+        case 0: .notRunning
+        case 1: .location
+        default: .copies
+        }
+    }
+
+    static func verifyRestore(_ app: LinkApp, process: NSRunningApplication) async throws {
         guard let url = process.bundleURL else { throw ResumeFailure.location }
         let pid = process.processIdentifier
-        try await Task.detached(priority: .userInitiated) {
+        try await ResumeSignature.run {
             _ = try ResumeSignature.verify(app, at: url)
             try ResumeSignature.verifyRunning(app, pid: pid)
-        }.value
+        }
     }
 
     private func restore(_ rule: DurableLink, process: NSRunningApplication, service: RestoreService,
-                         current: @escaping @MainActor () -> Bool, result: inout RestoreResult) async {
+                         current: @escaping @MainActor () -> Bool, result: inout RestoreResult) async -> RestoreCode {
         let id = rule.app.bundleID
-        let project = rule.app.workspace
         let plan = RestoreRules.plan(rule, known: Set(desktop.book.projects.map(\.id)))
-        if let window = desktop.linkedWindow(in: process) {
+            .removing(Set(desktop.book.projects.map(\.id).filter { desktop.wasRemoved(id, from: $0) }))
+        guard !plan.workspaces.isEmpty else { return .unlinked }
+        // Live windows keep their own workspaces. The saved link is the union of them.
+        if desktop.linkedWindow(in: process) != nil {
             service.settle(rule, process)
-            if let live = desktop.sharing(for: window), live.owner == project, !live.pinned,
-               !plan.shares.isEmpty, live.workspaces != plan.shares || live.zones != plan.zones {
-                result.differing.append(window.appName)
-            }
-            return
+            return .alreadyLinked
+        }
+        if let window = service.takeAway(in: process) {
+            return await restoreAway(window, rule, plan: plan, process: process, service: service, current: current)
         }
         // Skip before the signature check, which can take seconds. The rule is not settled.
-        guard !RestorePace.concealed(process), let context = restoreContext() else { return }
+        guard !RestorePace.concealed(process) else { return .concealed }
+        guard let context = restoreContext() else { return .busy }
         do { try await Self.verifyRestore(rule.app, process: process) }
         catch {
-            guard current() else { return }
+            guard current() else { return .interrupted }
             // Report a mismatch once per process instead of at every switch.
             service.settle(rule, process)
             result.failed.append(id)
-            return
+            return .signature
         }
         let deadline = ContinuousClock.now + ResumeBinding.limit
         let valid: @MainActor () -> Bool = {
-            guard current(), ContinuousClock.now < deadline, !process.isTerminated,
+            // Without answers from macOS the attempts would only be used up.
+            guard current(), !self.coversDesktop, ContinuousClock.now < deadline, !process.isTerminated,
                   self.restoreContext() == context else { return false }
-            let copies = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            let copies = LinkedCopies.running(id)
             return copies.count == 1 && copies[0].isEqual(process)
         }
         let pace = RestorePace()
@@ -325,14 +415,14 @@ extension AppDelegate {
             },
             same: { $0.same(as: $1) }, pause: { try await Task.sleep(for: ResumeBinding.interval) }
         ) else {
-            if pace.several, valid(), service.shouldHint(rule, process) { result.ambiguous.append(id) }
-            return
+            if pace.several, valid(), plan.workspaces.contains(desktop.active.id),
+               service.shouldHint(rule, process) { result.ambiguous.append(process.localizedName ?? id) }
+            return pace.several ? .several : valid() ? .noWindow : .interrupted
         }
         // No suspension from here on. A pressed button may be an unfinished move.
         do {
-            try desktop.restoreLink(window, plan: plan, project: project) {
+            try desktop.restoreLink(window, plan: plan) {
                 guard NSEvent.pressedMouseButtons & 1 == 0,
-                      !desktop.wasRemoved(id, from: project),
                       // The rule may have been forgotten or replaced meanwhile.
                       try service.store.load().contains(rule),
                       case .ready(let last) = ManagedWindow.soleWindow(in: process), last.same(as: window)
@@ -340,9 +430,38 @@ extension AppDelegate {
                 try desktop.confirmCatalogue()
                 guard valid() else { throw Desktop.Problem.changed }
             }
-        } catch { return }
+        } catch { return .refused }
         service.settle(rule, process)
-        result.linked.append(window.appName)
+        if plan.workspaces.contains(desktop.active.id) { result.linked.append(window.appName) }
+        return .linked
+    }
+}
+
+extension AppDelegate {
+    /// Links a window that this run put away at the start. It was the app's only window, and is known by its handle.
+    private func restoreAway(_ window: ManagedWindow, _ rule: DurableLink, plan: RestoreRules.Plan,
+                             process: NSRunningApplication, service: RestoreService,
+                             current: @escaping @MainActor () -> Bool) async -> RestoreCode {
+        do {
+            try await Self.verifyRestore(rule.app, process: process)
+            guard current() else {
+                // The user has moved on. The next pass tries again.
+                service.putAway(window, of: process)
+                return .interrupted
+            }
+            try desktop.restoreAway(window, plan: plan) {
+                guard try service.store.load().contains(rule), !process.isTerminated, !window.closed,
+                      restoreProcess(rule.app.bundleID, onlyInstalled: false)?.isEqual(process) == true
+                else { throw Desktop.Problem.changed }
+                try desktop.confirmCatalogue()
+            }
+            service.settle(rule, process)
+            return .linked
+        } catch {
+            // The handle is good for another attempt if macOS did not answer because the screen was locked.
+            if coversDesktop { service.putAway(window, of: process) }
+            return .refused
+        }
     }
 }
 
@@ -351,182 +470,71 @@ extension AppDelegate {
 extension AppDelegate {
     static var restoreLimits: String {
         """
-        När du själv kopplar ett fönster sparas kopplingen automatiskt om fönstret är appens enda och appen inte är \
-        sparad på en annan arbetsyta. Bara signerade appar direkt i mappen Program kan sparas, inte Edge, Apples \
-        appar eller bakgrundsappar. Fästa fönster sparas inte. Du kan också spara redan kopplade fönster från menyn.
+        Reprise sparar vilka arbetsytor en app hör till, och en zon för varje arbetsyta. Det sparas direkt när ett \
+        fönster kopplas, flyttas eller placeras i en zon. Det gäller signerade appar i mapparna för program, också \
+        Apples. Fästa fönster sparas inte.
 
-        Ändrar du delning eller zoner, eller flyttar fönstret till en annan arbetsyta, uppdateras den sparade \
-        kopplingen. Det gäller inte om appen har flera kopplade fönster.
+        Edge fungerar som andra appar. Reprise skiljer inte på profiler, och när Edge öppnas väljer Edge själv profil. \
+        Projektets eget Edge-fönster är separat och sparas inte här.
 
-        Kopplar du loss fönstret glöms kopplingen och valet att öppna appen på arbetsytan. Stänger du bara fönstret \
-        eller appen finns kopplingen kvar.
+        Flyttar du ett fönster fritt finns zonen kvar och används nästa gång du kommer till arbetsytan. Ändrar du måtten \
+        i en layout följer zonen med. Ändrar du antalet zoner i någon kolumn behöver du välja zon igen.
 
-        När Reprise har startats om och du är på arbetsytan kan fönstret kopplas igen, med sparad delning och valda \
-        zoner. Appen måste redan vara igång och visa exakt ett vanligt fönster. Det kan visa ett annat dokument än i \
-        dag. Om något är oklart kopplas inget, och regeln finns kvar. Har appen flera fönster väljer du rätt fönster \
-        och sedan Koppla valt fönster i den här menyn.
+        Ett kopplat fönster syns alltid på arbetsytan. Kopplar du loss det minimeras det, och minimerar du det eller \
+        döljer appen kopplas det loss. Det gäller bara den arbetsyta du är på. Tar du fram fönstret igen kopplas det \
+        igen. Stänger du bara fönstret eller appen finns kopplingen kvar.
 
-        Fönstret flyttas inte och får inte fokus när det kopplas. Valda zoner används vid nästa byte av arbetsyta.
+        Byter du till en arbetsyta där en stängd app är kopplad öppnas appen och placeras i sin zon. Är den igång utan \
+        fönster ber Reprise den om ett. Det stänger du av \
+        med Öppna kopplade appar vid byte.
+
+        När Reprise har startats om kopplas appens fönster igen om appen är igång med exakt ett vanligt fönster. Det kan \
+        visa ett annat dokument än förut. Har appen flera fönster tar du fram rätt fönster på varje arbetsyta. Är något \
+        oklart kopplas inget, och det sparade finns kvar.
         """
     }
 
-    /// Browsing the menu reads the saved rules but never verifies an app or changes a link.
-    func addRestoreMenu(to menu: NSMenu, front: ManagedWindow?) {
-        addRestoreMenu(to: menu, front: front, service: .shared)
+    /// One saved app on one workspace, as listed in the settings.
+    struct SavedLink: Identifiable, Equatable {
+        let bundleID: String
+        let workspace: UUID
+        let name: String
+        let zone: Int?
+        /// The user has unlinked the app here.
+        let excluded: Bool
+        var id: String { bundleID + workspace.uuidString }
     }
 
-    func addRestoreMenu(to menu: NSMenu, front: ManagedWindow?, service: RestoreService) {
-        guard let desktop else { return }
-        let project = desktop.active
-        let section = submenu("Sparade fönsterkopplingar", in: menu)
-        let rules: [DurableLink]
-        do { rules = try service.store.load() }
-        catch {
-            add("Kopplingarna kunde inte läsas säkert", to: section) { _ in }.isEnabled = false
-            return
-        }
-        let ready = !opening && !modal
-        if let front, let app = restoreCandidate(front), let id = app.bundleIdentifier,
-           let live = desktop.sharing(for: front) {
-            let known = Set(desktop.book.projects.map(\.id))
-            let saved = rules.first { $0.app.workspace == project.id && $0.app.bundleID == id }
-            let same = saved.map { $0.shares == live.workspaces && $0.zones == live.zones } == true
-            let title = same ? "\(front.appName) är redan sparat"
-                : saved == nil ? "Kom ihåg \(front.appName) på \(project.name)…"
-                : "Uppdatera regeln för \(front.appName)…"
-            // A rule that could not follow a move or an ended share can be approved again in this run.
-            let blocked = desktop.wasRemoved(id, from: project.id)
-            add(same && blocked ? "Spara \(front.appName) på nytt…" : title, to: section) {
-                try $0.saveRestore(front, service: service)
-            }.isEnabled = ready && (!same || blocked)
-            if let saved, !same {
-                let plan = RestoreRules.plan(saved, known: known)
-                if plan.shares != live.workspaces || plan.zones != live.zones {
-                    add("Använd sparad delning för \(front.appName)…", to: section) {
-                        try $0.applySavedRestore(saved, to: front, service: service)
-                    }.isEnabled = ready
-                }
-            }
-        } else if let front, let found = resolvableLink(front, in: rules) {
-            let row = add("Koppla valt fönster i \(front.appName)…", to: section) {
-                try $0.resolveLink(found.rule, to: front, service: service)
-            }
-            row.isEnabled = ready && ManagedWindow.trusted
-            row.toolTip = "Kopplar fönstret i fokus till \(project.name) med sparad delning och sparade zoner."
-        } else {
-            let row = add("Välj en kopplad app för att spara den", to: section) { _ in }
-            row.isEnabled = false
-            row.toolTip = "Koppla först appens fönster till arbetsytan. Fönstret får inte vara fäst."
-        }
-        if !rules.isEmpty { section.addItem(.separator()) }
-        for rule in rules {
-            // Rules of removed workspaces stay listed, so they can always be withdrawn.
-            let name = desktop.book.projects.first { $0.id == rule.app.workspace }?.name ?? "Borttagen arbetsyta"
-            add("Glöm \(rule.app.bundleID) · \(name)…", to: section) { owner in
-                guard owner.prompt("Glöm den sparade kopplingen?",
-                                   message: "\(rule.app.bundleID) kopplas inte längre automatiskt till \(name). Appen och dess nuvarande fönster lämnas orörda.",
-                                   button: "Glöm", cancel: true, destructive: true) != nil else { return }
-                try AppDelegate.forgetRestore(rule, service: service)
-                owner.inform("Den sparade kopplingen är borttagen.")
-            }.isEnabled = ready
-        }
-        section.addItem(.separator())
-        add("Så fungerar det…", to: section) { owner in
-            _ = owner.prompt("Sparade fönsterkopplingar", message: Self.restoreLimits, button: "OK")
-        }.isEnabled = ready
-    }
-
-    static func forgetRestore(_ rule: DurableLink, service: RestoreService) throws {
-        let current = try service.store.load()
-        try service.store.save(RestoreRules.removing(rule, from: current), replacing: current)
-    }
-
-    /// The exact process behind an unpinned window owned by the active workspace.
-    private func restoreCandidate(_ window: ManagedWindow) -> NSRunningApplication? {
-        guard desktop.pinCandidate(for: window)?.pinned == false,
-              let app = NSWorkspace.shared.runningApplications.first(where: { window.belongs(to: $0) }),
-              let id = app.bundleIdentifier, restoreProcess(id)?.isEqual(app) == true else { return nil }
-        return app
-    }
-
-    private func saveRestore(_ window: ManagedWindow, service: RestoreService) throws {
-        let project = desktop.active
-        let visit = desktop.visit
-        let revision = desktop.revision
-        guard let app = restoreCandidate(window), let id = app.bundleIdentifier, let url = app.bundleURL,
-              let live = desktop.sharing(for: window), live.owner == project.id
-        else { throw Desktop.Problem.changed }
-        let plan = RestoreRules.Plan(shares: live.workspaces, zones: live.zones)
-        let names = desktop.book.projects.filter { plan.shares.contains($0.id) }.map(\.name)
-        let scope = names.isEmpty ? "Fönstret delas inte med andra arbetsytor."
-            : "Delas med \(names.joined(separator: ", ")). Antal valda zoner: \(plan.zones.count)."
-        guard prompt("Kom ihåg \(window.appName) på \(project.name)?",
-                     message: scope + "\n\n" + Self.restoreLimits
-                         + "\n\nReprise sparar arbetsytornas ID, \(id), appens signaturidentitet samt valda zoners skärm-ID och layout på den här datorn. Fönstertitlar och dokument sparas inte.",
-                     button: "Spara", cancel: true) != nil else { return }
-        inform("Kontrollerar appens signatur…")
-        let workspace = project.id
-        let pid = app.processIdentifier
-        Task { @MainActor [weak self] in
-            let captured: Swift.Result<ResumeApp, any Error>
-            do {
-                captured = .success(try await Task.detached(priority: .userInitiated) {
-                    try ResumeSignature.capture(workspace: workspace, bundleID: id, at: url, pid: pid)
-                }.value)
-            } catch { captured = .failure(error) }
-            guard let self else { return }
-            self.perform {
-                let approved = try captured.get()
-                // The approval covers this process and exactly the sharing that was shown.
-                guard self.desktop.visit == visit, self.desktop.revision == revision,
-                      self.restoreCandidate(window)?.isEqual(app) == true,
-                      let now = self.desktop.sharing(for: window),
-                      RestoreRules.Plan(shares: now.workspaces, zones: now.zones) == plan
-                else { throw Desktop.Problem.changed }
-                try self.desktop.confirmCatalogue()
-                guard let rule = DurableLink(app: approved, shares: plan.shares, zones: plan.zones)
-                else { throw RestoreFailure.invalid }
-                let projects = self.desktop.book.projects
-                let current = try service.store.load()
-                if let other = RestoreRules.conflict(approved, in: current, known: Set(projects.map(\.id))) {
-                    throw RestoreFailure.conflict(projects.first { $0.id == other }?.name ?? "en annan arbetsyta")
-                }
-                try service.store.save(RestoreRules.adding(rule, to: current), replacing: current)
-                self.desktop.allowRestoring(id, in: workspace)
-                service.settle(rule, app)
-                self.inform("Kopplingen för \(window.appName) är sparad på \(project.name).")
+    static func savedLinks(_ rules: [DurableLink], projects: [ProjectBook.Project]) -> [SavedLink] {
+        rules.flatMap { rule in
+            // Removed workspaces stay listed, so their links can always be withdrawn.
+            let removed = rule.workspaces.union(rule.excluded).subtracting(projects.map(\.id))
+                .sorted { $0.uuidString < $1.uuidString }.map { ($0, "Borttagen arbetsyta") }
+            return (projects.map { ($0.id, $0.name) } + removed).compactMap { workspace, name -> SavedLink? in
+                let excluded = rule.excluded.contains(workspace)
+                guard excluded || rule.workspaces.contains(workspace) else { return nil }
+                return SavedLink(bundleID: rule.app.bundleID, workspace: workspace, name: name,
+                                 zone: rule.zones[workspace].map { $0.index + 1 }, excluded: excluded)
             }
         }
     }
 
-    private func applySavedRestore(_ rule: DurableLink, to window: ManagedWindow, service: RestoreService) throws {
-        let projects = desktop.book.projects
-        let plan = RestoreRules.plan(rule, known: Set(projects.map(\.id)))
-        let names = projects.filter { plan.shares.contains($0.id) }.map(\.name)
-        let scope = names.isEmpty ? "Fönstret slutar delas med andra arbetsytor."
-            : "Fönstret delas med \(names.joined(separator: ", ")). Antal valda zoner: \(plan.zones.count)."
-        guard prompt("Använd sparad delning för \(window.appName)?",
-                     message: scope + " Nuvarande delning och zonval ersätts. Fönstret flyttas inte nu.",
-                     button: "Använd", cancel: true) != nil else { return }
-        guard let context = restoreContext(), let app = restoreCandidate(window),
-              app.bundleIdentifier == rule.app.bundleID else { throw Desktop.Problem.changed }
-        Task { @MainActor [weak self] in
-            let verified: Swift.Result<Void, any Error>
-            do { verified = .success(try await Self.verifyRestore(rule.app, process: app)) }
-            catch { verified = .failure(error) }
-            guard let self else { return }
-            self.perform {
-                try verified.get()
-                try self.desktop.applySavedSharing(plan, to: window, project: rule.app.workspace) {
-                    guard try service.store.load().contains(rule),
-                          self.restoreCandidate(window)?.isEqual(app) == true
-                    else { throw Desktop.Problem.changed }
-                    try self.desktop.confirmCatalogue()
-                    guard self.restoreContext() == context else { throw Desktop.Problem.changed }
-                }
-                self.desktop.allowRestoring(rule.app.bundleID, in: rule.app.workspace)
-                self.inform("Den sparade delningen används för \(window.appName).")
-            }
-        }
+    func forgetSavedLink(_ link: SavedLink, app: String, service: RestoreService = .shared) throws {
+        guard prompt("Glöm den sparade kopplingen?",
+                     message: "\(app) hör inte längre till \(link.name). Appen och dess nuvarande fönster lämnas orörda.",
+                     button: "Glöm", cancel: true, destructive: true) != nil else { return }
+        try Self.forgetRestore(link.bundleID, in: link.workspace, service: service)
+        inform("Den sparade kopplingen är borttagen.")
+    }
+
+    func allowSavedLink(_ link: SavedLink, app: String, service: RestoreService = .shared) throws {
+        try Self.forgetRestore(link.bundleID, in: link.workspace, service: service)
+        desktop.allowRestoring(link.bundleID, in: link.workspace)
+        inform("\(app) kan kopplas till \(link.name) igen.")
+    }
+
+    /// Removes a saved workspace or an earlier choice to keep the app out of it.
+    static func forgetRestore(_ bundleID: String, in workspace: UUID, service: RestoreService) throws {
+        try AutoLink(store: service.store).remove(bundleID, from: workspace, excluding: false)
     }
 }

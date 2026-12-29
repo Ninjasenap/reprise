@@ -6,11 +6,10 @@ import Testing
 
 @MainActor
 struct ContextSuggestionTests {
-    private func rule(_ id: String = "test.synthetic.one", in workspace: UUID,
-                      shares: Set<UUID> = []) throws -> DurableLink {
-        let app = try #require(ResumeApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
-                                         requirement: "identifier \"\(id)\" and anchor apple generic"))
-        return try #require(DurableLink(app: app, shares: shares, zones: [:]))
+    private func rule(_ id: String = "test.synthetic.one", in workspaces: Set<UUID>) throws -> DurableLink {
+        let app = try #require(LinkApp(bundleID: id, team: "ABCDE12345",
+                                       requirement: "identifier \"\(id)\" and anchor apple generic"))
+        return try #require(DurableLink(app: app, workspaces: workspaces))
     }
 
     private func withDefaults(_ body: (UserDefaults) throws -> Void) throws {
@@ -24,40 +23,38 @@ struct ContextSuggestionTests {
 
     @Test func onlyAnotherKnownWorkspaceIsSuggested() throws {
         let here = UUID(), there = UUID(), id = "test.synthetic.one"
-        let saved = try rule(in: there)
-        #expect(ContextSuggestionRules.rule(for: id, in: [saved], active: here, known: [here, there]) == saved)
+        let saved = try rule(in: [there])
+        #expect(ContextSuggestionRules.rule(for: id, in: [saved], active: here, known: [here, there])
+            == .init(link: saved, workspace: there))
         #expect(ContextSuggestionRules.rule(for: id, in: [saved], active: there, known: [here, there]) == nil)
         #expect(ContextSuggestionRules.rule(for: id, in: [saved], active: here, known: [here]) == nil)
         #expect(ContextSuggestionRules.rule(for: "test.synthetic.two", in: [saved], active: here,
                                             known: [here, there]) == nil)
     }
 
-    @Test func ambiguousAndSharedRulesAreIgnored() throws {
+    @Test func anAppOnSeveralWorkspacesGivesNoSuggestion() throws {
         let here = UUID(), there = UUID(), other = UUID(), id = "test.synthetic.one"
-        let known: Set<UUID> = [here, there, other]
-        let saved = try rule(in: there)
-        let rival = try rule("test.Synthetic.One", in: other)
-        #expect(ContextSuggestionRules.rule(for: id, in: [saved, rival], active: here, known: known) == nil)
-        // A removed workspace's rule is still a competing claim.
-        #expect(ContextSuggestionRules.rule(for: id, in: [saved, rival], active: here, known: [here, there]) == nil)
-        let shared = try rule(in: there, shares: [here])
-        #expect(ContextSuggestionRules.rule(for: id, in: [shared], active: here, known: known) == nil)
-        let elsewhere = try rule(in: there, shares: [other])
-        #expect(ContextSuggestionRules.rule(for: id, in: [elsewhere], active: here, known: known) == elsewhere)
+        func found(_ workspaces: Set<UUID>, known: Set<UUID>) throws -> UUID? {
+            ContextSuggestionRules.rule(for: id, in: [try rule(in: workspaces)], active: here, known: known)?.workspace
+        }
+        #expect(try found([there, here], known: [here, there, other]) == nil)
+        #expect(try found([there, other], known: [here, there, other]) == nil)
+        // A removed workspace no longer competes.
+        #expect(try found([there, other], known: [here, there]) == there)
     }
 
     @Test func aLiveLinkMustAgreeWithTheRule() {
         let here = UUID(), there = UUID()
-        func agrees(_ owner: UUID, shares: Set<UUID> = [], pinned: Bool = false, reserved: Bool = false) -> Bool {
-            ContextSuggestionRules.agrees(.init(owner: owner, shares: shares, pinned: pinned, reserved: reserved),
+        func agrees(_ workspaces: Set<UUID>, pinned: Bool = false, reserved: Bool = false) -> Bool {
+            ContextSuggestionRules.agrees(.init(workspaces: workspaces, pinned: pinned, reserved: reserved),
                                           target: there, active: here)
         }
         #expect(ContextSuggestionRules.agrees(nil, target: there, active: here))
-        #expect(agrees(there))
-        #expect(!agrees(here))
-        #expect(!agrees(there, shares: [here]))
-        #expect(!agrees(there, pinned: true))
-        #expect(!agrees(there, reserved: true))
+        #expect(agrees([there]))
+        #expect(!agrees([here]))
+        #expect(!agrees([there, here]))
+        #expect(!agrees([there], pinned: true))
+        #expect(!agrees([there], reserved: true))
     }
 
     // MARK: Timing
@@ -86,10 +83,10 @@ struct ContextSuggestionTests {
         #expect(!own && !returning && next)
     }
 
-    @Test func cooldownExpiresButDismissalDoesNot() throws {
+    @Test func cooldownExpiresButDismissalDoesNot() {
         let start = ContinuousClock.now
-        let first = ContextSuggestionGate.Key(try rule(in: UUID()).app)
-        let second = ContextSuggestionGate.Key(try rule("test.synthetic.two", in: UUID()).app)
+        let first = ContextSuggestionGate.Key(workspace: UUID(), bundleID: "test.synthetic.one")
+        let second = ContextSuggestionGate.Key(workspace: UUID(), bundleID: "test.synthetic.two")
         var gate = ContextSuggestionGate()
         gate.hold(first, from: start, for: ContextSuggestionGate.cooldown)
         gate.hold(first, from: start, for: ContextSuggestionGate.retry)
@@ -118,8 +115,9 @@ struct ContextSuggestionTests {
         try withDefaults { defaults in
             let service = ContextSuggestionService(defaults: defaults)
             service.setEnabled(true)
-            let saved = try rule(in: UUID())
-            let key = ContextSuggestionGate.Key(saved.app)
+            let workspace = UUID()
+            let saved = ContextSuggestionRules.Match(link: try rule(in: [workspace]), workspace: workspace)
+            let key = saved.key
             let suggestion = ContextSuggestionService.Suggestion(
                 rule: saved, app: .current, anchor: .init(visit: UUID(), revision: 1, manual: 0, display: 0))
             service.present(suggestion)
@@ -150,7 +148,7 @@ struct ContextSuggestionTests {
     // MARK: Menu
 
     #if DEBUG
-    @Test func theMenuShowsTheSettingAndHidesAStaleSuggestion() throws {
+    @Test func theMenuHidesAStaleSuggestion() throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("reprise-context-" + UUID().uuidString, isDirectory: true)
@@ -161,22 +159,21 @@ struct ContextSuggestionTests {
         let delegate = AppDelegate(testing: desktop)
         try withDefaults { defaults in
             let service = ContextSuggestionService(defaults: defaults)
-            @MainActor func rows() throws -> [NSMenuItem] {
+            @MainActor func rows() -> [NSMenuItem] {
                 let menu = NSMenu()
                 delegate.addContextSuggestions(to: menu, service: service)
-                return try #require(menu.items.first?.submenu).items
+                return menu.items
             }
-            let title = "Föreslå arbetsyta när jag byter app"
-            #expect(try rows().first { $0.title == title }?.state == .off)
+            #expect(rows().isEmpty)
             service.setEnabled(true)
-            #expect(try rows().first { $0.title == title }?.state == .on)
+            #expect(rows().isEmpty)
 
             let target = try #require(desktop.book.projects.first { $0.id != desktop.active.id })
             let active = desktop.active.id
             // Reprise's own process is never eligible, so this suggestion is stale by construction.
-            service.present(.init(rule: try rule(in: target.id), app: .current,
+            service.present(.init(rule: .init(link: try rule(in: [target.id]), workspace: target.id), app: .current,
                                   anchor: .init(visit: UUID(), revision: 0, manual: 0, display: 0)))
-            #expect(try !rows().contains { $0.title.hasPrefix("Byt till") })
+            #expect(rows().isEmpty)
             #expect(desktop.active.id == active)
         }
     }

@@ -6,7 +6,10 @@ import RepriseMac
 protocol WorkspaceAppWindow: AnyObject {
     var applicationEnded: Bool { get }
     func sameApplication(as other: Self) -> Bool
+    /// What the app says. It can keep saying so after its window has come back into view.
     func applicationHidden() throws -> Bool
+    /// Hidden according to the app, and none of its windows is in view.
+    func applicationConcealed() throws -> Bool
     /// A `VisibilityFailure` guarantees no request was issued. Only `.ineligible`
     /// permits a Dock fallback. A late state change (`.notAttempted`) aborts the switch.
     func setApplicationHidden(_ hidden: Bool, members: [Self]) throws
@@ -19,14 +22,13 @@ extension ManagedWindow: WorkspaceAppWindow {}
 @MainActor
 final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
     @MainActor private final class Receipt {
-        let owner: UUID
         let first: Window
         let members: [Window]
         /// A hide may still land, so only a successful reveal can end the claim.
         var uncertain = false
+        let since = ContinuousClock.now
 
-        init(owner: UUID, first: Window, members: [Window]) {
-            self.owner = owner
+        init(first: Window, members: [Window]) {
             self.first = first
             self.members = members
         }
@@ -38,8 +40,18 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
 
     private var hidden: [Receipt] = []
     private var switching = false
+    /// Hides that were taken back before the app had confirmed them. An app that is slow to answer can still carry
+    /// one out afterwards, and then says that it is hidden although Reprise has no claim.
+    private var takenBack: [Receipt] = []
+    /// One window for each app where hiding did not work. Its windows go through the Dock from then on.
+    private var dockOnly: [Window] = []
+    /// Windows leave the screen a moment after the app says that it is hidden.
+    private let grace: Duration
 
-    func transition(group: WindowGroup<Window>, from source: UUID, to target: UUID,
+    init(grace: Duration = .seconds(1)) { self.grace = grace }
+
+    /// `only` hides nothing but these windows and shows nothing. Use it for windows that arrive after a switch.
+    func transition(group: WindowGroup<Window>, from source: UUID, to target: UUID, only: [Window]? = nil,
                     timing: SwitchTiming = SwitchTiming(),
                     perform: (Set<ObjectIdentifier>) throws -> Void) throws {
         guard !switching else { throw WindowGroup<Window>.Failure.busy }
@@ -49,9 +61,14 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
         let priorFailures = group.failedRollbacks
         do {
             hidden.removeAll { $0.first.applicationEnded }
+            dockOnly.removeAll { $0.applicationEnded }
+            settleTakenBack { receipt in receipt.members.allSatisfy { !group.isTracked($0) || !group.unowned($0) } }
             // Settle hides in doubt first, whatever the app currently reads as.
             for receipt in hidden where receipt.uncertain {
-                try timing.measure(.applications) { try receipt.write(false) }
+                do { try timing.measure(.applications) { try receipt.write(false) } } catch {
+                    guard isUnlinked(receipt, in: group) else { throw error }
+                    continue
+                }
                 forget(receipt)
             }
             // A manual reveal ends our claim. Never reveal an app hidden by someone else.
@@ -59,33 +76,60 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                 try hidden.filter { try $0.first.applicationHidden() }
             }
             hidden = retained
-            for receipt in retained where receipt.owner == target || !receipt.members.contains(where: {
-                group.owner(of: $0) == receipt.owner
-            }) || receipt.members.contains(where: { group.isMember($0, of: target) }) {
+            for receipt in retained where !receipt.uncertain && ContinuousClock.now - receipt.since >= grace {
+                // The app says that it is hidden, but its windows are in view.
+                guard (try? receipt.first.applicationConcealed()) == false else { continue }
+                // Nothing is out of view, so nothing is lost if the app never confirms this.
+                dockOnly.append(receipt.first)
+                try? receipt.write(false)
+                forget(receipt)
+            }
+            for receipt in hidden where only == nil && (!receipt.members.contains(where: { group.isTracked($0) })
+                || receipt.members.contains(where: { group.isPresent($0, in: target) })) {
                 // One shared member is enough to reveal the app. Its siblings then use the Dock.
                 changes.append((receipt, false))
-                try timing.measure(.applications) { try receipt.write(false) }
+                do { try timing.measure(.applications) { try receipt.write(false) } } catch {
+                    guard isUnlinked(receipt, in: group) else { throw error }
+                    // Keep the claim, so a later switch or quit tries again.
+                    changes.removeLast()
+                    continue
+                }
                 timing.count(.revealed)
                 forget(receipt)
             }
+            // Windows of an app that the user hid. They are out of view already and stay as they are.
+            var aside: Set<ObjectIdentifier> = []
             if source != target {
                 var visited = Set<ObjectIdentifier>()
-                for window in group.windows(in: source) where !visited.contains(ObjectIdentifier(window)) {
+                for window in only ?? (group.present(in: source) + group.unlinked) where !visited.contains(ObjectIdentifier(window)) {
                     let members = group.all.filter { window.sameApplication(as: $0) }
                     visited.formUnion(members.map(ObjectIdentifier.init))
+                    // Hiding the app would take windows along that were not asked for.
+                    if let only, !members.allSatisfy({ member in only.contains { $0 === member } }) { continue }
+                    // Their app did not answer just now, so asking again would only delay the switch.
+                    guard !members.allSatisfy({ group.isSetAside($0) }) else { continue }
+                    let claimed = hidden.contains { $0.first.sameApplication(as: window) }
+                    if !claimed, (try? timing.measure(.applications) { try window.applicationConcealed() }) == true {
+                        // One that Reprise put in the Dock earlier still has to come back from there.
+                        aside.formUnion(members.filter(group.unowned).map(ObjectIdentifier.init))
+                        continue
+                    }
                     guard !members.isEmpty, members.allSatisfy({
-                        group.owner(of: $0) == source && !group.isMember($0, of: target)
-                            && group.unowned($0) && !group.isPinned($0)
-                    }), !hidden.contains(where: { $0.first.sameApplication(as: window) }) else {
+                        !group.isPresent($0, in: target) && group.unowned($0) && !group.isPinned($0)
+                    }), !claimed else {
                         // Only the in-memory ownership table is consulted here.
                         if members.contains(where: {
-                            group.owner(of: $0) != source || group.isPinned($0) || group.isMember($0, of: target)
+                            group.isPinned($0) || group.isPresent($0, in: target)
                         }) {
                             timing.count(.shared)
                         }
                         continue
                     }
-                    let receipt = Receipt(owner: source, first: window, members: members)
+                    guard !goesThroughDock(window) else {
+                        timing.count(.ineligible)
+                        continue
+                    }
+                    let receipt = Receipt(first: window, members: members)
                     changes.append((receipt, true))
                     do {
                         try timing.measure(.applications) { try claimAndHide(receipt) }
@@ -94,11 +138,22 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                         timing.count(.ineligible)
                         // Nothing was written, so these windows go through the Dock instead.
                         changes.removeLast()
+                    } catch {
+                        guard isUnlinked(receipt, in: group) else { throw error }
+                        // Take the hide back and try the Dock. If that fails, the claim stays for a later try.
+                        if hidden.contains(where: { $0 === receipt }),
+                           (try? timing.measure(.applications) { try receipt.write(false) }) != nil {
+                            forget(receipt)
+                            takenBack.append(receipt)
+                            dockOnly.append(window)
+                        }
+                        changes.removeLast()
+                        timing.count(.ineligible)
                     }
                 }
             }
             let excluded = Set(hidden.flatMap { $0.members.map(ObjectIdentifier.init) })
-            try perform(excluded)
+            try perform(excluded.union(aside))
         } catch {
             // The Dock transaction has attempted its rollback already, in both workspaces.
             // Reverse only our own actions, but report windows it could not restore.
@@ -120,6 +175,30 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
             }
             if incomplete { throw Desktop.Problem.incomplete }
             throw error
+        }
+    }
+
+    /// Hidden together with its app, as far as Reprise knows.
+    func claims(_ window: Window) -> Bool { hidden.contains { $0.members.contains { $0 === window } } }
+
+    /// Windows that nobody has linked never stop a switch.
+    private func isUnlinked(_ receipt: Receipt, in group: WindowGroup<Window>) -> Bool {
+        receipt.members.allSatisfy { group.owner(of: $0) == nil }
+    }
+
+    /// Hiding the app has failed before, or it already says that it is hidden although its windows are in view.
+    private func goesThroughDock(_ window: Window) -> Bool {
+        dockOnly.contains { $0.sameApplication(as: window) } || (try? window.applicationHidden()) == true
+    }
+
+    /// Shows apps that carried out a hide after it had been taken back. Each is tried once.
+    private func settleTakenBack(where ours: (Receipt) -> Bool) {
+        let pending = takenBack
+        takenBack = []
+        for receipt in pending where !receipt.first.applicationEnded && ours(receipt)
+            && !hidden.contains(where: { $0.first.sameApplication(as: receipt.first) })
+            && (try? receipt.first.applicationHidden()) == true {
+            try? receipt.write(false)
         }
     }
 
@@ -145,6 +224,7 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
 
     func release() -> Int {
         guard !switching else { return hidden.count }
+        settleTakenBack { _ in true }
         for receipt in hidden {
             do {
                 if !receipt.first.applicationEnded {

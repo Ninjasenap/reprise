@@ -6,6 +6,8 @@ import RepriseMac
 @MainActor
 enum ResumeBinding {
     static let attempts = 25
+    /// Apps that Reprise opens can need longer to show their first window.
+    static let launchLimit = Duration.seconds(30)
     static let interval = Duration.milliseconds(400)
     static let limit = Duration.seconds(12)
     /// Consecutive looks at the same window, since an app may restore a second one shortly after.
@@ -17,8 +19,13 @@ enum ResumeBinding {
         return launched >= requested && launched <= now
     }
 
+    /// The same windows in any order, since the main window may change while an app starts.
+    static func sameWindows(_ first: [ManagedWindow], _ second: [ManagedWindow]) -> Bool {
+        first.count == second.count && first.allSatisfy { window in second.contains { $0.same(as: window) } }
+    }
+
     static func settle<Handle>(
-        valid: @MainActor () -> Bool, look: @MainActor () -> SoleWindow<Handle>,
+        attempts: Int = attempts, valid: @MainActor () -> Bool, look: @MainActor () -> SoleWindow<Handle>,
         same: @MainActor (Handle, Handle) -> Bool, pause: @MainActor () async throws -> Void
     ) async -> Handle? {
         var candidate: Handle?
@@ -46,72 +53,93 @@ enum ResumeBinding {
     }
 }
 
-/// Opens approved apps one at a time. It never moves or raises a window. Linking is left to the
-/// caller and only offered for a process that this request provably started.
+/// Opens linked apps one at a time and links each one while the next is opening. Never activates an app. An app
+/// that has been opened is linked to its workspace even if the user moves on, so cancelling only stops further ones.
 @MainActor
 final class ResumeRunner {
     struct Result: Equatable {
         var opened: [String] = []
         var linked: [String] = []
+        /// Bundle identifiers.
         var failed: [String] = []
     }
 
-    /// Returns true only after the new process's window has been linked.
-    typealias Link = @MainActor (NSRunningApplication) async -> Bool
+    /// Returns true only after the new process's windows have been linked.
+    typealias Link = @MainActor (LinkApp, NSRunningApplication) async -> Bool
 
     private let running: @MainActor (String) -> Bool
-    private let verify: @MainActor (ResumeApp) async throws -> ResumeTarget
-    private let open: @MainActor (ResumeApp, ResumeTarget) async throws -> NSRunningApplication?
+    private let verify: @MainActor (LinkApp) async throws -> ResumeTarget
+    private let open: @MainActor (LinkApp, ResumeTarget) async throws -> NSRunningApplication?
     // An open request can outlive the workspace visit that started it.
     private var pending: Set<String> = []
 
     /// `open` returns the verified process only if it is provably new, otherwise nil.
     init(running: @escaping @MainActor (String) -> Bool,
-         verify: @escaping @MainActor (ResumeApp) async throws -> ResumeTarget,
-         open: @escaping @MainActor (ResumeApp, ResumeTarget) async throws -> NSRunningApplication?) {
+         verify: @escaping @MainActor (LinkApp) async throws -> ResumeTarget,
+         open: @escaping @MainActor (LinkApp, ResumeTarget) async throws -> NSRunningApplication?) {
         self.running = running
         self.verify = verify
         self.open = open
     }
 
-    /// `prepare` runs immediately before each request, so it can record the state to compare with.
-    /// `approved` is asked again before opening and linking, since an unlink withdraws the approval.
-    func run(_ apps: [ResumeApp], stillCurrent: @MainActor () -> Bool,
-             approved: @MainActor (ResumeApp) -> Bool = { _ in true },
-             prepare: @MainActor () -> Link? = { nil }) async -> Result {
+    /// True until the app has been opened and its windows linked, or that has been given up.
+    func isPending(_ bundleID: String) -> Bool { pending.contains(bundleID.lowercased()) }
+
+    /// `wanted` is asked again before opening and linking, since the user may unlink the app meanwhile.
+    func run(_ apps: [LinkApp], stillCurrent: @escaping @MainActor () -> Bool,
+             wanted: @escaping @MainActor (LinkApp) -> Bool = { _ in true },
+             link: @escaping Link) async -> Result {
         var result = Result()
+        var links: [(name: String, task: Task<Bool, Never>)] = []
         for app in apps {
             guard !Task.isCancelled, stillCurrent() else { break }
             let key = app.bundleID.lowercased()
-            guard !running(app.bundleID), approved(app), pending.insert(key).inserted else { continue }
-            defer { pending.remove(key) }
+            guard !running(app.bundleID), wanted(app), pending.insert(key).inserted else { continue }
+            var linking = false
+            defer { if !linking { pending.remove(key) } }
             do {
                 let target = try await verify(app)
                 // Verification can take seconds. Check scope and duplicates again before the request.
                 guard !Task.isCancelled, stillCurrent() else { break }
-                guard !running(app.bundleID), approved(app) else { continue }
-                let link = prepare()
+                guard !running(app.bundleID), wanted(app) else { continue }
                 let process = try await open(app, target)
                 result.opened.append(target.name)
-                guard let link, let process, !Task.isCancelled, stillCurrent(), approved(app) else { continue }
-                if await link(process) { result.linked.append(target.name) }
+                guard let process, wanted(app) else { continue }
+                linking = true
+                links.append((target.name, Task { @MainActor in
+                    defer { self.pending.remove(key) }
+                    return await link(app, process)
+                }))
             } catch {
                 result.failed.append(app.bundleID)
             }
         }
+        for (name, task) in links {
+            if await task.value { result.linked.append(name) }
+        }
         return result
+    }
+
+    /// The only installed copy in the application folders. A copy directly in Applications is compared only with
+    /// others there, as when a window is linked again.
+    static func location(of bundleID: String) -> URL? {
+        location(among: NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID))
+    }
+
+    static func location(among all: [URL]) -> URL? {
+        let direct = all.filter(ResumePolicy.isStandardLocation)
+        let found = direct.isEmpty ? all.filter { LinkPolicy.isStandardLocation($0) } : direct
+        return Set(found.map(\.path)).count == 1 ? found.first : nil
     }
 
     static func live() -> ResumeRunner {
         ResumeRunner(running: { id in
-            !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
+            !LinkedCopies.running(id).isEmpty
         }, verify: { app in
-            let found = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundleID)
-                .filter(ResumePolicy.isStandardLocation)
-            guard Set(found.map(\.path)).count == 1, let url = found.first else { throw ResumeFailure.location }
-            return try await Task.detached(priority: .userInitiated) {
+            guard let url = location(of: app.bundleID) else { throw ResumeFailure.location }
+            return try await ResumeSignature.run {
                 try ResumeSignature.verify(app, at: url)
-            }.value
+            }
         }, open: { app, target in
             let config = NSWorkspace.OpenConfiguration()
             config.activates = false
@@ -120,22 +148,44 @@ final class ResumeRunner {
             // Prefer any copy that started meanwhile to a second instance. It is verified below.
             config.createsNewApplicationInstance = false
             config.allowsRunningApplicationSubstitution = true
+            if LinkedCopies.needsNewInstance(app.bundleID) {
+                config.createsNewApplicationInstance = true
+                config.allowsRunningApplicationSubstitution = false
+            }
             guard try ResumeSignature.stamp(target.url, executable: target.executable) == target.stamp
             else { throw ResumeFailure.identity }
-            let absent = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).isEmpty
+            let absent = LinkedCopies.running(app.bundleID).isEmpty
             let requested = Date()
             let opened = try await NSWorkspace.shared.openApplication(at: target.url, configuration: config)
             let pid = opened.processIdentifier
             guard !opened.isTerminated, opened.bundleIdentifier == app.bundleID,
                   opened.bundleURL?.path == target.url.path else { throw ResumeFailure.launch }
-            try await Task.detached(priority: .userInitiated) {
+            try await ResumeSignature.run {
                 try ResumeSignature.verifyRunning(app, pid: pid)
-            }.value
+            }
             guard absent, !opened.isTerminated, opened.processIdentifier == pid,
                   ResumeBinding.isNew(launched: opened.launchDate, requested: requested, now: Date())
             else { return nil }
             return opened
         })
+    }
+}
+
+/// What to do about a linked app that is running without a linked window here.
+enum MissingWindow {
+    enum Step: Equatable { case ask, show, leave }
+    /// Longer than an app needs to answer a click in the Dock.
+    static let limit = Duration.seconds(6)
+
+    /// `windows` is nil if the app did not answer. `chosen` means that the user asked for this app by name.
+    static func step(windows: Int?, chosen: Bool) -> Step {
+        guard let windows else { return .leave }
+        if windows == 0 { return .ask }
+        return chosen || windows == 1 ? .show : .leave
+    }
+
+    static func failure(_ app: String, here: String) -> String {
+        "\(app) visade inget fönster, så inget kopplades till \(here). Öppna ett fönster i appen, så kopplas det."
     }
 }
 
@@ -194,235 +244,304 @@ final class RestoreSchedule {
 
 @MainActor
 final class ResumeService {
-    static let shared = ResumeService(
-        store: ResumeStore(directory: URL.applicationSupportDirectory
-            .appendingPathComponent("Reprise", isDirectory: true)),
-        runner: .live()
-    )
+    static let shared = ResumeService(runner: .live())
+    static let enabledKey = "reopensLinkedApps"
+    /// Passing through a workspace on the way to another one opens nothing.
+    static let settle = Duration.milliseconds(600)
 
-    let store: ResumeStore
     private let runner: ResumeRunner
+    private let defaults: UserDefaults
+    private let delay: Duration
     private var visit: UUID?
     private var task: Task<Void, Never>?
+    private var reported: Set<String> = []
     /// True until the current run has opened its apps and finished linking them.
-    var isBusy: Bool { task != nil }
+    var isBusy: Bool { task != nil || chosen > 0 }
+    /// Apps being opened because the user chose them.
+    private var chosen = 0
 
-    init(store: ResumeStore, runner: ResumeRunner) {
-        self.store = store
+    init(runner: ResumeRunner, defaults: UserDefaults = .standard, delay: Duration = settle) {
         self.runner = runner
+        self.defaults = defaults
+        self.delay = delay
     }
+
+    /// On unless explicitly turned off.
+    var enabled: Bool { defaults.object(forKey: Self.enabledKey) as? Bool ?? true }
+    func setEnabled(_ value: Bool) {
+        defaults.set(value, forKey: Self.enabledKey)
+        if !value { cancel() }
+    }
+
+    /// The windows of these apps are linked here and nowhere else meanwhile.
+    func isOpening(_ bundleID: String?) -> Bool { bundleID.map(runner.isPending) ?? false }
 
     /// Each visit gets one attempt. A new visit cancels work left from the previous one.
     func claim(_ current: UUID) -> Bool {
         guard visit != current else { return false }
         visit = current
-        task?.cancel()
-        task = nil
+        cancel()
         return true
     }
 
-    func start(_ apps: [ResumeApp], stillCurrent: @escaping @MainActor () -> Bool,
-               approved: @escaping @MainActor (ResumeApp) -> Bool = { _ in true },
-               prepare: @escaping @MainActor () -> ResumeRunner.Link?,
+    /// Opens one app that the user asked for by name. Independent of the visit's own run and of the setting.
+    func open(_ app: LinkApp, stillCurrent: @escaping @MainActor () -> Bool,
+              wanted: @escaping @MainActor (LinkApp) -> Bool, link: @escaping ResumeRunner.Link,
+              finished: @escaping @MainActor (ResumeRunner.Result) -> Void) {
+        chosen += 1
+        Task { @MainActor [runner] in
+            defer { chosen -= 1 }
+            let result = await runner.run([app], stillCurrent: stillCurrent, wanted: wanted, link: link)
+            if stillCurrent() { finished(result) }
+        }
+    }
+
+    private func cancel() {
+        task?.cancel()
+        task = nil
+    }
+
+    func start(_ apps: [LinkApp], stillCurrent: @escaping @MainActor () -> Bool,
+               wanted: @escaping @MainActor (LinkApp) -> Bool = { _ in true },
+               link: @escaping ResumeRunner.Link,
                finished: @escaping @MainActor (ResumeRunner.Result) -> Void) {
         guard !apps.isEmpty else { return }
-        task = Task { @MainActor [weak self, runner] in
-            let result = await runner.run(apps, stillCurrent: stillCurrent, approved: approved, prepare: prepare)
+        task = Task { @MainActor [weak self, runner, delay] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            var result = await runner.run(apps, stillCurrent: stillCurrent, wanted: wanted, link: link)
             // A cancelled run may already have been replaced.
-            guard !Task.isCancelled else { return }
-            self?.task = nil
-            if stillCurrent() { finished(result) }
+            guard !Task.isCancelled, let self else { return }
+            self.task = nil
+            guard stillCurrent() else { return }
+            // An app that was moved or replaced would otherwise be reported at every visit.
+            result.failed = result.failed.filter { self.reported.insert($0.lowercased()).inserted }
+            finished(result)
         }
     }
 
     func waitForCurrent() async { await task?.value }
 }
 
-extension Desktop {
-    /// Links without raising, activating or revealing anything. bindProjectWindow would take focus
-    /// seconds after the switch, possibly while the user types elsewhere. The shared recovery commit
-    /// has no Edge-specific effect. It refuses an app that already has any linked window.
-    func linkResumed(_ window: Window, project: UUID) throws {
-        try recoverBrowser(window, project: project)
-    }
-}
-
 extension AppDelegate {
-    private static var resumeLimits: String {
-        """
-        Appen öppnas bara när du byter till arbetsytan, inte när Reprise startar. Den hoppas över om den redan är igång. \
-        Om du har avslutat appen öppnas den alltså igen vid nästa byte hit.
-
-        Reprise öppnar appen utan dokument eller andra instruktioner. Om Reprise startade appen och den visar exakt ett \
-        vanligt fönster kopplas fönstret automatiskt till arbetsytan. Det flyttas inte. Om något är oklart eller ändras \
-        under tiden kopplas inget, och du kan koppla fönstret själv. \
-        Appen kan själv återställa fönster, ansluta till nätet eller ta fokus.
-
-        Bara signerade appar direkt i mappen Program kan väljas. Edge, Apples appar och bakgrundsappar ingår inte. \
-        Appens signatur kontrolleras före varje öppning.
-        """
+    /// Call after a completed workspace change that the user started. A launch has no previous workspace, so it
+    /// does nothing. The switch is the request to open the apps linked to that workspace.
+    func resumeAppsIfNeeded(service: ResumeService = .shared, saved: RestoreService = .shared) {
+        guard let desktop, desktop.previousProject != nil, service.claim(desktop.visit), service.enabled else { return }
+        // An unreadable list opens nothing. The restore that follows the switch reports it.
+        guard let rules = try? saved.store.load() else { return }
+        let request = openingRequest(service: service, saved: saved)
+        let here = rules.filter { $0.workspaces.contains(request.project) }.map(\.app)
+        showMissingWindows(of: here, request: request, service: service)
+        service.start(here,
+                      stillCurrent: request.current, wanted: request.wanted, link: request.link, finished: request.finished)
     }
 
-    /// Settings for the active workspace. Browsing the menu never verifies or opens an app.
-    func addResumeMenu(to menu: NSMenu, front: ManagedWindow?, service: ResumeService = .shared) {
-        let project = desktop.active
-        let section = submenu("Arbetsytans appar", in: menu)
-        let saved: [ResumeApp]
-        do { saved = try service.store.load().filter { $0.workspace == project.id } }
-        catch {
-            add("Applistan kunde inte läsas säkert", to: section) { _ in }.isEnabled = false
+    /// Opens one linked app of the active workspace. The user chose it, so the setting for switches does not matter.
+    func openLinkedApp(_ bundleID: String, service: ResumeService, saved: RestoreService = .shared) {
+        let request = openingRequest(service: service, saved: saved)
+        guard let rule = (try? saved.store.load())?.first(where: {
+            $0.app.bundleID.lowercased() == bundleID.lowercased() && $0.workspaces.contains(request.project)
+        }) else {
+            inform("Appens sparade koppling kunde inte läsas. Inget öppnades.")
             return
         }
-        let ready = !opening && !modal
-        add(saved.isEmpty ? "Inga appar öppnas igen" : "Öppnas vid byte till \(project.name)", to: section) { _ in }
-            .isEnabled = false
-        for app in saved {
-            add("Glöm \(app.bundleID)…", to: section) { owner in
-                guard owner.prompt("Sluta öppna appen igen?",
-                                   message: "\(app.bundleID) öppnas inte längre vid byte till \(project.name). Appen och dess fönster lämnas orörda.",
-                                   button: "Glöm", cancel: true, destructive: true) != nil else { return }
-                try service.store.update { $0.removeAll { $0.workspace == app.workspace && $0.bundleID == app.bundleID } }
-                owner.inform("Appen öppnas inte längre automatiskt.")
-            }.isEnabled = ready
-        }
-        section.addItem(.separator())
-
-        if let front, let app = resumeCandidate(front), let id = app.bundleIdentifier {
-            let known = saved.contains { $0.bundleID == id }
-            add(known ? "\(front.appName) är redan vald" : "Öppna \(front.appName) igen vid byte…", to: section) {
-                try $0.approveResume(front, service: service)
-            }.isEnabled = ready && !known && saved.count < ResumeStore.maximumPerWorkspace
-        } else {
-            let row = add("Välj en kopplad app för att lägga till den", to: section) { _ in }
-            row.isEnabled = false
-            row.toolTip = "Koppla först appens fönster till arbetsytan. Appen måste ligga direkt i mappen Program."
-        }
-        add("Så fungerar det…", to: section) { owner in
-            _ = owner.prompt("Öppna appar igen", message: Self.resumeLimits, button: "OK")
-        }.isEnabled = ready
+        service.open(rule.app, stillCurrent: request.current, wanted: request.wanted, link: request.link, finished: request.finished)
     }
 
-    /// Call after a completed workspace change. A launch has no previous workspace, so it does nothing.
-    func resumeAppsIfNeeded(service: ResumeService = .shared) {
-        guard let desktop, desktop.previousProject != nil, service.claim(desktop.visit) else { return }
+    /// A linked app that is running without a window here shows one after the switch. Several windows elsewhere are
+    /// left alone, since only the user can say which one is meant.
+    private func showMissingWindows(of apps: [LinkApp], request: OpeningRequest, service: ResumeService) {
+        Task { @MainActor [weak self] in
+            // As for closed apps, passing through a workspace shows nothing.
+            try? await Task.sleep(for: ResumeService.settle)
+            for app in apps {
+                guard let self, request.current() else { return }
+                guard request.wanted(app), !service.isOpening(app.bundleID),
+                      // A choice in Krans may have asked the app already.
+                      let process = restoreProcess(app.bundleID), !isArriving(process),
+                      !desktop.hasWindow(of: process, in: request.project) else { continue }
+                switch MissingWindow.step(windows: ManagedWindow.ordinaryWindows(in: process)?.count, chosen: false) {
+                case .ask: await reopenWindow(of: app, process: process, in: request.project, wanted: request.wanted)
+                case .show:
+                    guard NSEvent.pressedMouseButtons == 0, !modal,
+                          let window = ManagedWindow.ordinaryWindows(in: process)?.first else { continue }
+                    minimizedLinks.pause()
+                    if (try? desktop.linkShown(window, focus: false)) != nil {
+                        _ = desktop.placeReopened(window, input: .capture())
+                    }
+                    minimizedLinks.pause()
+                case .leave: continue
+                }
+            }
+        }
+    }
+
+    /// The user chose a linked app that is running without a linked window here. The choice is confirmed only when
+    /// a window is in view.
+    func showWindow(of bundleID: String, named name: String, service: ResumeService = .shared,
+                    saved: RestoreService = .shared) {
+        let request = openingRequest(service: service, saved: saved)
+        guard let process = restoreProcess(bundleID), let rule = (try? saved.store.load())?.first(where: {
+            $0.key == bundleID.lowercased() && $0.workspaces.contains(request.project)
+        }) else {
+            awaitedApp = nil
+            inform(MissingWindow.failure(name, here: desktop.active.name))
+            return
+        }
+        let windows = ManagedWindow.ordinaryWindows(in: process)
+        switch MissingWindow.step(windows: windows?.count, chosen: true) {
+        case .show:
+            awaitedApp = nil
+            guard let window = windows?.first else { return }
+            quietFocus()
+            do { inform(try desktop.linkShown(window, focus: true), near: window) }
+            catch { inform(MissingWindow.failure(name, here: desktop.active.name)) }
+            quietFocus()
+        case .ask:
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let linked = await reopenWindow(of: rule.app, process: process, in: request.project, wanted: request.wanted)
+                guard request.current() else { return }
+                if !linked { awaitedApp = nil }
+                inform(linked ? "\(name) är kopplat till \(desktop.active.name)."
+                    : MissingWindow.failure(name, here: desktop.active.name))
+            }
+        case .leave:
+            awaitedApp = nil
+            inform(MissingWindow.failure(name, here: desktop.active.name))
+        }
+    }
+
+    /// The app is running without any window. Asks it for one, as a click in the Dock would, and links that.
+    @discardableResult
+    func reopenWindow(of app: LinkApp, process: NSRunningApplication, in project: UUID,
+                      wanted: @escaping @MainActor (LinkApp) -> Bool) async -> Bool {
+        guard LinkedCopies.running(app.bundleID).count == 1,
+              (try? await Self.verifyRestore(app, process: process)) != nil, wanted(app),
+              await Self.askForWindow(process) else { return false }
+        let pid = process.processIdentifier
+        automaticLinks.reopened.opened(pid)
+        minimizedLinks.pause()
+        let linked = await linkReopened(app, process: process, home: project, saved: .shared,
+                                        limit: MissingWindow.limit) { wanted(app) }
+        // An app that shows nothing now may still be brought forward by the user.
+        automaticLinks.reopened.finished(pid, linked: true)
+        minimizedLinks.pause()
+        return linked
+    }
+
+    /// Asks a running app for a window without activating it. False if another process would have answered.
+    static func askForWindow(_ process: NSRunningApplication) async -> Bool {
+        guard let url = process.bundleURL else { return false }
+        let options = NSWorkspace.OpenConfiguration()
+        options.activates = false
+        options.addsToRecentItems = false
+        options.promptsUserIfNeeded = false
+        return (try? await NSWorkspace.shared.openApplication(at: url, configuration: options))?.isEqual(process) == true
+    }
+
+    private struct OpeningRequest {
+        let project: UUID
+        let current: @MainActor () -> Bool
+        let wanted: @MainActor (LinkApp) -> Bool
+        let link: ResumeRunner.Link
+        let finished: @MainActor (ResumeRunner.Result) -> Void
+    }
+
+    /// Bound to the workspace and visit that are active now.
+    private func openingRequest(service: ResumeService, saved: RestoreService) -> OpeningRequest {
         let visit = desktop.visit
         let project = desktop.active.id
-        let apps: [ResumeApp]
-        do { apps = try service.store.load().filter { $0.workspace == project } }
-        catch {
-            inform("Applistan kunde inte läsas säkert. Inga appar öppnades.")
-            return
+        // Kept when the user turns to another app, so the saved link is read again at each step.
+        let wanted: @MainActor (LinkApp) -> Bool = { [weak desktop] app in
+            guard let desktop, !desktop.wasRemoved(app.bundleID, from: project) else { return false }
+            return (try? saved.store.load())?.contains { $0.app == app && $0.workspaces.contains(project) } == true
         }
-        service.start(apps, stillCurrent: { [weak self] in
-            self?.desktop.visit == visit && self?.desktop.active.id == project
-        }, approved: { [store = service.store] app in
-            store.stillApproves(app)
-        }, prepare: { [weak self] in
-            self?.prepareResumeLink()
+        desktop.isArriving = { [weak service] in service?.isOpening($0) == true }
+        return OpeningRequest(project: project, current: { [weak desktop] in
+            desktop?.visit == visit && desktop?.active.id == project
+        }, wanted: wanted, link: { [weak self] app, process in
+            guard let self else { return false }
+            self.automaticLinks.reopened.opened(process.processIdentifier)
+            self.minimizedLinks.pause()
+            let linked = await self.linkReopened(app, process: process, home: project, saved: saved) { wanted(app) }
+            self.automaticLinks.reopened.finished(process.processIdentifier, linked: linked)
+            self.minimizedLinks.pause()
+            // The app has no usable window yet, or the user has linked it. A saved link still applies later.
+            if !linked { self.requestRestore(after: .milliseconds(1500)) }
+            return linked
         }, finished: { [weak self] result in
-            if let text = Self.resumeSummary(result) { self?.inform(text) }
+            guard let self else { return }
+            if let text = Self.resumeSummary(result, automatic: self.desktop.linksAutomatically) { self.inform(text) }
         })
     }
 
-    static func resumeSummary(_ result: ResumeRunner.Result) -> String? {
+    static func resumeSummary(_ result: ResumeRunner.Result, automatic: Bool) -> String? {
         var parts: [String] = []
-        if !result.linked.isEmpty {
-            parts.append("Öppnade och kopplade \(result.linked.joined(separator: ", ")).")
-        }
+        if !result.linked.isEmpty { parts.append("Öppnade \(Desktop.listed(result.linked)).") }
         let manual = result.opened.filter { !result.linked.contains($0) }
         if !manual.isEmpty {
-            parts.append("Öppnade \(manual.joined(separator: ", ")). Koppla fönstren själv.")
+            parts.append("Öppnade \(Desktop.listed(manual)), men inget fönster kopplades. "
+                + (automatic ? "Ta fram fönstret, så kopplas det." : "Använd Koppla eller lossa fönster."))
         }
         if !result.failed.isEmpty {
-            parts.append("Kunde inte öppna eller bekräfta \(result.failed.joined(separator: ", ")).")
+            parts.append("Kunde inte öppna eller bekräfta \(Desktop.listed(result.failed)).")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
-    /// Any difference means that the user, a display or another instance changed something meanwhile.
-    private struct ResumeContext: Equatable {
-        let visit: UUID, project: UUID, revision: Int64
-        let manual: UInt64, display: UInt64, drag: UInt64
-    }
-
-    /// Nil while Reprise is busy or lacks access. Nothing is linked in that case.
-    private func resumeContext() -> ResumeContext? {
-        guard let desktop, ManagedWindow.trusted, !opening, !modal else { return nil }
-        return ResumeContext(visit: desktop.visit, project: desktop.active.id, revision: desktop.revision,
-                             manual: desktop.manualGeneration, display: displayGeneration,
-                             drag: drag.dragGeneration)
-    }
-
-    private func prepareResumeLink() -> ResumeRunner.Link? {
-        guard let context = resumeContext() else { return nil }
-        return { [weak self] process in
-            guard let self, let id = process.bundleIdentifier, ResumePolicy.allows(id) else { return false }
-            let deadline = ContinuousClock.now + ResumeBinding.limit
-            let valid: @MainActor () -> Bool = {
-                guard ContinuousClock.now < deadline, !process.isTerminated else { return false }
-                let copies = NSRunningApplication.runningApplications(withBundleIdentifier: id)
-                return copies.count == 1 && copies[0].isEqual(process) && self.resumeContext() == context
-            }
-            guard let window = await ResumeBinding.settle(
-                valid: valid, look: { ManagedWindow.soleWindow(in: process) },
-                same: { $0.same(as: $1) }, pause: { try await Task.sleep(for: ResumeBinding.interval) }
-            ) else { return false }
-            // No suspension from here on. A pressed button may be an unfinished move.
-            guard !Task.isCancelled, NSEvent.pressedMouseButtons & 1 == 0,
-                  (try? self.desktop.confirmCatalogue()) != nil,
-                  case .ready(let current) = ManagedWindow.soleWindow(in: process),
-                  current.same(as: window), valid() else { return false }
-            return (try? self.desktop.linkResumed(window, project: context.project)) != nil
+    /// Links the windows of an app that this request started to the workspace it was started for. There the main
+    /// window moves to its saved zone. In any other workspace the windows are hidden. Never raises, activates or
+    /// reveals anything, so the user can keep working elsewhere.
+    private func linkReopened(_ app: LinkApp, process: NSRunningApplication, home: UUID, saved: RestoreService,
+                              limit: Duration = ResumeBinding.launchLimit, wanted: @escaping @MainActor () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + limit
+        let valid: @MainActor () -> Bool = {
+            guard ContinuousClock.now < deadline, ManagedWindow.trusted, !process.isTerminated, wanted() else { return false }
+            let copies = LinkedCopies.running(app.bundleID)
+            return copies.count == 1 && copies[0].isEqual(process)
         }
-    }
-
-    /// The exact process behind a window that is already linked to the active workspace.
-    private func resumeCandidate(_ window: ManagedWindow) -> NSRunningApplication? {
-        guard desktop.pinCandidate(for: window) != nil,
-              let app = NSWorkspace.shared.runningApplications.first(where: { window.belongs(to: $0) }),
-              !app.isTerminated, app.activationPolicy == .regular,
-              let id = app.bundleIdentifier, ResumePolicy.allows(id),
-              let url = app.bundleURL, ResumePolicy.isStandardLocation(url) else { return nil }
-        return app
-    }
-
-    private func approveResume(_ window: ManagedWindow, service: ResumeService) throws {
-        let visit = desktop.visit
-        let revision = desktop.revision
-        let project = desktop.active
-        guard let app = resumeCandidate(window), let id = app.bundleIdentifier, let url = app.bundleURL
-        else { throw Desktop.Problem.changed }
-        let pid = app.processIdentifier
-        // This consent covers both opening the app and linking its sole new window.
-        guard prompt("Öppna och koppla \(window.appName) vid byte till \(project.name)?",
-                     message: Self.resumeLimits + "\n\nReprise sparar bara arbetsytans ID, \(id) och appens signaturidentitet på den här datorn.",
-                     button: "Tillåt", cancel: true) != nil else { return }
-        inform("Kontrollerar appens signatur…")
-        let workspace = project.id
-        Task { @MainActor [weak self] in
-            let result: Swift.Result<ResumeApp, any Error>
-            do {
-                result = .success(try await Task.detached(priority: .userInitiated) {
-                    try ResumeSignature.capture(workspace: workspace, bundleID: id, at: url, pid: pid)
-                }.value)
-            } catch { result = .failure(error) }
-            guard let self else { return }
-            self.perform {
-                let approved = try result.get()
-                // The approval covers this workspace and this still linked process only.
-                guard self.desktop.visit == visit, self.desktop.revision == revision,
-                      self.resumeCandidate(window)?.processIdentifier == pid else { throw Desktop.Problem.changed }
+        let look: @MainActor () -> SoleWindow<[ManagedWindow]> = {
+            // A dialog or a pressed button means that the user is in the middle of something. Wait for it.
+            guard !self.opening, !self.modal, NSEvent.pressedMouseButtons == 0 else { return .waiting }
+            let windows = ManagedWindow.launchedWindows(in: process)
+            return windows.isEmpty ? .waiting : .ready(windows)
+        }
+        guard let settled = await ResumeBinding.settle(
+            attempts: .max, valid: valid, look: look, same: ResumeBinding.sameWindows,
+            pause: { try await Task.sleep(for: ResumeBinding.interval) }
+        ), let rule = try? saved.store.load().first(where: { $0.app == app }) else { return false }
+        // No suspension until the windows are linked. The last look also tells which window is the main one now.
+        guard case .ready(let windows) = look(), ResumeBinding.sameWindows(windows, settled) else { return false }
+        let known = Set(desktop.book.projects.map(\.id))
+        let removed = known.filter { desktop.wasRemoved(app.bundleID, from: $0) }
+        let inFront = process.isActive
+        let plan = RestoreRules.plan(rule, known: known).removing(removed)
+        guard let main = try? desktop.linkReopened(windows, plan: plan, home: home, verify: {
                 try self.desktop.confirmCatalogue()
-                let current = Set(self.desktop.book.projects.map(\.id))
-                try service.store.update { apps in
-                    // Drop approvals for removed workspaces, and replace an older identity.
-                    apps.removeAll {
-                        !current.contains($0.workspace) || ($0.workspace == project.id && $0.bundleID == id)
-                    }
-                    apps.append(approved)
-                }
-                self.inform("\(window.appName) öppnas igen vid byte till \(project.name).")
+                guard valid(), NSEvent.pressedMouseButtons == 0 else { throw Desktop.Problem.changed }
+            }) else { return false }
+        guard desktop.isHere(main) else {
+            // Hiding the app returns focus to another one, which is not a choice either.
+            if inFront {
+                quietFocus()
+                noteStandingWindow()
             }
+            return true
+        }
+        bringForwardIfAwaited(main, of: app.bundleID)
+        await placeReopened(main) { valid() && self.desktop.isHere(main) }
+        return true
+    }
+
+    /// Some apps apply their own saved frame shortly after the window appears. Place it once more in that case,
+    /// but never after a click, since the user may have moved it.
+    private func placeReopened(_ window: ManagedWindow, valid: @MainActor () -> Bool) async {
+        for _ in 0..<ResumeBinding.required {
+            let input = PlacementInput.capture()
+            let placed = desktop.placeReopened(window, input: input)
+            do { try await Task.sleep(for: ResumeBinding.interval * 2) } catch { return }
+            guard valid(), !(placed && !input.unchanged) else { return }
         }
     }
 }

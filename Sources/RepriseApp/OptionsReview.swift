@@ -60,9 +60,10 @@ extension ConfigurationReview {
             lines += comparison("tangent för zoner", adjective: "Ny",
                                 before: old.dragModifier.label, after: new.dragModifier.label)
         }
-        if old.previewDelay != new.previewDelay {
-            lines += comparison("fördröjning för förhandsvisning", adjective: "Ny",
-                                before: "\(old.previewDelay) ms", after: "\(new.previewDelay) ms")
+
+        if old.icon != new.icon {
+            func label(_ symbol: String?) -> String { WorkspaceIcon.choice(symbol)?.name ?? "Automatisk" }
+            lines += comparison("ikon", adjective: "Ny", before: label(old.icon), after: label(new.icon))
         }
 
         lines += describeResources(from: old.resources, to: new.resources)
@@ -82,8 +83,7 @@ extension ConfigurationReview {
         var lines = [
             "Inlärning  \(switchLabel(options.learning)), \(observationLabel(options.history.observationCount))",
             "Hög kontrast  \(switchLabel(options.highContrast))",
-            "Tangent för zoner  \(options.dragModifier.label)",
-            "Fördröjning för förhandsvisning  \(options.previewDelay) ms"
+            "Tangent för zoner  \(options.dragModifier.label)"
         ]
 
         if let custom = options.custom {
@@ -119,7 +119,7 @@ extension ConfigurationReview {
         • I widths och i kortformen för layout anger du kolumnernas bredd i hela procent från vänster till höger. Använd antingen snedstreck eller kommatecken genom hela listan. Mellanslag runt avgränsarna går bra. Exempelvis ger 26/37/37 och 26, 37, 37 samma bredder. Välj 2 till 6 kolumner med minst 10 procent per kolumn och sammanlagt 100 procent.
         • Utan display ändrar du arbetsytans standardrutnät. Skärmar med egna rutnät behåller dem.
         • Om jag ber om den här skärmen, använd "display":"current". Skriv current exakt så, med små bokstäver. Då behövs inget UUID för skärmen. Bara zones och clearZones tillåter display.
-        • Med current väljer Reprise skärmen lokalt när jag öppnar Reprise-menyn för att granska förslaget. Jag ser vilken skärm det gäller i förhandsvisningen. Reprise kontrollerar skärmen igen innan ändringen sparas.
+        • Med current väljer Reprise skärmen lokalt när jag öppnar Reprises inställningar för att granska förslaget. Jag ser vilken skärm det gäller i förhandsvisningen. Reprise kontrollerar skärmen igen innan ändringen sparas.
         • Ange skärmens UUID i display bara om jag redan har delat det. Gissa aldrig. Fråga mig om det är oklart vilken ändring jag vill göra.
         • Rutnätet sparas också som mall och ersätter en sparad mall med samma namn, oavsett stora och små bokstäver.
         • När layout är focus, halves eller thirds tas arbetsytans eget rutnät bort. Rutnät för enskilda skärmar finns kvar.
@@ -145,15 +145,14 @@ extension ConfigurationReview {
 
         Inställningar
 
-        {"op":"preferences","id":"<id>","highContrast":"true","previewDelay":"420"}
+        {"op":"preferences","id":"<id>","highContrast":"true"}
         {"op":"preferences","id":"<id>","learning":"false"}
         {"op":"preferences","id":"<id>","dragModifier":"shiftOption"}
 
-        • Ta med minst ett av fälten learning, highContrast, dragModifier och previewDelay. Utelämnade fält ändras inte.
+        • Ta med minst ett av fälten learning, highContrast och dragModifier. Utelämnade fält ändras inte.
         • dragModifier styr zoner när jag drar fönster i arbetsytan. Välj "shift" (Skift), "option" (Alternativ), "shiftOption" (Skift + Alternativ), "controlOption" (Kontroll + Alternativ) eller "disabled" (av). Menyn och kortkommandona fungerar även när zoner vid dragning är av.
         • learning får bara vara "false". Det stänger av inlärningen och raderar inlärningshistoriken. Ångra kan inte återställa historiken eller slå på inlärning igen. Föreslå det bara om jag har bett om det.
         • highContrast är "true" eller "false".
-        • previewDelay anges i millisekunder som ett heltal från 150 till 1500.
 
         Länkar
 

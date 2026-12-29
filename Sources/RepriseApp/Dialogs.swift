@@ -58,6 +58,16 @@ extension AppDelegate {
         guard board.setString(text, forType: .string) else { throw Desktop.Problem.clipboard }
     }
 
+    func undoConfigurationChange() throws {
+        guard !opening else { throw Desktop.Problem.changed }
+        let revision = desktop.revision
+        let summary = try ConfigurationReview.summary(from: desktop.book, to: desktop.previewUndo())
+        guard prompt("Ångra den senaste inställningsändringen?", message: "Fönster och Edge-profiler lämnas orörda.",
+                     button: "Ångra", cancel: true, document: summary) != nil else { return }
+        try desktop.undoConfiguration(expected: revision)
+        inform("Inställningarna har återställts.")
+    }
+
     func reviewConfiguration(_ scope: ConfigurationScope, display: ConfigurationDisplay?) throws {
         try withDialogSequence { try reviewProposal(scope, display: display) }
     }

@@ -2,6 +2,8 @@
 
 `reprise-mcp` is offline by default. Starting it with `--context` adds three tools that let one local MCP client read a handoff approved in Reprise and queue one plan for review. The helper cannot apply a plan. It makes no network requests and has no access to the desktop or the workspace database.
 
+To let an assistant act in Reprise directly, see [assistant control](ai-control.md). It is a separate mode with its own switch.
+
 ## Start
 
 Build from the repository root and print the absolute path.

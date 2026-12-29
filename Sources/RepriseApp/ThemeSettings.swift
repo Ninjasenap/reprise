@@ -48,7 +48,7 @@ struct ThemeSettingsView: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Tema").font(.title2.weight(.semibold))
-                Text("Färger för Krans och Kompass").foregroundStyle(.secondary)
+                Text("Färger för Krans").foregroundStyle(.secondary)
             }
             Spacer()
             Button("Läs in igen", systemImage: "arrow.clockwise", action: reload)
@@ -221,10 +221,14 @@ private struct ThemePreview: View {
                 options.highContrast = highContrast
                 guard (try? book.setOptions(options, for: project.id)) != nil else { return nil }
             }
-            items = book.projects.map { DialItem(project: $0, apps: ["Dokument", "Webbläsare"]) }
+            items = book.projects.map { DialItem(project: $0, windows: [
+                DialWindow(app: "Webbläsare", zone: 1, handle: NSObject()),
+                DialWindow(app: "Dokument", zone: 2, handle: NSObject()),
+                DialWindow(app: "Musik")
+            ]) }
             active = book.active
             var state = Krans(ids: items.map(\.id), active: book.active, diameter: 392,
-                              opening: CGPoint(x: 196, y: 196))
+                              opening: CGPoint(x: 196, y: 196), windows: items.map(\.windows.count))
             // Point at the left sector, which is never the active first project.
             state.point(CGPoint(x: 60, y: 196), at: .zero)
             self.state = state
@@ -236,16 +240,12 @@ private struct ThemePreview: View {
 
     var body: some View {
         if let sample = highContrast ? Self.strong : Self.normal {
-            HStack(spacing: 20) {
-                KransView(items: sample.items, active: sample.active, state: sample.state, theme: theme,
-                          select: { _ in }, changePage: {}, cancel: {})
-                    .frame(width: 392, height: 392)
-                    .scaleEffect(0.6)
-                    .frame(width: 236, height: 236)
-                KompassView(item: sample.items[sample.state.candidate ?? 0], theme: theme)
-                    .scaleEffect(0.8)
-                    .frame(width: 199, height: 189)
-            }
+            DialView(ring: KransView(items: sample.items, active: sample.active, state: sample.state, theme: theme,
+                                     select: { _ in }, changePage: {}, cancel: {}),
+                     frame: CGRect(x: 146, y: 0, width: 392, height: 392)) { _, _ in }
+                .frame(width: 540, height: 392)
+                .scaleEffect(0.6)
+                .frame(width: 324, height: 236)
             .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Förhandsvisning av temat \(theme.name)")

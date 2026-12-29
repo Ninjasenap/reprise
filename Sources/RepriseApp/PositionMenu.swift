@@ -86,19 +86,18 @@ extension AppDelegate {
             owner.desktop.forgetPositions()
             owner.inform("Fönsterlägena är borttagna.")
         }.isEnabled = !opening && !modal && saved != nil
-
-        if let report = desktop.lastSwitch {
-            section.addItem(.separator())
-            add(report.menuTitle, to: section) { owner in
-                guard !owner.opening, !owner.modal, owner.desktop.lastSwitch == report else {
-                    throw Desktop.Problem.changed
-                }
-                _ = owner.prompt("Senaste arbetsytebytet", message: report.details, button: "OK")
-            }.isEnabled = !opening && !modal
-        }
     }
 
     private func positionSummary(_ windows: Int, _ displays: Int) -> String {
         "\(windows) fönster på \(displays) \(displays == 1 ? "skärm" : "skärmar")"
+    }
+
+    func showLastSwitch() {
+        guard let report = desktop.lastSwitch else { return }
+        _ = prompt("Senaste arbetsytebytet", message: report.details, button: "OK")
+    }
+
+    func showLinkLog() {
+        _ = prompt("Automatisk koppling sedan start", message: automaticLinks.log.report, button: "OK")
     }
 }

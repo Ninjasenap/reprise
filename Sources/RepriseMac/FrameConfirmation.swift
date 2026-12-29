@@ -4,6 +4,8 @@ import Foundation
 /// Confirms a completed Accessibility placement. Some apps apply position and size
 /// asynchronously, so a mismatch gets a short, bounded time to settle.
 /// This type never writes a size and never reports an unconfirmed frame as success.
+/// A window that sizes itself in rows and columns is accepted only when all the time has passed, since an app that is
+/// slow to resize can look the same until then.
 @MainActor
 enum FrameConfirmation {
     enum Failure: String, LocalizedError {
@@ -100,6 +102,9 @@ enum FrameConfirmation {
                 }
             }
 
+            // The last pause is the longest, so equal frames on both sides of it are at rest.
+            if attempt == backoff.count, let frame = observed, frame == previous,
+               ManagedWindow.fitsInSteps(frame, target) { return frame }
             // Missing geometry uses a retry and breaks the consecutive pair.
             previous = observed
             guard attempt < backoff.count else { throw Failure.unconfirmed }

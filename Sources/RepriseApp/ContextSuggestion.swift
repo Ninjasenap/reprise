@@ -6,26 +6,30 @@ import RepriseMac
 enum ContextSuggestionRules {
     /// Process-local facts about an app's explicitly linked window.
     struct Live: Equatable {
-        let owner: UUID
-        let shares: Set<UUID>
+        let workspaces: Set<UUID>
         let pinned: Bool
         let reserved: Bool
     }
 
-    /// The only rule for the app, if it points to another existing workspace and is not shared with the
-    /// active one. Rules of removed workspaces also count as ambiguity.
-    static func rule(for bundleID: String, in rules: [DurableLink], active: UUID, known: Set<UUID>) -> DurableLink? {
-        let matches = rules.filter { $0.key == bundleID.lowercased() }
-        guard matches.count == 1, let rule = matches.first, rule.app.bundleID == bundleID,
-              known.contains(rule.app.workspace), rule.app.workspace != active,
-              !rule.shares.contains(active) else { return nil }
-        return rule
+    struct Match: Equatable {
+        let link: DurableLink
+        let workspace: UUID
+        var key: RestoreRules.Key { .init(workspace: workspace, bundleID: link.app.bundleID) }
     }
 
-    /// An unlinked window relies on the saved rule alone. A live link must agree with it.
+    /// The app's saved link, if it names exactly one existing workspace and that is not the active one.
+    /// An app that belongs to several workspaces gives no suggestion.
+    static func rule(for bundleID: String, in rules: [DurableLink], active: UUID, known: Set<UUID>) -> Match? {
+        guard let rule = rules.first(where: { $0.app.bundleID == bundleID }),
+              case let targets = rule.workspaces.intersection(known), targets.count == 1,
+              let target = targets.first, target != active else { return nil }
+        return Match(link: rule, workspace: target)
+    }
+
+    /// An unlinked window relies on the saved link alone. A live link must agree with it.
     static func agrees(_ live: Live?, target: UUID, active: UUID) -> Bool {
         guard let live else { return true }
-        return live.owner == target && !live.pinned && !live.reserved && !live.shares.contains(active)
+        return live.workspaces.contains(target) && !live.pinned && !live.reserved && !live.workspaces.contains(active)
     }
 }
 
@@ -81,7 +85,7 @@ final class ContextSuggestionService {
 
     struct Suggestion {
         let id = UUID()
-        let rule: DurableLink
+        let rule: ContextSuggestionRules.Match
         let app: NSRunningApplication
         let anchor: Anchor
     }
@@ -127,11 +131,11 @@ final class ContextSuggestionService {
 
     func present(_ suggestion: Suggestion) {
         current = suggestion
-        gate.hold(.init(suggestion.rule.app), from: .now, for: ContextSuggestionGate.cooldown)
+        gate.hold(suggestion.rule.key, from: .now, for: ContextSuggestionGate.cooldown)
     }
 
     func dismiss(_ suggestion: Suggestion) {
-        gate.dismiss(.init(suggestion.rule.app))
+        gate.dismiss(suggestion.rule.key)
         if current?.id == suggestion.id { current = nil }
     }
 }
@@ -143,7 +147,8 @@ extension AppDelegate {
     func contextAppActivated(_ app: NSRunningApplication) {
         let service = contextSuggestions
         service.clear()
-        guard desktop != nil, service.enabled,
+        // Automatic links would connect the same window here instead.
+        guard desktop != nil, service.enabled, !desktop.linksAutomatically,
               service.gate.accepts(own: app == .current, now: .now),
               WorkspaceCycle.eligible(app), !ResumeService.shared.isBusy,
               let context = restoreContext() else { return }
@@ -160,21 +165,21 @@ extension AppDelegate {
                 && self.contextFrontmost(app)
         }
         guard steady(), let rule = contextRule(for: app), let url = app.bundleURL,
-              service.gate.allows(.init(rule.app), now: .now) else { return }
-        service.gate.hold(.init(rule.app), from: .now, for: ContextSuggestionGate.retry)
-        let approved = rule.app
+              service.gate.allows(rule.key, now: .now) else { return }
+        service.gate.hold(rule.key, from: .now, for: ContextSuggestionGate.retry)
+        let approved = rule.link.app
         let pid = app.processIdentifier
         do {
             // Blocking disk work, possibly for seconds. Everything is checked again afterwards.
-            try await Task.detached(priority: .utility) {
+            try await ResumeSignature.run(qos: .utility) {
                 _ = try ResumeSignature.verify(approved, at: url)
                 try ResumeSignature.verifyRunning(approved, pid: pid)
-            }.value
+            }
         } catch { return }
         guard steady(), contextWindowAgrees(app, rule: rule), contextRule(for: app) == rule,
               (try? desktop.confirmCatalogue()) != nil,
               let anchor = contextAnchor(),
-              let project = desktop.book.projects.first(where: { $0.id == rule.app.workspace }),
+              let project = desktop.book.projects.first(where: { $0.id == rule.workspace }),
               // Last, because the window and store reads can block.
               steady() else { return }
         service.present(.init(rule: rule, app: app, anchor: anchor))
@@ -198,14 +203,14 @@ extension AppDelegate {
     }
 
     /// The saved rule for the only running copy of the only installed copy in the Applications folder.
-    private func contextRule(for app: NSRunningApplication) -> DurableLink? {
+    private func contextRule(for app: NSRunningApplication) -> ContextSuggestionRules.Match? {
         guard let id = app.bundleIdentifier, ResumePolicy.allows(id),
               let url = app.bundleURL, ResumePolicy.isStandardLocation(url),
               let rules = try? RestoreService.shared.store.load(),
               let rule = ContextSuggestionRules.rule(for: id, in: rules, active: desktop.active.id,
                                                      known: Set(desktop.book.projects.map(\.id))),
-              !desktop.wasRemoved(id, from: rule.app.workspace) else { return nil }
-        let copies = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+              !desktop.wasRemoved(id, from: rule.workspace) else { return nil }
+        let copies = LinkedCopies.running(id)
         guard copies.count == 1, copies[0].isEqual(app) else { return nil }
         let installed = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id)
             .filter(ResumePolicy.isStandardLocation)
@@ -213,14 +218,14 @@ extension AppDelegate {
     }
 
     /// Requires exactly one visible window. Reads no titles. Call only after the signature check.
-    private func contextWindowAgrees(_ app: NSRunningApplication, rule: DurableLink) -> Bool {
+    private func contextWindowAgrees(_ app: NSRunningApplication, rule: ContextSuggestionRules.Match) -> Bool {
         guard case .ready(let only) = ManagedWindow.soleWindow(in: app) else { return false }
         let linked = desktop.linkedWindow(in: app)
         if let linked, !linked.same(as: only) { return false }
         let live = desktop.sharing(for: linked).map {
-            ContextSuggestionRules.Live(owner: $0.owner, shares: $0.workspaces, pinned: $0.pinned, reserved: $0.reserved)
+            ContextSuggestionRules.Live(workspaces: $0.plan.workspaces, pinned: $0.pinned, reserved: $0.reserved)
         }
-        return ContextSuggestionRules.agrees(live, target: rule.app.workspace, active: desktop.active.id)
+        return ContextSuggestionRules.agrees(live, target: rule.workspace, active: desktop.active.id)
     }
 }
 
@@ -243,38 +248,23 @@ extension AppDelegate {
         """
     }
 
-    // HOOK (StatusMenu.swift, menuNeedsUpdate), directly after `addRestoreMenu(to: menu, front: front)`:
-    //     addContextSuggestions(to: menu)
-    // It must stay after the early return for `opening`. No other hook is needed.
     func addContextSuggestions(to menu: NSMenu) {
         addContextSuggestions(to: menu, service: contextSuggestions)
     }
 
-    /// Browsing the menu never verifies an app or switches workspace.
+    /// Shown only while there is a suggestion. Browsing the menu never verifies an app or switches workspace.
     func addContextSuggestions(to menu: NSMenu, service: ContextSuggestionService) {
         guard let desktop else { return }
         let ready = !opening && !modal
-        let section = submenu("Förslag på arbetsyta", in: menu)
-        if let suggestion = service.current, contextStillCurrent(suggestion, service: service),
-           let project = desktop.book.projects.first(where: { $0.id == suggestion.rule.app.workspace }) {
-            let row = add("Byt till \(project.name)", to: section) {
-                try $0.acceptContextSuggestion(suggestion, service: service)
-            }
-            row.isEnabled = ready
-            row.toolTip = "\(suggestion.app.localizedName ?? "Appen") är sparad på \(project.name). Inga appar öppnas."
-            add("Avfärda förslaget", to: section) { _ in service.dismiss(suggestion) }.isEnabled = ready
-            section.addItem(.separator())
+        guard let suggestion = service.current, contextStillCurrent(suggestion, service: service),
+              let project = desktop.book.projects.first(where: { $0.id == suggestion.rule.workspace }) else { return }
+        let section = submenu("Förslag på arbetsyta · " + project.name, in: menu)
+        let row = add("Byt till \(project.name)", to: section) {
+            try $0.acceptContextSuggestion(suggestion, service: service)
         }
-        let enabled = service.enabled
-        let toggle = add("Föreslå arbetsyta när jag byter app", to: section) { owner in
-            service.setEnabled(!enabled)
-            owner.inform(enabled ? "Förslag på arbetsyta är av." : "Förslag på arbetsyta är på. Reprise byter aldrig själv.")
-        }
-        toggle.state = enabled ? .on : .off
-        toggle.isEnabled = ready
-        add("Så fungerar det…", to: section) { owner in
-            _ = owner.prompt("Förslag på arbetsyta", message: Self.contextSuggestionLimits, button: "OK")
-        }.isEnabled = ready
+        row.isEnabled = ready
+        row.toolTip = "\(suggestion.app.localizedName ?? "Appen") är sparad på \(project.name). Inga appar öppnas."
+        add("Avfärda förslaget", to: section) { _ in service.dismiss(suggestion) }.isEnabled = ready
     }
 
     private func contextStillCurrent(_ suggestion: ContextSuggestionService.Suggestion,
@@ -297,6 +287,6 @@ extension AppDelegate {
         }
         service.clear()
         // Never launches apps or restores links as a side effect of a suggestion.
-        try switchTo(suggestion.rule.app.workspace, resume: false)
+        try switchTo(suggestion.rule.workspace, resume: false)
     }
 }

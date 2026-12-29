@@ -22,17 +22,18 @@ app=$PWD
 
 # Only regular, single-link payloads. The stapled ticket may occupy Contents/CodeResources.
 extra=$(find . -mindepth 1 ! \( \
-    -type d \( -path ./Contents -o -path ./Contents/MacOS -o -path ./Contents/Resources \
+    -type d \( -path ./Contents -o -path ./Contents/MacOS -o -path ./Contents/Resources -o -path ./Contents/Helpers \
         -o -path ./Contents/_CodeSignature \) -o \
     -type f -links 1 \( -path ./Contents/Info.plist -o -path ./Contents/MacOS/Reprise \
+        -o -path ./Contents/Helpers/reprise-mcp \
         -o -path ./Contents/Resources/Reprise.icns -o -path ./Contents/_CodeSignature/CodeResources \
         -o -path ./Contents/CodeResources \) \) -print -quit) || fail 'Bundle enumeration failed'
 [[ -z $extra ]] || fail 'Unexpected bundle entry or link'
-for file in Info.plist MacOS/Reprise Resources/Reprise.icns _CodeSignature/CodeResources; do
+for file in Info.plist MacOS/Reprise Helpers/reprise-mcp Resources/Reprise.icns _CodeSignature/CodeResources; do
     [[ -s Contents/$file && -r Contents/$file ]] || fail "Missing or unreadable Contents/$file"
 done
 binary=Contents/MacOS/Reprise
-[[ -x $binary ]] || fail 'Missing executable permission'
+[[ -x $binary && -x Contents/Helpers/reprise-mcp ]] || fail 'Missing executable permission'
 info=Contents/Info.plist
 plutil -lint -s "$info" || fail 'Invalid Info.plist'
 if plutil -type RepriseLocalBuild "$info" >/dev/null 2>&1; then

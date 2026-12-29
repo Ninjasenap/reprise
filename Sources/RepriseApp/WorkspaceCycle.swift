@@ -37,7 +37,7 @@ enum WorkspaceCycle {
     }
 
     static func eligible(_ app: NSRunningApplication) -> Bool {
-        eligible(policy: app.activationPolicy, hidden: app.isHidden, terminated: app.isTerminated,
+        eligible(policy: app.activationPolicy, hidden: ManagedWindow.conceals(app), terminated: app.isTerminated,
                  launched: app.launchDate != nil, own: app.processIdentifier == getpid())
     }
 
@@ -48,10 +48,10 @@ enum WorkspaceCycle {
 }
 
 extension WindowGroup {
-    /// One window owned by another workspace excludes the app's unlinked windows.
+    /// One window linked only to other workspaces excludes the app's unlinked windows.
     /// Pinned windows belong everywhere and do not make an app mixed.
     func cycleAllowsApplication(in active: UUID, belongs: (Handle) -> Bool) -> Bool {
-        all.allSatisfy { owner(of: $0) == active || isPinned($0) || !belongs($0) }
+        linked.allSatisfy { isMember($0, of: active) || isPinned($0) || !belongs($0) }
     }
 }
 
@@ -96,14 +96,12 @@ extension Desktop {
     /// Ownership is checked after the potentially blocking window reads.
     private func cycleReady(_ entry: CycleEntry) -> Bool {
         let window = entry.window
-        guard (try? window.minimized()) == false, (try? window.applicationHidden()) == false,
+        guard (try? window.minimized()) == false, (try? window.applicationConcealed()) == false,
               allowed(window) else { return false }
         guard let app = entry.application else { return cycleIncludes(window) }
         guard WorkspaceCycle.eligible(app), window.belongs(to: app), cycleAllows(app),
               !cycleLink(of: window).linked else { return false }
-        // An unlinked Edge window may belong to another workspace's profile.
-        return !browser.needsProfileCheck(window)
-            || browser.permitsOrdinaryBinding(window, projects: book.projects.map(\.id))
+        return leftoverProject(of: window) == nil
     }
 
     /// Focuses the exact listed window, never a replacement. Returns whether focus was confirmed.

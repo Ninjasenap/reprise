@@ -4,123 +4,130 @@ import RepriseMac
 
 /// Except for `forgotten`, the live change has already happened when these are thrown. The text must say so.
 enum AutoLinkFailure: String, LocalizedError {
-    case forgotten = "Den sparade regeln togs bort under kontrollen och återskapades inte."
-    case resumeNotRemoved = "Fönstret är losskopplat, men appens val för att öppnas och kopplas igen kunde inte tas bort. Den kan kopplas igen när Reprise har startats om. Granska appens val i menyn."
-    case notRemoved = "Fönstret är losskopplat, men en sparad regel för appen kunde inte tas bort. Den kan användas igen när Reprise har startats om. Granska de sparade reglerna i menyn."
-    case notUpdated = "Ändringen gäller nu, men den sparade kopplingen kunde inte uppdateras. Den tidigare regeln kan användas när Reprise har startats om. Granska den under Sparade fönsterkopplingar."
-    case severalWindows = "Ändringen gäller nu, men sparades inte eftersom appen har flera kopplade fönster. Den tidigare regeln finns kvar under Sparade fönsterkopplingar."
+    case forgotten = "Den sparade kopplingen togs bort under kontrollen och återskapades inte."
+    case notRemoved = "Fönstret är losskopplat, men den sparade kopplingen kunde inte ändras. Appen kan kopplas igen när Reprise har startats om. Granska Sparade fönsterkopplingar i inställningarna."
+    case notUpdated = "Ändringen gäller nu, men kunde inte sparas. Granska Sparade fönsterkopplingar i inställningarna."
     var errorDescription: String? { rawValue }
 }
 
-/// Saved rules that follow explicit actions in the active workspace. Reads no window or process, and
-/// never changes a rule owned by another workspace.
+/// Why a link lasts only until Reprise quits.
+enum LinkRefusal: Equatable {
+    case pinned, reserved, unsupported, location, ended, signature
+
+    var text: String {
+        switch self {
+        case .pinned: "Fönstret är fäst på alla arbetsytor"
+        case .reserved: "Projektets eget Edge-fönster kopplas på nytt med Återkoppla Edge-fönstret"
+        case .unsupported: "Appen kan inte identifieras eller är en bakgrundsapp"
+        case .location: "Appen ligger inte i en mapp för program"
+        case .ended: "Fönstret är inte längre kopplat"
+        case .signature: "Appens signatur kunde inte bekräftas"
+        }
+    }
+
+    /// A link names an app, so the number and state of its windows do not matter here. The signature check
+    /// follows separately.
+    static func check(pinned: Bool, reserved: Bool, bundleID: String?, regular: Bool,
+                      standardLocation: Bool) -> LinkRefusal? {
+        guard !pinned else { return .pinned }
+        guard !reserved else { return .reserved }
+        guard regular, let bundleID, LinkPolicy.allows(bundleID) else { return .unsupported }
+        return standardLocation ? nil : .location
+    }
+}
+
+/// Saved links that follow what the user does with live windows. Reads no window or process.
+/// A link names an app, so several windows are saved as the union of their workspaces.
 @MainActor
 struct AutoLink {
     let store: DurableStore
 
-    private static func matches(_ link: DurableLink, _ bundleID: String, _ owner: UUID) -> Bool {
-        link.app.workspace == owner && link.key == bundleID.lowercased()
+    func rule(for bundleID: String) throws -> DurableLink? {
+        try store.load().first { $0.key == bundleID.lowercased() }
     }
 
-    func rule(for bundleID: String, owner: UUID) throws -> DurableLink? {
-        try store.load().first { Self.matches($0, bundleID, owner) }
-    }
-
-    /// Why another workspace's rule prevents saving. A removed workspace also keeps its rule.
-    func refusal(for bundleID: String, owner: UUID, ownerName: (UUID) -> String?) throws -> SaveWorkspacePlan.Reason? {
-        guard let other = try store.load().first(where: {
-            $0.key == bundleID.lowercased() && $0.app.workspace != owner
-        }) else { return nil }
-        return ownerName(other.app.workspace).map { .claimed($0) } ?? .removedOwner
-    }
-
-    func hasRule(for bundleID: String) throws -> Bool {
-        try store.load().contains { $0.key == bundleID.lowercased() }
-    }
-
-    /// Repeats the window check after the signature check. A window concealed by a workspace switch
-    /// cannot be confirmed as visible, so only that case may pass without a complete look.
-    static func recheck<Handle>(_ look: SoleWindow<Handle>, same: (Handle) -> Bool, othersLinked: Bool,
-                                concealed: () -> Bool) -> SaveWorkspacePlan.Reason? {
-        if othersLinked { return .ambiguous }
-        switch look {
-        case .ambiguous: return .ambiguous
-        case .ready(let only): return same(only) ? nil : .unseen
-        case .waiting: return concealed() ? nil : .unseen
-        }
-    }
-
-    /// Returns nil once the rule is on disk, otherwise the reason that nothing was written.
-    /// `hadRule` is the state when the save began: a rule forgotten since then is not recreated.
-    /// `inherit` must be false after an explicit unlink, move or ended share in this run.
-    func commit(_ app: ResumeApp, name: String, live: RestoreRules.Plan, hadRule: Bool, inherit: Bool,
-                ownerName: (UUID) -> String?) throws -> SaveWorkspacePlan.Reason? {
+    /// Adds the live workspaces and zones to what is saved for the app. `hadRule` is the state when the
+    /// signature check began: a link forgotten since then is not recreated. `removed` holds workspaces where
+    /// the app was unlinked in this run. A saved zone changes only in `placed`, where the user has placed the window
+    /// or chosen its zone. The window may otherwise carry an older zone than the one saved from another window.
+    func commit(_ app: LinkApp, live: RestoreRules.Plan, placed: Set<UUID> = [], removed: Set<UUID>, hadRule: Bool,
+                known: Set<UUID>) throws {
         let existing = try store.load()
-        guard !hadRule || existing.contains(where: { $0.key == app.bundleID.lowercased() })
-        else { throw AutoLinkFailure.forgotten }
-        var plan = live
-        // Linking a reopened window is not a request to end the sharing saved earlier.
-        if inherit, live.shares.isEmpty, let prior = existing.first(where: { Self.matches($0, app.bundleID, app.workspace) }) {
-            plan = .init(shares: prior.shares, zones: prior.zones)
-        }
-        guard let link = DurableLink(app: app, shares: plan.shares, zones: plan.zones) else { return .invalid }
-        let next = SaveWorkspacePlan(existing: existing, captured: [.init(name: name, link: link)], skipped: [],
-                                     workspace: app.workspace, ownerName: ownerName)
-        if let reason = next.skipped.first?.reason { return reason }
-        if next.links != existing { try store.save(next.links, replacing: existing) }
-        return nil
+        let old = existing.first { $0.key == app.bundleID.lowercased() }
+        guard !hadRule || old != nil else { throw AutoLinkFailure.forgotten }
+        let excluded = (old?.excluded ?? []).union(removed).subtracting(live.workspaces).intersection(known)
+        let workspaces = (old?.workspaces ?? []).union(live.workspaces).subtracting(excluded).intersection(known)
+        let zones = (old?.zones ?? [:]).filter { !placed.contains($0.key) }.merging(live.zones) { saved, _ in saved }
+            .filter { workspaces.contains($0.key) }
+        try replace(old, with: (app, workspaces, zones, excluded), in: existing)
     }
 
-    /// Updates sharing, zones and owner of an existing rule. Returns false if there is none.
-    @discardableResult
-    func follow(_ bundleID: String, from source: UUID, to owner: UUID, live: RestoreRules.Plan) throws -> Bool {
+    /// Changes the zone in one workspace. Returns false if the app is not saved there.
+    func setZone(_ zone: SharedZone?, for bundleID: String, in workspace: UUID) throws -> Bool {
         let existing = try store.load()
-        guard let index = existing.firstIndex(where: { Self.matches($0, bundleID, source) }) else { return false }
-        guard let app = existing[index].app.owned(by: owner),
-              let link = DurableLink(app: app, shares: live.shares, zones: live.zones)
-        else { throw DurableFailure.invalid }
-        var next = existing
-        next[index] = link
-        if next != existing { try store.save(next, replacing: existing) }
+        guard let old = existing.first(where: { $0.key == bundleID.lowercased() }),
+              old.workspaces.contains(workspace) else { return false }
+        var zones = old.zones
+        zones[workspace] = zone
+        try replace(old, with: (old.app, old.workspaces, zones, old.excluded), in: existing)
         return true
     }
 
-    /// Only for an explicit unlink, never when a window closes or Reprise quits.
+    /// Never called when a window closes or Reprise quits. `excluding` also prevents a new automatic link.
+    /// Returns false if the app was not saved in the workspace.
     @discardableResult
-    func remove(_ bundleID: String, owner: UUID) throws -> Bool {
+    func remove(_ bundleID: String, from workspace: UUID, excluding: Bool) throws -> Bool {
         let existing = try store.load()
-        let next = existing.filter { !Self.matches($0, bundleID, owner) }
-        guard next.count != existing.count else { return false }
+        guard let old = existing.first(where: { $0.key == bundleID.lowercased() }) else { return false }
+        try replace(old, with: (old.app, old.workspaces.subtracting([workspace]),
+                                old.zones.filter { $0.key != workspace },
+                                excluding ? old.excluded.union([workspace]) : old.excluded.subtracting([workspace])),
+                    in: existing)
+        return old.workspaces.contains(workspace)
+    }
+
+    private typealias Content = (app: LinkApp, workspaces: Set<UUID>, zones: [UUID: SharedZone], excluded: Set<UUID>)
+
+    /// An entry without any workspace is dropped.
+    private func replace(_ old: DurableLink?, with new: Content, in existing: [DurableLink]) throws {
+        var next = existing.filter { $0.key != (old?.key ?? new.app.bundleID.lowercased()) }
+        if !new.workspaces.isEmpty || !new.excluded.isEmpty {
+            guard let link = DurableLink(app: new.app, workspaces: new.workspaces, zones: new.zones,
+                                         excluded: new.excluded) else { throw DurableFailure.invalid }
+            guard link != old else { return }
+            next.append(link)
+        }
+        guard next.count != existing.count || old != nil else { return }
         try store.save(next, replacing: existing)
-        return true
     }
 }
 
-extension ResumeApp {
-    /// The same verified app identity for another workspace.
-    func owned(by workspace: UUID) -> ResumeApp? {
-        ResumeApp(workspace: workspace, bundleID: bundleID, team: team, requirement: requirement)
-    }
-}
-
-/// Saves waiting for a signature check. An unlink cancels its own save, and linking again starts a new one.
+/// Saves waiting for a signature check. Only the latest one for a window counts.
 @MainActor
 final class AutoLinkPending<Handle: AnyObject> {
     // The strong handle keeps its identifier from being reused while a save is pending.
-    private var entries: [ObjectIdentifier: (handle: Handle, token: UUID)] = [:]
+    private var entries: [ObjectIdentifier: (handle: Handle, token: UUID, placed: Set<UUID>)] = [:]
 
-    func begin(_ handle: Handle) -> UUID {
+    /// `placed` are the workspaces whose zone the user has just chosen. A new save takes over those of the one it replaces.
+    func begin(_ handle: Handle, placed: Set<UUID> = []) -> UUID {
         let token = UUID()
-        entries[ObjectIdentifier(handle)] = (handle, token)
+        entries[ObjectIdentifier(handle)] = (handle, token, self.placed(handle).union(placed))
         return token
     }
 
-    /// A rule covers a whole app, so an unlink also cancels saves for the app's other windows.
-    func cancel(where matches: (Handle) -> Bool) {
-        entries = entries.filter { !matches($0.value.handle) }
-    }
+    /// The user chose a zone while the save was pending.
+    func place(_ handle: Handle, in workspace: UUID) { entries[ObjectIdentifier(handle)]?.placed.insert(workspace) }
 
-    /// True exactly once, and only for the latest save that was not cancelled.
+    func placed(_ handle: Handle) -> Set<UUID> { entries[ObjectIdentifier(handle)]?.placed ?? [] }
+
+    /// The window has left every workspace, so there is nothing to save.
+    func cancel(_ handle: Handle) { entries[ObjectIdentifier(handle)] = nil }
+
+    func contains(_ handle: Handle) -> Bool { entries[ObjectIdentifier(handle)] != nil }
+
+    func isLatest(_ handle: Handle, _ token: UUID) -> Bool { entries[ObjectIdentifier(handle)]?.token == token }
+
+    /// True exactly once, and only for the latest save.
     func finish(_ handle: Handle, _ token: UUID) -> Bool {
         guard entries[ObjectIdentifier(handle)]?.token == token else { return false }
         entries[ObjectIdentifier(handle)] = nil

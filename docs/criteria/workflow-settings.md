@@ -33,7 +33,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 
 ## Settings panel
 
-**SET-01 Native panel.** One keyboard-accessible macOS settings window covers workspaces, layouts, shortcuts, appearance, animation, Edge profiles and agent access. It works offline, uses Swedish labels and shows the scope of each setting.
+**SET-01 Native panel.** One keyboard-accessible macOS settings window covers workspaces, layouts, shortcuts, appearance, animation and agent access. It works offline, uses Swedish labels and shows the scope of each setting.
 
 **SET-02 Rebindable shortcuts.** Every Reprise shortcut can be recorded, cleared or reset. A new binding works without relaunch, and menus and help show it.
 
@@ -89,7 +89,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 **SWITCH-01 Contents.** The switcher shows windows from the active workspace, pinned or shared windows that include it, and all unassigned apps. Windows belonging only to other workspaces are absent, including from accessibility labels.
 
 - For an app with windows in Alfa, Beta and unassigned, Alfa's switcher shows only the Alfa and unassigned windows.
-- Choosing an unassigned window focuses it without assigning it.
+- Choosing an unassigned window in the switcher focuses it without assigning it.
 
 **SWITCH-02 Cmd+Tab behaviour.** The desired binding is Cmd+Tab: hold to browse, Tab forward, Shift+Tab back, release to select, Escape to cancel. Order by recent use.
 
@@ -104,37 +104,86 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 **SHARE-02 Selected sharing.** If independence is unavailable, offer to share one exact window among projects the user selects. Never default to all projects.
 
 - Share one window between Alfa and Beta, but not a third project, `Gamma`. It must be absent from Gamma's switcher and layout.
+- Linking the window with the shortcut or menu in Beta shares it with Beta, without an error or an extra dialog, and names both projects. Repeating it in either project unlinks the window there only.
+- Repeat after Alfa's window was minimized by a switch and brought back from the Dock in Beta. A hidden or uncertain window must be refused.
+- A pinned window, a dedicated Edge window and a project's saved document are refused with a reason. An ordinary Edge window is never refused.
 - State that content, account and unsaved edits are shared. Never offer sharing where the project requires isolation.
 
 **SHARE-03 Zone per project.** A shared window remembers a separate zone for each project and display. Move it only after rechecking its identity.
 
 - Use zone 1 in Alfa and zone 3 in Beta, then switch five times. No duplicate window or cross-project layout change may appear.
-- If a move fails, restore the previous frame where safe and report the result. Removing Beta from the share leaves Alfa's assignment and the open window intact.
+- If a move fails, restore the previous frame where safe and report the result. Unlinking in Beta leaves Alfa's assignment and the open window intact.
+- A window on one project has a zone too. Change the layout's widths, and the zone number must remain. Change the number of zones in a column, and the window must stay where it is.
+
+## Automatic workspaces
+
+**AUTO-01 Switch to a clean workspace.** A switch the user starts hides every ordinary window that does not belong to the destination, linked or not.
+
+- With linked, unlinked and pinned windows open in Alfa, switch to an empty Beta. Only the pinned one stays. Switch back. The linked windows return. The unlinked one stays hidden until it is brought forward or Reprise quits.
+- With linked windows in Alfa, bring another app forward in Beta. It must be hidden on return to Alfa, also after several switches and with an unlinked window from before in view.
+- An unlinked window the user minimized, an unlinked app the user hid and a full screen window are never changed. A linked window is brought out where it is linked.
+- An unlinked window that cannot be hidden must not stop the switch. A linked one rolls it back.
+- Quitting Reprise brings back everything it hid. A start within five minutes hides the same windows again within about 2 seconds, and at most 5, except those linked here, pinned, focused, turned to since the start or impossible to tell apart. A later start, a missing or damaged note and a changed workspace hide nothing.
+
+**AUTO-02 Link what the user brings forward.** A standard window that stays in front for 0.6 to 0.8 seconds after a click or key press is linked and saved, with a notice at the window and no dialog. The same sequence gives the same result on every workspace.
+
+- Test a second window of the same app, a glance under half a second, an app that shows itself, a dialog, a drag in progress and the focus change after a switch. Only the first is linked.
+- Type and click in a window that was already in front when the workspace became active. It must not be linked there.
+- A click in the Dock right after a switch, a press that macOS counts late, a window still on its way out of the Dock, a slow app, a dial opened meanwhile, a launcher and a window that was unlinked here before must all end in a link.
+- Every refusal has a reason code. The diagnostic list shows counts per reason and workspace position, and no names.
+- An ordinary Edge window is linked like any other. A project's own Edge window never is.
+- Turning **Koppla fönster automatiskt** off restores manual linking, shows hidden unlinked windows and leaves them alone from then on.
+
+**AUTO-03 Open what is linked.** A switch the user starts opens the linked apps that are not running, once per visit, and puts each main window in its saved zone.
+
+- Test a cold start with one window, one with two windows, an Apple app, an app that is already running, a switch away during launch and an app whose signature no longer matches.
+- Switch away while an app is starting, with typing on the next workspace. The app is linked only where it was opened for, and hidden elsewhere. Quitting Reprise brings it back.
+- A linked app that runs without a window is asked for one. Its only window elsewhere is brought here. Several windows are left alone.
+- Starting Reprise, a reviewed switch and passing through a workspace open nothing.
+- Keep typing in another app throughout. Reprise must not move focus.
+
+**AUTO-04 Bounded wait.** Apps that do not answer must not delay a switch without limit. Looking for unlinked windows ends within one second plus one read, whatever the number of apps and windows.
+
+**AUTO-05 A linked window is in view.** Unlinking a window minimizes it at once, and minimizing a linked window or hiding its app unlinks it. Both concern the active workspace only and are saved at once.
+
+- A window that cannot be minimized is still unlinked, and the notice says so.
+- Minimize with the yellow button, Command + M and a double-click in the title bar, also for a window that is not in front. Each is unlinked here with one notice and no dialog.
+- Bring it forward again. It is linked here with its earlier zone.
+- The first Hyper + W on a linked window changes nothing and says so. The second within three seconds unlinks. Another window or workspace in between starts over.
+- A minimize that could not be handled at once is looked at again. No linked window may stay out of view.
+- Closing, quitting, Mission Control, sleep, lock, a display change, a workspace switch, an app that Reprise opens and Reprise quitting never unlink anything. Linked windows that go out of view for such a reason are brought out again.
+- Pinned windows and a project's own Edge are never unlinked this way.
+- With two windows of one app linked here, minimizing one keeps the saved link.
+
+**AUTO-06 Show what is linked.** The status menu lists every window linked to the active workspace with app, zone number, and pinned or shared state in words and symbols. It says when the window in front is not linked.
 
 ## Persistent window links
 
-**LINK-01 Save on explicit link.** Linking a window with the shortcut or menu saves a rule without a prompt when the app is an ordinary signed app with a sole, unambiguous window. Saving never authorizes launching the app.
+**LINK-01 Save at once.** Linking, moving or choosing a zone saves the window's app without a prompt. A saved link names an app and its workspaces, so the number of windows never prevents saving.
 
-- Test two windows, a failed signature check, a dedicated Edge window and an app whose rule belongs to another workspace. Each saves nothing and leaves existing rules unchanged. Any resulting link lasts for the session only.
-- Pins are not saved. Edge profile assignments and document references stay unchanged.
-- Manual saving still works for windows that are already linked.
+- Test an app with two windows, a hidden surface, a subfolder of Applications and an Apple app. Each is saved.
+- Test a failed signature check, an app outside the application folders and an ad hoc signed app. Each says that nothing was saved.
+- Link two windows of one app in Alfa and Beta. Both projects are saved, each with its own zone.
+- A version 1 database loads with its owner and shares as equal projects. The first save converts it and keeps an unchanged copy.
+- Pins are not saved. Document references stay unchanged.
 
-**LINK-02 Forget on explicit unlink.** Unlinking with the shortcut or menu deletes the matching saved rule and any matching launch-and-link approval, for that workspace only.
+**LINK-02 Unlink one project.** Unlinking with the shortcut or menu affects the active project only, also where the window was first linked. A switch there no longer opens the app.
 
-- With the same app approved for launch in Alfa and Beta, unlink it in Alfa. Beta's entry must remain.
-- Closing the window, quitting the app, pruning stale links and quitting Reprise must keep both entries.
+- Unlink in Alfa. Beta's link and zone must remain, and a switch to Beta still opens the app.
+- Restart. The app must not be linked in Alfa by itself. Bring its window forward there. It is linked again.
+- Closing the window, quitting the app and quitting Reprise must keep the link.
 
-## Edge profiles
+**LINK-03 Restore from any project.** After a restart, the app's only window gets every saved project and zone, wherever Reprise starts.
 
-**EDGE-01 Explicit assignment.** Users can assign a pre-existing Edge profile to a project and reuse it in several projects. Reprise never guesses from a name or account, and never creates, copies or deletes such a profile.
+- With several windows, nothing is linked until the user brings one forward.
 
-- Ask before reading the profile list. Read only what is needed to tell profiles apart, not history, cookies, passwords or page content.
-- Test two synthetic profiles with the same display name. Require an unambiguous choice.
+**LINK-04 Edge as an ordinary app.** Edge follows the same rules as every other app. Reprise never reads Edge's own folder, and Edge chooses which profile to open.
 
-**EDGE-02 Clear boundaries.** Before assignment, explain that projects using the same profile share logins, cookies, history and extensions. Different windows do not provide account separation.
-
-- If the profile is missing, renamed ambiguously or cannot be verified, stop before opening any link. Never fall back to another profile.
-- Unassigning restores the previous project setting and leaves profile data and open windows untouched.
+- Link one Edge window in Alfa and share it with Beta, with a different zone in each. Restart Reprise, then quit Edge and switch to each project. Zones and links must hold.
+- Have two Edge windows open. Each is linked only where it is brought forward.
+- Repeat both with a project's own Edge running, also one from before a restart of Reprise. The ordinary Edge must still be linked and opened, and the project's window must stay with its project.
+- Unlink or place a project's own Edge window. The ordinary Edge's link and zone must not change.
+- A damaged or stale lock in a project's profile must never cause an ordinary Edge window to be refused.
 
 ## Exact project reopening
 
@@ -177,7 +226,17 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - Put the marker `SYNTHETIC-PRIVATE` in every private Beta field. Exercise previews, errors, logs, exports and agent responses under an Alfa-only grant. The marker must never appear.
 - Before the user shares more, show the exact data and recipient. Cancelling sends nothing.
 
-**PRIV-02 Local removal.** Users can delete custom themes, profile assignments, grants and saved resource references. Undo and database recovery never reactivate a revoked grant.
+**PRIV-02 Local removal.** Users can delete custom themes, grants and saved resource references. Undo and database recovery never reactivate a revoked grant.
+
+## System access
+
+**ACCESS-01 Ask at launch.** Without window control, an ordinary launch lets macOS show its own request, at most once. A grant takes effect without a restart or opening the menu.
+
+- Launch without access. One system dialog appears and Krans does not cover it. Grant access and confirm that a notice appears and drag zones work.
+- Launch with access, and run each diagnostic mode without it. No dialog appears.
+- Decline. Krans still works, and the menu opens the exact settings page.
+
+**ACCESS-02 No reading of other apps' data.** Reprise never opens the data folder of Edge or any other app, so macOS never asks about it. Never recommend Full Disk Access.
 
 ## Combined acceptance run
 

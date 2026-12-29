@@ -10,23 +10,35 @@ public final class WindowGroup<Handle: AnyObject> {
 
     private final class Entry {
         let handle: Handle
-        var workspace: UUID
+        /// One of the linked workspaces, or nil without any link. Every link shows the window alike. The owner
+        /// only matters for pins and moves, and passes on when it leaves.
+        var workspace: UUID?
         var pinned = false
         var state = Minimization.unowned
-        /// Additional workspaces only. The owner is never listed here.
+        /// Additional linked workspaces only. The owner is never listed here.
         var shares: Set<UUID> = []
-        /// Zone choices for the owner and the additional workspaces.
+        /// Workspaces that show an unlinked window again in this run. Never linked, saved or listed.
+        var guests: Set<UUID> = []
+        /// An unlinked window that could not be hidden. Left alone until one of its workspaces is visited.
+        var stuck = false
+        /// An unlinked window that the current switch must not touch or ask about.
+        var aside = false
+        /// Zone choices for linked workspaces.
         var zones: [UUID: SharedZone] = [:]
         /// Focus recency for each workspace where the window is a member. Higher is more recent.
         var recency: [UUID: Int]
+        /// Order of arrival. Zero until the entry is in the list.
+        var serial = 0
 
-        init(_ handle: Handle, in workspace: UUID, recency: Int) {
+        init(_ handle: Handle, in workspace: UUID?, recency: Int) {
             self.handle = handle
             self.workspace = workspace
-            self.recency = [workspace: recency]
+            self.recency = workspace.map { [$0: recency] } ?? [:]
         }
 
-        func isMember(of id: UUID) -> Bool { workspace == id || shares.contains(id) }
+        func isLinked(to id: UUID) -> Bool { workspace == id || shares.contains(id) }
+        /// Linked or remembered. Decides visibility in a switch.
+        func isMember(of id: UUID) -> Bool { isLinked(to: id) || guests.contains(id) }
     }
 
     /// One attempted change. The window had the opposite state before it.
@@ -47,8 +59,19 @@ public final class WindowGroup<Handle: AnyObject> {
 
     // Changes of ownership also write entries through touch. A transition
     // can change the active workspace without moving a single entry.
-    private var focusRevision: UInt64 = 0
-    private var entries: [Entry] = [] { didSet { focusRevision &+= 1 } }
+    private var focusRevision: UInt64 = 0 { didSet { changed?() } }
+    /// Called while links or focus order change, so it must only schedule work.
+    package var changed: (() -> Void)?
+    private var entries: [Entry] = [] {
+        didSet {
+            for entry in entries where entry.serial == 0 {
+                arrivals += 1
+                entry.serial = arrivals
+            }
+            focusRevision &+= 1
+        }
+    }
+    private var arrivals = 0
     private var switching = false { didSet { focusRevision &+= 1 } }
     private var newest = 0
     private var oldest = 0
@@ -56,6 +79,9 @@ public final class WindowGroup<Handle: AnyObject> {
     /// Windows that a transition rollback could not confirm in their previous state.
     /// Only ever grows, so compare it before and after an attempt.
     package private(set) var failedRollbacks = 0
+
+    /// Unlinked windows that the latest transition could not hide or show.
+    package private(set) var skipped: [Handle] = []
 
     public init() {}
 
@@ -76,7 +102,16 @@ public final class WindowGroup<Handle: AnyObject> {
             .sorted { ($0.recency[id] ?? .min) > ($1.recency[id] ?? .min) }
     }
 
+    /// Every tracked handle, including unlinked windows remembered in this run.
     public var all: [Handle] { entries.map(\.handle) }
+
+    /// Handles with at least one link.
+    package var linked: [Handle] { entries.filter { $0.workspace != nil }.map(\.handle) }
+
+    package func isTracked(_ handle: Handle) -> Bool { entries.contains { $0.handle === handle } }
+
+    /// Position in the order that windows became known. Focus never changes it.
+    package func serial(of handle: Handle) -> Int { entries.first { $0.handle === handle }?.serial ?? 0 }
 
     public func owner(of window: Handle) -> UUID? {
         entries.first { $0.handle === window }?.workspace
@@ -92,18 +127,160 @@ public final class WindowGroup<Handle: AnyObject> {
     package func recover(_ window: Handle, in project: UUID, pin: Bool) throws {
         guard !switching else { throw Failure.busy }
         guard owner(of: window) == nil else { throw Failure.invalidMove }
+        if let entry = entries.first(where: { $0.handle === window }) {
+            // A remembered window keeps its place in the focus order and any Dock obligation.
+            link(entry, to: project)
+            entry.pinned = pin
+            return
+        }
         let entry = Entry(window, in: project, recency: lastRecency())
         entry.pinned = pin
         entries.append(entry)
+    }
+
+    /// Links a tracked window that nobody has linked, also while it is in the Dock on Reprise's behalf.
+    package func recover(_ window: Handle, in project: UUID, sharedWith others: Set<UUID>) throws {
+        try recover(window, in: project, pin: false)
+        guard let entry = entries.first(where: { $0.handle === window }) else { throw Failure.invalidMove }
+        for id in others where id != project {
+            entry.shares.insert(id)
+            if entry.recency[id] == nil { entry.recency[id] = lastRecency() }
+        }
+    }
+
+    private func link(_ entry: Entry, to id: UUID) {
+        focusRevision &+= 1
+        entry.workspace = id
+        // From now on only links decide. A memory of another workspace would keep the window in view there.
+        for guest in entry.guests where guest != id { entry.recency[guest] = nil }
+        entry.guests = []
+        if entry.recency[id] == nil { entry.recency[id] = lastRecency() }
+    }
+
+    /// Remembers an unlinked window for this run, in these workspaces only. It never becomes linked by itself.
+    /// Without a workspace it is hidden at every switch and only brought back when Reprise quits or lets go of it.
+    package func remember(_ handle: Handle, in workspaces: Set<UUID>) {
+        guard !switching else { return }
+        let entry: Entry
+        if let known = entries.first(where: { $0.handle === handle }) {
+            guard known.workspace == nil else { return }
+            entry = known
+        } else {
+            entry = Entry(handle, in: nil, recency: 0)
+            entries.append(entry)
+        }
+        focusRevision &+= 1
+        for id in entry.guests.subtracting(workspaces) { entry.recency[id] = nil }
+        for id in workspaces.subtracting(entry.guests) {
+            entry.recency[id] = lastRecency()
+            entry.stuck = false
+        }
+        entry.guests = workspaces
+    }
+
+    /// Tracked windows without any link.
+    package var unlinked: [Handle] { entries.filter { $0.workspace == nil }.map(\.handle) }
+
+    /// True for a linked window, or an unlinked one that belongs to some workspace in this run.
+    package func hasPlace(_ handle: Handle) -> Bool {
+        entries.first { $0.handle === handle }.map { $0.workspace != nil || !$0.guests.isEmpty } ?? false
+    }
+
+    /// This switch leaves these unlinked windows as they are. Each call replaces the previous choice.
+    package func setAside(where matches: (Handle) -> Bool) {
+        guard !switching else { return }
+        for entry in entries where entry.workspace == nil { entry.aside = matches(entry.handle) }
+    }
+
+    package func isSetAside(_ handle: Handle) -> Bool {
+        entries.contains { $0.handle === handle && $0.workspace == nil && ($0.aside || $0.stuck) }
+    }
+
+    /// Windows remembered in a removed workspace would otherwise stay in the Dock until Reprise quits.
+    package func moveRemembered(from source: UUID, to target: UUID) {
+        guard !switching, source != target else { return }
+        focusRevision &+= 1
+        for entry in entries where entry.guests.remove(source) != nil {
+            entry.recency[source] = nil
+            guard !entry.isMember(of: target) else { continue }
+            entry.guests.insert(target)
+            entry.recency[target] = lastRecency()
+        }
+    }
+
+    /// Forgets unlinked windows that are visible. One in the Dock is kept until Reprise has brought it back.
+    package func forgetRemembered() {
+        guard !switching else { return }
+        focusRevision &+= 1
+        entries.removeAll { $0.workspace == nil && $0.state == .unowned }
+        for entry in entries where entry.workspace != nil { entry.guests = [] }
+    }
+
+    /// Ends the link to one workspace only. Another linked workspace takes over as owner. Returns false if
+    /// the window was not linked there.
+    @discardableResult
+    package func unlink(_ handle: Handle, from id: UUID) throws -> Bool {
+        guard !switching else { throw Failure.busy }
+        guard let entry = entries.first(where: { $0.handle === handle }), entry.isLinked(to: id) else { return false }
+        guard !entry.pinned else { throw Failure.invalidPin }
+        focusRevision &+= 1
+        entry.shares.remove(id)
+        entry.guests.remove(id)
+        entry.zones[id] = nil
+        entry.recency[id] = nil
+        if entry.workspace == id {
+            entry.workspace = entry.shares.max { (entry.recency[$0] ?? .min) < (entry.recency[$1] ?? .min) }
+            if let next = entry.workspace { entry.shares.remove(next) }
+        }
+        // Keep the handle while Reprise still has to bring the window back.
+        if entry.workspace == nil, entry.guests.isEmpty, entry.state == .unowned {
+            entries.removeAll { $0 === entry }
+        }
+        return true
+    }
+
+    /// Minimizes a window whose link to the active workspace has just ended. If it is linked elsewhere, Reprise
+    /// has to show it there again. Otherwise it is the user's own window in the Dock.
+    package func putAway(_ handle: Handle, read: (Handle) throws -> Bool, write: (Handle, Bool) throws -> Void) throws {
+        guard !switching else { throw Failure.busy }
+        guard let entry = entries.first(where: { $0.handle === handle }) else {
+            try write(handle, true)
+            guard try read(handle) else { throw Failure.unconfirmedWrite }
+            return
+        }
+        switching = true
+        defer { switching = false }
+        if try !read(handle) {
+            entry.state = .uncertain
+            var pendingHide = true
+            do {
+                try write(handle, true)
+                pendingHide = false
+                guard try read(handle) else { throw Failure.unconfirmedWrite }
+            } catch {
+                recover(entry, to: false, pendingHide: pendingHide, read: read, write: write)
+                throw error
+            }
+        }
+        entry.state = .owned
+    }
+
+    /// The user minimized this window, which ended its link to one workspace. Any other linked workspace still
+    /// shows it. The caller has just read that it is minimized.
+    package func claimMinimized(_ handle: Handle) {
+        guard !switching, let entry = entries.first(where: { $0.handle === handle }),
+              entry.workspace != nil, !entry.pinned, entry.state == .unowned else { return }
+        entry.state = .owned
     }
 
     public func bind(_ window: Handle, to id: UUID) {
         guard !switching else { return }
         if let entry = entries.first(where: { $0.handle === window }) {
             guard !entry.pinned, entry.shares.isEmpty, entry.workspace != id else { return }
-            entry.workspace = id
-            entry.recency = [:]
-            touch(window)
+            if let previous = entry.workspace { entry.recency[previous] = nil }
+            entry.zones = [:]
+            link(entry, to: id)
+            touch(window, in: id)
         } else {
             entries.insert(Entry(window, in: id, recency: nextRecency()), at: 0)
         }
@@ -124,7 +301,9 @@ public final class WindowGroup<Handle: AnyObject> {
         if let workspace, entry.isMember(of: workspace) {
             entry.recency[workspace] = value
         } else {
-            for id in entry.shares.union([entry.workspace]) { entry.recency[id] = value }
+            for id in entry.shares.union(entry.guests).union([entry.workspace].compactMap { $0 }) {
+                entry.recency[id] = value
+            }
         }
         entries.insert(entry, at: 0)
     }
@@ -142,7 +321,7 @@ public final class WindowGroup<Handle: AnyObject> {
         // the very same handle. Discard its result if the group changed.
         guard canPromote, focusRevision == start,
               let handle = focused(), focusRevision == start,
-              settled?.handle !== handle, isMember(handle, of: workspace),
+              settled?.handle !== handle, isPresent(handle, in: workspace),
               belongs(handle), focusRevision == start else { return }
         touch(handle, in: workspace)
     }
@@ -169,7 +348,7 @@ public final class WindowGroup<Handle: AnyObject> {
         guard verified(handle) else { return screen == nil ? result : fallback() }
 
         // Even a detach and reattach of the same handle invalidates promotion.
-        if focusRevision == start, isMember(handle, of: workspace),
+        if focusRevision == start, isPresent(handle, in: workspace),
            settledFront(in: workspace)?.handle !== handle {
             touch(handle, in: workspace)
         }
@@ -181,12 +360,23 @@ public final class WindowGroup<Handle: AnyObject> {
         entries.filter { $0.workspace == id }.map(\.handle)
     }
 
-    /// Owned and shared windows in this workspace's focus order, each listed once. Excludes foreign pins.
+    /// Linked windows in this workspace's focus order, each listed once. Excludes foreign pins.
     package func members(in id: UUID) -> [Handle] {
+        ranked(in: id).filter { $0.isLinked(to: id) }.map(\.handle)
+    }
+
+    /// Linked and remembered windows in this workspace's focus order.
+    package func present(in id: UUID) -> [Handle] {
         ranked(in: id).map(\.handle)
     }
 
+    /// Linked to the workspace.
     package func isMember(_ handle: Handle, of id: UUID) -> Bool {
+        entries.first { $0.handle === handle }?.isLinked(to: id) == true
+    }
+
+    /// Linked to the workspace or remembered there.
+    package func isPresent(_ handle: Handle, in id: UUID) -> Bool {
         entries.first { $0.handle === handle }?.isMember(of: id) == true
     }
 
@@ -195,36 +385,44 @@ public final class WindowGroup<Handle: AnyObject> {
         entries.first { $0.handle === handle }?.shares ?? []
     }
 
-    /// Only the owner can change sharing, and only while the window has no outstanding
-    /// Dock change. Ending a share also forgets its zone, and the last one forgets all zones.
-    package func setShared(_ handle: Handle, with target: UUID, _ value: Bool, in owner: UUID) throws {
+    /// The user may bring back a window that Reprise minimized. A fresh read that shows it ends the
+    /// obligation to restore it. An uncertain window is never settled, since a hide may still land.
+    package func settleRestored(_ handle: Handle, read: (Handle) throws -> Bool) throws {
         guard !switching else { throw Failure.busy }
-        guard target != owner, let entry = entries.first(where: { $0.handle === handle }),
-              entry.workspace == owner, !entry.pinned, entry.state == .unowned
-        else { throw Failure.invalidShare }
-        guard entry.shares.contains(target) != value else { return }
+        guard let entry = entries.first(where: { $0.handle === handle }) else { throw Failure.invalidShare }
+        guard entry.state != .unowned else { return }
+        guard entry.state == .owned, try !read(handle) else { throw Failure.unconfirmedWrite }
+        // The read can block and reenter the group.
+        guard !switching, entry.state == .owned, entries.contains(where: { $0 === entry }) else { throw Failure.busy }
+        entry.state = .unowned
+    }
+
+    /// Links the window to one more workspace, or ends that link. `source` is a workspace where the window is
+    /// already linked. A new link needs a window without an outstanding Dock change. `away` also allows one that
+    /// Reprise has put in the Dock, for a workspace that is not active. A switch there brings it back.
+    package func setShared(_ handle: Handle, with target: UUID, _ value: Bool, in source: UUID, away: Bool = false) throws {
+        guard !switching else { throw Failure.busy }
+        guard target != source, let entry = entries.first(where: { $0.handle === handle }),
+              entry.isLinked(to: source), !entry.pinned else { throw Failure.invalidShare }
+        guard entry.isLinked(to: target) != value else { return }
+        guard value else { try unlink(handle, from: target); return }
+        guard entry.state == .unowned || away && entry.state == .owned else { throw Failure.invalidShare }
         focusRevision &+= 1
-        if value {
-            entry.shares.insert(target)
-            // Sharing is not use. Keep the target's own most recent window first.
-            entry.recency[target] = lastRecency()
-        } else {
-            entry.shares.remove(target)
-            entry.recency[target] = nil
-            entry.zones[target] = nil
-            if entry.shares.isEmpty { entry.zones = [:] }
-        }
+        entry.shares.insert(target)
+        entry.guests.remove(target)
+        // Sharing is not use. Keep the target's own most recent window first.
+        entry.recency[target] = lastRecency()
     }
 
     package func zone(of handle: Handle, in id: UUID) -> SharedZone? {
         entries.first { $0.handle === handle }?.zones[id]
     }
 
-    /// Zones exist only for a shared window, in workspaces where it is a member.
-    package func setZone(_ zone: SharedZone?, for handle: Handle, in id: UUID, owner: UUID) throws {
+    /// Each linked workspace has its own zone.
+    package func setZone(_ zone: SharedZone?, for handle: Handle, in id: UUID) throws {
         guard !switching else { throw Failure.busy }
-        guard let entry = entries.first(where: { $0.handle === handle }), entry.workspace == owner,
-              !entry.shares.isEmpty, entry.isMember(of: id) else { throw Failure.invalidShare }
+        guard let entry = entries.first(where: { $0.handle === handle }), entry.isLinked(to: id)
+        else { throw Failure.invalidShare }
         entry.zones[id] = zone
     }
 
@@ -245,7 +443,7 @@ public final class WindowGroup<Handle: AnyObject> {
 
     /// Eligible windows in focus order. Check actual minimization before raising one.
     public func visibleWindows(in id: UUID) -> [Handle] {
-        entries.filter { $0.isMember(of: id) || $0.pinned }.map(\.handle)
+        entries.filter { $0.isLinked(to: id) || $0.pinned }.map(\.handle)
     }
 
     /// The caller verifies focus and supplies the active source. Transfer only after hiding succeeds.
@@ -272,9 +470,10 @@ public final class WindowGroup<Handle: AnyObject> {
             throw error
         }
         entry.state = .owned
-        entry.workspace = target
-        entry.recency = [:]
-        touch(handle)
+        entry.recency[source] = nil
+        entry.zones = [:]
+        link(entry, to: target)
+        touch(handle, in: target)
     }
 
     /// Writes and verifies one window at a time.
@@ -299,20 +498,21 @@ public final class WindowGroup<Handle: AnyObject> {
     /// Excluded handles are neither read nor changed. The caller handles their
     /// visibility. Excluding a handle with an outstanding minimization throws
     /// before anything changes.
+    /// `only` limits the change to these windows and leaves every other one as it is.
     public func transitionBatched(
-        to id: UUID, excluding: Set<ObjectIdentifier> = [],
+        to id: UUID, excluding: Set<ObjectIdentifier> = [], only: Set<ObjectIdentifier>? = nil,
         read: (Handle) throws -> Bool,
         begin: (Handle, Bool) throws -> (@MainActor () throws -> Void)?,
         write: (Handle, Bool) throws -> Void, commit: () throws -> Void
     ) throws {
         try performTransition(
-            to: id, excluding: excluding, batched: true, read: read,
+            to: id, excluding: excluding, only: only, batched: true, read: read,
             begin: begin, write: write, commit: commit
         )
     }
 
     private func performTransition(
-        to id: UUID, excluding: Set<ObjectIdentifier>, batched: Bool,
+        to id: UUID, excluding: Set<ObjectIdentifier>, only: Set<ObjectIdentifier>? = nil, batched: Bool,
         read: (Handle) throws -> Bool,
         begin: (Handle, Bool) throws -> (@MainActor () throws -> Void)?,
         write: (Handle, Bool) throws -> Void, commit: () throws -> Void
@@ -321,35 +521,50 @@ public final class WindowGroup<Handle: AnyObject> {
         let excluded = entries.filter { excluding.contains(ObjectIdentifier($0.handle)) }
         guard excluded.allSatisfy({ $0.state == .unowned }) else { throw Failure.invalidExclusion }
         switching = true
+        skipped = []
         defer { switching = false }
         func eligible(_ entry: Entry) -> Bool {
             !entry.pinned && !excluding.contains(ObjectIdentifier(entry.handle))
+                && only?.contains(ObjectIdentifier(entry.handle)) != false
         }
-        let outgoing = entries.filter { eligible($0) && !$0.isMember(of: id) }
+        for entry in entries where entry.isMember(of: id) { entry.stuck = false }
+        let outgoing = entries.filter { eligible($0) && !$0.isMember(of: id) && !(($0.stuck || $0.aside) && $0.workspace == nil) }
         let incoming = ranked(in: id).filter { eligible($0) && $0.state != .unowned }
         var changes: [Change] = []
         do {
             // Restore the most recently used incoming window last.
             for entry in outgoing + incoming.reversed() {
                 let hide = !entry.isMember(of: id)
-                let before = try read(entry.handle)
-                if !before { entry.state = .unowned }
-                guard hide != before else { continue }
-                // A throwing setter may already have changed the window.
-                let change = Change(entry, hide: hide)
-                changes.append(change)
-                entry.state = .uncertain
-                guard let finish = try begin(entry.handle, hide) else {
-                    // A manual change won the race between our read and the setter.
-                    changes.removeLast()
-                    entry.state = .unowned
-                    continue
+                do {
+                    let before = try read(entry.handle)
+                    if !before { entry.state = .unowned }
+                    guard hide != before else { continue }
+                    // A throwing setter may already have changed the window.
+                    let change = Change(entry, hide: hide)
+                    changes.append(change)
+                    entry.state = .uncertain
+                    guard let finish = try begin(entry.handle, hide) else {
+                        // A manual change won the race between our read and the setter.
+                        changes.removeLast()
+                        entry.state = .unowned
+                        continue
+                    }
+                    change.finish = finish
+                    if !batched { try confirm(change, read: read) }
+                } catch {
+                    guard entry.workspace == nil else { throw error }
+                    let change = changes.last?.entry === entry ? changes.removeLast() : nil
+                    skip(entry, change, hide: hide, read: read, write: write)
                 }
-                change.finish = finish
-                if !batched { try confirm(change, read: read) }
             }
             if batched {
-                for change in changes { try confirm(change, read: read) }
+                for change in changes {
+                    do { try confirm(change, read: read) } catch {
+                        guard change.entry.workspace == nil else { throw error }
+                        changes.removeAll { $0 === change }
+                        skip(change.entry, change, hide: change.hide, read: read, write: write)
+                    }
+                }
             }
             try commit()
         } catch {
@@ -363,6 +578,18 @@ public final class WindowGroup<Handle: AnyObject> {
             }
             throw error
         }
+    }
+
+    /// An unlinked window never stops a switch. Leave it as it was and report it.
+    private func skip(_ entry: Entry, _ change: Change?, hide: Bool, read: (Handle) throws -> Bool,
+                      write: (Handle, Bool) throws -> Void) {
+        if let change {
+            try? settle(change)
+            recover(entry, to: !hide, pendingHide: change.mayHideLater, read: read, write: write)
+        }
+        // Trying again at every switch would delay them all.
+        entry.stuck = hide
+        skipped.append(entry.handle)
     }
 
     /// Runs an outstanding completion once. A failed hide may still finish later.

@@ -53,6 +53,7 @@ struct SettingsPanelStorageTests {
             .create("Syntet nekad"),
             .rename(inactive, "Syntet nekad"),
             .remove(inactive),
+            .icon(inactive, "airplane"),
         ]
         for action in actions {
             #expect(throws: (any Error).self) {
@@ -69,6 +70,30 @@ struct SettingsPanelStorageTests {
         #expect(desktop.book == book)
         #expect(desktop.revision == revision)
         try expectPersisted(desktop, in: root)
+    }
+
+    @Test func aChosenIconIsSavedAtOnceAndSurvivesARename() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let desktop = try Desktop(directory: root)
+        let id = try inactiveID(in: desktop)
+        func icon() -> String? { desktop.book.projects.first { $0.id == id }?.icon }
+        _ = try apply(.rename(id, "Musik"), to: desktop)
+        #expect(icon() == "music.note")
+        _ = try apply(.icon(id, "airplane"), to: desktop)
+        _ = try apply(.rename(id, "Foto"), to: desktop)
+        #expect(icon() == "airplane")
+        try expectPersisted(desktop, in: root)
+        _ = try apply(.icon(id, nil), to: desktop)
+        #expect(icon() == "camera.fill")
+        #expect(desktop.book.projects.first { $0.id == id }?.options == .empty)
+        try expectPersisted(desktop, in: root)
+    }
+
+    @Test func everyIconExists() {
+        for icon in WorkspaceIcon.choices {
+            #expect(NSImage(systemSymbolName: icon.symbol, accessibilityDescription: nil) != nil, "\(icon.symbol)")
+        }
     }
 
     @Test func renamesInactiveWorkspaceAndPersists() throws {
@@ -329,31 +354,6 @@ struct SettingsPanelStorageTests {
         }
         try expectPersisted(desktop, in: root)
     }
-
-    #if DEBUG
-    // MARK: Launcher menu
-
-    /// The menu stays detached. No item is invoked and nothing is presented.
-    @Test func launcherMenuKeepsFirstRowsAndPlacesSettingsNearTop() throws {
-        let application = NSApplication.shared
-        let wasActive = application.isActive
-        let root = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let app = try AppDelegate(testing: Desktop(directory: root))
-        let guide = ShortcutGuide(failures: [])
-        let menu = NSMenu()
-        app.addLaunchers(to: menu, shortcuts: guide)
-
-        try #require(menu.items.count >= 4)
-        #expect(menu.items[0].title == "Visa Krans" + guide.dialSuffix)
-        #expect(menu.items[1].title == "Sök arbetsyta…" + guide.searchSuffix)
-        #expect(menu.items[2].title == "Granska projekt i Krans…")
-        #expect(menu.items[3].title == "Inställningar…")
-        #expect(menu.items[3].image != nil)
-        #expect(menu.items.filter { $0.title == "Inställningar…" }.count == 1)
-        #expect(application.isActive == wasActive)
-    }
-    #endif
 
     // MARK: Helpers
 

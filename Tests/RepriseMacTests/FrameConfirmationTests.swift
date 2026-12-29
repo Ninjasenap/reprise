@@ -108,4 +108,42 @@ struct FrameConfirmationTests {
         #expect(probe.corrections == 1)
         #expect(probe.reads == 2)
     }
+
+    /// AppKit coordinates, with the top left corner of the target kept.
+    private func stepped(_ width: CGFloat, _ height: CGFloat) -> CGRect {
+        CGRect(x: target.minX, y: target.maxY - height, width: width, height: height)
+    }
+
+    @Test(arguments: [CGSize(width: 1197, height: 786), CGSize(width: 1200, height: 807), CGSize(width: 1176, height: 752)])
+    func wholeRowsAndColumnsCountOnceAllTheTimeHasPassed(size: CGSize) throws {
+        let frame = stepped(size.width, size.height)
+        let probe = Probe([smaller, frame])
+        #expect(try probe.settle() == frame)
+        #expect(probe.pauses.count == 6)
+        #expect(probe.corrections == 0)
+    }
+
+    @Test func aSlowAppIsNotTakenForATerminal() throws {
+        // Within a step of the target until the app gets there.
+        let probe = Probe(Array(repeating: stepped(1190, 790), count: 6) + [target])
+        #expect(try probe.settle() == target)
+    }
+
+    @Test func aWindowStillChangingSizeIsNotConfirmed() {
+        let probe = Probe((0..<7).map { stepped(1190 - CGFloat($0), 790) })
+        #expect(throws: FrameConfirmation.Failure.unconfirmed) { try probe.settle() }
+    }
+
+    @Test func otherMismatchesAreStillRefused() {
+        let refused = [
+            stepped(1197, 786).offsetBy(dx: 3, dy: 0), stepped(1197, 786).offsetBy(dx: 0, dy: 3),
+            // The bottom corner is right, but not the top one.
+            CGRect(x: target.minX, y: target.minY, width: 1197, height: 786),
+            stepped(1225, 800), stepped(1175, 800), stepped(1200, 849), stepped(1200, 751)
+        ]
+        for frame in refused {
+            let probe = Probe([frame])
+            #expect(throws: FrameConfirmation.Failure.unconfirmed) { try probe.settle() }
+        }
+    }
 }

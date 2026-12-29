@@ -8,7 +8,7 @@ enum SettingsPanel {
     private static let initialSize = NSSize(width: 780, height: 580)
     private static let minimumSize = NSSize(width: 680, height: 560)
 
-    static func show(owner: AppDelegate) {
+    static func show(_ model: SettingsModel) {
         guard NSApp.modalWindow == nil else { return }
 
         let panel = SettingsWindow(
@@ -21,9 +21,8 @@ enum SettingsPanel {
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
 
-        let root = SettingsRoot(owner: owner) { [weak panel] in
-            panel?.performClose(nil)
-        }
+        model.close = { [weak panel] in panel?.performClose(nil) }
+        let root = SettingsRoot(model: model)
         let host = NSHostingController(rootView: root)
         // The panel controls its own size, so tab changes must not resize it.
         host.sizingOptions = []
@@ -83,25 +82,39 @@ private final class SettingsLifecycle: NSObject, NSWindowDelegate {
     }
 }
 
+enum SettingsTab: String, CaseIterable {
+    case workspaces, links, layout, assistant, shortcuts, appearance, animations
+}
+
 @MainActor
-private struct SettingsRoot: View {
-    let owner: AppDelegate
-    let close: () -> Void
+struct SettingsRoot: View {
+    let model: SettingsModel
+    @State private var tab: SettingsTab
+
+    init(model: SettingsModel, tab: SettingsTab = .workspaces) {
+        self.model = model
+        _tab = State(initialValue: tab)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            TabView {
-                SettingsShortcutTab(owner: owner)
-                    .tabItem { Label("Kortkommandon", systemImage: "keyboard") }
-                SettingsZoneTab(owner: owner)
-                    .tabItem { Label("Zoner", systemImage: "rectangle.split.3x1") }
-                SettingsWorkspaceTab(owner: owner)
-                    .tabItem { Label("Arbetsytor", systemImage: "rectangle.3.group") }
-                ThemeSettingsView()
-                    .tabItem { Label("Utseende", systemImage: "paintpalette") }
+            TabView(selection: $tab) {
+                SettingsWorkspaceTab(owner: model.owner, model: model)
+                    .tabItem { Label("Arbetsytor", systemImage: "rectangle.3.group") }.tag(SettingsTab.workspaces)
+                SettingsLinksTab(model: model)
+                    .tabItem { Label("Kopplingar", systemImage: "link") }.tag(SettingsTab.links)
+                SettingsLayoutTab(model: model)
+                    .tabItem { Label("Layout", systemImage: "rectangle.split.3x1") }.tag(SettingsTab.layout)
+                SettingsAssistantTab(model: model)
+                    .tabItem { Label("AI", systemImage: "wand.and.stars") }.tag(SettingsTab.assistant)
+                SettingsShortcutTab(owner: model.owner)
+                    .tabItem { Label("Kortkommandon", systemImage: "keyboard") }.tag(SettingsTab.shortcuts)
+                SettingsAppearanceTab(model: model)
+                    .tabItem { Label("Utseende", systemImage: "paintpalette") }.tag(SettingsTab.appearance)
                 AnimationSettingsView()
-                    .tabItem { Label("Animationer", systemImage: "sparkles") }
+                    .tabItem { Label("Animationer", systemImage: "sparkles") }.tag(SettingsTab.animations)
             }
+            .modifier(VisibleTabs())
             .padding([.horizontal, .top], 16)
             .padding(.bottom, 12)
 
@@ -109,22 +122,38 @@ private struct SettingsRoot: View {
 
             HStack(spacing: 12) {
                 Label(
-                    "Kortkommandon som inte har sparats försvinner när du stänger.",
+                    model.message ?? "Ändringar sparas direkt. Kortkommandon och egna teman sparar du själv.",
                     systemImage: "info.circle"
                 )
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(model.message == nil ? .secondary : .primary)
                 .fixedSize(horizontal: false, vertical: true)
 
                 Spacer(minLength: 12)
 
-                Button("Stäng", action: close)
+                if model.canUndo {
+                    Button("Ångra inställningsändring…") {
+                        model.run(model.token) { try $0.undoConfigurationChange() }
+                    }
+                }
+                Button("Stäng", action: model.close)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Later systems move automatic tabs to the title bar, where seven of them collapse into a menu.
+private struct VisibleTabs: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.tabViewStyle(.grouped)
+        } else {
+            content
+        }
     }
 }
 

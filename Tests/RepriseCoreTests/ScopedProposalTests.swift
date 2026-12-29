@@ -52,7 +52,7 @@ struct ScopedProposalTests {
         {"op":"layout","id":"\#(own)","layout":"thirds"},
         {"op":"clearZones","id":"\#(own)"},
         {"op":"zones","id":"\#(own)","name":"Wide","widths":"60/40","rows":"1"},
-        {"op":"preferences","id":"\#(own)","highContrast":"true","previewDelay":"500"},
+        {"op":"preferences","id":"\#(own)","highContrast":"true"},
         {"op":"resources","id":"\#(own)","tabs":"","chat":"https://chatgpt.com/c/\#(UUID())"}
         """#), in: book, revision: 7, only: own)
         #expect(plan.before == book && plan.revision == 7)
@@ -61,7 +61,7 @@ struct ScopedProposalTests {
         #expect(plan.after.projects[0] == book.projects[0])
         let edited = plan.after.projects[1]
         #expect(edited.layout == .thirds && edited.options.custom?.name == "Wide")
-        #expect(edited.options.highContrast && edited.options.previewDelay == 500)
+        #expect(edited.options.highContrast)
         #expect(edited.options.resources.hasContent)
     }
 

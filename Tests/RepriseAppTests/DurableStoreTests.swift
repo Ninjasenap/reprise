@@ -7,14 +7,14 @@ import Testing
 struct DurableStoreTests {
     private static let display = "11111111-2222-3333-4444-555555555555"
 
-    private func app(_ id: String = "test.synthetic.one", workspace: UUID = UUID()) throws -> ResumeApp {
-        try #require(ResumeApp(workspace: workspace, bundleID: id, team: "ABCDE12345",
+    private func app(_ id: String = "test.synthetic.one") throws -> LinkApp {
+        try #require(LinkApp(bundleID: id, team: "ABCDE12345",
                                requirement: "identifier \"\(id)\" and anchor apple generic"))
     }
 
     private func link(_ id: String = "test.synthetic.one") throws -> DurableLink {
         let approved = try app(id)
-        return try #require(DurableLink(app: approved, shares: [], zones: [:]))
+        return try #require(DurableLink(app: approved, workspaces: [UUID()]))
     }
 
     private func zone(_ template: ZoneTemplate = .preset(.halves), index: Int = 1,
@@ -22,13 +22,15 @@ struct DurableStoreTests {
         try #require(SharedZone(display: display, template: template, index: index))
     }
 
-    /// A link shared with two workspaces, with a different zone for the owner and one share.
+    /// Three workspaces, two of them with a zone, and one where the app was unlinked.
     private func sharedLink(_ id: String = "test.synthetic.shared") throws -> DurableLink {
         let owner = UUID(), first = UUID(), second = UUID()
         let split = try ZoneTemplate(name: "Test \"å\" 1/2", widths: [40, 60], heights: [[30, 70], [100]])
-        let approved = try app(id, workspace: owner)
-        let zones = [owner: try zone(), first: try zone(split, index: 2)]
-        return try #require(DurableLink(app: approved, shares: [first, second], zones: zones))
+        let approved = try app(id)
+        let quick = try #require(SharedZone(display: Self.display, template: split, index: 2, fixed: true))
+        let zones = [owner: try zone(), first: quick]
+        return try #require(DurableLink(app: approved, workspaces: [owner, first, second], zones: zones,
+                                        excluded: [UUID()]))
     }
 
     private func withRoot(_ body: (URL) throws -> Void) throws {
@@ -56,24 +58,26 @@ struct DurableStoreTests {
 
     // MARK: Rules
 
-    @Test func sharesAndZonesFollowTheOwner() throws {
-        let owner = UUID(), share = UUID()
-        let app = try self.app(workspace: owner), zone = try self.zone()
-        #expect(DurableLink(app: app, shares: [share], zones: [owner: zone, share: zone]) != nil)
-        #expect(DurableLink(app: app, shares: [owner], zones: [:]) == nil)
-        #expect(DurableLink(app: app, shares: [], zones: [owner: zone]) == nil)
-        #expect(DurableLink(app: app, shares: [share], zones: [UUID(): zone]) == nil)
+    @Test func zonesAndExclusionsFollowTheWorkspaces() throws {
+        let one = UUID(), two = UUID()
+        let app = try self.app(), zone = try self.zone()
+        #expect(DurableLink(app: app, workspaces: [one, two], zones: [one: zone, two: zone]) != nil)
+        #expect(DurableLink(app: app, workspaces: [], excluded: [one]) != nil)
+        #expect(DurableLink(app: app, workspaces: []) == nil)
+        #expect(DurableLink(app: app, workspaces: [one], excluded: [one]) == nil)
+        #expect(DurableLink(app: app, workspaces: [one], zones: [two: zone]) == nil)
+        #expect(DurableLink(app: app, workspaces: [one], zones: [two: zone], excluded: [two]) == nil)
 
-        let most = Set((1..<ProjectBook.maximumProjects).map { _ in UUID() })
-        #expect(DurableLink(app: app, shares: most, zones: [:]) != nil)
-        #expect(DurableLink(app: app, shares: most.union([UUID()]), zones: [:]) == nil)
+        let most = Set((0..<DurableLink.maximumWorkspaces).map { _ in UUID() })
+        #expect(DurableLink(app: app, workspaces: most) != nil)
+        #expect(DurableLink(app: app, workspaces: most, excluded: [UUID()]) == nil)
     }
 
     @Test(arguments: ["D", "aaaaaaaa-2222-3333-4444-555555555555", "/Users/test"])
     func displayMustBeACanonicalKey(_ display: String) throws {
         let share = UUID()
         let approved = try app(), placement = try zone(display: display)
-        #expect(DurableLink(app: approved, shares: [share], zones: [share: placement]) == nil)
+        #expect(DurableLink(app: approved, workspaces: [share], zones: [share: placement]) == nil)
     }
 
     // MARK: Storage
@@ -90,7 +94,7 @@ struct DurableStoreTests {
             #expect(try mode(root.appendingPathComponent("Durable")) == 0o700)
             #expect(try mode(database(root)) == 0o600)
 
-            // The expected order is not significant, and removal clears shares and zones.
+            // The expected order is not significant, and removal clears places and zones.
             try store.save([plain], replacing: [shared, plain])
             #expect(try store.load() == [plain])
             try store.save([], replacing: [plain])
@@ -145,11 +149,14 @@ struct DurableStoreTests {
         "UPDATE zones SET display = 'unknown'",
         "UPDATE zones SET zone = 99",
         "UPDATE zones SET template = '{}'",
-        "UPDATE links SET workspace = 'unknown'",
-        "UPDATE links SET bundle_id = 'com.apple.finder' WHERE bundle_id = 'test.synthetic.one'",
-        "DELETE FROM shares",
-        "DELETE FROM links",
-        "PRAGMA user_version = 2",
+        "UPDATE zones SET fixed = 2",
+        "UPDATE places SET workspace = 'unknown' WHERE bundle_id = 'test.synthetic.one'",
+        "UPDATE places SET linked = 2",
+        "UPDATE apps SET bundle_id = 'test.' WHERE bundle_id = 'test.synthetic.one'",
+        "DELETE FROM places",
+        "DELETE FROM apps",
+        "PRAGMA user_version = 1",
+        "PRAGMA user_version = 3",
         "CREATE TABLE extra (value TEXT)"
     ])
     func alteredContentIsRefusedAsAWhole(_ sql: String) throws {
@@ -198,6 +205,86 @@ struct DurableStoreTests {
             try files.createSymbolicLink(at: file, withDestinationURL: moved)
             #expect(throws: DurableFailure.storage) { try store.load() }
             #expect(throws: DurableFailure.storage) { try store.save([], replacing: [original]) }
+        }
+    }
+
+    // MARK: Version 1
+
+    /// Written with the statements of version 1, not by the store under test.
+    private func writeOld(_ root: URL, _ rows: String) throws {
+        let files = FileManager.default
+        try files.createDirectory(at: root.appendingPathComponent("Durable"), withIntermediateDirectories: false,
+                                  attributes: [.posixPermissions: 0o700])
+        #expect(files.createFile(atPath: database(root).path, contents: Data(), attributes: [.posixPermissions: 0o600]))
+        try execute("""
+            PRAGMA application_id = 1380992076;
+            PRAGMA user_version = 1;
+            CREATE TABLE links (
+                bundle_id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+                workspace TEXT NOT NULL,
+                team TEXT NOT NULL,
+                requirement TEXT NOT NULL
+            ) STRICT;
+            CREATE TABLE shares (
+                bundle_id TEXT COLLATE NOCASE NOT NULL,
+                workspace TEXT NOT NULL,
+                PRIMARY KEY(bundle_id, workspace)
+            ) STRICT;
+            CREATE TABLE zones (
+                bundle_id TEXT COLLATE NOCASE NOT NULL,
+                workspace TEXT NOT NULL,
+                display TEXT NOT NULL,
+                template TEXT NOT NULL,
+                zone INTEGER NOT NULL,
+                PRIMARY KEY(bundle_id, workspace)
+            ) STRICT;
+            """ + rows, in: database(root))
+    }
+
+    private func backup(_ root: URL) -> URL { database(root).deletingLastPathComponent().appendingPathComponent("links-v1.sqlite") }
+
+    @Test func versionOneBecomesEqualWorkspacesAndLeavesACopy() throws {
+        try withRoot { root in
+            let owner = UUID(), share = UUID(), id = "test.synthetic.one"
+            let template = String(decoding: try JSONEncoder().encode(ZoneTemplate.preset(.halves)), as: UTF8.self)
+            try writeOld(root, """
+                INSERT INTO links VALUES('\(id)', '\(owner.uuidString)', 'ABCDE12345', 'identifier "\(id)" and anchor apple generic');
+                INSERT INTO shares VALUES('\(id)', '\(share.uuidString)');
+                INSERT INTO zones VALUES('\(id)', '\(share.uuidString)', '\(Self.display)', '\(template)', 1);
+                """)
+            let before = try Data(contentsOf: database(root))
+            let store = DurableStore(directory: root)
+            let old = try #require(DurableLink(app: try app(), workspaces: [owner, share], zones: [share: try zone()]))
+            #expect(try store.load() == [old])
+            // Reading changes nothing.
+            #expect(try Data(contentsOf: database(root)) == before)
+            #expect(!FileManager.default.fileExists(atPath: backup(root).path))
+
+            // A stale list must not migrate either.
+            #expect(throws: DurableFailure.conflict) { try store.save([], replacing: []) }
+            #expect(try Data(contentsOf: database(root)) == before)
+
+            let added = try link("test.synthetic.two")
+            try store.save([old, added], replacing: [old])
+            #expect(try DurableStore(directory: root).load() == [old, added])
+            #expect(try Data(contentsOf: backup(root)) == before)
+            #expect(try mode(backup(root)) == 0o600)
+
+            // Later saves keep the copy.
+            try store.save([], replacing: [old, added])
+            #expect(try store.load().isEmpty)
+            #expect(try Data(contentsOf: backup(root)) == before)
+        }
+    }
+
+    @Test func anOldWorkspaceThatIsBothOwnerAndShareIsRefused() throws {
+        try withRoot { root in
+            let owner = UUID(), id = "test.synthetic.one"
+            try writeOld(root, """
+                INSERT INTO links VALUES('\(id)', '\(owner.uuidString)', 'ABCDE12345', 'identifier "\(id)" and anchor apple generic');
+                INSERT INTO shares VALUES('\(id)', '\(owner.uuidString)');
+                """)
+            #expect(throws: DurableFailure.storage) { try DurableStore(directory: root).load() }
         }
     }
 }

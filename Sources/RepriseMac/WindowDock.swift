@@ -46,6 +46,8 @@ package final class WindowDock {
     #endif
 
     private let queue: DockConfirmationQueue
+    /// Set when a request timed out during the current check.
+    private var busy = false
 
     package init(element: AXUIElement, pid: pid_t) {
         self.element = element
@@ -71,8 +73,9 @@ package final class WindowDock {
 
     /// Update the restore policy only after the final owner check and a complete sample.
     func observeForSwitch(verifyOwner: () throws -> Void) throws -> Bool {
-        let minimized = try DockReadback.observe(
-            verify: { try self.verify(verifyOwner) }, copy: batch, legacy: single)
+        let minimized = try retryingWhileBusy {
+            try DockReadback.observe(verify: { try self.verify(verifyOwner) }, copy: batch, legacy: single)
+        }
         policy.observe(minimized: minimized)
         return minimized
     }
@@ -126,20 +129,33 @@ package final class WindowDock {
         #if DEBUG
         lastWriteDuration = nil
         #endif
-        let needed = try DockPreflight.needsWrite(
-            value,
-            policy: policy,
-            verify: { try self.verify(verifyOwner) },
-            copy: { batch(DockPreflight.attributes) },
-            legacy: single,
-            writable: {
-                var settable = DarwinBoolean(false)
-                let status = AXUIElementIsAttributeSettable(
-                    self.element, kAXMinimizedAttribute as CFString, &settable)
-                return status == .success && settable.boolValue
-            })
+        let needed = try retryingWhileBusy {
+            try DockPreflight.needsWrite(
+                value,
+                policy: policy,
+                verify: { try self.verify(verifyOwner) },
+                copy: { batch(DockPreflight.attributes) },
+                legacy: single,
+                writable: {
+                    var settable = DarwinBoolean(false)
+                    let status = AXUIElementIsAttributeSettable(
+                        self.element, kAXMinimizedAttribute as CFString, &settable)
+                    self.noteBusy(status)
+                    return status == .success && settable.boolValue
+                })
+        }
         if !needed { try validateUnchanged(minimized: value) }
         return needed
+    }
+
+    /// Only for checks before a write. The write itself is never repeated.
+    private func retryingWhileBusy<T>(_ check: () throws -> T) throws -> T {
+        busy = false
+        return try queue.retryingWhileBusy(busy: { busy }, check)
+    }
+
+    private func noteBusy(_ status: AXError) {
+        if status == .cannotComplete { busy = true }
     }
 
     /// A visible window is inconclusive while our own unconfirmed hide may still land.
@@ -170,12 +186,14 @@ package final class WindowDock {
         var values: CFArray?
         let status = AXUIElementCopyMultipleAttributeValues(
             element, attributes as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &values)
+        noteBusy(status)
         return (status, values)
     }
 
     private func single(_ key: String) -> (AXError, CFTypeRef?) {
         var raw: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(element, key as CFString, &raw)
+        noteBusy(status)
         return (status, raw)
     }
 }

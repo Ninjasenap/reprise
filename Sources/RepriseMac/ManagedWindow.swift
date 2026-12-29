@@ -7,14 +7,20 @@ import RepriseCore
 public final class ManagedWindow {
     public static var trusted: Bool { AXIsProcessTrusted() }
 
+    /// Lets macOS show its own request. Returns at once, and the user's answer never changes this result.
+    /// The key is the documented value of `kAXTrustedCheckOptionPrompt`, a global that Swift 6 cannot read safely.
+    package static func requestAccess() {
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
     public let appName: String
     /// Menu disclosure only. A bundle identifier proves neither signature nor ownership.
     package let isWordCandidate: Bool
     /// Opaque for the lifetime of this exact handle. Never persist an AX object or a window title.
     package let roleID = UUID()
     private let app: NSRunningApplication
-    private let pid: pid_t
-    private let launched: Date?
+    let pid: pid_t
+    let launched: Date?
     private let fixture: Process?
     private let element: AXUIElement
 
@@ -129,7 +135,7 @@ public final class ManagedWindow {
     private func verifyWordWindow() throws {
         guard isWordCandidate, fixture == nil else { throw Failure.unsupported }
         try verifyWindowOwner()
-        guard !app.isHidden, try !applicationHidden() else { throw Failure.unavailable }
+        guard !Self.conceals(app), try !applicationConcealed() else { throw Failure.unavailable }
         try DragFocus.requireVisible(
             verify: verifyWindowOwner, copy: copyVisibility,
             legacy: { try Self.read($0, from: element) }, observe: { _ in }
@@ -516,9 +522,21 @@ public final class ManagedWindow {
             && [frame.minX, frame.minY, frame.maxX, frame.maxY].allSatisfy(\.isFinite)
     }
 
-    static func matches(_ actual: CGRect, _ target: CGRect) -> Bool {
+    package static func matches(_ actual: CGRect, _ target: CGRect) -> Bool {
         abs(actual.minX - target.minX) <= 2 && abs(actual.minY - target.minY) <= 2
             && abs(actual.width - target.width) <= 2 && abs(actual.height - target.height) <= 2
+    }
+
+    /// Terminals take whole rows and columns only, and Accessibility does not say how large a step is. The limit covers
+    /// one character cell at about 36 points, where a cell is some 22 points wide and 43 high. A larger difference is a
+    /// size that the app refuses.
+    package static let largestStep = CGSize(width: 24, height: 48)
+
+    /// The top left corner is where it should be and the size is at most one step off.
+    package static func fitsInSteps(_ actual: CGRect, _ target: CGRect) -> Bool {
+        abs(actual.minX - target.minX) <= 2 && abs(actual.maxY - target.maxY) <= 2
+            && abs(actual.width - target.width) <= largestStep.width
+            && abs(actual.height - target.height) <= largestStep.height
     }
 
     static func needsReposition(_ actual: CGRect, target: CGRect) -> Bool {
@@ -589,6 +607,116 @@ extension ManagedWindow {
     }
 
     package var applicationEnded: Bool { app.isTerminated }
+    package var application: NSRunningApplication { app }
+}
+
+// MARK: - Open windows
+
+extension ManagedWindow {
+    /// Standard windows on the Spaces shown now, front to back, except Reprise's own. Skips full screen, minimized
+    /// and hidden windows and those that cannot be minimized. Only the window server says what is hidden.
+    /// `silent` lists apps that timed out. `complete` is false if there was no time to ask them all.
+    /// Titles are never read. `only` limits the scan to these processes.
+    package static func openWindows(only: Set<pid_t>? = nil) -> (found: [ManagedWindow], silent: [NSRunningApplication], complete: Bool) {
+        guard trusted else { return ([], [], true) }
+        let surfaces = DragSurface.onscreen()
+        var seen: Set<pid_t> = [getpid()]
+        var found: [ManagedWindow] = []
+        let apps = surfaces.map(\.pid).filter { only?.contains($0) != false && seen.insert($0).inserted }.compactMap { pid in
+            NSRunningApplication(processIdentifier: pid).flatMap {
+                $0.activationPolicy == .regular && $0.launchDate != nil ? $0 : nil
+            }
+        }
+        let scan = WindowScan()
+        let silent = scan.each(apps) { app in
+            guard let launched = app.launchDate, let live = scan.ask({ try elements(in: app) }) else { return }
+            let pid = app.processIdentifier
+            for element in live {
+                let window = ManagedWindow(app: app, pid: pid, launched: launched, element: element, fixture: nil)
+                guard let sample = scan.ask({ try window.readVisibilitySample() }), sample.standard,
+                      !sample.fullScreen, !sample.minimized,
+                      scan.ask({ try window.requireWritable(kAXMinimizedAttribute) }) != nil,
+                      let frame = scan.ask({ try window.dragFrame() }) ?? nil,
+                      surfaces.contains(where: { $0.pid == pid && matches($0.frame, frame) }) else { continue }
+                found.append(window)
+            }
+        }
+        return (found, silent, scan.complete)
+    }
+
+    /// Usable windows of an app that has just started, main window first. Empty while it is still starting.
+    package static func launchedWindows(in app: NSRunningApplication) -> [ManagedWindow] {
+        guard trusted, app.isFinishedLaunching, !app.isTerminated, !conceals(app),
+              let launched = app.launchDate else { return [] }
+        let pid = app.processIdentifier
+        let surfaces = DragSurface.onscreen().filter { $0.pid == pid }
+        guard !surfaces.isEmpty else { return [] }
+        var windows: [ManagedWindow] = []
+        let scan = WindowScan()
+        let silent = scan.each([app]) { app in
+            guard let live = scan.ask({ try elements(in: app) }) else { return }
+            for element in live {
+                let window = ManagedWindow(app: app, pid: pid, launched: launched, element: element, fixture: nil)
+                guard let sample = scan.ask({ try window.readVisibilitySample() }), sample.standard,
+                      !sample.fullScreen, !sample.minimized,
+                      scan.ask({ try window.requireWritable(kAXMinimizedAttribute) }) != nil,
+                      let frame = scan.ask({ try window.dragFrame() }) ?? nil,
+                      surfaces.contains(where: { matches($0.frame, frame) }), !window.isModal else { continue }
+                windows.append(window)
+            }
+            let application = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(application, 0.4)
+            if let main = scan.ask({ try read(kAXMainWindowAttribute, from: application) }),
+               let index = windows.firstIndex(where: { CFEqual($0.element, main) }) {
+                windows.insert(windows.remove(at: index), at: 0)
+            }
+        }
+        // A partial answer could name the wrong main window.
+        return silent.isEmpty && scan.complete ? windows : []
+    }
+
+    /// The app's ordinary windows, minimized and hidden ones included, main window first. Nil if the app did not
+    /// answer or has windows that Accessibility does not list, such as those on another Space.
+    package static func ordinaryWindows(in app: NSRunningApplication) -> [ManagedWindow]? {
+        guard trusted, app.isFinishedLaunching, !app.isTerminated, let launched = app.launchDate else { return nil }
+        let pid = app.processIdentifier
+        guard let live = try? elements(in: app) else { return nil }
+        guard !live.isEmpty else {
+            // Closed windows can leave surfaces behind, but none that is ordered in on any Space.
+            guard let ordered = orderedWindows() else { return nil }
+            return DragSurface.all().contains { $0.pid == pid && ordered.contains(Int($0.number)) } ? nil : []
+        }
+        var windows: [ManagedWindow] = []
+        for element in live {
+            let window = ManagedWindow(app: app, pid: pid, launched: launched, element: element, fixture: nil)
+            guard let sample = try? window.readVisibilitySample() else { return nil }
+            if sample.standard, !sample.fullScreen, !window.isModal { windows.append(window) }
+        }
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.4)
+        if let main = try? read(kAXMainWindowAttribute, from: application),
+           let index = windows.firstIndex(where: { CFEqual($0.element, main) }) {
+            windows.insert(windows.remove(at: index), at: 0)
+        }
+        return windows
+    }
+
+    /// Processes with an ordinary window that is neither minimized, hidden nor closed, on any Space. Asks only the
+    /// window server. Nil if it did not answer.
+    package static func processesWithOpenWindows() -> Set<pid_t>? {
+        orderedWindows().map { ordered in
+            Set(DragSurface.all().filter { ordered.contains(Int($0.number)) }.map(\.pid))
+        }
+    }
+
+    /// Some dialogs are ordinary windows that block the rest of their app. False if the app does not say.
+    package var isModal: Bool { (try? Self.read(kAXModalAttribute, from: element)) as? Bool == true }
+
+    /// The application's only window, including minimized ones. False if the application does not answer.
+    package var soleInApplication: Bool {
+        guard sameProcess, let live = try? Self.elements(in: app), live.count == 1 else { return false }
+        return CFEqual(live[0], element)
+    }
 }
 
 // MARK: - Application visibility
@@ -611,6 +739,17 @@ extension ManagedWindow {
         }
         return flag
     }
+
+    /// Some apps keep saying that they are hidden after a window has come back. The window server decides.
+    package func applicationConcealed() throws -> Bool { try applicationHidden() && !Self.shows(app) }
+
+    /// True if the app has an ordinary window in view.
+    private static func shows(_ app: NSRunningApplication) -> Bool {
+        DragSurface.onscreen().contains { $0.pid == app.processIdentifier }
+    }
+
+    /// Hidden, with nothing in view.
+    package static func conceals(_ app: NSRunningApplication) -> Bool { app.isHidden && !shows(app) }
 
     /// A thrown error does not prove that nothing changed: a late hide may still land.
     /// The caller must keep its restoration obligation until a reveal succeeds.
@@ -860,46 +999,76 @@ package enum SoleWindow<Handle> {
 }
 
 extension ManagedWindow {
+    /// macOS answers no questions about windows while the screen is locked.
+    package static var screenLocked: Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
     /// Read-only. The caller must verify this exact process first. No titles are read, and the
-    /// window server must agree that the single AX window is the application's only surface.
+    /// window server must agree that no other window is open on any Space. Panels, dialogs and surfaces of closed
+    /// windows do not count.
     package static func soleWindow(in app: NSRunningApplication) -> SoleWindow<ManagedWindow> {
-        guard trusted, app.isFinishedLaunching, !app.isTerminated, !app.isHidden,
+        guard trusted, app.isFinishedLaunching, !app.isTerminated, !conceals(app),
               let launched = app.launchDate, let live = try? elements(in: app),
-              let only = live.first else { return .waiting }
-        guard live.count == 1 else { return .ambiguous }
-        let window = ManagedWindow(app: app, pid: app.processIdentifier, launched: launched,
-                                   element: only, fixture: nil)
+              !live.isEmpty,
+              let surfaces = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]]
+        else { return .waiting }
+        let pid = app.processIdentifier
+        let windows = live.map { ManagedWindow(app: app, pid: pid, launched: launched, element: $0, fixture: nil) }
+        var ordinary: [ManagedWindow] = [], panels: [CGRect] = []
         do {
-            guard window.sameProcess, try window.positionFrame(requireSoleSurface: true) != nil
-            else { return .waiting }
+            for window in windows {
+                // Some overlays answer no more than that they are not ordinary windows.
+                if let kind = try? read(kAXSubroleAttribute, from: window.element) as? String,
+                   kind != kAXStandardWindowSubrole {
+                    if let frame = try? window.frame() { panels.append(frame) }
+                    continue
+                }
+                let sample = try window.readVisibilitySample()
+                let frame = sample.minimized ? nil : try window.frame()
+                let floats = try frame.map {
+                    try floating(pid: pid, frame: $0, primaryTop: window.primaryTop(), surfaces: surfaces)
+                } ?? false
+                if !floats, !window.isModal { ordinary.append(window) }
+                else if let frame { panels.append(frame) }
+            }
+        } catch { return .waiting }
+        guard let window = ordinary.first else { return .waiting }
+        guard ordinary.count == 1 else { return .ambiguous }
+        do {
+            guard window.sameProcess, try window.positionFrame(besides: panels) != nil else { return .waiting }
             // A second enumeration rejects a window that opened during the checks.
-            try window.requireExactWindows([window])
+            try window.requireExactWindows(windows)
         } catch { return .waiting }
         return .ready(window)
     }
 
     /// For explicit checkpoints and recovery. A hidden or minimized window is excluded.
     /// An ambiguous surface (including a different Space) stops the review.
-    package func positionFrame(requireSoleSurface: Bool = false) throws -> CGRect? {
+    /// With `panels`, no other window may be open on any Space.
+    package func positionFrame(requireSoleSurface: Bool = false, besides panels: [CGRect]? = nil) throws -> CGRect? {
         guard alive else { throw Failure.unavailable }
-        if try minimized() || applicationHidden() { return nil }
+        if try minimized() || applicationConcealed() { return nil }
         try requireStandardWindow()
         let current = try frame()
         let top = try primaryTop()
         guard let surfaces = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]],
-              Self.uniquelyVisible(pid: pid, frame: current, primaryTop: top, surfaces: surfaces)
+              panels.map({
+                  Self.onlyOpen(pid: pid, frame: current, besides: $0, primaryTop: top, surfaces: surfaces,
+                                ordered: Self.orderedWindows)
+              }) ?? Self.uniquelyVisible(pid: pid, frame: current, primaryTop: top, surfaces: surfaces)
         else { throw Failure.unavailable }
         if requireSoleSurface {
             try Self.verifySurfaces(pid: pid, frames: [current], primaryTop: top, surfaces: surfaces)
         }
-        guard try !minimized(), try !applicationHidden(), try frame() == current
+        guard try !minimized(), try !applicationConcealed(), try frame() == current
         else { throw Failure.unavailable }
         return current
     }
 
     /// Strict read-only lookup for recovery. Any doubt about any window refuses the whole lookup.
     package static func recoverableDocument(in app: NSRunningApplication, file: URL) throws -> ManagedWindow {
-        guard let launched = app.launchDate, !app.isHidden else { throw Failure.unavailable }
+        guard let launched = app.launchDate, !conceals(app) else { throw Failure.unavailable }
         let live = try elements(in: app)
         // A missing or unreadable document attribute throws here instead of being skipped.
         let documents: [String?] = try live.map { try read(kAXDocumentAttribute, from: $0) as? String }
@@ -910,7 +1079,7 @@ extension ManagedWindow {
         }
         let window = windows[index]
         try window.requireStandardWindow()
-        guard try !window.applicationHidden(), try !window.minimized() else { throw Failure.unavailable }
+        guard try !window.applicationConcealed(), try !window.minimized() else { throw Failure.unavailable }
         let frame = try window.frame()
         guard NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }),
               let surfaces = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]],
@@ -922,7 +1091,7 @@ extension ManagedWindow {
         try window.requireStandardWindow()
         // A new spelling on the final read would require a new identity check.
         guard documents == current, try window.frame() == frame, try !window.minimized(),
-              try !window.applicationHidden(), !app.isHidden, window.alive,
+              try !window.applicationConcealed(), !conceals(app), window.alive,
               let original = documents[index],
               let final = try read(kAXDocumentAttribute, from: window.element) as? String,
               original.utf8.elementsEqual(final.utf8), window.sameProcess
@@ -968,6 +1137,48 @@ extension ManagedWindow {
         components.host = ""
         components.path = path
         return components.string?.utf8.elementsEqual(raw.utf8) == true
+    }
+
+    /// True if `frame` is the process's only open window. Apps keep surfaces of closed windows and background tabs,
+    /// which are ordered out on every Space. Accessibility leaves out windows on other Spaces, so one that is ordered
+    /// in there counts. `panels` are windows that Accessibility calls something else.
+    static func onlyOpen(pid: pid_t, frame: CGRect, besides panels: [CGRect], primaryTop top: CGFloat,
+                         surfaces: [[String: Any]], ordered: () -> Set<Int>?) -> Bool {
+        guard pid > 0, top.isFinite, valid(frame) else { return false }
+        var found = false, panels = panels, known: Set<Int>?
+        for surface in surfaces {
+            guard let owner = surface[kCGWindowOwnerPID as String] as? NSNumber else { return false }
+            guard owner.int32Value == pid else { continue }
+            guard let layer = surface[kCGWindowLayer as String] as? Int,
+                  let alpha = surface[kCGWindowAlpha as String] as? Double,
+                  let raw = surface[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary) else { return false }
+            guard layer == 0, alpha > 0, !bounds.isEmpty else { continue }
+            guard surface[kCGWindowIsOnscreen as String] as? Bool == true else {
+                known = known ?? ordered()
+                guard let known, let number = surface[kCGWindowNumber as String] as? Int, !known.contains(number)
+                else { return false }
+                continue
+            }
+            let place = flipped(bounds, primaryTop: top)
+            if !found, matches(place, frame) { found = true }
+            else if let index = panels.firstIndex(where: { matches(place, $0) }) { panels.remove(at: index) }
+            else { return false }
+        }
+        return found
+    }
+
+    /// True if the window is only on a level above ordinary windows, like a palette or an overlay.
+    static func floating(pid: pid_t, frame: CGRect, primaryTop top: CGFloat, surfaces: [[String: Any]]) -> Bool {
+        let layers = surfaces.compactMap { surface -> Int? in
+            guard (surface[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                  surface[kCGWindowIsOnscreen as String] as? Bool == true,
+                  let raw = surface[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary),
+                  matches(flipped(bounds, primaryTop: top), frame) else { return nil }
+            return surface[kCGWindowLayer as String] as? Int
+        }
+        return !layers.isEmpty && layers.allSatisfy { $0 > 0 }
     }
 
     /// Off-screen surfaces count as duplicates, since they may be windows on another Space.

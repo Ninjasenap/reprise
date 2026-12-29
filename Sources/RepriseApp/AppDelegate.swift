@@ -16,9 +16,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let palette = ProjectPalette()
     let zonePicker = ZonePickerController()
     let contextSuggestions = ContextSuggestionService()
+    let automaticLinks = AutomaticLinkService()
+    let minimizedLinks = MinimizedLinkService()
+    /// The latest ordinary app in front, for when Reprise's own dialog covers it.
+    var lastFrontApp: NSRunningApplication?
+    let assistant = AssistantControl()
+    /// The app that the user chose in the dial while it was closed.
+    var awaitedApp: AwaitedApp?
+    /// Windows to put away once the start has settled.
+    var leftovers: Leftovers<ManagedWindow>?
+    var notedLinks: NotedLinks<ManagedWindow>?
+    var leftoverRetry: Task<Void, Never>?
     var menuGeneration: UInt64 = 0
     var menuOpen = false
     private var wasTrusted = false
+    private let access = AccessRequest()
     /// A visit started by a reviewed or AI switch keeps exactly what was approved.
     private(set) var restoreBlockedVisit: UUID?
     private lazy var restoreSchedule = RestoreSchedule(state: { [weak self] in
@@ -28,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var opening: Bool { resourceOpening.id != nil }
     private(set) var displayGeneration: UInt64 = 0
     var modal = false
+    /// Set while the settings panel is open, which then shows messages itself.
+    private var settingsReport: ((String) -> Void)?
     var reviewingDialogs = false
     private let directory = URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
     private(set) lazy var drag = ShiftDrag(modifier: { [weak self] in
@@ -39,10 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return self.desktop.allowed(window)
     }, drop: { [weak self] window, placement in
         guard let self, !self.modal, !self.dial.visible, !self.palette.visible, !self.zonePicker.active else { return }
-        do { try self.desktop.place(window, in: placement) }
+        self.quietFocus()
+        do { if let note = try self.desktop.place(window, in: placement) { self.inform(note) } }
         catch Desktop.Problem.unsupported {
             self.inform("Appen bekräftade inte zonens storlek. Prova en bredare zon.")
         } catch { self.perform { throw error } }
+        self.quietFocus()
     }, adjusted: { [weak self] window in
         guard let self, !self.modal, !self.opening, !self.dial.visible, !self.palette.visible, !self.zonePicker.active else { return }
         do { try self.desktop.recordAdjustment(window) }
@@ -58,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let note = QuitNote(directory: directory).takeAll()
         do { desktop = try Desktop(directory: directory) }
         catch {
             _ = prompt("Det gick inte att öppna projektlistan.",
@@ -66,6 +83,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.terminate(nil)
             return
         }
+        startLeftovers(note.windows)
+        automaticLinks.count(missed: note.missed)
+        if !note.links.isEmpty { notedLinks = NotedLinks(note.links) }
+        // A saved link is confirmed only after a signature check, when the command itself has returned.
+        desktop.linkNotice = { [weak self] in self?.inform($0) }
+        LinkedCopies.isolated = { [weak self] in
+            guard let desktop = self?.desktop else { return [] }
+            return desktop.browser.dedicatedProcesses(projects: desktop.book.projects.map(\.id))
+        }
+        startAutomaticLinks()
+        startMinimizedLinks()
+        startAssistantControl()
         editMenu()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = MenuBarMark.make()
@@ -79,15 +108,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         loadShortcuts()
         updateLabel()
         checkPermission()
-        NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged),
+        NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displaysChanged),
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displaysChanged(_:)),
             name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appLaunched(_:)),
             name: NSWorkspace.didLaunchApplicationNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        if !CommandLine.arguments.contains("--quiet") { showDial(held: false) }
+        // The dial would cover or take focus from the system's own dialog.
+        let asked = access.requestAtLaunch()
+        if !asked, !CommandLine.arguments.contains("--quiet") { showDial(held: false, limit: DialController.launchLimit) }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -104,22 +135,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             stop: drag.stop
         )
         // Also covers startup, where this is the first check.
-        if trusted, !wasTrusted { requestRestore() }
+        if trusted, !wasTrusted {
+            requestRestore()
+            followFrontmost()
+            followLinkedApps()
+        }
         wasTrusted = trusted
+        if trusted { access.stopWaiting() }
+        else if item != nil {
+            access.waitForGrant { [weak self] in
+                self?.checkPermission()
+                self?.inform("Fönsterstyrning är aktiv.")
+            }
+        }
     }
 
     /// Does nothing until launch has finished setting up the menu bar item.
-    private func requestRestore(after delay: Duration = .milliseconds(300)) {
+    func requestRestore(after delay: Duration = .milliseconds(300)) {
         guard item != nil else { return }
         contextSuggestions.quiet(for: delay + ContextSuggestionGate.quiet)
         restoreSchedule.request(after: delay)
     }
 
-    /// Resumed apps link their own windows first. A link made meanwhile would invalidate that work.
-    private var restoreState: RestoreSchedule.State {
+    var restoreState: RestoreSchedule.State {
         guard let desktop, ManagedWindow.trusted, restoreBlockedVisit != desktop.visit else { return .drop }
-        let busy = opening || modal || reviewingDialogs || menuOpen || dial.visible || palette.visible
-            || zonePicker.active || ResumeService.shared.isBusy || NSEvent.pressedMouseButtons & 1 != 0
+        let busy = opening || coversDesktop || NSEvent.pressedMouseButtons & 1 != 0
         return busy ? .wait : .ready
     }
 
@@ -128,6 +168,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func blockRestore(service: RestoreService = .shared) {
         restoreBlockedVisit = desktop.visit
         service.cancel()
+        leftoverRetry?.cancel()
+        leftovers?.end(.busy)
+        leftovers = nil
+        notedLinks = nil
     }
 
     /// Never skipped while Reprise is busy, since the launch is announced only once. The schedule
@@ -139,11 +183,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         requestRestore(after: .milliseconds(1500))
     }
 
-    /// Does nothing unless context suggestions are turned on. Never switches workspace.
+    /// Focus changes that Reprise causes must lead neither to a suggestion nor to a link.
+    func quietFocus() {
+        contextSuggestions.quiet()
+        automaticLinks.pause()
+        minimizedLinks.pause()
+    }
+
+    /// May link the window that comes forward. Never switches workspace.
     @objc private func appActivated(_ notification: Notification) {
         guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         else { return }
+        if app != .current { leftoverCameForward { $0.activated(app.processIdentifier, input: .current()) } }
         contextAppActivated(app)
+        automaticAppActivated(app)
     }
 
     static func launchNeedsRestore(policy: NSApplication.ActivationPolicy, isCurrent: Bool) -> Bool {
@@ -156,8 +209,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if trusted { start() } else { stop() }
     }
 
-    @objc private func displaysChanged() {
+    @objc private func displaysChanged(_ notification: Notification) {
         displayGeneration &+= 1
+        // Another Space is the user's own choice, but a display that comes or goes can move windows out of view.
+        if notification.name == NSWorkspace.activeSpaceDidChangeNotification { minimizedLinks.pause() }
+        else { viewInterrupted() }
         contextSuggestions.clear()
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
         zonePicker.cancel()
@@ -196,7 +252,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if id == 1 || id == 2 || id == 9 {
             if !dial.visible { showDial(held: id == 1) }
-            else if id != 1 { dial.cancel() }
+            // After a drag the dial stays open without the key. Pressing it again closes the dial.
+            else if id != 1 || !dial.isHeld { dial.cancel() }
             return
         }
         guard !dial.visible, !palette.visible else { return }
@@ -221,10 +278,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let target = desktop.zoneSelection(for: try desktop.front(), generation: displayGeneration)
                 else { throw Desktop.Problem.noWindow }
                 let zone = target.template.widths.count == 3 ? 1 : 0
-                try desktop.place(target, zone: zone, generation: displayGeneration)
-                inform("Placerat i zon \(zone + 1) · " + target.display.localizedName)
+                let note = try desktop.place(target, zone: zone, generation: displayGeneration)
+                inform("Placerat i zon \(zone + 1) · " + target.display.localizedName + (note.map { ". " + $0 } ?? ""))
             case 6: try desktop.undoPlacement()
-            case 7: try toggleWindowBinding(desktop.front())
+            case 7: try toggleLink(of: desktop.front())
             case 12:
                 guard let handle = desktop.pinCandidate(for: try desktop.front())?.window else { throw Desktop.Problem.noGroup }
                 inform(try desktop.togglePin(handle))
@@ -233,7 +290,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func showDial(held: Bool, review: Bool = false) {
+    /// `limit` closes a dial that the user did not ask for and does not use.
+    func showDial(held: Bool, review: Bool = false, limit: Duration? = nil) {
         guard !review || (!held && !opening) else { return }
         zonePicker.cancel()
         palette.cancel()
@@ -250,7 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // The dial lists links, not a live audit of every app. Both review and
         // switching refresh the catalogue of windows before acting.
-        let items = desktop.items(display: display.repriseKey, refresh: false)
+        let items = desktop.dialItems(desktop.items(display: display.repriseKey, refresh: false))
         let active = desktop.active.id
         dial.isBusy = { [weak self] in
             guard let self else { return true }
@@ -261,9 +319,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                       onSelect: reviewFromDial(on: display))
         } else {
             let alternative = held || opening ? nil : reviewFromDial(on: display)
-            dial.show(items, active: active, held: held, screen: display, onRecall: alternative) { [weak self] id in
+            dial.show(items, active: active, held: held, screen: display,
+                      links: ManagedWindow.trusted ? dialLinks(items, display: display.repriseKey) : nil,
+                      limit: limit, onRecall: alternative,
+                      onWindow: { [weak self] id, window in
+                self?.perform { try self?.choose(window, in: id) }
+            }, onSelect: { [weak self] id in
                 self?.perform { try self?.switchTo(id) }
-            }
+            })
         }
     }
 
@@ -277,9 +340,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func switchTo(_ id: UUID, announce: Bool = false, resume: Bool = true,
                   restoring service: RestoreService = .shared) throws {
-        // Focus changes caused by the switch must not lead to a suggestion.
-        contextSuggestions.quiet()
-        defer { contextSuggestions.quiet() }
+        quietFocus()
+        let visit = desktop.visit
+        defer {
+            quietFocus()
+            if desktop.visit != visit { noteStandingWindow() }
+        }
         zonePicker.cancel()
         palette.cancel()
         drag.cancel()
@@ -287,20 +353,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let input = PlacementInput.capture()
         timing.measure(.preparation) { desktop.rememberFocus() }
         let before = desktop.active.id
-        let raised = try desktop.select(id, input: input, timing: timing)
+        // A reviewed or AI switch changes only what was approved.
+        let raised = try desktop.select(id, input: input, timing: timing, remembering: resume)
         if let pending = resourceOpening.id { resourceOpening.cancel(pending) }
         updateLabel()
         let changed = desktop.active.id != before
         if changed, !raised, desktop.sharedPlacementFailed {
-            inform("Arbetsytan byttes. Kontrollera fönsterfokus och delade fönster.")
+            inform("Arbetsytan byttes. Kontrollera fönsterfokus och zonerna.")
         }
         else if !raised { inform("Arbetsytan byttes. Kontrollera fönsterfokus.") }
         else if changed, desktop.sharedPlacementFailed {
-            inform("Arbetsytan byttes. Kontrollera delade fönster.")
+            inform("Arbetsytan byttes. Ett fönster kunde inte placeras i sin zon.")
+        }
+        else if changed, desktop.skippedWindows > 0 {
+            inform("Arbetsytan byttes. Ett fönster kunde inte döljas eller visas.")
         }
         else if announce { inform("Tillbaka till " + desktop.active.name) }
         if resume, changed {
-            reopenProfileIfNeeded()
+            showLinkedWindows()
             resumeAppsIfNeeded()
         }
         guard resume else {
@@ -308,7 +378,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         restoreBlockedVisit = nil
-        // Waits for resumed apps, so their completion needs no second request.
+        // Skips apps that are being opened. Their windows are linked by that request.
         requestRestore()
     }
 
@@ -411,22 +481,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func showSettings() {
         guard !modal, !opening else { return }
+        // Read before the panel takes focus. This is the display the user was working on.
+        let model = SettingsModel(owner: self, screen: currentScreen())
+        settingsReport = { [weak model] in model?.report($0) }
         _ = withDialog { () -> Void? in
-            SettingsPanel.show(owner: self)
+            SettingsPanel.show(model)
             return ()
         }
+        settingsReport = nil
+        // Some commands need another workspace or panel, so they wait until the settings are gone.
+        if let next = model.followup { perform { try next(self) } }
+    }
+
+    /// The settings panel holds `modal` for as long as it is open. A command from it may open its own dialog on top.
+    /// This never returns to the event loop with `modal` released.
+    func performFromSettings(_ action: (AppDelegate) throws -> Void) {
+        let held = modal
+        modal = false
+        defer { modal = held }
+        perform { try action(self) }
     }
 
     func inform(_ message: String) {
+        if let settingsReport { return settingsReport(message) }
+        // The dial covers the menu bar's notice, and shows what is linked now.
+        guard !dial.showsLinks else { return dial.report(message) }
         if let button = item?.button { notice.show(message, from: button) }
+    }
+
+    func inform(_ message: String, near window: ManagedWindow) { inform(message, at: try? window.frame()) }
+
+    func inform(_ message: String, at frame: CGRect?) {
+        if let settingsReport { return settingsReport(message) }
+        guard !dial.showsLinks else { return dial.report(message) }
+        if let button = item?.button { notice.show(message, from: button, near: frame) }
+    }
+
+    /// Links the window, or unlinks it if this is the second press in a row.
+    func toggleLink(of window: ManagedWindow) throws {
+        // Unlinking puts the window away, so its place is read first.
+        let frame = try? window.frame()
+        inform(try desktop.toggleBinding(window, confirmed: { linked, workspace in
+            automaticLinks.unlinking.confirm(linked, in: workspace, same: { $0.same(as: $1) })
+        }), at: frame)
+        // A window that has been put away counts as chosen when it comes back.
+        automaticLinks.putAway()
     }
 
     func perform(_ action: () throws -> Void) {
         // Menu and shortcut commands can move focus, and the activation arrives afterwards.
-        contextSuggestions.quiet()
-        defer { contextSuggestions.quiet() }
+        quietFocus()
+        defer { quietFocus() }
         do { try action() }
-        catch {
+        catch let misfit as ZoneMisfit {
+            // The window is linked, so this is a notice and not a failure.
+            updateLabel()
+            inform(misfit.text)
+        } catch {
             updateLabel()
             let detail: String
             if error as? ProjectBook.Failure == .invalidLocation {
@@ -446,16 +557,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let desktop else { return .terminateNow }
         guard !modal else { return .terminateCancel }
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
-        guard desktop.release() > 0 else { return .terminateNow }
+        minimizedLinks.pause()
+        let note = QuitNote(directory: directory)
+        let (remaining, revealed, linked, missed) = desktop.releaseForQuit()
+        // A quit soon after a start hands on what that start had not finished.
+        let windows = Array(Set(revealed + (leftovers?.windows ?? [])))
+        let links = linked + (notedLinks?.links ?? []).filter { left in !linked.contains { $0.window == left.window } }
+        guard remaining > 0 else {
+            note.write(windows, links: links, missed: missed)
+            return .terminateNow
+        }
         let quit = prompt("Alla fönster kunde inte visas",
                           message: "Vissa appar kan vara dolda eller ha fönster i Dock. Avbryt för att försöka igen innan kopplingarna avslutas.",
                           button: "Avsluta ändå", cancel: true, destructive: true)
-        return quit == nil ? .terminateCancel : .terminateNow
+        guard quit != nil else { return .terminateCancel }
+        note.write(windows, links: links, missed: missed)
+        return .terminateNow
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         restoreSchedule.cancel()
+        leftoverRetry?.cancel()
         contextSuggestions.clear()
+        automaticLinks.stop()
+        minimizedLinks.stop()
+        assistant.stop()
         zonePicker.cancel()
         palette.cancel()
         notice.hide()
@@ -465,26 +591,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         _ = desktop?.release()
     }
 
-    func editProject(new: Bool) throws {
-        let active = desktop.active.id
-        let name = prompt(new ? "Ny arbetsyta" : "Byt namn", message: "Välj ett namn med högst 40 tecken.",
-                          initial: new ? "" : desktop.active.name, button: "Spara", cancel: true)
-        guard let name else { return }
-        guard desktop.active.id == active else { throw Desktop.Problem.changed }
-        try desktop.edit {
-            if new { _ = try $0.create(name) }
-            else { try $0.rename(active, to: name) }
-        }
-        updateLabel()
-    }
-
     func explainAccess() {
         guard prompt("Styr dina fönster",
-                     message: "Du kan använda Krans utan fönsterstyrning. På vissa versioner av macOS heter behörigheten Förbigå skydd för system och appar, på andra Hjälpmedel. Full kontroll ger möjlig åtkomst till alla dina data. Godkänn bara en version du litar på. Öppna sedan menyn igen.",
+                     message: "Du kan använda Krans utan fönsterstyrning. Slå på Reprise på sidan som öppnas. Den heter Förbigå skydd för system och appar i nyare versioner av macOS och Hjälpmedel i äldre. Behörigheten är bred och kan ge åtkomst till alla dina data, så godkänn bara en version du litar på. Reprise märker själv när du är klar. Full skivtillgång behövs inte.",
                      button: "Öppna inställningar", cancel: true) != nil else { return }
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") {
-            NSWorkspace.shared.open(url)
-        }
+        PrivacySettings.control.open()
     }
 
     func help() {

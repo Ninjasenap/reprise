@@ -13,7 +13,7 @@ struct ProjectPaletteEditorTests {
 
     private func makeItems() throws -> [DialItem] {
         try ProjectBook(names: ["Alphabet", "Beta", "Gamma"]).projects.map {
-            DialItem(project: $0, apps: [])
+            DialItem(project: $0)
         }
     }
 
@@ -136,7 +136,7 @@ struct ProjectPaletteEditorTests {
     @Test func partialLongerProjectNameStillPreselectsBestMatch() throws {
         let palette = ProjectPalette()
         defer { palette.cancel() }
-        let items = try ProjectBook(names: ["Studio", "Studio Nord"]).projects.map { DialItem(project: $0, apps: []) }
+        let items = try ProjectBook(names: ["Studio", "Studio Nord"]).projects.map { DialItem(project: $0) }
         var selected: [String] = []
         let session = palette.prepareForTesting(items: items) { selected.append($0) }
         let editor = try focus(session)
@@ -150,7 +150,7 @@ struct ProjectPaletteEditorTests {
         let palette = ProjectPalette()
         defer { palette.cancel() }
         let items = try ProjectBook(names: ["Studio", "Studio 26/37/37 Extra", "Studio layout Fokus Extra"])
-            .projects.map { DialItem(project: $0, apps: []) }
+            .projects.map { DialItem(project: $0) }
         for request in ["Studio 26/37/37", "Studio layout Fokus"] {
             var selected: [String] = []
             let session = palette.prepareForTesting(items: items) { selected.append($0) }
@@ -236,7 +236,7 @@ extension ProjectPaletteEditorTests {
     @Test func layoutCommandCommitsOnceAfterClosingAndPreservesCase() throws {
         let palette = ProjectPalette()
         defer { palette.cancel() }
-        let items = try ProjectBook(names: ["Planering Å", "Kvartal"]).projects.map { DialItem(project: $0, apps: []) }
+        let items = try ProjectBook(names: ["Planering Å", "Kvartal"]).projects.map { DialItem(project: $0) }
         let cases: [(request: String, name: String, columns: Int, rows: Int)] = [
             ("Spara layout 26/37/37 i två rader som Planering Å", "Planering Å", 3, 2),
             ("Skapa layout 50/50 som Kvartal", "Kvartal", 2, 1),
@@ -278,7 +278,7 @@ extension ProjectPaletteEditorTests {
     @Test func malformedLayoutCommandStaysEditableUntilCorrected() throws {
         let palette = ProjectPalette()
         defer { palette.cancel() }
-        let items = try ProjectBook(names: ["Planering"]).projects.map { DialItem(project: $0, apps: []) }
+        let items = try ProjectBook(names: ["Planering"]).projects.map { DialItem(project: $0) }
         var selected: [String] = []
         var layouts: [ZoneTemplate] = []
         let session = palette.prepareForTesting(items: items, layout: { layouts.append($0.template) },
@@ -306,7 +306,7 @@ extension ProjectPaletteEditorTests {
         let palette = ProjectPalette()
         defer { palette.cancel() }
         let name = "Spara layout 26/37/37"
-        let items = try ProjectBook(names: [name, "Beta"]).projects.map { DialItem(project: $0, apps: []) }
+        let items = try ProjectBook(names: [name, "Beta"]).projects.map { DialItem(project: $0) }
         var stale = 0
         let original = palette.prepareForTesting(items: items, layout: { _ in stale += 1 }, selected: { _ in stale += 1 })
         let oldEditor = try focus(original)

@@ -1,30 +1,71 @@
-# Workspace apps
+# Opening linked apps
 
-**Arbetsytans appar** in the status menu lets a workspace open selected signed apps after a switch. The confirmation covers both opening the app and linking its sole new window. There is no separate setting. Choosing **Glöm** withdraws both. So does explicitly unlinking the app's window in that workspace with Hyper + W or the menu. Closing the window or app does not. A [saved window link](restore-links.md) is separate and never authorizes opening an app. Edge, Apple apps and background apps are excluded.
+When the user switches to a workspace, Reprise opens the apps that are [linked](restore-links.md) there but not running, and puts each one's main window in its saved zone. **Öppna kopplade appar vid byte** under **Inställningar → Kopplingar** is on by default. The user's switch is the request, so there is no approval per app. This replaces the earlier menu **Arbetsytans appar** and its separate list.
 
-## Automatic linking
+To stop one app from opening in a workspace, unlink it there with Hyper + W, or use **Glöm…** under **Sparade fönsterkopplingar** in the same tab.
 
-Reprise links a window only when all of these hold:
+## When apps are opened
 
-- No copy of the app was running immediately before the request. The returned process has a launch date between the request and its completion, passes the saved signature check and remains the only running copy.
-- Accessibility access is available, and no Reprise dialog or resource opening is in progress.
-- The workspace visit, catalogue revision, display configuration, manual window actions and drag counter are unchanged since just before the request. While drag monitoring is on, any mouse drag in any app advances that counter, including selecting text.
-- The app exposes exactly one accessibility window. It is a standard window, visible, neither minimized nor full screen, and the window server shows no unexplained surface for the process.
-- The same window passes three consecutive looks, about 0.8 seconds in total, and one final check.
-- No window of that app is already linked to any workspace.
+- Only after a switch that the user starts. Never when Reprise starts, and never after a reviewed or assistant switch.
+- After 0.6 seconds in the workspace, so that passing through it opens nothing.
+- Once per visit. An app that the user quits, or whose last window the user closes, stays that way until the next visit.
+- One at a time. The next app opens while the previous one is still showing its windows.
+- Every app that can have a saved link qualifies, Apple's included. Background apps and apps outside the application folders do not.
 
-Seeing two windows ends the attempt, even if one closes later. Other inconclusive results are retried up to 25 times, 0.4 seconds apart, with a 12-second limit. The limit is checked between looks, so one slow accessibility read can exceed it slightly. Apps are handled one at a time.
+Reprise verifies the full signature of the only installed copy against the saved identity. It checks that the files are unchanged immediately before the request, and verifies the running process afterwards. A failure is reported once per app until Reprise restarts.
 
-If any condition fails, the app stays open, nothing is linked and the notice asks the user to link the window. An app that was already running is never linked.
+The app is opened without documents or activation. It gets no arguments. It may still restore windows, use the network or take focus by itself.
 
-Linking does not raise, activate, reveal, move or resize the window. For that reason it uses the recovery commit in `Desktop` and not `bindProjectWindow`, which takes focus. Reprise does not observe keyboard input for this feature. Typing and completed clicks without a drag do not stop linking by themselves.
+## Apps that run without a window
+
+A linked app can be running with no window here. After the same 0.6 seconds, Reprise counts its ordinary windows:
+
+- None: it asks the app for one, as a click in the Dock does, and waits up to 6 seconds.
+- Exactly one: it brings that window out and links it here.
+- Several: it leaves them, since only the user can say which one is meant.
+
+Choosing such an app in Krans does the same at once, and takes the app's main window if there are several. The link is confirmed only when a window is in view. If none comes, Reprise says so and claims no link.
+
+## Linking and placing
+
+Reprise links the new windows only when all of these hold:
+
+- No copy of the app was running immediately before the request, and the returned process started during it. It remains the only running copy.
+- The app is still linked to the workspace that it was opened for. The user may have moved on.
+- At least one standard, visible window is open, and the same windows are seen in three consecutive looks, about 0.8 seconds in total. Dialogs, full screen and minimized windows do not count. Reprise waits up to 30 seconds for this.
+- None of the app's windows has been linked meanwhile.
+- No Reprise dialog is open and no mouse button is pressed. Reprise waits for both.
+
+The app's main window gets all of its saved workspaces and zones. Any other windows belong to this workspace until Reprise quits. The main window is then moved to the zone. If the app applies its own saved position afterwards, Reprise places it up to two more times, but never after a click. This does not raise, activate or reveal anything, and does not replace **Ångra placering**.
+
+Typing, clicks and drags in other apps do not stop this.
+
+An opened app belongs to the workspace that it was opened for. If the user has moved on when its windows appear, they are linked to that workspace and hidden, unless they also belong to the active one. If the user is back by then, they are placed as usual. No further apps are opened for a workspace that the user has left. Quitting Reprise brings hidden windows back.
+
+An app that Reprise has opened is not linked automatically because it comes forward by itself. That applies until the user has been in another app, or until 10 seconds after its windows were linked. Placing it in a zone or using Hyper + W always links it.
+
+If nothing could be linked within the limit, the ordinary [restore](restore-links.md#after-a-restart) applies.
 
 ## Limits
 
-- If something else starts the same app in the brief interval after the absence check, LaunchServices may return that process. It still has to pass every check above.
-- Apps with splash windows, several restored windows or additional off-screen surfaces may need manual linking.
+- Reprise does not give focus to an app that it opens, even if the workspace is otherwise empty. Its window can be behind the front window if they overlap.
+- If the user leaves while an app is starting, its window can be visible on the next workspace for about a second before it is hidden. The app can also take focus in that time. If its windows never settle within 30 seconds, they stay in view until the following switch.
+- Which document the app shows is up to the app.
+- If something else starts the same app in the brief interval after the absence check, the returned process still has to pass the signature check. It is not linked by this request.
+- A window that opens after the others have settled is not linked. Bring it forward to link it.
 - A change to the system clock during launch can prevent linking.
+
+An approval list from an earlier version may remain in `Resume/resume.sqlite`. It is no longer read or changed.
 
 ## Manual check
 
-Use a disposable signed app in `/Applications`. Check a cold start with one window, a start that restores two windows, an app that is already running, a switch away during launch and revoked accessibility access. Only the first may link. Confirm that typing in another app keeps its focus throughout.
+Use disposable apps in `/Applications` that are linked to an empty workspace with a zone.
+
+1. Quit one app and switch to the workspace. It must open and move to its zone. Type in another app meanwhile. Focus must stay there unless the opened app takes it.
+2. Quit an app that restores two windows. Both must belong to the workspace, with the main one in the zone.
+3. Quit the app and pass quickly through the workspace. It must stay closed.
+4. Quit it, switch to the workspace and leave at once after it starts to open. Type on the next workspace. The window must disappear there, not be linked there, and be in its zone when you return.
+5. Quit it during the visit. It must stay closed until the next visit.
+6. Restart Reprise in the workspace. Nothing may open.
+7. Close its last window but leave the app running. Krans must show it as an app without a window. Leave and return. A window must come.
+8. Unlink the app with Hyper + W twice, quit it, and return. It must stay closed.
