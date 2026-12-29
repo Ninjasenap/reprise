@@ -644,7 +644,7 @@ extension AppDelegate {
 
     /// Some apps, such as OpenClaw, need longer than a click in the Dock before their window stands still. Links it
     /// when it comes, as long as the user stays in the workspace and is not in the middle of something.
-    private func lateWindow(of process: NSRunningApplication, in project: UUID, visit: UInt64) async -> ManagedWindow? {
+    private func lateWindow(of process: NSRunningApplication, in project: UUID, visit: UUID) async -> ManagedWindow? {
         for _ in 0..<Self.lateLooks {
             guard let desktop, desktop.active.id == project, desktop.visit == visit, !process.isTerminated else { return nil }
             if !assistant.working, await assistantReady(), desktop.visit == visit,
