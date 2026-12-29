@@ -17,19 +17,23 @@ struct QuitNote {
         let windows: [HiddenWindow]
         /// Absent in notes from earlier builds, which in turn ignore it.
         let links: [NotedLink]?
+        /// How many linked windows were left out, by reason. Absent in notes from earlier builds.
+        let missed: [String: Int]?
     }
 
     let directory: URL
     private var path: String { directory.appendingPathComponent(Self.name).path }
 
-    /// Replaces any earlier note. Without windows there is none.
-    func write(_ windows: [HiddenWindow], links: [NotedLink] = [], now: Date = Date()) {
-        guard Self.remove(path), !(windows.isEmpty && links.isEmpty),
+    /// Replaces any earlier note. Without windows and reasons there is none.
+    func write(_ windows: [HiddenWindow], links: [NotedLink] = [], missed: [NoteGap] = [], now: Date = Date()) {
+        let counts = Dictionary(missed.map { ($0.rawValue, 1) }, uniquingKeysWith: +)
+        guard Self.remove(path), !(windows.isEmpty && links.isEmpty && missed.isEmpty),
               let data = try? JSONEncoder().encode(Content(version: 1, written: now.timeIntervalSinceReferenceDate,
-                                                          windows: windows, links: links)) else { return }
+                                                          windows: windows, links: links,
+                                                          missed: counts.isEmpty ? nil : counts)) else { return }
         guard data.count <= Self.limit else {
             // Putting windows away matters more than an unusually large list of links.
-            if !links.isEmpty { write(windows, now: now) }
+            if !links.isEmpty { write(windows, missed: missed, now: now) }
             return
         }
         let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
@@ -42,12 +46,14 @@ struct QuitNote {
     /// Always deletes the note. One that cannot be deleted, is too old or is damaged gives nothing.
     func take(now: Date = Date()) -> [HiddenWindow] { takeAll(now: now).windows }
 
-    func takeAll(now: Date = Date()) -> (windows: [HiddenWindow], links: [NotedLink]) {
+    func takeAll(now: Date = Date()) -> (windows: [HiddenWindow], links: [NotedLink], missed: [NoteGap: Int]) {
         let data = read()
         guard Self.remove(path), let data, let content = try? JSONDecoder().decode(Content.self, from: data),
-              content.version == 1 else { return ([], []) }
+              content.version == 1 else { return ([], [], [:]) }
         let age = now.timeIntervalSinceReferenceDate - content.written
-        return (0...Self.lifetime).contains(age) ? (content.windows, content.links ?? []) : ([], [])
+        guard (0...Self.lifetime).contains(age) else { return ([], [], [:]) }
+        let missed = (content.missed ?? [:]).compactMap { name, count in NoteGap(rawValue: name).map { ($0, count) } }
+        return (content.windows, content.links ?? [], Dictionary(uniqueKeysWithValues: missed))
     }
 
     private func read() -> Data? {

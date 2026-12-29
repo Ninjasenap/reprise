@@ -1,4 +1,5 @@
 import Foundation
+import RepriseMac
 
 /// Why a window that came forward was not linked. Fixed codes, so that the log never needs a name or a title.
 enum LinkRefusalCode: String, CaseIterable {
@@ -52,6 +53,22 @@ enum LeftoverCode: String, CaseIterable {
     }
 }
 
+extension NoteGap {
+    var text: String {
+        switch self {
+        case .noAnswer: "Appen svarade inte"
+        case .sibling: "Ett annat fönster i appen svarade inte"
+        case .noSurface: "macOS visade inget fönster på samma plats"
+        case .alike: "Gick inte att skilja från ett annat fönster"
+        case .noLaunchDate: "Appens starttid är okänd"
+        case .outOfView: "Kom inte fram igen"
+        case .otherLinks: "Ser ut som ett fönster med andra kopplingar"
+        case .pinned: "Fäst på alla arbetsytor, sparas aldrig"
+        case .projectBrowser: "Projektets eget Edge-fönster, sparas aldrig"
+        }
+    }
+}
+
 /// What the latest attempt to restore a saved app's links after a start or a switch came to.
 enum RestoreCode: String, CaseIterable {
     case linked, alreadyLinked, notRunning, copies, location, opening, unlinked, concealed, busy, signature, several
@@ -95,6 +112,8 @@ struct LinkLog {
     private var restores: [String: RestoreCode] = [:]
     /// Windows from before the restart that got their own links back, and those that were not found.
     private(set) var returned = 0, lost = 0
+    /// Linked windows that the latest quit left out, by reason.
+    var missed: [NoteGap: Int] = [:]
 
     mutating func add(_ code: RestoreCode, for key: String) { restores[key] = code }
 
@@ -122,6 +141,8 @@ struct LinkLog {
             parts += ["", "Kopplade fönster från före omstarten:", "Samma koppling igen: \(returned)",
                       "Hittades inte eller kunde inte skiljas från ett annat: \(lost)"]
         }
+        let left = NoteGap.allCases.compactMap { gap in missed[gap].map { "\(gap.text): \($0)" } }
+        if !left.isEmpty { parts += ["", "Kopplade fönster som inte noterades vid avslutet:"] + left }
         if !restored.isEmpty { parts += ["", "Sparade appar, senaste försöket:"] + restored }
         if !tidied.isEmpty { parts += ["", "Fönster som skulle läggas undan efter omstart:"] + tidied }
         return parts.joined(separator: "\n")

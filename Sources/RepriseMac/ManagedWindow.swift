@@ -1139,7 +1139,6 @@ extension ManagedWindow {
         return components.string?.utf8.elementsEqual(raw.utf8) == true
     }
 
-    /// Off-screen surfaces count as duplicates, since they may be windows on another Space.
     /// True if `frame` is the process's only open window. Apps keep surfaces of closed windows and background tabs,
     /// which are ordered out on every Space. Accessibility leaves out windows on other Spaces, so one that is ordered
     /// in there counts. `panels` are windows that Accessibility calls something else.
@@ -1182,6 +1181,7 @@ extension ManagedWindow {
         return !layers.isEmpty && layers.allSatisfy { $0 > 0 }
     }
 
+    /// Off-screen surfaces count as duplicates, since they may be windows on another Space.
     static func uniquelyVisible(pid: pid_t, frame: CGRect, primaryTop top: CGFloat,
                                 surfaces: [[String: Any]]) -> Bool {
         guard pid > 0, top.isFinite, valid(frame) else { return false }

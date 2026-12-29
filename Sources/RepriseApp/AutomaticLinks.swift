@@ -154,6 +154,7 @@ final class AutomaticLinkService {
 
     func count(_ code: LeftoverCode) { log.add(code) }
     func count(_ code: RestoreCode, for key: String) { log.add(code, for: key) }
+    func count(missed: [NoteGap: Int]) { log.missed = missed }
     func count(returned: Int = 0, lost: Int = 0) { log.add(returned: returned, lost: lost) }
 
     /// A window went out of view, so coming back is a new choice.

@@ -84,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         startLeftovers(note.windows)
+        automaticLinks.count(missed: note.missed)
         if !note.links.isEmpty { notedLinks = NotedLinks(note.links) }
         // A saved link is confirmed only after a signature check, when the command itself has returned.
         desktop.linkNotice = { [weak self] in self?.inform($0) }
@@ -558,19 +559,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
         minimizedLinks.pause()
         let note = QuitNote(directory: directory)
-        let (remaining, revealed, linked) = desktop.releaseForQuit()
+        let (remaining, revealed, linked, missed) = desktop.releaseForQuit()
         // A quit soon after a start hands on what that start had not finished.
         let windows = Array(Set(revealed + (leftovers?.windows ?? [])))
         let links = linked + (notedLinks?.links ?? []).filter { left in !linked.contains { $0.window == left.window } }
         guard remaining > 0 else {
-            note.write(windows, links: links)
+            note.write(windows, links: links, missed: missed)
             return .terminateNow
         }
         let quit = prompt("Alla fönster kunde inte visas",
                           message: "Vissa appar kan vara dolda eller ha fönster i Dock. Avbryt för att försöka igen innan kopplingarna avslutas.",
                           button: "Avsluta ändå", cancel: true, destructive: true)
         guard quit != nil else { return .terminateCancel }
-        note.write(windows, links: links)
+        note.write(windows, links: links, missed: missed)
         return .terminateNow
     }
 

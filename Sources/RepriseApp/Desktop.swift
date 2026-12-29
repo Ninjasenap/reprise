@@ -785,30 +785,42 @@ final class Desktop {
 
     /// Shows every window that Reprise has hidden, before it quits. Also returns those that came back, so that the
     /// next start can put them away again.
-    func releaseForQuit() -> (remaining: Int, revealed: [HiddenWindow], links: [NotedLink]) {
+    /// `missed` counts why other linked windows are not among them.
+    func releaseForQuit() -> (remaining: Int, revealed: [HiddenWindow], links: [NotedLink], missed: [NoteGap]) {
         prune()
+        var missed: [NoteGap] = []
         // Pinned windows and the projects' own Edge are never linked again by themselves.
         let plans = group.linked.compactMap { window -> (window: Window, plan: RestoreRules.Plan)? in
-            guard let sharing = sharing(for: window), !sharing.pinned, !sharing.reserved else { return nil }
+            guard let sharing = sharing(for: window) else { return nil }
+            guard !sharing.pinned, !sharing.reserved else {
+                missed.append(sharing.pinned ? .pinned : .projectBrowser)
+                return nil
+            }
             return (window, .init(workspaces: sharing.workspaces.union([sharing.owner]), zones: sharing.zones))
         }
+        func planned(_ window: Window) -> RestoreRules.Plan? { plans.first { $0.window === window }?.plan }
         func noted(_ found: [(window: Window, noted: [HiddenWindow])]) -> [(noted: [HiddenWindow], plan: RestoreRules.Plan)] {
-            found.compactMap { item in
-                plans.first { $0.window === item.window }.map { (item.noted, $0.plan) }
-            }
+            found.compactMap { item in planned(item.window).map { (item.noted, $0) } }
         }
         let before = ManagedWindow.visibleSurfaces()
         let hidden = group.all.filter {
             !group.isPinned($0) && (visibility.claims($0) || !group.unowned($0)) && (try? Self.concealed($0)) == true
         }
-        let shown = noted(ManagedWindow.identities(plans.map(\.window).filter { window in
+        let shown = ManagedWindow.identities(plans.map(\.window).filter { window in
             !hidden.contains { $0 === window }
-        }, inView: true))
+        }, inView: true)
         let remaining = release()
         // The window server and the app can both be late here, so what the app says about being hidden is not asked.
         // A noted window that never appears is not found by the next start.
-        let back = ManagedWindow.identities(hidden.filter { (try? $0.minimized()) == false }, besides: before)
-        return (remaining, Array(Set(back.flatMap(\.noted))), NotedLink.list(shown + noted(back)))
+        let revealed = hidden.filter { (try? $0.minimized()) == false }
+        let back = ManagedWindow.identities(revealed, besides: before)
+        let entries = noted(shown.found) + noted(back.found), links = NotedLink.list(entries)
+        let linkedHidden = hidden.filter { planned($0) != nil }.count
+        let linkedBack = back.found.filter { planned($0.window) != nil }.count
+        missed += shown.missing + Array(repeating: .outOfView, count: linkedHidden - linkedBack)
+        missed += entries.filter { entry in !entry.noted.contains { number in links.contains { $0.window == number } } }
+            .map { _ in .otherLinks }
+        return (remaining, Array(Set(back.found.flatMap(\.noted))), links, missed)
     }
 
     /// The dial's items, also with linked apps that have no window here. Asks no app.

@@ -107,4 +107,19 @@ struct NotedLinkTests {
         #expect(log.report.contains("Samma koppling igen: 2\n") && !log.report.contains("secret"))
         #expect(Set(RestoreCode.allCases.map(\.text)).count == RestoreCode.allCases.count)
     }
+
+    @Test func theNoteCountsWhatWasLeftOutAndTheReportSaysWhy() throws {
+        try folder { note, _ in
+            note.write([], missed: [.noAnswer, .noAnswer, .alike])
+            let found = note.takeAll()
+            #expect(found.links.isEmpty && found.missed == [.noAnswer: 2, .alike: 1])
+            note.write([], missed: [.alike], now: Date() - QuitNote.lifetime - 1)
+            #expect(note.takeAll().missed.isEmpty)
+            var log = LinkLog()
+            #expect(!log.report.contains("noterades"))
+            log.missed = found.missed
+            #expect(log.report.hasSuffix("vid avslutet:\nAppen svarade inte: 2\nGick inte att skilja från ett annat fönster: 1"))
+            #expect(Set(NoteGap.allCases.map(\.text)).count == NoteGap.allCases.count)
+        }
+    }
 }
