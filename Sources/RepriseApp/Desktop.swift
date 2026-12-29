@@ -1487,7 +1487,7 @@ extension Desktop {
     }
 
     /// Apps may round a frame by a point or two. Do not move such a window at every switch.
-    private static func settled(_ frame: CGRect, _ target: CGRect) -> Bool {
+    static func settled(_ frame: CGRect, _ target: CGRect) -> Bool {
         abs(frame.minX - target.minX) <= 2 && abs(frame.minY - target.minY) <= 2
             && abs(frame.width - target.width) <= 2 && abs(frame.height - target.height) <= 2
     }
@@ -2019,16 +2019,33 @@ extension Desktop {
         try autoLink.remove(bundleID, from: project, excluding: false)
     }
 
-    /// Links the app's latest window by the same rules as a drag in the dial. In the active workspace it is brought
-    /// into view first. Elsewhere nothing changes in view. Nil only if the app has no ordinary window at all.
-    func linkAssistantWindow(of app: NSRunningApplication, in project: UUID) throws -> Window? {
+    /// Every ordinary window in view, with its place in the active workspace. Titles are never read.
+    func assistantWindows() -> (found: [AssistantWindow], unanswered: [String]) {
+        prune()
+        let scan = Window.openWindows(), here = active.id
+        let found = scan.found.compactMap { captured -> AssistantWindow? in
+            let window = canonical(captured)
+            guard let frame = try? window.frame() else { return nil }
+            return AssistantWindow(window: window, linked: group.isMember(window, of: here),
+                                   pinned: group.isPinned(window), zone: group.zone(of: window, in: here), frame: frame)
+        }
+        return (found, scan.silent.map { $0.localizedName ?? $0.bundleIdentifier ?? "?" })
+    }
+
+    /// Links the app's latest window, or a certain one, by the same rules as a drag in the dial. In the active
+    /// workspace it is brought into view first. Elsewhere nothing changes in view. Without a `zone`, the saved one
+    /// applies. Nil only if the app has no ordinary window at all.
+    func linkAssistantWindow(_ wanted: Window? = nil, of app: NSRunningApplication, in project: UUID,
+                             zone: SharedZone? = nil) throws -> Window? {
         prune()
         guard Window.trusted, let id = app.bundleIdentifier else { throw Problem.noPermission }
-        let member = group.members(in: project).first {
-            $0.belongs(to: app) && browser.sessionOwner(of: $0) == nil
-        }
         let chosen: Window
-        if let member { chosen = member } else {
+        if let wanted {
+            guard wanted.belongs(to: app), !wanted.closed else { throw Problem.noWindow }
+            chosen = canonical(wanted)
+        } else if let member = group.members(in: project).first(where: {
+            $0.belongs(to: app) && browser.sessionOwner(of: $0) == nil
+        }) { chosen = member } else {
             guard let windows = Window.ordinaryWindows(in: app) else {
                 throw AssistantFailure(AppDelegate.unanswered(app.localizedName ?? id))
             }
@@ -2038,19 +2055,27 @@ extension Desktop {
         // A pinned window is already in view everywhere.
         guard !group.isPinned(chosen) else { return chosen }
         if project == active.id { _ = try linkShown(chosen, focus: false) }
-        else if member == nil { _ = try linkAway([chosen], to: project) }
-        if let zone = try autoLink.rule(for: id)?.zones[project] { try group.setZone(zone, for: chosen, in: project) }
+        else if !group.isMember(chosen, of: project) { _ = try linkAway([chosen], to: project) }
+        let saved = wanted == nil ? try autoLink.rule(for: id)?.zones[project] : nil
+        if let zone = zone ?? saved { try group.setZone(zone, for: chosen, in: project) }
         return chosen
     }
 
-    /// False if a window could not be placed. The user can take it back with Ångra placering.
-    func placeAssistantWindows(_ windows: [Window], input: PlacementInput) -> Bool {
+    /// Puts the windows in their zones, the first one in front. `all` also covers the workspace's other windows, as
+    /// after a new layout. The user can take it back with Ångra placering.
+    func placeAssistantWindows(_ windows: [Window], all: Bool, input: PlacementInput) {
         let earlier = sharedPlacementFailed
         defer { sharedPlacementFailed = earlier }
-        sharedPlacementFailed = false
-        placeSharedWindows(input: input, only: windows)
-        return !sharedPlacementFailed && input.unchanged
+        placeSharedWindows(input: input, only: all ? nil : windows)
+        for window in windows.reversed() where input.unchanged { try? window.raise() }
     }
+
+    func setAssistantZone(_ zone: SharedZone?, of window: Window, in project: UUID) throws {
+        guard group.isMember(window, of: project) else { return }
+        try group.setZone(zone, for: window, in: project)
+    }
+
+    func assistantZone(of window: Window, in project: UUID) -> SharedZone? { group.zone(of: window, in: project) }
 
     /// Ends an app's links to one workspace. In the active one its windows are minimized, as when the user unlinks
     /// them. `excluding` also keeps the app from being linked there automatically.

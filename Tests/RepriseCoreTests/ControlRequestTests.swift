@@ -36,6 +36,7 @@ struct ControlRequestTests {
             #expect(throws: ControlRequest.Failure.argument("requested_by")) { try parse(tool, wrong) }
         }
         #expect(throws: Never.self) { try parse("reprise_status", [:]) }
+        #expect(throws: Never.self) { try parse("reprise_windows", [:]) }
         #expect(throws: Never.self) { try parse("reprise_find_apps", ["query": "x"]) }
     }
 
@@ -48,6 +49,8 @@ struct ControlRequestTests {
         #expect(value.workspace == "Budget" && value.create && !value.show && value.remove == ["Four"])
         #expect(value.layout == .init(widths: [26, 37, 37], heights: [[100], [60, 40], [100]]))
         #expect(value.apps.map(\.zone) == [2, 1, nil] && value.apps.map(\.display) == [nil, 2, nil])
+        let windows = try #require(try arrangement(["apps": [["app": "One", "window": 3], ["app": "One", "window": 4]]]))
+        #expect(windows.apps.map(\.window) == [3, 4] && value.apps.allSatisfy { $0.window == nil })
         let small = try #require(try arrangement(["apps": [["app": "One"]]]))
         #expect(small.workspace == nil && !small.create && small.show)
     }
@@ -59,6 +62,7 @@ struct ControlRequestTests {
             (["widths": "50/50", "heights": "100"], "heights"),
             (["apps": [["app": "One", "zone": 0]]], "zone"), (["apps": [["app": "One", "zone": true]]], "zone"),
             (["apps": [["app": "One", "zone": 1.5]]], "zone"), (["apps": [["app": "One", "extra": 1]]], "apps"),
+            (["apps": [["app": "One", "window": 0]]], "window"),
             (["apps": "One"], "apps"), (["apps": Array(repeating: ["app": "One"], count: 13)], "apps"),
             (["widths": "50/50", "create": 1], "create"), (["widths": "50/50", "path": "/x"], "path"),
         ]

@@ -30,6 +30,56 @@ struct AssistantTests {
         #expect(AssistantApps.match("missing", in: all) == .none && AssistantApps.match(".app", in: all) == .none)
     }
 
+    /// OpenClaw is marked as a menu bar app but has ordinary windows while it is open.
+    @Test func aMenuBarAppCountsWhileItHasAPlaceInTheDock() {
+        var bar = entry("Synthetic Bar", "test.bar")
+        bar.menuBar = true
+        let notes = entry("Notes", "test.notes")
+        let outside = AssistantApps.Entry(name: "Local", bundleID: "test.local", url: URL(fileURLWithPath: "/tmp/Local.app"))
+        func names(_ running: [AssistantApps.Entry], _ saved: Set<String> = []) -> [String] {
+            AssistantApps.available([bar, notes], running: running, saved: saved).map(\.name)
+        }
+        #expect(names([]) == ["Notes"] && names([], ["test.bar"]) == ["Notes", "Synthetic Bar"])
+        #expect(names([entry("Synthetic Bar", "Test.Bar"), outside]) == ["Local", "Notes", "Synthetic Bar"])
+    }
+
+    @Test func severalWindowsOfOneAppNeedANumberEach() {
+        #expect(AppDelegate.distinct([("test.a", nil), ("test.b", nil)]))
+        #expect(AppDelegate.distinct([("test.a", 1), ("Test.A", 2)]))
+        #expect(!AppDelegate.distinct([("test.a", 1), ("Test.A", 1)]))
+        #expect(!AppDelegate.distinct([("test.a", 1), ("test.a", nil)]))
+    }
+
+    @Test func aWindowNumberIsNeverReused() {
+        var numbers = AssistantNumbers<Window>()
+        let first = Window(), second = Window(), third = Window()
+        #expect(numbers.assign([first, second]) { $0 === $1 } == [1, 2])
+        #expect(numbers.assign([third, second]) { $0 === $1 } == [3, 2])
+        #expect(numbers[1] == nil && numbers[2] === second)
+        #expect(numbers.assign([first]) { $0 === $1 } == [4])
+    }
+
+    @Test func zonesAreDescribedByColumnAndRow() throws {
+        let template = try ZoneTemplate(name: "Test", widths: [20, 30, 30, 20], heights: [[60, 40], [100], [50, 50], [100]])
+        let area = CGRect(x: 100, y: 50, width: 1_000, height: 500)
+        let zones = AssistantZone.all(template, in: area)
+        #expect(zones.map(\.number) == Array(1...6))
+        #expect(zones.map(\.column) == [1, 2, 3, 4, 1, 3] && zones.map(\.row) == [1, 1, 1, 1, 2, 2])
+        // The lower left zone, counted from the top.
+        #expect(AssistantZone.place(zones[4].frame, in: area) == ["x": 0, "y": 300, "width": 200, "height": 200])
+        #expect(AssistantZone.covered(by: zones[4].frame, of: zones) == [5])
+        #expect(AssistantZone.covered(by: area, of: zones) == Array(1...6))
+    }
+
+    @Test func aWindowThatDoesNotFitIsReported() {
+        let zone = CGRect(x: 0, y: 0, width: 300, height: 400)
+        #expect(AssistantZone.misfit("One", frame: zone.insetBy(dx: 1, dy: 1), number: 2, zone: zone) == nil)
+        let wide = AssistantZone.misfit("One", frame: CGRect(x: 0, y: 0, width: 500, height: 400), number: 2, zone: zone)
+        #expect(wide?.contains("500 × 400") == true && wide?.contains("minsta storlek") == true)
+        let moved = AssistantZone.misfit("One", frame: zone.offsetBy(dx: 50, dy: 0), number: 2, zone: zone)
+        #expect(moved != nil && moved?.contains("minsta storlek") == false)
+    }
+
     @Test func isOffAndCarefulUntilTheUserDecides() throws {
         let name = "test.assistant.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))

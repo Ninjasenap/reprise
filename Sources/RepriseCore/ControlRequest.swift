@@ -5,11 +5,14 @@ import Foundation
 package struct ControlRequest: Equatable, Sendable {
     package enum Tool: String, CaseIterable, Sendable {
         case status = "reprise_status"
+        case windows = "reprise_windows"
         case findApps = "reprise_find_apps"
         case switchWorkspace = "reprise_switch_workspace"
         case arrange = "reprise_arrange_workspace"
         case configure = "reprise_configure"
         case undo = "reprise_undo"
+
+        package var isReadOnly: Bool { [.status, .windows, .findApps].contains(self) }
     }
 
     /// Who wanted this. The assistant states it, and the app cannot verify it.
@@ -21,6 +24,15 @@ package struct ControlRequest: Equatable, Sendable {
         package let zone: Int?
         /// Counted from one, in the order of `reprise_status`. Nil means the screen in use.
         package let display: Int?
+        /// A number from `reprise_windows`. Nil means the app's latest window.
+        package let window: Int?
+
+        package init(name: String, zone: Int?, display: Int?, window: Int? = nil) {
+            self.name = name
+            self.zone = zone
+            self.display = display
+            self.window = window
+        }
     }
 
     package struct Layout: Equatable, Sendable {
@@ -55,6 +67,7 @@ package struct ControlRequest: Equatable, Sendable {
 
     package enum Action: Equatable, Sendable {
         case status
+        case windows
         case findApps(String)
         case switchWorkspace(String)
         case arrange(Arrangement)
@@ -63,7 +76,7 @@ package struct ControlRequest: Equatable, Sendable {
 
         package var isReadOnly: Bool {
             switch self {
-            case .status, .findApps: true
+            case .status, .windows, .findApps: true
             default: false
             }
         }
@@ -102,13 +115,13 @@ package struct ControlRequest: Equatable, Sendable {
               let name = object["tool"] as? String, let arguments = object["arguments"] as? [String: Any]
         else { throw Failure.format }
         guard let tool = Tool(rawValue: name) else { throw Failure.tool }
-        let common: Set<String> = [.status, .findApps].contains(tool) ? [] : ["requested_by", "reason"]
+        let common: Set<String> = tool.isReadOnly ? [] : ["requested_by", "reason"]
         if let unknown = Set(arguments.keys).subtracting(common.union(Self.fields(tool))).min() {
             throw Failure.argument(unknown)
         }
         client = Self.label(object["client"] as? String, limit: Self.maximumClient) ?? "En AI"
         reason = Self.label(try Self.text(arguments, "reason"), limit: Self.maximumReason)
-        if tool == .status || tool == .findApps {
+        if tool.isReadOnly {
             initiative = .user
         } else {
             // Required, so that an assistant never acts on its own idea by leaving it out.
@@ -121,7 +134,7 @@ package struct ControlRequest: Equatable, Sendable {
 
     package static func fields(_ tool: Tool) -> Set<String> {
         switch tool {
-        case .status, .undo: []
+        case .status, .windows, .undo: []
         case .findApps: ["query"]
         case .switchWorkspace: ["workspace"]
         case .arrange: ["workspace", "create", "widths", "heights", "apps", "remove_apps", "show"]
@@ -132,6 +145,7 @@ package struct ControlRequest: Equatable, Sendable {
     private static func action(_ tool: Tool, _ arguments: [String: Any]) throws -> Action {
         switch tool {
         case .status: return .status
+        case .windows: return .windows
         case .undo: return .undo
         case .findApps: return .findApps(try text(arguments, "query") ?? "")
         case .switchWorkspace:
@@ -164,10 +178,11 @@ package struct ControlRequest: Equatable, Sendable {
         if let raw = arguments["apps"], !(raw is NSNull) {
             guard let list = raw as? [[String: Any]], list.count <= maximumApps else { throw Failure.argument("apps") }
             for item in list {
-                guard Set(item.keys).isSubset(of: ["app", "zone", "display"]),
+                guard Set(item.keys).isSubset(of: ["app", "zone", "display", "window"]),
                       let name = try name(item, "app") else { throw Failure.argument("apps") }
                 apps.append(App(name: name, zone: try number(item, "zone", in: 1...ZoneTemplate.maximumZones),
-                                display: try number(item, "display", in: 1...16)))
+                                display: try number(item, "display", in: 1...16),
+                                window: try number(item, "window", in: 1...Int(Int32.max))))
             }
         }
         var remove: [String] = []

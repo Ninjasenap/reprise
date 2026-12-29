@@ -33,13 +33,17 @@ enum ResumePolicy {
         return parts[0] == "Applications" && parts[1].hasSuffix(".app") && parts[1] != ".app"
     }
 
+    /// Never shows a window.
+    static func isBackground(_ info: [String: Any]) -> Bool { flag("LSBackgroundOnly", in: info) }
+
+    /// Starts in the menu bar. Such an app can still show ordinary windows, and is then a regular app meanwhile.
+    static func isMenuBar(_ info: [String: Any]) -> Bool { flag("LSUIElement", in: info) }
+
     /// Property lists in the wild use booleans, numbers and strings for these keys.
-    static func isBackground(_ info: [String: Any]) -> Bool {
-        ["LSUIElement", "LSBackgroundOnly"].contains { key in
-            if let number = info[key] as? NSNumber { return number.boolValue }
-            if let text = info[key] as? String { return !["", "0", "no", "false"].contains(text.lowercased()) }
-            return info[key] != nil
-        }
+    private static func flag(_ key: String, in info: [String: Any]) -> Bool {
+        if let number = info[key] as? NSNumber { return number.boolValue }
+        if let text = info[key] as? String { return !["", "0", "no", "false"].contains(text.lowercased()) }
+        return info[key] != nil
     }
 }
 

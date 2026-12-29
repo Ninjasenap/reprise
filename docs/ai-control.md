@@ -25,9 +25,10 @@ The app listens only while **AI-styrning › Låt AI styra Reprise** is on. It i
 | Tool | Effect |
 | --- | --- |
 | `reprise_status` | Workspaces, linked apps, zones, screens, settings and the outcome of the latest request |
-| `reprise_find_apps` | Installed apps that can be linked |
+| `reprise_windows` | The active workspace's zones and the visible windows, with real sizes and places |
+| `reprise_find_apps` | Installed or running apps that can be linked |
 | `reprise_switch_workspace` | Switches, with the same steps as the menu |
-| `reprise_arrange_workspace` | Creates or changes a workspace: layout, apps, zones, apps to unlink |
+| `reprise_arrange_workspace` | Creates or changes a workspace: layout, apps, zones, a certain window, apps to unlink. The reply says where the windows ended up |
 | `reprise_configure` | The operations in the [settings schema](workflow-settings.md) and three general switches |
 | `reprise_undo` | Takes back the latest change by an assistant, except what the user has changed since |
 
@@ -52,13 +53,25 @@ An assistant links apps by the same rules as a drag in Krans. In the active work
 - An app that does not answer, or has its windows on another Space, is never asked for a new window.
 - A closed app is saved and opened.
 
+Menu bar apps (`LSUIElement`), such as OpenClaw, are found while they have a place in the Dock or if they are already linked. Their links are saved like others. An app that cannot be saved, because it lies outside the application folders, has several installed copies or lacks an accepted signature, is linked until Reprise quits, and the reply says so. It has to be running with a window.
+
 In a workspace that is not shown, only the link is made. Its window appears at the switch. Undoing an unlink follows the same rules.
+
+## Windows and zones
+
+`reprise_windows` exists so that an agent never has to measure or move windows with scripts. Reprise does not know about such moves and takes them back at the next switch.
+
+- Zones are numbered level by level: first the top zone of every column, then the second zone of the columns that have one. The tool also gives column and row.
+- A window number lets several windows of one app have a zone each. Only one zone per app is saved, so after a restart the others need a new choice.
+- Apps can share a zone. The one named first ends up in front.
+- After a new layout, all linked windows in the workspace are placed again. If the number of zones in any column has changed, apps that were not mentioned have no zone. Reprise does not guess one. The reply names them.
+- A window that does not take its zone's size is reported with both sizes. Many apps have a minimum size.
 
 ## Limits
 
 - Reprise cannot verify `requested_by`. It relies on what the client states.
 - Any program that the user runs can use the socket while the mode is on.
-- An assistant sees workspace names, linked apps, zones, screen sizes and names of installed apps. It sees no window titles or content, and cannot close windows or apps. The client sends what it reads to its own service.
+- An assistant sees workspace names, linked apps, zones, screen sizes, names of installed and running apps, and the place of visible windows. It sees no window titles or content, and cannot close windows or apps. The client sends what it reads to its own service.
 - One undo step, kept until Reprise quits.
 - Themes and keyboard shortcuts are not available to assistants yet.
 - Only clients on the same Mac. ChatGPT, Claude and Gemini on the web or a phone need a remote server, which does not exist.
@@ -73,6 +86,7 @@ In a workspace that is not shown, only the link is made. Its window appears at t
 | Claude Code | `claude mcp add --scope user reprise -- COMMAND --control` |
 | ChatGPT desktop and Codex | `[mcp_servers.reprise]` in `~/.codex/config.toml` with `command` and `args = ["--control"]` |
 | Antigravity | `mcpServers.reprise` in `~/.gemini/config/mcp_config.json` |
+| OpenClaw | `nodeHost.mcp.servers.reprise` in `~/.openclaw/openclaw.json` on the Mac, also when the gateway runs on another machine |
 | Gemini for Mac | A local MCP server, added in the app |
 
 ## Checks

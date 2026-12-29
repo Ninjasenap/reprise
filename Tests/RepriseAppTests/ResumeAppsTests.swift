@@ -63,11 +63,13 @@ struct ResumeAppsTests {
     }
 
     @Test func backgroundFlagsAcceptCommonEncodings() {
-        #expect(ResumePolicy.isBackground(["LSUIElement": true]))
-        #expect(ResumePolicy.isBackground(["LSUIElement": "1"]))
+        #expect(ResumePolicy.isMenuBar(["LSUIElement": true]))
+        #expect(ResumePolicy.isMenuBar(["LSUIElement": "1"]))
+        // Such an app can have ordinary windows, so its link can be saved.
+        #expect(!ResumePolicy.isBackground(["LSUIElement": true]))
         #expect(ResumePolicy.isBackground(["LSBackgroundOnly": "YES"]))
         #expect(!ResumePolicy.isBackground(["LSUIElement": false, "LSBackgroundOnly": "0"]))
-        #expect(!ResumePolicy.isBackground([:]))
+        #expect(!ResumePolicy.isBackground([:]) && !ResumePolicy.isMenuBar(["LSUIElement": "0"]))
     }
 
     // MARK: Opening

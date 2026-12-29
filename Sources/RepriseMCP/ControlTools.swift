@@ -28,6 +28,14 @@ struct ControlTools {
         Switching hides every window that does not belong to the workspace, including the app that the user is \
         talking to you in, unless it is linked there. Add that app if the conversation should stay in view.
 
+        When the user wants windows moved, resized or laid out better, call reprise_windows first. It gives the \
+        size and place of every zone and every visible window. Then make the whole change with one \
+        reprise_arrange_workspace that names every app that should have a zone, also those that stay where they are, \
+        because a layout with other splits leaves the apps you do not mention without a zone. Several apps can share \
+        a zone. The reply says what did not fit. Never move, measure or raise windows with scripts, AppleScript or \
+        other tools: Reprise does not know about such moves and takes them back at the next switch. If these tools \
+        cannot do it, say so.
+
         If the result says that Reprise is asking the user, do not repeat the request. Call reprise_status later to \
         see the answer. If the user declined, leave it.
         """
@@ -64,7 +72,12 @@ struct ControlTools {
                        "Read the workspaces, their linked apps and zones, the screens, the settings and the outcome "
                            + "of your latest request. Contains no window titles or content.",
                        [:], readOnly: true),
-            descriptor(.findApps, "Find installed apps that can be linked to a workspace.",
+            descriptor(.windows,
+                       "Read the active workspace's zones and the visible windows with their real size and place, in "
+                           + "points from the top left of each screen's usable area. Contains app names, never "
+                           + "window titles or content.",
+                       [:], readOnly: true),
+            descriptor(.findApps, "Find installed or running apps that can be linked to a workspace.",
                        ["query": ["type": "string", "description": "Part of the app's name. Empty lists all."]],
                        readOnly: true),
             descriptor(.switchWorkspace,
@@ -74,8 +87,10 @@ struct ControlTools {
                        required: ["workspace"]),
             descriptor(.arrange,
                        "Create a workspace, or change one: link apps, place each in a zone, set the zone layout and "
-                           + "unlink apps. Also use this to place windows in the active workspace. Apps that are not "
-                           + "mentioned stay as they are.",
+                           + "unlink apps. Also use this to place windows in the active workspace. Apps in the same "
+                           + "zone lie on top of each other, the first one in front. Apps that are not mentioned stay "
+                           + "linked, but lose their zone if the number of zones in any column changes. The reply "
+                           + "says where the windows ended up.",
                        [
                            "workspace": ["type": "string",
                                          "description": "Name or id. Leave out for the active workspace."],
@@ -92,8 +107,15 @@ struct ControlTools {
                                    "properties": [
                                        "app": ["type": "string", "description": "The app's name or bundle id."],
                                        "zone": ["type": "integer", "minimum": 1,
-                                                "description": "Zones are numbered from 1, top row first and left "
-                                                    + "to right. reprise_status lists them."],
+                                                "description": "Numbered from 1: first the top zone of every column "
+                                                    + "from left to right, then the second zone of the columns "
+                                                    + "that have one, and so on. With heights 60/40|100|50/50, "
+                                                    + "zones 1 to 3 are the tops, 4 is the bottom of column 1 "
+                                                    + "and 5 the bottom of column 3."],
+                                       "window": ["type": "integer", "minimum": 1,
+                                                  "description": "Which window, by its number in reprise_windows. "
+                                                      + "Leave out for the app's latest. Lets several windows of "
+                                                      + "one app have a zone each."],
                                        "display": ["type": "integer", "minimum": 1,
                                                    "description": "Screen number from reprise_status. Leave out for "
                                                        + "the screen in use."],

@@ -1,12 +1,14 @@
 import AppKit
 import RepriseCore
 
-/// Installed apps that can be linked. Reads names and property lists in the application folders, nothing else.
+/// Apps that can be linked. Reads names and property lists in the application folders and the list of running apps.
 enum AssistantApps {
     struct Entry: Equatable, Sendable {
         let name: String
         let bundleID: String
         let url: URL
+        /// Lives in the menu bar and has ordinary windows only at times.
+        var menuBar = false
     }
 
     enum Match: Equatable {
@@ -21,7 +23,6 @@ enum AssistantApps {
         for folder in ["/Applications", home + "/Applications", "/System/Applications"] {
             collect(URL(fileURLWithPath: folder, isDirectory: true), depth: 0, into: &entries)
         }
-        // Finder is the one everyday app outside these folders, and it cannot be linked.
         return entries.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -38,13 +39,48 @@ enum AssistantApps {
             }
             let plain = URL(fileURLWithPath: url.path, isDirectory: true)
             guard let bundle = Bundle(url: plain), let id = bundle.bundleIdentifier, LinkPolicy.allows(id),
-                  LinkPolicy.isStandardLocation(plain),
-                  !ResumePolicy.isBackground(bundle.infoDictionary ?? [:]) else { continue }
+                  LinkPolicy.isStandardLocation(plain) else { continue }
+            let info = bundle.infoDictionary ?? [:]
+            guard !ResumePolicy.isBackground(info) else { continue }
             // The first folder wins, as when Reprise looks for the only copy of an app.
             if entries[id.lowercased()] == nil {
-                entries[id.lowercased()] = Entry(name: name(of: plain), bundleID: id, url: plain)
+                entries[id.lowercased()] = Entry(name: name(of: plain), bundleID: id, url: plain,
+                                                  menuBar: ResumePolicy.isMenuBar(info))
             }
         }
+    }
+
+    /// Apps that are running with a place in the Dock, wherever they are installed.
+    @MainActor
+    static func running() -> [Entry] {
+        NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.activationPolicy == .regular, app != .current, !app.isTerminated, let url = app.bundleURL,
+                  let id = app.bundleIdentifier, LinkPolicy.allows(id) else { return nil }
+            return Entry(name: name(of: url), bundleID: id, url: url)
+        }
+    }
+
+    /// What can be linked now. A menu bar app counts only while it has a place in the Dock, or if it is `saved`.
+    static func available(_ installed: [Entry], running: [Entry], saved: Set<String>) -> [Entry] {
+        let active = Set(running.map { $0.bundleID.lowercased() })
+        var known = Set(installed.map { $0.bundleID.lowercased() })
+        let listed = installed.filter {
+            let id = $0.bundleID.lowercased()
+            return !$0.menuBar || active.contains(id) || saved.contains(id)
+        }
+        return (listed + running.filter { known.insert($0.bundleID.lowercased()).inserted })
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// The entry of an app that is already linked. Two installed copies must not hide its name.
+    @MainActor
+    static func entry(of bundleID: String) -> Entry {
+        let url = ResumeRunner.location(of: bundleID) ?? LinkedCopies.running(bundleID).first?.bundleURL
+            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        guard let url else {
+            return Entry(name: bundleID, bundleID: bundleID, url: URL(fileURLWithPath: "/Applications/\(bundleID).app"))
+        }
+        return Entry(name: name(of: url), bundleID: bundleID, url: url)
     }
 
     static func name(of url: URL) -> String {
