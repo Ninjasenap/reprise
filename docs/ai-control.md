@@ -88,7 +88,7 @@ In a workspace that is not shown, only the link is made. Its window appears at t
 | Antigravity | `mcpServers.reprise` in `~/.gemini/config/mcp_config.json` |
 | OpenClaw | `nodeHost.mcp.servers.reprise` in `~/.openclaw/openclaw.json` on the Mac, also when the gateway runs on another machine |
 | Gemini for Mac | A local MCP server, added in the app |
-| OpenClaw | See below |
+| OpenClaw with several Macs | See below |
 
 ## OpenClaw and several Macs
 

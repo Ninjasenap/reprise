@@ -10,14 +10,15 @@ metadata:
 
 # Reprise
 
-Reprise is a macOS menu bar app. A workspace is a set of apps, each with an optional screen zone. This skill explains how to use the six Reprise tools and how to connect them. It contains no scripts and needs no keys.
+Reprise is a macOS menu bar app. A workspace is a set of apps, each with an optional screen zone. This skill explains how to use the seven Reprise tools and how to connect them. It contains no scripts and needs no keys.
 
 ## Tools
 
 The tools come from a helper inside the app. Their names end in:
 
 - `reprise_status`: workspaces, linked apps, zones, screens, settings and the outcome of the latest request. Read only.
-- `reprise_find_apps`: installed apps that can be linked. Read only.
+- `reprise_windows`: the active workspace's zones and the visible windows with their size and place. Read only.
+- `reprise_find_apps`: installed or running apps that can be linked. Read only.
 - `reprise_switch_workspace`: switch to an existing workspace.
 - `reprise_arrange_workspace`: create or change a workspace, its zones and its apps.
 - `reprise_configure`: rename or remove workspaces, and change layouts and settings.
@@ -40,6 +41,8 @@ If the chosen Mac does not answer, say so. Do not fall back to another one.
 ## Do the work
 
 When the user says what they are going to work on, call `reprise_status` and pick the workspace that clearly fits. Switch to it. If none fits, create one with `reprise_arrange_workspace`: a short name, the two to six apps the task needs and a zone for each. Use `reprise_find_apps` when you do not know whether an app is installed. Act without asking first when the choice is clear, then say in one sentence what you did.
+
+When the user wants windows moved, resized or laid out better, call `reprise_windows` first. Then make the whole change with one `reprise_arrange_workspace` that names every app that should have a zone, also those that stay where they are. The reply says what did not fit.
 
 Switching hides every window that does not belong to the workspace. It closes nothing. If the user is talking to you in an app on that Mac, link that app too if the conversation should stay in view.
 
@@ -94,4 +97,4 @@ Anyone who can send messages to an agent with these tools can ask it to control 
 { agents: { entries: { "shared-agent": { tools: { deny: ["reprise*"] } } } } }
 ```
 
-What an agent can do through Reprise is limited. It can switch, create and change workspaces, open linked apps, move windows and change Reprise's settings. It cannot close windows or apps, and it sees no window titles or content. Removing a workspace always needs a yes on the Mac. Names of workspaces and installed apps are sent to the model that the agent uses.
+What an agent can do through Reprise is limited. It can switch, create and change workspaces, open linked apps, move windows and change Reprise's settings. It cannot close windows or apps, and it sees no window titles or content. Removing a workspace always needs a yes on the Mac. Names of workspaces and of installed and open apps, and the place of visible windows, are sent to the model that the agent uses.
