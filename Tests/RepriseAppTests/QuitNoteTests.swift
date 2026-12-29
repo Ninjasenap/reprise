@@ -21,7 +21,7 @@ struct QuitNoteTests {
             #expect(mode == 0o600)
             let text = try String(contentsOf: file, encoding: .utf8)
             let content = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
-            #expect(Set(content.keys) == ["version", "written", "windows"])
+            #expect(Set(content.keys) == ["version", "written", "windows", "links"])
             #expect((content["windows"] as? [[String: Any]])?.map { Set($0.keys) } == [["pid", "started", "number"]])
             #expect(note.take() == [window])
             #expect(!FileManager.default.fileExists(atPath: file.path))

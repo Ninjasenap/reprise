@@ -2,8 +2,9 @@ import AppKit
 import Darwin
 import RepriseMac
 
-/// Which windows were hidden when Reprise quit. Quitting shows them all, and a start soon afterwards puts the same
-/// ones away again. Holds process numbers, start times and window numbers only. Read once, then gone.
+/// Which windows were hidden and which were linked when Reprise quit. Quitting shows them all, and a start soon
+/// afterwards puts the same ones away again and gives the same ones their own links. Holds process numbers, start
+/// times, window numbers, and workspaces and zones by identifier. Never a name or title. Read once, then gone.
 struct QuitNote {
     static let name = "hidden-windows.json"
     /// Long enough for an update or a restart of Reprise.
@@ -14,17 +15,23 @@ struct QuitNote {
         let version: Int
         let written: Double
         let windows: [HiddenWindow]
+        /// Absent in notes from earlier builds, which in turn ignore it.
+        let links: [NotedLink]?
     }
 
     let directory: URL
     private var path: String { directory.appendingPathComponent(Self.name).path }
 
     /// Replaces any earlier note. Without windows there is none.
-    func write(_ windows: [HiddenWindow], now: Date = Date()) {
-        guard Self.remove(path), !windows.isEmpty,
+    func write(_ windows: [HiddenWindow], links: [NotedLink] = [], now: Date = Date()) {
+        guard Self.remove(path), !(windows.isEmpty && links.isEmpty),
               let data = try? JSONEncoder().encode(Content(version: 1, written: now.timeIntervalSinceReferenceDate,
-                                                          windows: windows)),
-              data.count <= Self.limit else { return }
+                                                          windows: windows, links: links)) else { return }
+        guard data.count <= Self.limit else {
+            // Putting windows away matters more than an unusually large list of links.
+            if !links.isEmpty { write(windows, now: now) }
+            return
+        }
         let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { return }
         defer { close(fd) }
@@ -33,12 +40,14 @@ struct QuitNote {
     }
 
     /// Always deletes the note. One that cannot be deleted, is too old or is damaged gives nothing.
-    func take(now: Date = Date()) -> [HiddenWindow] {
+    func take(now: Date = Date()) -> [HiddenWindow] { takeAll(now: now).windows }
+
+    func takeAll(now: Date = Date()) -> (windows: [HiddenWindow], links: [NotedLink]) {
         let data = read()
         guard Self.remove(path), let data, let content = try? JSONDecoder().decode(Content.self, from: data),
-              content.version == 1 else { return [] }
+              content.version == 1 else { return ([], []) }
         let age = now.timeIntervalSinceReferenceDate - content.written
-        return (0...Self.lifetime).contains(age) ? content.windows : []
+        return (0...Self.lifetime).contains(age) ? (content.windows, content.links ?? []) : ([], [])
     }
 
     private func read() -> Data? {
@@ -234,9 +243,9 @@ extension AppDelegate {
         }
     }
 
-    /// Reprise's own dial, menu or dialog is open.
-    private var coversDesktop: Bool {
-        modal || reviewingDialogs || menuOpen || dial.visible || palette.visible || zonePicker.active
+    /// Reprise's own dial, menu or dialog is open, or the screen is locked.
+    var coversDesktop: Bool {
+        ManagedWindow.screenLocked || modal || reviewingDialogs || menuOpen || dial.visible || palette.visible || zonePicker.active
     }
 
     /// An app or window came forward. The press behind it may not have been counted yet.
@@ -269,18 +278,20 @@ extension AppDelegate {
     /// Tries again with growing pauses what could not be put away at once.
     func retryLeftovers() {
         leftoverRetry?.cancel()
-        guard let left = leftovers else { return }
+        guard startsUp else { return }
         leftoverRetry = Task { @MainActor [weak self] in
             do {
                 try await Leftovers<ManagedWindow>.retry(covered: { self?.coversDesktop == true }, attempt: {
-                    guard let self, self.leftovers === left else { return false }
-                    self.hideLeftovers()
-                    return self.leftovers != nil
+                    guard let self else { return false }
+                    self.restoreAfterQuit()
+                    return self.startsUp
                 }, sleep: { try await Task.sleep(for: $0) })
             } catch { return }
-            guard let self, leftovers === left else { return }
-            left.end(.late)
+            guard let self else { return }
+            leftovers?.end(.late)
             leftovers = nil
+            if let notedLinks { automaticLinks.count(lost: notedLinks.links.count) }
+            notedLinks = nil
         }
     }
 

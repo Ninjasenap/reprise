@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var awaitedApp: AwaitedApp?
     /// Windows to put away once the start has settled.
     var leftovers: Leftovers<ManagedWindow>?
+    var notedLinks: NotedLinks<ManagedWindow>?
     var leftoverRetry: Task<Void, Never>?
     var menuGeneration: UInt64 = 0
     var menuOpen = false
@@ -73,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let note = QuitNote(directory: directory).take()
+        let note = QuitNote(directory: directory).takeAll()
         do { desktop = try Desktop(directory: directory) }
         catch {
             _ = prompt("Det gick inte att öppna projektlistan.",
@@ -82,7 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.terminate(nil)
             return
         }
-        startLeftovers(note)
+        startLeftovers(note.windows)
+        if !note.links.isEmpty { notedLinks = NotedLinks(note.links) }
         // A saved link is confirmed only after a signature check, when the command itself has returned.
         desktop.linkNotice = { [weak self] in self?.inform($0) }
         LinkedCopies.isolated = { [weak self] in
@@ -156,8 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var restoreState: RestoreSchedule.State {
         guard let desktop, ManagedWindow.trusted, restoreBlockedVisit != desktop.visit else { return .drop }
-        let busy = opening || modal || reviewingDialogs || menuOpen || dial.visible || palette.visible
-            || zonePicker.active || NSEvent.pressedMouseButtons & 1 != 0
+        let busy = opening || coversDesktop || NSEvent.pressedMouseButtons & 1 != 0
         return busy ? .wait : .ready
     }
 
@@ -169,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         leftoverRetry?.cancel()
         leftovers?.end(.busy)
         leftovers = nil
+        notedLinks = nil
     }
 
     /// Never skipped while Reprise is busy, since the launch is announced only once. The schedule
@@ -556,16 +558,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
         minimizedLinks.pause()
         let note = QuitNote(directory: directory)
-        let (remaining, revealed) = desktop.releaseForQuit()
+        let (remaining, revealed, linked) = desktop.releaseForQuit()
+        // A quit soon after a start hands on what that start had not finished.
+        let windows = Array(Set(revealed + (leftovers?.windows ?? [])))
+        let links = linked + (notedLinks?.links ?? []).filter { left in !linked.contains { $0.window == left.window } }
         guard remaining > 0 else {
-            note.write(revealed)
+            note.write(windows, links: links)
             return .terminateNow
         }
         let quit = prompt("Alla fönster kunde inte visas",
                           message: "Vissa appar kan vara dolda eller ha fönster i Dock. Avbryt för att försöka igen innan kopplingarna avslutas.",
                           button: "Avsluta ändå", cancel: true, destructive: true)
         guard quit != nil else { return .terminateCancel }
-        note.write(revealed)
+        note.write(windows, links: links)
         return .terminateNow
     }
 

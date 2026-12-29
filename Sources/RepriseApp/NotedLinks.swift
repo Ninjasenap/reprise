@@ -1,0 +1,100 @@
+import AppKit
+import RepriseCore
+import RepriseMac
+
+/// The links of one window when Reprise quit, by the identity that `HiddenWindow` gives it.
+struct NotedLink: Codable, Equatable {
+    struct Zone: Codable, Equatable {
+        let workspace: UUID
+        let display: String
+        let template: ZoneTemplate
+        let index: Int
+        let fixed: Bool
+    }
+
+    let window: HiddenWindow
+    let workspaces: [UUID]
+    let zones: [Zone]
+
+    init(window: HiddenWindow, plan: RestoreRules.Plan) {
+        self.window = window
+        workspaces = plan.workspaces.sorted { $0.uuidString < $1.uuidString }
+        zones = plan.zones.sorted { $0.key.uuidString < $1.key.uuidString }.map {
+            Zone(workspace: $0.key, display: $0.value.display, template: $0.value.template, index: $0.value.index,
+                 fixed: $0.value.fixed)
+        }
+    }
+
+    /// A damaged zone is left out. Zones apply only to linked workspaces.
+    var plan: RestoreRules.Plan {
+        let linked = Set(workspaces)
+        let saved = zones.compactMap { zone in
+            SharedZone(display: zone.display, template: zone.template, index: zone.index, fixed: zone.fixed)
+                .map { (zone.workspace, $0) }
+        }
+        return .init(workspaces: linked, zones: Dictionary(saved.filter { linked.contains($0.0) },
+                                                           uniquingKeysWith: { first, _ in first }))
+    }
+
+    /// Windows that look alike share their numbers. They are noted only if they also have the same links.
+    static func list(_ windows: [(noted: [HiddenWindow], plan: RestoreRules.Plan)]) -> [NotedLink] {
+        var plans: [HiddenWindow: RestoreRules.Plan] = [:], unclear: Set<HiddenWindow> = []
+        for window in windows where !window.plan.workspaces.isEmpty {
+            for entry in window.noted {
+                if let other = plans[entry], other != window.plan { unclear.insert(entry) }
+                plans[entry] = window.plan
+            }
+        }
+        return plans.filter { !unclear.contains($0.key) }.map { NotedLink(window: $0.key, plan: $0.value) }
+            .sorted { ($0.window.pid, $0.window.number) < ($1.window.pid, $1.window.number) }
+    }
+}
+
+/// Gives the windows from before a restart exactly the links they had, also when an app has several. A window that
+/// is not found is left to the saved link of its app.
+@MainActor
+final class NotedLinks<Window> {
+    enum Outcome { case linked, skipped, later }
+
+    private(set) var links: [NotedLink]
+
+    init(_ links: [NotedLink]) { self.links = links }
+
+    /// `find` gives the windows in view, each with the noted ones that it can be. Returns the number linked.
+    func attempt(find: ([HiddenWindow]) -> [(window: Window, noted: [HiddenWindow])],
+                 link: (Window, RestoreRules.Plan) -> Outcome) -> Int {
+        let known = Dictionary(links.map { ($0.window, $0.plan) }, uniquingKeysWith: { first, _ in first })
+        var done: Set<HiddenWindow> = [], count = 0
+        for item in find(links.map(\.window)) {
+            guard let first = item.noted.first, let plan = known[first],
+                  item.noted.allSatisfy({ known[$0] == plan }) else { continue }
+            switch link(item.window, plan) {
+            case .later: continue
+            case .linked: count += 1
+            case .skipped: break
+            }
+            done.formUnion(item.noted)
+        }
+        links.removeAll { done.contains($0.window) }
+        return count
+    }
+}
+
+extension AppDelegate {
+    /// Windows from before the restart remain to be linked or put away.
+    var startsUp: Bool { leftovers != nil || notedLinks != nil }
+
+    /// Links come first, so that a window that belongs here is not put away.
+    func restoreAfterQuit(before rules: [DurableLink] = []) {
+        restoreNotedLinks()
+        hideLeftovers(before: rules)
+    }
+
+    private func restoreNotedLinks() {
+        guard let noted = notedLinks, restoreContext() != nil, !coversDesktop, NSEvent.pressedMouseButtons == 0
+        else { return }
+        let count = noted.attempt(find: ManagedWindow.find) { desktop.restoreNoted($0, plan: $1) }
+        if count > 0 { automaticLinks.count(returned: count) }
+        if noted.links.isEmpty { notedLinks = nil }
+    }
+}

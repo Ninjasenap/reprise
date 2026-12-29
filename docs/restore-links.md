@@ -108,7 +108,7 @@ A window is linked only when all of these hold:
 
 - Exactly one copy of the app is running, from the only installed copy in the folders above. An app directly in `/Applications` is compared only with other copies there. Both its bundle and process pass the saved signature check.
 - No window of the app is already linked.
-- The app exposes exactly one standard, visible window, stable for three looks and one final check. An app that has just launched gets up to 12 seconds.
+- The app has exactly one open ordinary window, and it is visible. Panels, dialogs, overlays above the ordinary level and what macOS keeps of closed windows and background tabs do not count. A minimized window and one on another Space do. The window is stable for three looks and one final check. An app that has just launched gets up to 12 seconds.
 - The window does not show a document reserved by a workspace.
 - The visit, catalogue, displays, manual window actions and drag counter are unchanged, and Reprise shows no dialog or opening in progress.
 
@@ -117,6 +117,14 @@ This does not raise, reveal, move or resize the window. Zones apply at the next 
 If the app shows several windows, nothing is linked and one notice asks the user to bring the right one forward. That window is linked to the active workspace with the zone saved there. When a linked window is the app's only one, it gets all of the app's saved workspaces and zones.
 
 Restoring waits while the dial, a menu or a dialog is open, and assistants are told that Reprise is busy. The dial that opens by itself at launch therefore closes after ten seconds if nobody uses it. Moving the pointer over it starts the ten seconds again. A key, a click or scrolling in it keeps it open until it is closed, as does opening it yourself. Restoring then starts within about half a second of closing.
+
+### The same windows after a quick restart
+
+When Reprise quits it also notes which windows were linked, with their workspaces and zones. If it starts again within five minutes, the same windows in the same processes get exactly their own links back, also when an app has several. This comes before the saved links of the apps. The saved list is not changed. A window is known by its process, start time and window number, and two that cannot be told apart are noted only if they had the same links. Pinned windows and the projects' own Edge are not noted. A window that was on another Space, or that is not found again within the attempts below, is left to the saved link of its app.
+
+Nothing is linked while the screen is locked, since macOS then answers no questions about windows. The attempts wait until it is unlocked.
+
+**Automatisk koppling sedan start** counts how each saved app's latest attempt ended, with fixed reasons and no names.
 
 ### Windows that quitting brought back
 

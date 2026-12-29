@@ -52,6 +52,31 @@ enum LeftoverCode: String, CaseIterable {
     }
 }
 
+/// What the latest attempt to restore a saved app's links after a start or a switch came to.
+enum RestoreCode: String, CaseIterable {
+    case linked, alreadyLinked, notRunning, copies, location, opening, unlinked, concealed, busy, signature, several
+    case noWindow, interrupted, refused
+
+    var text: String {
+        switch self {
+        case .linked: "Kopplades"
+        case .alreadyLinked: "Hade redan ett kopplat fönster"
+        case .notRunning: "Appen är inte igång"
+        case .copies: "Appen kör i flera exemplar"
+        case .location: "Appen ligger inte i en mapp för program, eller har inget eget fönster"
+        case .opening: "Reprise höll på att öppna appen"
+        case .unlinked: "Du har kopplat loss appen, eller så finns arbetsytan inte kvar"
+        case .concealed: "Appen är dold eller har alla fönster i Dock"
+        case .busy: "Reprise var upptaget eller saknade åtkomst"
+        case .signature: "Appens signatur stämde inte"
+        case .several: "Appen har flera fönster"
+        case .noWindow: "Inget fönster gick att bekräfta"
+        case .interrupted: "Något ändrades under tiden"
+        case .refused: "Kopplingen misslyckades"
+        }
+    }
+}
+
 /// The latest outcomes of automatic linking. In memory only: time, code and the workspace's position.
 struct LinkLog {
     struct Entry: Equatable {
@@ -66,6 +91,18 @@ struct LinkLog {
     /// Counts only.
     private(set) var leftovers: [LeftoverCode: Int] = [:]
 
+    /// The latest outcome for each saved app. The report only counts them.
+    private var restores: [String: RestoreCode] = [:]
+    /// Windows from before the restart that got their own links back, and those that were not found.
+    private(set) var returned = 0, lost = 0
+
+    mutating func add(_ code: RestoreCode, for key: String) { restores[key] = code }
+
+    mutating func add(returned: Int = 0, lost: Int = 0) {
+        self.returned += returned
+        self.lost += lost
+    }
+
     mutating func add(_ code: LeftoverCode) { leftovers[code, default: 0] += 1 }
 
     mutating func add(_ code: LinkRefusalCode?, workspace: Int, date: Date = Date()) {
@@ -76,8 +113,18 @@ struct LinkLog {
     /// Counts for each outcome, with the workspaces as numbers from 1.
     var report: String {
         let tidied = LeftoverCode.allCases.compactMap { code in leftovers[code].map { "\(code.text): \($0)" } }
-        return ([links] + (tidied.isEmpty ? [] : ["", "Fönster som skulle läggas undan efter omstart:"] + tidied))
-            .joined(separator: "\n")
+        let restored = RestoreCode.allCases.compactMap { code -> String? in
+            let count = restores.values.filter { $0 == code }.count
+            return count == 0 ? nil : "\(code.text): \(count)"
+        }
+        var parts = [links]
+        if returned + lost > 0 {
+            parts += ["", "Kopplade fönster från före omstarten:", "Samma koppling igen: \(returned)",
+                      "Hittades inte eller kunde inte skiljas från ett annat: \(lost)"]
+        }
+        if !restored.isEmpty { parts += ["", "Sparade appar, senaste försöket:"] + restored }
+        if !tidied.isEmpty { parts += ["", "Fönster som skulle läggas undan efter omstart:"] + tidied }
+        return parts.joined(separator: "\n")
     }
 
     private var links: String {

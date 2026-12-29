@@ -785,16 +785,30 @@ final class Desktop {
 
     /// Shows every window that Reprise has hidden, before it quits. Also returns those that came back, so that the
     /// next start can put them away again.
-    func releaseForQuit() -> (remaining: Int, revealed: [HiddenWindow]) {
+    func releaseForQuit() -> (remaining: Int, revealed: [HiddenWindow], links: [NotedLink]) {
         prune()
+        // Pinned windows and the projects' own Edge are never linked again by themselves.
+        let plans = group.linked.compactMap { window -> (window: Window, plan: RestoreRules.Plan)? in
+            guard let sharing = sharing(for: window), !sharing.pinned, !sharing.reserved else { return nil }
+            return (window, .init(workspaces: sharing.workspaces.union([sharing.owner]), zones: sharing.zones))
+        }
+        func noted(_ found: [(window: Window, noted: [HiddenWindow])]) -> [(noted: [HiddenWindow], plan: RestoreRules.Plan)] {
+            found.compactMap { item in
+                plans.first { $0.window === item.window }.map { (item.noted, $0.plan) }
+            }
+        }
         let before = ManagedWindow.visibleSurfaces()
         let hidden = group.all.filter {
             !group.isPinned($0) && (visibility.claims($0) || !group.unowned($0)) && (try? Self.concealed($0)) == true
         }
+        let shown = noted(ManagedWindow.identities(plans.map(\.window).filter { window in
+            !hidden.contains { $0 === window }
+        }, inView: true))
         let remaining = release()
         // The window server and the app can both be late here, so what the app says about being hidden is not asked.
         // A noted window that never appears is not found by the next start.
-        return (remaining, ManagedWindow.identify(hidden.filter { (try? $0.minimized()) == false }, besides: before))
+        let back = ManagedWindow.identities(hidden.filter { (try? $0.minimized()) == false }, besides: before)
+        return (remaining, Array(Set(back.flatMap(\.noted))), NotedLink.list(shown + noted(back)))
     }
 
     /// The dial's items, also with linked apps that have no window here. Asks no app.
@@ -1678,6 +1692,26 @@ extension Desktop {
         else { throw Problem.changed }
         try Self.adopt(window, plan: plan, active: active.id, group: group)
         manualGeneration &+= 1
+    }
+
+    /// Links a window that was linked when Reprise quit, without showing or moving it. Its app may have others.
+    func restoreNoted(_ captured: Window, plan: RestoreRules.Plan) -> NotedLinks<Window>.Outcome {
+        let window = canonical(captured)
+        // Whatever the user has done with it since the start stands.
+        guard group.owner(of: window) == nil, !group.isPinned(window), (try? requireRestorable(window)) != nil
+        else { return .skipped }
+        let known = Set(book.projects.map(\.id)), id = window.application.bundleIdentifier
+        let plan = plan.removing(plan.workspaces.filter { workspace in
+            !known.contains(workspace) || id.map { wasRemoved($0, from: workspace) } == true
+        })
+        guard !plan.workspaces.isEmpty else { return .skipped }
+        do {
+            if group.isTracked(window) { try group.settleRestored(window, read: Self.concealed) }
+            try confirmCatalogue()
+            try Self.adopt(window, plan: plan, active: active.id, group: group)
+        } catch { return .later }
+        manualGeneration &+= 1
+        return .linked
     }
 
     /// Links a window that Reprise itself put away at the start. It stays out of view, unless it belongs here after

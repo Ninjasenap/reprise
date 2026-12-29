@@ -250,10 +250,11 @@ extension AppDelegate {
         } catch {
             leftovers?.end(.unreadable)
             leftovers = nil
+            notedLinks = nil
             inform("Sparade fönsterkopplingar kunde inte läsas säkert. Inga fönster kopplades.")
             return
         }
-        guard !rules.isEmpty || leftovers != nil else { return }
+        guard !rules.isEmpty || startsUp else { return }
         service.start { [weak self] in
             guard let self else { return }
             let current: @MainActor () -> Bool = {
@@ -263,7 +264,7 @@ extension AppDelegate {
             var result = RestoreResult()
             // A newer pass tries by itself, and so does the one that follows when access has been granted.
             defer { if !Task.isCancelled, ManagedWindow.trusted { self.retryLeftovers() } }
-            if self.leftovers != nil, await self.waitUntilIdle(current) { self.hideLeftovers(before: rules) }
+            if self.startsUp, await self.waitUntilIdle(current) { self.restoreAfterQuit(before: rules) }
             let noted = self.leftovers?.pids ?? []
             // Apps whose windows wait to be put away come first, so that they are not left in view.
             let first = noted.isEmpty ? rules : RestorePace.ordered(rules) { rule in
@@ -276,18 +277,28 @@ extension AppDelegate {
             for (index, rule) in ordered.enumerated() {
                 guard current() else { return }
                 defer {
-                    if self.leftovers != nil, current(), self.restoreContext() != nil {
-                        self.hideLeftovers(before: Array(ordered[(index + 1)...]))
+                    if self.startsUp, current(), self.restoreContext() != nil {
+                        self.restoreAfterQuit(before: Array(ordered[(index + 1)...]))
                     }
                 }
                 // Nothing to wait for unless exactly one ordinary copy is running.
-                guard let process = self.restoreProcess(rule.app.bundleID),
-                      !service.isSettled(rule, process),
-                      !ResumeService.shared.isOpening(rule.app.bundleID) else { continue }
-                guard await self.waitUntilIdle(current) else { return }
-                await self.restore(rule, process: process, service: service, current: current, result: &result)
+                guard let process = self.restoreProcess(rule.app.bundleID) else {
+                    self.automaticLinks.count(self.restoreObstacle(rule.app.bundleID), for: rule.key)
+                    continue
+                }
+                guard !service.isSettled(rule, process) else { continue }
+                guard !ResumeService.shared.isOpening(rule.app.bundleID) else {
+                    self.automaticLinks.count(.opening, for: rule.key)
+                    continue
+                }
+                guard await self.waitUntilIdle(current) else {
+                    self.automaticLinks.count(current() ? .busy : .interrupted, for: rule.key)
+                    return
+                }
+                let code = await self.restore(rule, process: process, service: service, current: current, result: &result)
+                self.automaticLinks.count(code, for: rule.key)
             }
-            if self.leftovers != nil, await self.waitUntilIdle(current) { self.hideLeftovers() }
+            if self.startsUp, await self.waitUntilIdle(current) { self.restoreAfterQuit() }
             if current(), let text = Self.restoreSummary(result, automatic: self.desktop.linksAutomatically) { self.inform(text) }
         }
     }
@@ -312,6 +323,15 @@ extension AppDelegate {
         return ResumeRunner.location(of: bundleID)?.path == url.path ? app : nil
     }
 
+    /// Why `restoreProcess` finds nothing.
+    private func restoreObstacle(_ bundleID: String) -> RestoreCode {
+        switch LinkedCopies.running(bundleID).count {
+        case 0: .notRunning
+        case 1: .location
+        default: .copies
+        }
+    }
+
     static func verifyRestore(_ app: LinkApp, process: NSRunningApplication) async throws {
         guard let url = process.bundleURL else { throw ResumeFailure.location }
         let pid = process.processIdentifier
@@ -322,29 +342,29 @@ extension AppDelegate {
     }
 
     private func restore(_ rule: DurableLink, process: NSRunningApplication, service: RestoreService,
-                         current: @escaping @MainActor () -> Bool, result: inout RestoreResult) async {
+                         current: @escaping @MainActor () -> Bool, result: inout RestoreResult) async -> RestoreCode {
         let id = rule.app.bundleID
         let plan = RestoreRules.plan(rule, known: Set(desktop.book.projects.map(\.id)))
             .removing(Set(desktop.book.projects.map(\.id).filter { desktop.wasRemoved(id, from: $0) }))
-        guard !plan.workspaces.isEmpty else { return }
+        guard !plan.workspaces.isEmpty else { return .unlinked }
         // Live windows keep their own workspaces. The saved link is the union of them.
         if desktop.linkedWindow(in: process) != nil {
             service.settle(rule, process)
-            return
+            return .alreadyLinked
         }
         if let window = service.takeAway(in: process) {
-            await restoreAway(window, rule, plan: plan, process: process, service: service, current: current)
-            return
+            return await restoreAway(window, rule, plan: plan, process: process, service: service, current: current)
         }
         // Skip before the signature check, which can take seconds. The rule is not settled.
-        guard !RestorePace.concealed(process), let context = restoreContext() else { return }
+        guard !RestorePace.concealed(process) else { return .concealed }
+        guard let context = restoreContext() else { return .busy }
         do { try await Self.verifyRestore(rule.app, process: process) }
         catch {
-            guard current() else { return }
+            guard current() else { return .interrupted }
             // Report a mismatch once per process instead of at every switch.
             service.settle(rule, process)
             result.failed.append(id)
-            return
+            return .signature
         }
         let deadline = ContinuousClock.now + ResumeBinding.limit
         let valid: @MainActor () -> Bool = {
@@ -364,7 +384,7 @@ extension AppDelegate {
         ) else {
             if pace.several, valid(), plan.workspaces.contains(desktop.active.id),
                service.shouldHint(rule, process) { result.ambiguous.append(process.localizedName ?? id) }
-            return
+            return pace.several ? .several : valid() ? .noWindow : .interrupted
         }
         // No suspension from here on. A pressed button may be an unfinished move.
         do {
@@ -377,9 +397,10 @@ extension AppDelegate {
                 try desktop.confirmCatalogue()
                 guard valid() else { throw Desktop.Problem.changed }
             }
-        } catch { return }
+        } catch { return .refused }
         service.settle(rule, process)
         if plan.workspaces.contains(desktop.active.id) { result.linked.append(window.appName) }
+        return .linked
     }
 }
 
@@ -387,13 +408,13 @@ extension AppDelegate {
     /// Links a window that this run put away at the start. It was the app's only window, and is known by its handle.
     private func restoreAway(_ window: ManagedWindow, _ rule: DurableLink, plan: RestoreRules.Plan,
                              process: NSRunningApplication, service: RestoreService,
-                             current: @escaping @MainActor () -> Bool) async {
+                             current: @escaping @MainActor () -> Bool) async -> RestoreCode {
         do {
             try await Self.verifyRestore(rule.app, process: process)
             guard current() else {
                 // The user has moved on. The next pass tries again.
                 service.putAway(window, of: process)
-                return
+                return .interrupted
             }
             try desktop.restoreAway(window, plan: plan) {
                 guard try service.store.load().contains(rule), !process.isTerminated, !window.closed,
@@ -402,7 +423,8 @@ extension AppDelegate {
                 try desktop.confirmCatalogue()
             }
             service.settle(rule, process)
-        } catch { return }
+            return .linked
+        } catch { return .refused }
     }
 }
 

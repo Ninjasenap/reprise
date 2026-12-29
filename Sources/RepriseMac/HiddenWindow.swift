@@ -57,6 +57,12 @@ extension ManagedWindow {
     /// Leaves out windows that cannot be told apart. `besides` holds the surfaces that were in view while these
     /// windows were hidden, so they cannot be any of them.
     package static func identify(_ windows: [ManagedWindow], besides: Set<UInt32>) -> [HiddenWindow] {
+        Array(Set(identities(windows, besides: besides).flatMap(\.noted)))
+    }
+
+    /// Each window with the numbers that can be its own. Windows in view are looked for only among those in view.
+    package static func identities(_ windows: [ManagedWindow], besides: Set<UInt32> = [], inView: Bool = false)
+        -> [(window: ManagedWindow, noted: [HiddenWindow])] {
         let read = windows.compactMap { window -> (window: ManagedWindow, frame: CGRect)? in
             (try? window.dragFrame()).flatMap { $0 }.map { (window, $0) }
         }
@@ -66,17 +72,14 @@ extension ManagedWindow {
         }
         let known = read.filter { !unknown.contains($0.window.pid) }
         guard !known.isEmpty else { return [] }
-        let surfaces = DragSurface.all().filter { !besides.contains($0.number) }
+        let surfaces = (inView ? DragSurface.onscreen() : DragSurface.all()).filter { !besides.contains($0.number) }
         let numbers = HiddenWindowMatch.numbers(known.map { ($0.window.pid, $0.frame) }, among: surfaces)
-        var result = Set<HiddenWindow>()
-        for (entry, found) in zip(known, numbers) {
-            guard let launched = entry.window.launched else { continue }
-            for number in found ?? [] {
-                result.insert(HiddenWindow(pid: entry.window.pid, started: launched.timeIntervalSinceReferenceDate,
-                                           number: number))
-            }
+        return zip(known, numbers).compactMap { entry, found in
+            guard let launched = entry.window.launched, let found else { return nil }
+            return (entry.window, found.map {
+                HiddenWindow(pid: entry.window.pid, started: launched.timeIntervalSinceReferenceDate, number: $0)
+            })
         }
-        return Array(result)
     }
 
     /// The noted windows that are open in the very same processes, each with the entries that can be it.
