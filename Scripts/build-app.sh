@@ -22,22 +22,30 @@ check_paths() {
 check_paths
 swift build --configuration release --product Reprise -Xswiftc -warnings-as-errors
 binary="$(swift build --configuration release --show-bin-path)/Reprise"
-[[ ! -L "$binary" && -f "$binary" && -x "$binary" ]] || refuse
+swift build --configuration release --product reprise-mcp -Xswiftc -warnings-as-errors
+helper="$(swift build --configuration release --show-bin-path)/reprise-mcp"
+for path in "$binary" "$helper"; do
+    [[ ! -L "$path" && -f "$path" && -x "$path" ]] || refuse
+done
 check_paths
 mkdir -p artifacts
 stage="$(mktemp -d artifacts/.reprise.XXXXXXXX)"
 trap 'if [[ ! -d "$stage/prior.app" ]]; then rm -rf "$stage"; fi' EXIT
 bundle="$stage/Reprise.app"
 info="$bundle/Contents/Info.plist"
-mkdir -p "$bundle/Contents/MacOS"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Helpers"
 cp Packaging/Info.plist "$info"
 plutil -insert RepriseLocalBuild -bool true "$info"
 cp "$binary" "$bundle/Contents/MacOS/Reprise"
+cp "$helper" "$bundle/Contents/Helpers/reprise-mcp"
 mkdir -p "$bundle/Contents/Resources"
 cp Packaging/Reprise.icns "$bundle/Contents/Resources/"
 plutil -insert CFBundleIconFile -string Reprise.icns "$info"
 plutil -lint "$info"
-strip -S "$bundle/Contents/MacOS/Reprise"
+strip -S "$bundle/Contents/MacOS/Reprise" "$bundle/Contents/Helpers/reprise-mcp"
+# Nested code first. The outer signature seals it.
+codesign --force --sign - --options runtime --timestamp=none \
+    --identifier se.ninjasenap.Reprise.mcp "$bundle/Contents/Helpers/reprise-mcp"
 codesign --force --sign - --options runtime --timestamp=none "$bundle"
 codesign --verify --strict "$bundle"
 

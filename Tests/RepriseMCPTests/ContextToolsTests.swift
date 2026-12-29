@@ -60,10 +60,10 @@ private func call(
 
 struct ContextToolsTests {
     @Test func launchRequiresExactFlag() {
-        #expect(OfflineServer.wantsContext([]) == false)
-        #expect(OfflineServer.wantsContext(["--context"]) == true)
+        #expect(OfflineServer.mode([]) == .offline)
+        #expect(OfflineServer.mode(["--context"]) == .context)
         for arguments in [["--Context"], ["--context", "x"], ["--context", "--context"], [""], ["unexpected"]] {
-            #expect(OfflineServer.wantsContext(arguments) == nil)
+            #expect(OfflineServer.mode(arguments) == nil)
         }
     }
 

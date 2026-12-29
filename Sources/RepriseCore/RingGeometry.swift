@@ -55,19 +55,36 @@ public struct RingGeometry: Sendable {
     /// Around everything that is drawn, for shadows and outlines.
     static let padding: CGFloat = 8
 
+    /// Between the highest fan and the row of apps. A pointer that strays out of the fan does not reach the row.
+    static let rowGap: CGFloat = 16
+
+    /// How large the row of apps can be before the ring would have to be smaller than the smallest.
+    public static func rowRoom(in screen: CGRect, windows: [Int]) -> CGSize {
+        let bounds = screen.insetBy(dx: margin, dy: margin)
+        return CGSize(width: bounds.width,
+                      height: bounds.height - extent(of: windows, diameter: smallest).height - rowGap)
+    }
+
     /// Places the ring near the pointer, with room for the fan of every workspace, so that it never has to move
     /// while it is open. The ring shrinks before a fan is allowed outside the screen. The screen's visible frame and
-    /// both results have y up. Nil if the screen has no room for a ring.
-    public static func placement(near point: CGPoint, in screen: CGRect, diameter: CGFloat,
-                                 windows: [Int]) -> (panel: CGRect, ring: CGRect)? {
+    /// all results have y up. Nil if the screen has no room for a ring.
+    ///
+    /// `row` is the size of the row of apps, which lies above every fan. It is left out before the ring would have to
+    /// become smaller than the smallest.
+    public static func placement(near point: CGPoint, in screen: CGRect, diameter: CGFloat, windows: [Int],
+                                 row: CGSize? = nil) -> (panel: CGRect, ring: CGRect, row: CGRect?)? {
         guard screen.width > 2 * margin, screen.height > 2 * margin, diameter.isFinite else { return nil }
         let bounds = screen.insetBy(dx: margin, dy: margin)
+        let above = row.map { $0.height + rowGap } ?? 0
         let largest = min(diameter, bounds.width, bounds.height)
         guard largest >= smallest else { return nil }
         var size = largest, box = extent(of: windows, diameter: largest)
-        while size > smallest, box.width > bounds.width || box.height > bounds.height {
+        while size > smallest, box.width > bounds.width || box.height + above > bounds.height {
             size = max(smallest, size - 4)
             box = extent(of: windows, diameter: size)
+        }
+        if row != nil, box.height + above > bounds.height {
+            return placement(near: point, in: screen, diameter: diameter, windows: windows)
         }
         func origin(_ wanted: CGFloat, _ low: CGFloat, _ high: CGFloat, before: CGFloat, after: CGFloat) -> CGFloat {
             // Without room for everything, the ring itself still has to be on the screen.
@@ -78,10 +95,20 @@ public struct RingGeometry: Sendable {
         // The extent has y down.
         let ring = CGRect(
             x: origin(point.x - size / 2, bounds.minX, bounds.maxX, before: -box.minX, after: box.maxX - size),
-            y: origin(point.y - size / 2, bounds.minY, bounds.maxY, before: box.maxY - size, after: -box.minY),
+            y: origin(point.y - size / 2, bounds.minY, bounds.maxY, before: box.maxY - size, after: above - box.minY),
             width: size, height: size)
-        let panel = CGRect(x: ring.minX + box.minX, y: ring.maxY - box.maxY, width: box.width, height: box.height)
-        return (panel.insetBy(dx: -padding, dy: -padding), ring)
+        let place = row.map { row in
+            CGRect(x: min(max(ring.midX - row.width / 2, bounds.minX), bounds.maxX - row.width),
+                   y: ring.maxY - box.minY + rowGap, width: row.width, height: row.height)
+        }
+        return (panel(around: ring, windows: windows, row: place), ring, place)
+    }
+
+    /// Covers the ring, every fan and the row, with room for shadows. All frames have y up.
+    public static func panel(around ring: CGRect, windows: [Int], row: CGRect?) -> CGRect {
+        let box = extent(of: windows, diameter: ring.width)
+        let fans = CGRect(x: ring.minX + box.minX, y: ring.maxY - box.maxY, width: box.width, height: box.height)
+        return fans.union(row ?? fans).insetBy(dx: -padding, dy: -padding)
     }
 
     /// The ring and all fans, local to the ring.

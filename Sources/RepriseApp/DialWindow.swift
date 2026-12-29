@@ -19,6 +19,12 @@ struct DialWindow {
     var serial = 0
     /// Set only when the app has several windows in the workspace.
     var number: Int?
+    /// A project's own Edge, which shares its identifier with the ordinary one.
+    var ownKey: String?
+
+    /// Matches `DialApp.key`.
+    var key: String? { ownKey ?? bundleID?.lowercased() }
+    var refusal: DialRefusal? { ownKey != nil ? .project : pinned ? .pinned : nil }
 
     var closed: Bool { handle == nil }
     var name: String { app + (number.map { " \($0)" } ?? "") }

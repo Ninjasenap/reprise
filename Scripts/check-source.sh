@@ -39,7 +39,7 @@ for format in --xml --der; do
     [[ $bytes -eq 0 ]] || fail 'Unexpected entitlements'
 done
 count=$(find "$app" -type f | wc -l) || fail 'Cannot enumerate files'
-[[ $count -eq 4 ]] || fail 'Unexpected local payload'
+[[ $count -eq 5 && -x $app/Contents/Helpers/reprise-mcp ]] || fail 'Unexpected local payload'
 links=$(find "$app" -type l -print -quit) || fail 'Cannot check for links'
 [[ -z $links ]] || fail 'Unexpected bundle link'
 imports=$(otool -L "$binary" | awk 'NR > 1 {print $1}') || fail 'Cannot inspect linked libraries'

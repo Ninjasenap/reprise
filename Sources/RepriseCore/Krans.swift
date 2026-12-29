@@ -21,7 +21,7 @@ public struct Krans: Sendable {
     private let ids: [UUID]
     private let active: Int
     private let diameter: CGFloat
-    private let windows: [Int]
+    private var windows: [Int]
     /// False when the fan only informs.
     public let choosesWindows: Bool
     private var anchor: CGPoint
@@ -114,6 +114,51 @@ public struct Krans: Sendable {
         guard !finished, let crossing, time - crossing.latest >= Self.patience.still else { return false }
         selectSector(hit(lastPointer))
         return true
+    }
+
+    /// What is being dragged: an app from the row, or a window out of a workspace's fan.
+    public enum Load: Equatable, Sendable { case app, window(of: Int) }
+
+    /// What letting go here would do.
+    public enum Drop: Equatable, Sendable {
+        case nothing, link(Int), unlink(Int)
+    }
+
+    /// Follows a drag. The workspace under the pointer opens its fan. A dragged window's own fan stays open until
+    /// then, since that is what it leaves.
+    public mutating func drag(_ p: CGPoint, _ load: Load) -> Drop {
+        guard !finished else { return .nothing }
+        lastPointer = p
+        let home: Int? = if case .window(let index) = load { index } else { nil }
+        func result(_ index: Int) -> Drop { index == home ? .nothing : .link(index) }
+        if hypot(p.x - diameter / 2, p.y - diameter / 2) > RingGeometry.outerRadius(diameter) {
+            if let open, fan(of: open).hit(p) != nil {
+                select(open)
+                return result(open)
+            }
+            select(nil)
+            guard let home else { return .nothing }
+            open = home
+            return fan(of: home).hit(p) == nil ? .unlink(home) : .nothing
+        }
+        guard let sector = hit(p) else {
+            select(nil)
+            return .nothing
+        }
+        selectSector(sector)
+        return result(sector)
+    }
+
+    /// The highlight stays where the drag ended until the pointer moves.
+    public mutating func endDrag() { lockPointer() }
+
+    /// Links have changed while the dial is open. The highlighted app may be gone.
+    public mutating func update(windows: [Int]) {
+        guard !finished else { return }
+        self.windows = windows
+        if let candidate, let window, !(windows.indices.contains(candidate) && window < windows[candidate]) {
+            self.window = nil
+        }
     }
 
     private mutating func lockPointer() {

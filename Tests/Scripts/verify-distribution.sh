@@ -12,14 +12,15 @@ info="$app/Contents/Info.plist"
 binary="$app/Contents/MacOS/Reprise"
 team=ABCDE12345
 version=0.1.0
-mkdir -p "$app/Contents/"{MacOS,Resources,_CodeSignature}
+mkdir -p "$app/Contents/"{MacOS,Helpers,Resources,_CodeSignature}
 cp Packaging/Info.plist "$info"
 plutil -replace CFBundleShortVersionString -string "$version" "$info"
 plutil -insert CFBundleIconFile -string Reprise.icns "$info"
 printf 'fixture' > "$app/Contents/Resources/Reprise.icns"
 printf 'fixture' > "$app/Contents/_CodeSignature/CodeResources"
 printf 'fixture' > "$binary"
-chmod +x "$binary"
+printf 'fixture' > "$app/Contents/Helpers/reprise-mcp"
+chmod +x "$binary" "$app/Contents/Helpers/reprise-mcp"
 
 checks=0
 reject() {

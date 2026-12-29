@@ -425,14 +425,9 @@ extension AppDelegate {
     @discardableResult
     func reopenWindow(of app: LinkApp, process: NSRunningApplication, in project: UUID,
                       wanted: @escaping @MainActor (LinkApp) -> Bool) async -> Bool {
-        guard LinkedCopies.running(app.bundleID).count == 1, let url = process.bundleURL,
-              (try? await Self.verifyRestore(app, process: process)) != nil, wanted(app) else { return false }
-        let options = NSWorkspace.OpenConfiguration()
-        options.activates = false
-        options.addsToRecentItems = false
-        options.promptsUserIfNeeded = false
-        guard let opened = try? await NSWorkspace.shared.openApplication(at: url, configuration: options),
-              opened.isEqual(process) else { return false }
+        guard LinkedCopies.running(app.bundleID).count == 1,
+              (try? await Self.verifyRestore(app, process: process)) != nil, wanted(app),
+              await Self.askForWindow(process) else { return false }
         let pid = process.processIdentifier
         automaticLinks.reopened.opened(pid)
         minimizedLinks.pause()
@@ -442,6 +437,16 @@ extension AppDelegate {
         automaticLinks.reopened.finished(pid, linked: true)
         minimizedLinks.pause()
         return linked
+    }
+
+    /// Asks a running app for a window without activating it. False if another process would have answered.
+    static func askForWindow(_ process: NSRunningApplication) async -> Bool {
+        guard let url = process.bundleURL else { return false }
+        let options = NSWorkspace.OpenConfiguration()
+        options.activates = false
+        options.addsToRecentItems = false
+        options.promptsUserIfNeeded = false
+        return (try? await NSWorkspace.shared.openApplication(at: url, configuration: options))?.isEqual(process) == true
     }
 
     private struct OpeningRequest {

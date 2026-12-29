@@ -48,6 +48,7 @@ extension AppDelegate {
         addLocalWindows(to: menu, windows: windows, front: front, shortcuts: shortcuts)
         addSharing(to: menu, front: front)
         addRestoreMenu(to: menu)
+        addAssistantMenu(to: menu)
         addAgentMenu(to: menu)
         addContextSuggestions(to: menu)
         addCycleMenu(to: menu)

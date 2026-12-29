@@ -53,6 +53,11 @@ struct DialFanView: View {
     let ink: DialPalette
     /// The icons can be chosen from the first frame. The movement is decoration.
     var animates = false
+    /// The app being dragged out of the fan.
+    var lifted: Int?
+    /// Other workspaces for VoiceOver, and what to do there. Empty when links cannot be changed here.
+    var workspaces: [DialItem] = []
+    var change: (DialChange) -> Void = { _ in }
     let select: (Int) -> Void
 
     @State private var spread: CGFloat = 1
@@ -120,7 +125,7 @@ struct DialFanView: View {
                         }
                     }
                     .position(x: centre.x + (point.x - centre.x) * start, y: centre.y + (point.y - centre.y) * start)
-                    .opacity(0.35 + 0.65 * min(spread, 1))
+                    .opacity((0.35 + 0.65 * min(spread, 1)) * (index == lifted ? 0.3 : 1))
                 }
                 .contentShape(wedge)
             }
@@ -130,6 +135,14 @@ struct DialFanView: View {
             .disabled(!choosable)
             .accessibilityLabel(value.announcement(index, of: item.windows.count))
             .accessibilityAddTraits(hot ? .isSelected : [])
+            .accessibilityActions {
+                if !workspaces.isEmpty, value.refusal == nil {
+                    Button("Koppla loss från \(item.project.name)") { change(.unlinkWindow(value, item.id)) }
+                    ForEach(workspaces.filter { $0.id != item.id }) { other in
+                        Button("Koppla till \(other.project.name)") { change(.linkWindow(value, other.id)) }
+                    }
+                }
+            }
         }
     }
 
@@ -175,9 +188,19 @@ struct DialFanView: View {
     }
 }
 
-/// The ring and the open fan.
+/// The row of apps with its place in the dial's view.
+struct DialRow {
+    let view: DialRowView
+    let origin: CGPoint
+}
+
+/// The ring, the open fan and the row of open apps.
 struct DialView: View {
     let ring: KransView
+    var row: DialRow?
+    /// The app being dragged out of a workspace's fan.
+    var lifted: (workspace: Int, window: Int)?
+    var change: ((DialChange) -> Void)?
     /// The ring's place in the view, with y down.
     let frame: CGRect
     var animates = false
@@ -191,12 +214,16 @@ struct DialView: View {
                 if let open = state.open, !ring.items[open].windows.isEmpty {
                     DialFanView(item: ring.items[open], fan: state.fan(of: open), diameter: frame.width,
                                 window: state.window, choosable: state.choosesWindows, ink: ring.palette,
-                                animates: animates) { selectWindow(open, $0) }
+                                animates: animates,
+                                lifted: lifted?.workspace == open ? lifted?.window : nil,
+                                workspaces: change == nil ? [] : ring.items,
+                                change: change ?? { _ in }) { selectWindow(open, $0) }
                         .id(open)
                 }
                 ring.frame(width: frame.width, height: frame.height)
             }
             .offset(x: frame.minX, y: frame.minY)
+            if let row { row.view.offset(x: row.origin.x, y: row.origin.y) }
         }
         .environment(\.colorScheme, ring.palette.isDark ? .dark : .light)
     }
