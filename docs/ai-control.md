@@ -18,7 +18,7 @@ It replaces the earlier rule against AI switching without a review, for this mod
 2. The helper sends one line of JSON to `~/Library/Application Support/Reprise/Control/control.sock` and waits for one line back. It has no other access.
 3. The app parses the request again, checks it against the current state and decides whether to act, ask or refuse.
 
-The app listens only while **AI-styrning › Låt AI styra Reprise** is on. It is off by default. The folder has mode 0700 and the socket 0600, and both ends check that the peer has the same user. Nothing listens on the network.
+The app listens only while **Inställningar → AI → Låt AI styra Reprise** is on. It is off by default. The folder has mode 0700 and the socket 0600, and both ends check that the peer has the same user. Nothing listens on the network.
 
 ## Tools
 
