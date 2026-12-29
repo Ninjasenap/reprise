@@ -11,6 +11,7 @@ private struct AppFailure: Error {}
 private final class FakeApp {
     var openWindows: Set<UUID> = []
     var hidden = false
+    var inView = false
     var ended = false
     var supportsHide = true
     var failingReveals = 0
@@ -19,6 +20,8 @@ private final class FakeApp {
     var manualHideDuringPreflight = false
     var delayNextHide = false
     var pendingHide = false
+    /// Taking a hide back does not stop it from landing afterwards.
+    var ignoresTakeBack = false
     var writes: [Bool] = []
     var didWrite: (Bool) -> Void = { _ in }
     /// Full membership checks, including attempts that require the Dock path.
@@ -52,6 +55,9 @@ private final class FakeWindow: WorkspaceAppWindow {
         return app.hidden
     }
 
+    /// `inView` is an app that says it is hidden although its windows are shown.
+    func applicationConcealed() throws -> Bool { try applicationHidden() && !app.inView }
+
     private func isEligible(_ candidates: [FakeWindow]) throws -> Bool {
         app.hidePreflights += 1
         guard !app.ended && !app.hidden else { throw VisibilityFailure.notAttempted }
@@ -76,7 +82,7 @@ private final class FakeWindow: WorkspaceAppWindow {
             app.failingReveals -= 1
             throw AppFailure()
         }
-        app.pendingHide = false
+        if hidden || !app.ignoresTakeBack || app.hidden { app.pendingHide = false }
         app.hidden = hidden
         app.writes.append(hidden)
         app.didWrite(hidden)
@@ -87,10 +93,23 @@ private final class FakeWindow: WorkspaceAppWindow {
 @MainActor
 private final class Fixture {
     let group = WindowGroup<FakeWindow>()
-    let visibility = WorkspaceVisibility<FakeWindow>()
+    let visibility: WorkspaceVisibility<FakeWindow>
     let a = UUID()
     let b = UUID()
     var excluded: Set<ObjectIdentifier> = []
+
+    init(grace: Duration = .seconds(1)) { visibility = .init(grace: grace) }
+
+    func remember(_ app: FakeApp, in workspaces: Set<UUID> = []) -> FakeWindow {
+        let window = FakeWindow(app, minimized: false)
+        group.remember(window, in: workspaces)
+        return window
+    }
+
+    /// Everything that quitting does.
+    func quit() -> Int {
+        visibility.release() + group.releaseAll(read: { $0.minimized }, write: { $0.minimized = $1 })
+    }
 
     @discardableResult
     func open(_ app: FakeApp, in workspace: UUID, minimized: Bool = false) -> FakeWindow {
@@ -129,6 +148,134 @@ private final class Fixture {
 
 @MainActor
 @Suite struct WorkspaceVisibilityTests {
+    // MARK: What the app says and what is in view
+
+    /// An app can say that it is hidden although its window is shown. It must leave the screen all the same.
+    @Test(arguments: [false, true]) func aWindowInViewIsPutAwayWhateverItsAppSays(linked: Bool) throws {
+        let f = Fixture(), app = FakeApp()
+        app.hidden = true
+        app.inView = true
+        let window = linked ? f.open(app, in: f.a) : f.remember(app)
+        try f.go(from: f.a, to: f.b)
+        #expect(window.minimized && app.writes.isEmpty)
+        #expect(f.quit() == 0 && !window.minimized)
+    }
+
+    @Test func anAppThatTheUserHidIsLeftAlone() throws {
+        let f = Fixture(), app = FakeApp()
+        app.hidden = true
+        let window = f.remember(app)
+        try f.go(from: f.a, to: f.b)
+        #expect(!window.minimized && app.writes.isEmpty)
+        #expect(f.quit() == 0 && app.hidden)
+    }
+
+    @Test(arguments: [false, true]) func aHideWithoutEffectGoesThroughTheDockNextTime(late: Bool) throws {
+        let f = Fixture(grace: late ? .seconds(60) : .zero), app = FakeApp()
+        let window = f.remember(app)
+        try f.go(from: f.a, to: f.b)
+        #expect(app.hidden && !window.minimized)
+        app.inView = true
+        try f.go(from: f.b, to: f.a)
+        // Right after the hide, the windows may simply not have left the screen yet.
+        #expect(window.minimized == !late && app.hidden == late)
+        guard !late else { return }
+        app.inView = false
+        try f.go(from: f.a, to: f.b)
+        #expect(app.writes == [true, false] && window.minimized)
+        #expect(f.quit() == 0 && !window.minimized && !app.hidden)
+    }
+
+    @Test(arguments: [false, true]) func aHideThatLandsAfterItWasTakenBackIsUndone(quits: Bool) throws {
+        let f = Fixture(), app = FakeApp()
+        app.delayNextHide = true
+        app.ignoresTakeBack = true
+        let window = f.remember(app)
+        try f.go(from: f.a, to: f.b)
+        #expect(window.minimized && !app.hidden)
+        app.landPendingHide()
+        #expect(app.hidden)
+        if !quits {
+            try f.go(from: f.b, to: f.a)
+            #expect(!app.hidden && window.minimized)
+        }
+        #expect(f.quit() == 0 && !app.hidden && !window.minimized)
+        #expect(app.writes == [true, false, false])
+    }
+
+    @Test func aHideThatWorksIsUsedAgain() throws {
+        let f = Fixture(grace: .zero), app = FakeApp(), c = UUID()
+        let window = f.open(app, in: f.a)
+        try f.go(from: f.a, to: f.b)
+        try f.go(from: f.b, to: c)
+        #expect(app.writes == [true] && app.hidden)
+        try f.go(from: c, to: f.a)
+        try f.go(from: f.a, to: f.b)
+        #expect(app.writes == [true, false, true] && window.dockWrites.isEmpty)
+    }
+
+    @Test func anAppThatWasSlowToHideIsNotAskedAgain() throws {
+        let f = Fixture(), app = FakeApp()
+        app.delayNextHide = true
+        let window = f.remember(app)
+        try f.go(from: f.a, to: f.b)
+        f.group.remember(window, in: [f.a])
+        try f.go(from: f.b, to: f.a)
+        #expect(!window.minimized)
+        try f.go(from: f.a, to: f.b)
+        #expect(window.minimized && app.writes == [true, false])
+    }
+
+    /// Once the user has brought the window back, the hidden app is the user's own choice.
+    @Test func aLaterHideByTheUserIsNotUndoneAtASwitch() throws {
+        let f = Fixture(), app = FakeApp()
+        app.delayNextHide = true
+        let window = f.remember(app)
+        try f.go(from: f.a, to: f.b)
+        window.minimized = false
+        f.group.remember(window, in: [f.a])
+        try f.group.settleRestored(window) { $0.minimized }
+        app.hidden = true
+        try f.go(from: f.b, to: f.a)
+        #expect(app.hidden)
+    }
+
+    // MARK: Restoring the link of a window that was put away at the start
+
+    @Test(arguments: [false, true]) func aPutAwayWindowGetsItsLinks(inDock: Bool) throws {
+        let f = Fixture(), app = FakeApp(), c = UUID()
+        app.supportsHide = !inDock
+        let window = f.remember(app)
+        try f.go(from: UUID(), to: f.a)
+        #expect(window.minimized == inDock && app.hidden == !inDock)
+        try Desktop.adoptAway(window, plan: .init(workspaces: [f.b, c], zones: [:]), active: f.a, group: f.group)
+        #expect(f.group.owner(of: window) != nil && f.group.isMember(window, of: f.b) && f.group.isMember(window, of: c))
+        #expect(!f.group.isMember(window, of: f.a))
+        #expect(window.minimized == inDock && app.hidden == !inDock)
+        try f.go(from: f.a, to: c)
+        #expect(!window.minimized && !app.hidden)
+        #expect(throws: (any Error).self) {
+            try Desktop.adoptAway(window, plan: .init(workspaces: [f.a], zones: [:]), active: f.a, group: f.group)
+        }
+    }
+
+    @Test(arguments: [false, true]) func aPutAwayWindowThatBelongsHereComesBack(inDock: Bool) throws {
+        let f = Fixture(), app = FakeApp(), other = FakeApp()
+        app.supportsHide = !inDock
+        let window = f.remember(app), stray = f.remember(other)
+        try f.go(from: UUID(), to: f.a)
+        stray.minimized = false
+        other.hidden = false
+        try Desktop.adoptAway(window, plan: .init(workspaces: [f.a, f.b], zones: [:]), active: f.a, group: f.group)
+        try Desktop.showHere(window, in: f.a, group: f.group, visibility: f.visibility) { only, excluded in
+            try f.group.transitionBatched(to: f.a, excluding: excluded, only: only, read: { $0.minimized },
+                                          begin: { window, hide in window.minimized = hide; return {} },
+                                          write: { $0.minimized = $1 }, commit: {})
+        }
+        #expect(!window.minimized && !app.hidden)
+        #expect(!stray.minimized && !other.hidden)
+    }
+
     @Test func returnRestoresDestinationWithoutDockWrites() throws {
         let f = Fixture(), appA = FakeApp(), appB = FakeApp()
         let windows = [f.open(appA, in: f.a), f.open(appA, in: f.a), f.open(appB, in: f.b)]

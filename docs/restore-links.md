@@ -109,7 +109,9 @@ If the app shows several windows, nothing is linked and one notice asks the user
 
 ### Windows that quitting brought back
 
-Quitting Reprise shows every window that it had hidden. If it starts again within five minutes, for example after an update, it puts the same windows away again. This happens once, when the saved links have been restored and nothing else is in progress.
+Quitting Reprise shows every window that it had hidden. If it starts again within five minutes, for example after an update, it puts the same windows away again. This happens once, when nothing else is in progress.
+
+The windows are put away as soon as Reprise has started and has access, before the saved links are restored. Windows of an app that is linked to the active workspace wait until its link has been restored, so they are not hidden and then shown again. Links of windows that have been put away are restored without showing them.
 
 The list comes from a small note, `hidden-windows.json`, that Reprise writes when it quits and deletes as soon as it starts. The note is used only if the active workspace is still the one from the start and **Koppla fönster automatiskt** is on. These windows are left in view:
 
@@ -127,6 +129,7 @@ Quitting again brings the rest back as usual. **Visa alla dolda projektfönster*
 ## Limits
 
 - Two windows of one app share one saved zone per workspace, and which window was which is not known after a restart. Titles, frames and window order can change or coincide, and window server numbers do not survive a restart. Any of them could attach the wrong window.
+- An app can say that it is hidden although its window is in view, for example if it was slow to carry out a hide that Reprise had already taken back. The window server decides what is in view. Such windows go to the Dock one by one, and so do all windows of an app where hiding has failed once.
 - macOS offers no public way to get a window's number from Accessibility. For the note at quit, Reprise matches process and frame within two points. If an app has several windows with the same frame, they are used only when all of them were hidden. Otherwise they stay in view.
 - Minimizing by another tool, or by the app itself, counts as the user's if it happens within 3 seconds of a click or key press. An app that takes longer than that to report is missed, and the link stays. An app that refuses to be observed is asked three times and then left alone.
 - Hiding covers the Space or Spaces in view. Windows on other Spaces are not touched.

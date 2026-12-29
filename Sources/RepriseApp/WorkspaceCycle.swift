@@ -37,7 +37,7 @@ enum WorkspaceCycle {
     }
 
     static func eligible(_ app: NSRunningApplication) -> Bool {
-        eligible(policy: app.activationPolicy, hidden: app.isHidden, terminated: app.isTerminated,
+        eligible(policy: app.activationPolicy, hidden: ManagedWindow.conceals(app), terminated: app.isTerminated,
                  launched: app.launchDate != nil, own: app.processIdentifier == getpid())
     }
 
@@ -96,7 +96,7 @@ extension Desktop {
     /// Ownership is checked after the potentially blocking window reads.
     private func cycleReady(_ entry: CycleEntry) -> Bool {
         let window = entry.window
-        guard (try? window.minimized()) == false, (try? window.applicationHidden()) == false,
+        guard (try? window.minimized()) == false, (try? window.applicationConcealed()) == false,
               allowed(window) else { return false }
         guard let app = entry.application else { return cycleIncludes(window) }
         guard WorkspaceCycle.eligible(app), window.belongs(to: app), cycleAllows(app),

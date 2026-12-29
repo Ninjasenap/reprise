@@ -418,7 +418,7 @@ final class Desktop {
     /// A window in a hidden app is not minimized, but it is not visible either.
     private static func concealed(_ window: Window) throws -> Bool {
         let minimized = try window.minimized()
-        return try window.applicationHidden() || minimized
+        return try window.applicationConcealed() || minimized
     }
 
     /// Links the window that the user brought forward. Returns nil without any change if it is already linked
@@ -559,7 +559,7 @@ final class Desktop {
         }
         guard try linkedDocument(document) == nil else { throw Problem.alreadyLinked }
         guard window.represents(document: document), try !window.minimized(),
-              try !window.applicationHidden() else { throw Problem.changed }
+              try !window.applicationConcealed() else { throw Problem.changed }
         try group.recover(window, in: project, pin: pin)
         manualGeneration &+= 1
     }
@@ -754,7 +754,9 @@ final class Desktop {
             !group.isPinned($0) && (visibility.claims($0) || !group.unowned($0)) && (try? Self.concealed($0)) == true
         }
         let remaining = release()
-        return (remaining, ManagedWindow.identify(hidden.filter { (try? Self.concealed($0)) == false }, besides: before))
+        // The window server and the app can both be late here, so what the app says about being hidden is not asked.
+        // A noted window that never appears is not found by the next start.
+        return (remaining, ManagedWindow.identify(hidden.filter { (try? $0.minimized()) == false }, besides: before))
     }
 
     /// The dial's items, also with linked apps that are not running. Asks no app.
@@ -1051,7 +1053,7 @@ extension Desktop {
         if let outcome = Self.minimizedOutcome(
             of: window, in: here.id, group: group, reserved: browser.sessionOwner(of: window) != nil,
             ended: window.applicationEnded, minimized: { try? window.minimized() },
-            hidden: { try? window.applicationHidden() }
+            hidden: { try? window.applicationConcealed() }
         ) { return outcome }
         guard book.active == here.id else { return .ignored }
         manualGeneration &+= 1
@@ -1227,7 +1229,7 @@ extension Desktop {
     private func placeableShared(_ window: Window, in project: UUID) -> Bool {
         group.isMember(window, of: project) && !group.isPinned(window)
             && group.unowned(window) && allowed(window)
-            && (try? window.minimized()) == false && (try? window.applicationHidden()) == false
+            && (try? window.minimized()) == false && (try? window.applicationConcealed()) == false
     }
 }
 
@@ -1380,6 +1382,44 @@ extension Desktop {
         else { throw Problem.changed }
         try Self.adopt(window, plan: plan, active: active.id, group: group)
         manualGeneration &+= 1
+    }
+
+    /// Links a window that Reprise itself put away at the start. It stays out of view, unless it belongs here after
+    /// a switch meanwhile.
+    func restoreAway(_ captured: Window, plan: RestoreRules.Plan, verify: () throws -> Void) throws {
+        let window = canonical(captured)
+        guard Window.trusted, group.owner(of: window) == nil else { throw Problem.alreadyLinked }
+        try requireRestorable(window)
+        try verify()
+        guard plan.workspaces.isSubset(of: Set(book.projects.map(\.id))) else { throw Problem.changed }
+        try Self.adoptAway(window, plan: plan, active: active.id, group: group)
+        manualGeneration &+= 1
+        guard plan.workspaces.contains(active.id) else { return }
+        try Self.showHere(window, in: active.id, group: group, visibility: visibility) { only, excluded in
+            try group.transitionBatched(
+                to: active.id, excluding: excluded, only: only, read: { try $0.minimizedForSwitch() },
+                begin: { try $0.beginMinimized($1) }, write: { try $0.setMinimized($1) }, commit: {})
+        }
+    }
+
+    /// Like `adopt`, but keeps the obligation to bring the window back from the Dock.
+    static func adoptAway<Handle: AnyObject>(
+        _ handle: Handle, plan: RestoreRules.Plan, active: UUID, group: WindowGroup<Handle>
+    ) throws {
+        guard let owner = plan.workspaces.contains(active) ? active
+                : plan.workspaces.min(by: { $0.uuidString < $1.uuidString }) else { throw Problem.changed }
+        try group.recover(handle, in: owner, sharedWith: plan.workspaces.subtracting([owner]))
+        for (id, zone) in plan.zones where plan.workspaces.contains(id) { try group.setZone(zone, for: handle, in: id) }
+    }
+
+    /// Brings one window of the active workspace back into view. Hides nothing.
+    static func showHere<Handle: WorkspaceAppWindow>(
+        _ window: Handle, in active: UUID, group: WindowGroup<Handle>, visibility: WorkspaceVisibility<Handle>,
+        dock: (Set<ObjectIdentifier>, Set<ObjectIdentifier>) throws -> Void
+    ) throws {
+        try visibility.transition(group: group, from: active, to: active) { excluded in
+            try dock([ObjectIdentifier(window)], excluded)
+        }
     }
 
     /// Links every window of an app that Reprise has opened for `home`. The main window comes first and gets
@@ -1579,7 +1619,7 @@ extension Desktop {
                   (try? positionDisplays()) == review.displays,
                   group.isMember(window, of: review.project), !group.isPinned(window),
                   group.unowned(window), allowed(window), window.alive,
-                  (try? window.minimized()) == false, (try? window.applicationHidden()) == false,
+                  (try? window.minimized()) == false, (try? window.applicationConcealed()) == false,
                   NSEvent.pressedMouseButtons & 1 == 0 else { throw Problem.changed }
         }
     }
@@ -1678,7 +1718,7 @@ extension Desktop {
             try requireAgentEligible(window)
             guard before[ObjectIdentifier(window)] == prior, book.active == project,
                   (visit, revision) == start, manualGeneration == generation, window.alive,
-                  (try? window.minimized()) == false, (try? window.applicationHidden()) == false
+                  (try? window.minimized()) == false, (try? window.applicationConcealed()) == false
             else { throw Problem.changed }
         }
         for move in moves { try requireAgentEligible(move.window) }

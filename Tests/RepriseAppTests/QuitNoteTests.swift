@@ -85,4 +85,16 @@ struct QuitNoteTests {
         inside.focusChanged(in: 10)
         #expect(inside.remaining(visit: visit, now: start) == [other])
     }
+
+    @Test func onlyAppsLinkedHereWaitForTheSavedLinks() {
+        let visit = UUID(), other = HiddenWindow(pid: 20, started: 1, number: 78)
+        let third = HiddenWindow(pid: 30, started: 1, number: 79)
+        var left = Leftovers([window, other, third], visit: visit, front: nil)
+        left.activated(30)
+        let elsewhere = left.takeEarly(held: [], visit: UUID())
+        #expect(elsewhere.isEmpty && left.remaining(visit: visit) == [window, other])
+        let early = left.takeEarly(held: [10], visit: visit)
+        #expect(early == [other])
+        #expect(left.remaining(visit: visit) == [window])
+    }
 }

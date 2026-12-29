@@ -123,7 +123,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - With linked windows in Alfa, bring another app forward in Beta. It must be hidden on return to Alfa, also after several switches and with an unlinked window from before in view.
 - A window the user minimized, an app the user hid and a full screen window are never changed.
 - An unlinked window that cannot be hidden must not stop the switch. A linked one rolls it back.
-- Quitting Reprise brings back everything it hid. A start within five minutes hides the same windows again, except those linked here, pinned, focused, turned to since the start or impossible to tell apart. A later start, a missing or damaged note and a changed workspace hide nothing.
+- Quitting Reprise brings back everything it hid. A start within five minutes hides the same windows again within about 2 seconds, and at most 5, except those linked here, pinned, focused, turned to since the start or impossible to tell apart. A later start, a missing or damaged note and a changed workspace hide nothing.
 
 **AUTO-02 Link what the user brings forward.** A standard window that stays in front for about 1.5 seconds after a click or key press is linked and saved, with a notice and no dialog.
 

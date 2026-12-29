@@ -24,6 +24,7 @@ private final class SyntheticWindow: WorkspaceAppWindow, MenuSnapshotWindow {
 
     func sameApplication(as other: SyntheticWindow) -> Bool { app === other.app }
     func applicationHidden() throws -> Bool { app.hidden }
+    func applicationConcealed() throws -> Bool { app.hidden }
     func setApplicationHidden(_ hidden: Bool, members: [SyntheticWindow]) throws {
         if let refusal = app.refusal {
             if app.refusesOnce { app.refusal = nil }

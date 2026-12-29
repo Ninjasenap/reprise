@@ -117,7 +117,7 @@ final class RestorePace {
     /// True only if the app is hidden or every window is confirmed minimized. Reads no titles and
     /// changes nothing. A failed read or an app without windows is not proof.
     static func concealed(_ app: NSRunningApplication) -> Bool {
-        if app.isHidden { return true }
+        if ManagedWindow.conceals(app) { return true }
         let application = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(application, 0.3)
         var value: CFTypeRef?
@@ -166,6 +166,21 @@ final class RestoreService {
 
     func settle(_ rule: DurableLink, _ process: NSRunningApplication) {
         settled[rule.key] = (process, process.launchDate)
+    }
+
+    /// The only window of each app that was put away at the start, before its link was restored.
+    private var away: [(app: NSRunningApplication, launched: Date?, window: ManagedWindow)] = []
+
+    func putAway(_ window: ManagedWindow, of app: NSRunningApplication) {
+        away.removeAll { $0.app.isEqual(app) || $0.app.isTerminated }
+        away.append((app, app.launchDate, window))
+    }
+
+    /// At most once. Whatever happens then, the ordinary rules apply afterwards.
+    func takeAway(in app: NSRunningApplication) -> ManagedWindow? {
+        guard let index = away.firstIndex(where: { $0.app.isEqual(app) }) else { return nil }
+        let entry = away.remove(at: index)
+        return entry.launched == app.launchDate && !entry.window.closed ? entry.window : nil
     }
 
     // Ambiguity never settles a rule, so the hint needs its own memory to avoid repeating at every switch.
@@ -244,6 +259,7 @@ extension AppDelegate {
                     && self.displayGeneration == display
             }
             var result = RestoreResult()
+            if self.leftovers != nil, await self.waitUntilIdle(current) { self.hideEarlyLeftovers(rules) }
             let ordered = RestorePace.ordered(rules) { rule in
                 LinkedCopies.running(rule.app.bundleID)
                     .contains { RestorePace.launching($0.launchDate) }
@@ -302,6 +318,10 @@ extension AppDelegate {
             service.settle(rule, process)
             return
         }
+        if let window = service.takeAway(in: process) {
+            await restoreAway(window, rule, plan: plan, process: process, service: service, current: current)
+            return
+        }
         // Skip before the signature check, which can take seconds. The rule is not settled.
         guard !RestorePace.concealed(process), let context = restoreContext() else { return }
         do { try await Self.verifyRestore(rule.app, process: process) }
@@ -346,6 +366,29 @@ extension AppDelegate {
         } catch { return }
         service.settle(rule, process)
         if plan.workspaces.contains(desktop.active.id) { result.linked.append(window.appName) }
+    }
+}
+
+extension AppDelegate {
+    /// Links a window that this run put away at the start. It was the app's only window, and is known by its handle.
+    private func restoreAway(_ window: ManagedWindow, _ rule: DurableLink, plan: RestoreRules.Plan,
+                             process: NSRunningApplication, service: RestoreService,
+                             current: @escaping @MainActor () -> Bool) async {
+        do {
+            try await Self.verifyRestore(rule.app, process: process)
+            guard current() else {
+                // The user has moved on. The next pass tries again.
+                service.putAway(window, of: process)
+                return
+            }
+            try desktop.restoreAway(window, plan: plan) {
+                guard try service.store.load().contains(rule), !process.isTerminated, !window.closed,
+                      restoreProcess(rule.app.bundleID)?.isEqual(process) == true
+                else { throw Desktop.Problem.changed }
+                try desktop.confirmCatalogue()
+            }
+            service.settle(rule, process)
+        } catch { return }
     }
 }
 

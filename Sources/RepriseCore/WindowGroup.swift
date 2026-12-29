@@ -138,6 +138,16 @@ public final class WindowGroup<Handle: AnyObject> {
         entries.append(entry)
     }
 
+    /// Links a tracked window that nobody has linked, also while it is in the Dock on Reprise's behalf.
+    package func recover(_ window: Handle, in project: UUID, sharedWith others: Set<UUID>) throws {
+        try recover(window, in: project, pin: false)
+        guard let entry = entries.first(where: { $0.handle === window }) else { throw Failure.invalidMove }
+        for id in others where id != project {
+            entry.shares.insert(id)
+            if entry.recency[id] == nil { entry.recency[id] = lastRecency() }
+        }
+    }
+
     private func link(_ entry: Entry, to id: UUID) {
         focusRevision &+= 1
         entry.workspace = id

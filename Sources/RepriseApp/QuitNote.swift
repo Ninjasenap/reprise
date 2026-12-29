@@ -58,7 +58,7 @@ struct QuitNote {
 
 /// The note while Reprise starts. Anything the user does meanwhile takes precedence.
 struct Leftovers {
-    let windows: [HiddenWindow]
+    private(set) var windows: [HiddenWindow]
     let visit: UUID
     private let until: ContinuousClock.Instant
     /// The app in front, until Reprise has seen another one.
@@ -86,14 +86,35 @@ struct Leftovers {
         guard visit == self.visit, now < until else { return [] }
         return windows.filter { !visited.contains($0.pid) }
     }
+
+    /// Takes out what can be put away before the saved links are restored. Windows of the apps in `held` wait, since
+    /// a link may place them in view here.
+    mutating func takeEarly(held: Set<pid_t>, visit: UUID, now: ContinuousClock.Instant = .now) -> [HiddenWindow] {
+        let early = remaining(visit: visit, now: now).filter { !held.contains($0.pid) }
+        windows.removeAll(where: early.contains)
+        return early
+    }
 }
 
 extension AppDelegate {
+    /// Call before the saved links are restored, while Reprise is idle. `rules` are the saved links.
+    func hideEarlyLeftovers(_ rules: [DurableLink]) {
+        guard leftovers != nil else { return }
+        let here = Set(rules.filter { $0.workspaces.contains(desktop.active.id) }.map(\.key))
+        let held = Set(NSWorkspace.shared.runningApplications.filter { app in
+            app.bundleIdentifier.map { here.contains($0.lowercased()) } ?? false
+        }.map(\.processIdentifier))
+        hide(leftovers?.takeEarly(held: held, visit: desktop.visit) ?? [])
+    }
+
     /// Call once the saved links have been restored, while Reprise is idle.
     func hideLeftovers() {
         guard let left = leftovers else { return }
         leftovers = nil
-        let remaining = left.remaining(visit: desktop.visit)
+        hide(left.remaining(visit: desktop.visit))
+    }
+
+    private func hide(_ remaining: [HiddenWindow]) {
         guard !remaining.isEmpty, desktop.linksAutomatically, ManagedWindow.trusted,
               NSEvent.pressedMouseButtons == 0 else { return }
         var windows = ManagedWindow.find(remaining)
@@ -103,6 +124,12 @@ extension AppDelegate {
             windows.removeAll { window in window.belongs(to: app) && focused.map { $0.same(as: window) } ?? true }
         }
         guard !windows.isEmpty else { return }
+        // Restoring a link otherwise requires that the app's only window is in view.
+        for app in Set(windows.map(\.application)) {
+            if case .ready(let only) = ManagedWindow.soleWindow(in: app), windows.contains(where: { $0.same(as: only) }) {
+                RestoreService.shared.putAway(only, of: app)
+            }
+        }
         quietFocus()
         desktop.hideAgain(windows)
         quietFocus()

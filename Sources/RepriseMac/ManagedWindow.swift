@@ -135,7 +135,7 @@ public final class ManagedWindow {
     private func verifyWordWindow() throws {
         guard isWordCandidate, fixture == nil else { throw Failure.unsupported }
         try verifyWindowOwner()
-        guard !app.isHidden, try !applicationHidden() else { throw Failure.unavailable }
+        guard !Self.conceals(app), try !applicationConcealed() else { throw Failure.unavailable }
         try DragFocus.requireVisible(
             verify: verifyWindowOwner, copy: copyVisibility,
             legacy: { try Self.read($0, from: element) }, observe: { _ in }
@@ -602,7 +602,7 @@ extension ManagedWindow {
 
 extension ManagedWindow {
     /// Standard windows on the Spaces shown now, front to back, except Reprise's own. Skips full screen, minimized
-    /// and hidden windows and those that cannot be minimized.
+    /// and hidden windows and those that cannot be minimized. Only the window server says what is hidden.
     /// `silent` lists apps that timed out. `complete` is false if there was no time to ask them all.
     /// Titles are never read. `only` limits the scan to these processes.
     package static func openWindows(only: Set<pid_t>? = nil) -> (found: [ManagedWindow], silent: [NSRunningApplication], complete: Bool) {
@@ -612,7 +612,7 @@ extension ManagedWindow {
         var found: [ManagedWindow] = []
         let apps = surfaces.map(\.pid).filter { only?.contains($0) != false && seen.insert($0).inserted }.compactMap { pid in
             NSRunningApplication(processIdentifier: pid).flatMap {
-                $0.activationPolicy == .regular && !$0.isHidden && $0.launchDate != nil ? $0 : nil
+                $0.activationPolicy == .regular && $0.launchDate != nil ? $0 : nil
             }
         }
         let scan = WindowScan()
@@ -634,7 +634,7 @@ extension ManagedWindow {
 
     /// Usable windows of an app that has just started, main window first. Empty while it is still starting.
     package static func launchedWindows(in app: NSRunningApplication) -> [ManagedWindow] {
-        guard trusted, app.isFinishedLaunching, !app.isTerminated, !app.isHidden,
+        guard trusted, app.isFinishedLaunching, !app.isTerminated, !conceals(app),
               let launched = app.launchDate else { return [] }
         let pid = app.processIdentifier
         let surfaces = DragSurface.onscreen().filter { $0.pid == pid }
@@ -693,6 +693,17 @@ extension ManagedWindow {
         }
         return flag
     }
+
+    /// Some apps keep saying that they are hidden after a window has come back. The window server decides.
+    package func applicationConcealed() throws -> Bool { try applicationHidden() && !Self.shows(app) }
+
+    /// True if the app has an ordinary window in view.
+    private static func shows(_ app: NSRunningApplication) -> Bool {
+        DragSurface.onscreen().contains { $0.pid == app.processIdentifier }
+    }
+
+    /// Hidden, with nothing in view.
+    package static func conceals(_ app: NSRunningApplication) -> Bool { app.isHidden && !shows(app) }
 
     /// A thrown error does not prove that nothing changed: a late hide may still land.
     /// The caller must keep its restoration obligation until a reveal succeeds.
@@ -945,7 +956,7 @@ extension ManagedWindow {
     /// Read-only. The caller must verify this exact process first. No titles are read, and the
     /// window server must agree that the single AX window is the application's only surface.
     package static func soleWindow(in app: NSRunningApplication) -> SoleWindow<ManagedWindow> {
-        guard trusted, app.isFinishedLaunching, !app.isTerminated, !app.isHidden,
+        guard trusted, app.isFinishedLaunching, !app.isTerminated, !conceals(app),
               let launched = app.launchDate, let live = try? elements(in: app),
               let only = live.first else { return .waiting }
         guard live.count == 1 else { return .ambiguous }
@@ -964,7 +975,7 @@ extension ManagedWindow {
     /// An ambiguous surface (including a different Space) stops the review.
     package func positionFrame(requireSoleSurface: Bool = false) throws -> CGRect? {
         guard alive else { throw Failure.unavailable }
-        if try minimized() || applicationHidden() { return nil }
+        if try minimized() || applicationConcealed() { return nil }
         try requireStandardWindow()
         let current = try frame()
         let top = try primaryTop()
@@ -974,14 +985,14 @@ extension ManagedWindow {
         if requireSoleSurface {
             try Self.verifySurfaces(pid: pid, frames: [current], primaryTop: top, surfaces: surfaces)
         }
-        guard try !minimized(), try !applicationHidden(), try frame() == current
+        guard try !minimized(), try !applicationConcealed(), try frame() == current
         else { throw Failure.unavailable }
         return current
     }
 
     /// Strict read-only lookup for recovery. Any doubt about any window refuses the whole lookup.
     package static func recoverableDocument(in app: NSRunningApplication, file: URL) throws -> ManagedWindow {
-        guard let launched = app.launchDate, !app.isHidden else { throw Failure.unavailable }
+        guard let launched = app.launchDate, !conceals(app) else { throw Failure.unavailable }
         let live = try elements(in: app)
         // A missing or unreadable document attribute throws here instead of being skipped.
         let documents: [String?] = try live.map { try read(kAXDocumentAttribute, from: $0) as? String }
@@ -992,7 +1003,7 @@ extension ManagedWindow {
         }
         let window = windows[index]
         try window.requireStandardWindow()
-        guard try !window.applicationHidden(), try !window.minimized() else { throw Failure.unavailable }
+        guard try !window.applicationConcealed(), try !window.minimized() else { throw Failure.unavailable }
         let frame = try window.frame()
         guard NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }),
               let surfaces = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]],
@@ -1004,7 +1015,7 @@ extension ManagedWindow {
         try window.requireStandardWindow()
         // A new spelling on the final read would require a new identity check.
         guard documents == current, try window.frame() == frame, try !window.minimized(),
-              try !window.applicationHidden(), !app.isHidden, window.alive,
+              try !window.applicationConcealed(), !conceals(app), window.alive,
               let original = documents[index],
               let final = try read(kAXDocumentAttribute, from: window.element) as? String,
               original.utf8.elementsEqual(final.utf8), window.sameProcess
