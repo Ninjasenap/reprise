@@ -1,18 +1,27 @@
 import AppKit
 import ApplicationServices
 
-/// Reports that one application may have changed its focused window. Reads no window, title or input.
+/// Reports that one application may have changed its focused window, or minimized one. Reads no window, title or input.
 @MainActor
 package final class FocusWatch {
     private let changed: () -> Void
+    private let minimized: () -> Void
     private var observer: AXObserver?
     package private(set) var pid: pid_t?
 
     private static let notifications = [
-        kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXWindowDeminiaturizedNotification
+        kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXWindowDeminiaturizedNotification,
+        kAXWindowMiniaturizedNotification
     ]
 
-    package init(changed: @escaping () -> Void) { self.changed = changed }
+    package init(minimized: @escaping () -> Void, changed: @escaping () -> Void) {
+        self.minimized = minimized
+        self.changed = changed
+    }
+
+    func report(_ notification: String) {
+        if notification == kAXWindowMiniaturizedNotification { minimized() } else { changed() }
+    }
 
     /// Watches only the given application. An application that refuses is simply not watched.
     package func follow(_ app: NSRunningApplication?) {
@@ -21,10 +30,11 @@ package final class FocusWatch {
         guard app.processIdentifier != pid else { return }
         stop()
         var created: AXObserver?
-        let callback: AXObserverCallback = { _, _, _, context in
+        let callback: AXObserverCallback = { _, _, name, context in
             guard let context else { return }
+            let name = name as String
             // The source is on the main run loop.
-            MainActor.assumeIsolated { Unmanaged<FocusWatch>.fromOpaque(context).takeUnretainedValue().changed() }
+            MainActor.assumeIsolated { Unmanaged<FocusWatch>.fromOpaque(context).takeUnretainedValue().report(name) }
         }
         guard AXObserverCreate(app.processIdentifier, callback, &created) == .success, let created else { return }
         let element = AXUIElementCreateApplication(app.processIdentifier)

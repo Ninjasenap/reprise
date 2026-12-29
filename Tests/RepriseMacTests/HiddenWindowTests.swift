@@ -30,6 +30,11 @@ struct HiddenWindowTests {
         #expect(HiddenWindowMatch.chosen(windows, among: surfaces, noted: noted(1, 2, 3, pid: 2)).isEmpty)
     }
 
+    @Test func anAppWithAnUnreadableWindowIsLeftOutAlone() {
+        #expect(HiddenWindowMatch.readable([(1, left), (2, left), (1, nil), (3, right)]) == [1, 3])
+        #expect(HiddenWindowMatch.readable([(1, left), (1, right)]) == [0, 1])
+    }
+
     @Test func surfacesOutOfViewAreReadOnlyWhenAskedFor() {
         let row: [String: Any] = [
             kCGWindowNumber as String: CGWindowID(5), kCGWindowOwnerPID as String: pid_t(1),
