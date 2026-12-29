@@ -44,7 +44,7 @@ struct ScopedReviewTests {
                 #"{"op":"remove","id":"\#(others[0])"}"#,
                 rename(others[1], "Hidden-Rename"),
                 #"{"op":"zones","id":"\#(others[2])","name":"Hidden-Grid","widths":"70/30","rows":"2"}"#,
-                #"{"op":"preferences","id":"\#(others[3])","highContrast":"true","previewDelay":"600"}"#,
+                #"{"op":"preferences","id":"\#(others[3])","highContrast":"true"}"#,
                 #"{"op":"create","name":"Hidden-New","layout":"halves"}"#
             ], revision: desktop.revision)
             try desktop.applyConfiguration(desktop.previewConfiguration(unrelated))

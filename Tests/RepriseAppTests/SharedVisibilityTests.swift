@@ -443,8 +443,8 @@ struct SharedVisibilityTests {
         #expect(!x.hidden && group.owner(of: main) == nil && group.owner(of: other) == b)
     }
 
-    /// Possibly a project's own Edge from before a restart. It cannot be linked, so it gets a place for this run.
-    @Test func aWindowThatCannotBeLinkedBelongsWhereItWasLastBroughtForward() throws {
+    /// A project's own Edge from before a restart. It cannot be linked until it is reconnected, but it follows its project.
+    @Test func aProjectBrowserFollowsItsProjectWithoutALink() throws {
         let edge = SyntheticWindow(SyntheticApp())
         try leave(a, for: b, open: [edge])
         #expect(edge.app.hidden)

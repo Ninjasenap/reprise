@@ -24,7 +24,7 @@ struct QuickPaletteTests {
     }
 
     private func items(_ names: [String]) throws -> [DialItem] {
-        try ProjectBook(names: names).projects.map { DialItem(project: $0, apps: []) }
+        try ProjectBook(names: names).projects.map { DialItem(project: $0) }
     }
 
     private func prepare(_ query: String, names: [String] = ["Studio", "2026"]) throws -> Session {

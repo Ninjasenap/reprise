@@ -62,34 +62,21 @@ final class ResumeRunner {
         var linked: [String] = []
         /// Bundle identifiers.
         var failed: [String] = []
-        /// Complete sentences for the user.
-        var notes: [String] = []
     }
 
     /// Returns true only after the new process's windows have been linked.
     typealias Link = @MainActor (LinkApp, NSRunningApplication) async -> Bool
 
-    /// How to open Edge. Other apps never get arguments.
-    struct Launch: Equatable {
-        var arguments: [String]
-        var note: String?
-    }
-
-    /// Prevents a launch and says why.
-    struct Refusal: Error { let text: String }
-
-    typealias Prepare = @MainActor (LinkApp) throws -> Launch?
-
     private let running: @MainActor (String) -> Bool
     private let verify: @MainActor (LinkApp) async throws -> ResumeTarget
-    private let open: @MainActor (LinkApp, ResumeTarget, Launch?) async throws -> NSRunningApplication?
+    private let open: @MainActor (LinkApp, ResumeTarget) async throws -> NSRunningApplication?
     // An open request can outlive the workspace visit that started it.
     private var pending: Set<String> = []
 
     /// `open` returns the verified process only if it is provably new, otherwise nil.
     init(running: @escaping @MainActor (String) -> Bool,
          verify: @escaping @MainActor (LinkApp) async throws -> ResumeTarget,
-         open: @escaping @MainActor (LinkApp, ResumeTarget, Launch?) async throws -> NSRunningApplication?) {
+         open: @escaping @MainActor (LinkApp, ResumeTarget) async throws -> NSRunningApplication?) {
         self.running = running
         self.verify = verify
         self.open = open
@@ -98,10 +85,9 @@ final class ResumeRunner {
     /// True until the app has been opened and its windows linked, or that has been given up.
     func isPending(_ bundleID: String) -> Bool { pending.contains(bundleID.lowercased()) }
 
-    /// `wanted` is asked again before opening and linking, since the user may unlink the app meanwhile. `prepare`
-    /// runs last before the request.
+    /// `wanted` is asked again before opening and linking, since the user may unlink the app meanwhile.
     func run(_ apps: [LinkApp], stillCurrent: @escaping @MainActor () -> Bool,
-             wanted: @escaping @MainActor (LinkApp) -> Bool = { _ in true }, prepare: Prepare = { _ in nil },
+             wanted: @escaping @MainActor (LinkApp) -> Bool = { _ in true },
              link: @escaping Link) async -> Result {
         var result = Result()
         var links: [(name: String, task: Task<Bool, Never>)] = []
@@ -116,18 +102,14 @@ final class ResumeRunner {
                 // Verification can take seconds. Check scope and duplicates again before the request.
                 guard !Task.isCancelled, stillCurrent() else { break }
                 guard !running(app.bundleID), wanted(app) else { continue }
-                let launch = try prepare(app)
-                let process = try await open(app, target, launch)
+                let process = try await open(app, target)
                 result.opened.append(target.name)
-                if let note = launch?.note { result.notes.append(note) }
                 guard let process, wanted(app) else { continue }
                 linking = true
                 links.append((target.name, Task { @MainActor in
                     defer { self.pending.remove(key) }
                     return await link(app, process)
                 }))
-            } catch let refusal as Refusal {
-                result.notes.append(refusal.text)
             } catch {
                 result.failed.append(app.bundleID)
             }
@@ -155,7 +137,7 @@ final class ResumeRunner {
             return try await Task.detached(priority: .userInitiated) {
                 try ResumeSignature.verify(app, at: url)
             }.value
-        }, open: { app, target, launch in
+        }, open: { app, target in
             let config = NSWorkspace.OpenConfiguration()
             config.activates = false
             config.addsToRecentItems = false
@@ -163,11 +145,9 @@ final class ResumeRunner {
             // Prefer any copy that started meanwhile to a second instance. It is verified below.
             config.createsNewApplicationInstance = false
             config.allowsRunningApplicationSubstitution = true
-            if let launch {
-                // A project's own Edge may be running. LaunchServices would reuse it and drop the arguments.
+            if LinkedCopies.needsNewInstance(app.bundleID) {
                 config.createsNewApplicationInstance = true
                 config.allowsRunningApplicationSubstitution = false
-                config.arguments = launch.arguments
             }
             guard try ResumeSignature.stamp(target.url, executable: target.executable) == target.stamp
             else { throw ResumeFailure.identity }
@@ -255,7 +235,9 @@ final class ResumeService {
     private var task: Task<Void, Never>?
     private var reported: Set<String> = []
     /// True until the current run has opened its apps and finished linking them.
-    var isBusy: Bool { task != nil }
+    var isBusy: Bool { task != nil || chosen > 0 }
+    /// Apps being opened because the user chose them.
+    private var chosen = 0
 
     init(runner: ResumeRunner, defaults: UserDefaults = .standard, delay: Duration = settle) {
         self.runner = runner
@@ -281,10 +263,16 @@ final class ResumeService {
         return true
     }
 
-    /// The user has asked for the apps, so a visit that already had its attempt gets a new one.
-    func renew(_ current: UUID) {
-        visit = current
-        cancel()
+    /// Opens one app that the user asked for by name. Independent of the visit's own run and of the setting.
+    func open(_ app: LinkApp, stillCurrent: @escaping @MainActor () -> Bool,
+              wanted: @escaping @MainActor (LinkApp) -> Bool, link: @escaping ResumeRunner.Link,
+              finished: @escaping @MainActor (ResumeRunner.Result) -> Void) {
+        chosen += 1
+        Task { @MainActor [runner] in
+            defer { chosen -= 1 }
+            let result = await runner.run([app], stillCurrent: stillCurrent, wanted: wanted, link: link)
+            if stillCurrent() { finished(result) }
+        }
     }
 
     private func cancel() {
@@ -294,20 +282,18 @@ final class ResumeService {
 
     func start(_ apps: [LinkApp], stillCurrent: @escaping @MainActor () -> Bool,
                wanted: @escaping @MainActor (LinkApp) -> Bool = { _ in true },
-               prepare: @escaping ResumeRunner.Prepare = { _ in nil }, link: @escaping ResumeRunner.Link,
+               link: @escaping ResumeRunner.Link,
                finished: @escaping @MainActor (ResumeRunner.Result) -> Void) {
         guard !apps.isEmpty else { return }
         task = Task { @MainActor [weak self, runner, delay] in
             do { try await Task.sleep(for: delay) } catch { return }
-            var result = await runner.run(apps, stillCurrent: stillCurrent, wanted: wanted, prepare: prepare,
-                                          link: link)
+            var result = await runner.run(apps, stillCurrent: stillCurrent, wanted: wanted, link: link)
             // A cancelled run may already have been replaced.
             guard !Task.isCancelled, let self else { return }
             self.task = nil
             guard stillCurrent() else { return }
             // An app that was moved or replaced would otherwise be reported at every visit.
             result.failed = result.failed.filter { self.reported.insert($0.lowercased()).inserted }
-            result.notes = result.notes.filter { self.reported.insert($0).inserted }
             finished(result)
         }
     }
@@ -330,26 +316,48 @@ extension AppDelegate {
 
     /// Call after a completed workspace change that the user started. A launch has no previous workspace, so it
     /// does nothing. The switch is the request to open the apps linked to that workspace.
-    /// `asked` opens them also without a switch and whatever the setting says.
-    func resumeAppsIfNeeded(asked: Bool = false, service: ResumeService = .shared, saved: RestoreService = .shared) {
-        guard let desktop else { return }
-        if asked { service.renew(desktop.visit) }
-        else { guard desktop.previousProject != nil, service.claim(desktop.visit), service.enabled else { return } }
-        let visit = desktop.visit
-        let project = desktop.active.id
+    func resumeAppsIfNeeded(service: ResumeService = .shared, saved: RestoreService = .shared) {
+        guard let desktop, desktop.previousProject != nil, service.claim(desktop.visit), service.enabled else { return }
         // An unreadable list opens nothing. The restore that follows the switch reports it.
         guard let rules = try? saved.store.load() else { return }
+        let request = openingRequest(service: service, saved: saved)
+        service.start(rules.filter { $0.workspaces.contains(request.project) }.map(\.app),
+                      stillCurrent: request.current, wanted: request.wanted, link: request.link, finished: request.finished)
+    }
+
+    /// Opens one linked app of the active workspace. The user chose it, so the setting for switches does not matter.
+    func openLinkedApp(_ bundleID: String, service: ResumeService, saved: RestoreService = .shared) {
+        let request = openingRequest(service: service, saved: saved)
+        guard let rule = (try? saved.store.load())?.first(where: {
+            $0.app.bundleID.lowercased() == bundleID.lowercased() && $0.workspaces.contains(request.project)
+        }) else {
+            inform("Appens sparade koppling kunde inte läsas. Inget öppnades.")
+            return
+        }
+        service.open(rule.app, stillCurrent: request.current, wanted: request.wanted, link: request.link, finished: request.finished)
+    }
+
+    private struct OpeningRequest {
+        let project: UUID
+        let current: @MainActor () -> Bool
+        let wanted: @MainActor (LinkApp) -> Bool
+        let link: ResumeRunner.Link
+        let finished: @MainActor (ResumeRunner.Result) -> Void
+    }
+
+    /// Bound to the workspace and visit that are active now.
+    private func openingRequest(service: ResumeService, saved: RestoreService) -> OpeningRequest {
+        let visit = desktop.visit
+        let project = desktop.active.id
         // Kept when the user turns to another app, so the saved link is read again at each step.
         let wanted: @MainActor (LinkApp) -> Bool = { [weak desktop] app in
             guard let desktop, !desktop.wasRemoved(app.bundleID, from: project) else { return false }
             return (try? saved.store.load())?.contains { $0.app == app && $0.workspaces.contains(project) } == true
         }
-        let current: @MainActor () -> Bool = { [weak desktop] in
-            desktop?.visit == visit && desktop?.active.id == project
-        }
         desktop.isArriving = { [weak service] in service?.isOpening($0) == true }
-        service.start(rules.filter { $0.workspaces.contains(project) }.map(\.app), stillCurrent: current,
-                      wanted: wanted, prepare: { [weak self] in try self?.browserLaunch($0, in: project) }, link: { [weak self] app, process in
+        return OpeningRequest(project: project, current: { [weak desktop] in
+            desktop?.visit == visit && desktop?.active.id == project
+        }, wanted: wanted, link: { [weak self] app, process in
             guard let self else { return false }
             self.automaticLinks.reopened.opened(process.processIdentifier)
             self.minimizedLinks.pause()
@@ -376,45 +384,7 @@ extension AppDelegate {
         if !result.failed.isEmpty {
             parts.append("Kunde inte öppna eller bekräfta \(Desktop.listed(result.failed)).")
         }
-        parts += result.notes
         return parts.isEmpty ? nil : parts.joined(separator: " ")
-    }
-
-    static let profileNotChosen = "Edge öppnades utan vald profil. Du kan välja en för varje arbetsyta under Befintlig Edge-profil."
-
-    /// The workspace's chosen profile, or Edge's own choice if there is none. A chosen profile that cannot be
-    /// confirmed opens nothing, since another profile could then get the workspace's windows.
-    private func browserLaunch(_ app: LinkApp, in workspace: UUID) throws -> ResumeRunner.Launch? {
-        guard LinkPolicy.isBrowser(app.bundleID) else { return nil }
-        return try Self.browserLaunch(in: workspace, controller: profileController)
-    }
-
-    static func browserLaunch(in workspace: UUID, controller: ProfileController) throws -> ResumeRunner.Launch {
-        let book: ProfileBook
-        do { book = try controller.load() }
-        catch { throw ResumeRunner.Refusal(text: "Profilkopplingarna kunde inte läsas. Edge öppnades inte.") }
-        guard let profile = book.profile(for: workspace) else { return .init(arguments: [], note: profileNotChosen) }
-        // The first access makes macOS ask, which must never happen as a side effect of a switch.
-        guard !controller.access.needsExplanation else { throw ResumeRunner.Refusal(text: edgeFolderUnasked) }
-        do {
-            try ProfileLauncher.requirePolicy()
-            try controller.check(profile.directory)
-            controller.access.record(nil)
-        } catch {
-            controller.access.record(error)
-            throw ResumeRunner.Refusal(text: error.localizedDescription)
-        }
-        return .init(arguments: ProfileLauncher.arguments(for: profile.directory))
-    }
-
-    /// True if the switch opens Edge because it is linked here. The older profile choices must not open it as well.
-    func opensLinkedBrowser(in workspace: UUID, service: ResumeService = .shared, saved: RestoreService = .shared,
-                            running: @MainActor (String) -> Bool = { !LinkedCopies.running($0).isEmpty }) -> Bool {
-        guard service.enabled, !running(LinkPolicy.browser),
-              !desktop.wasRemoved(LinkPolicy.browser, from: workspace) else { return false }
-        return (try? saved.store.load())?.contains {
-            LinkPolicy.isBrowser($0.app.bundleID) && $0.workspaces.contains(workspace)
-        } == true
     }
 
     /// Links the windows of an app that this request started to the workspace it was started for. There the main
@@ -443,9 +413,8 @@ extension AppDelegate {
         let known = Set(desktop.book.projects.map(\.id))
         let removed = known.filter { desktop.wasRemoved(app.bundleID, from: $0) }
         let inFront = process.isActive
-        guard let plan = desktop.compatible(RestoreRules.plan(rule, known: known).removing(removed),
-                                            for: app.bundleID, home: home),
-              let main = try? desktop.linkReopened(windows, plan: plan, home: home, verify: {
+        let plan = RestoreRules.plan(rule, known: known).removing(removed)
+        guard let main = try? desktop.linkReopened(windows, plan: plan, home: home, verify: {
                 try self.desktop.confirmCatalogue()
                 guard valid(), NSEvent.pressedMouseButtons == 0 else { throw Desktop.Problem.changed }
             }) else { return false }
@@ -457,6 +426,7 @@ extension AppDelegate {
             }
             return true
         }
+        bringForwardIfAwaited(main, of: app.bundleID)
         await placeReopened(main) { valid() && self.desktop.isHere(main) }
         return true
     }

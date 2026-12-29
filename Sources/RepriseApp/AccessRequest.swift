@@ -5,7 +5,6 @@ import RepriseMac
 enum PrivacySettings: String {
     /// The page Apple's own request opens. It holds permission to control other apps.
     case control = "Privacy_Accessibility"
-    case files = "Privacy_FilesAndFolders"
 
     var url: URL? {
         URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?" + rawValue)

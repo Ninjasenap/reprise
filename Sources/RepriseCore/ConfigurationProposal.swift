@@ -26,7 +26,6 @@ public struct ConfigurationProposal: Sendable {
             let layout: ZoneLayout
             let learning: String
             let highContrast: String
-            let previewDelay: String
             let dragModifier: String
             let hasResources: String
             let hasCustomZones: String
@@ -41,7 +40,6 @@ public struct ConfigurationProposal: Sendable {
                 layout = project.layout
                 learning = String(options.learning)
                 highContrast = String(options.highContrast)
-                previewDelay = String(options.previewDelay)
                 dragModifier = options.dragModifier.rawValue
                 hasResources = String(options.resources.hasContent)
                 hasCustomZones = String(options.custom != nil)
@@ -190,9 +188,6 @@ public struct ConfigurationProposal: Sendable {
                 if let raw = change["highContrast"] {
                     guard let highContrast = Bool(raw) else { throw Failure.invalid }
                     options.highContrast = highContrast
-                }
-                if let raw = change["previewDelay"] {
-                    options.previewDelay = try integer(raw)
                 }
                 if let raw = change["dragModifier"] {
                     guard let modifier = ZoneModifier(rawValue: raw) else { throw Failure.invalid }

@@ -51,8 +51,6 @@ extension AppDelegate {
         addAssistantMenu(to: menu)
         addAgentMenu(to: menu)
         addContextSuggestions(to: menu)
-        addProfileMenu(to: menu)
-        addProfileBinding(to: menu, front: front)
         addCycleMenu(to: menu)
         let edit = submenu("Arbetsytor", in: menu)
         add("Ny arbetsyta…", to: edit) { try $0.editProject(new: true) }.isEnabled = items.count < ProjectBook.maximumProjects
@@ -126,7 +124,7 @@ extension AppDelegate {
                     }
                     owner.drag.cancel()
                     owner.palette.cancel()
-                    owner.dial.show(items, active: source, held: false, screen: display, mode: .moveWindow) {
+                    owner.dial.show(owner.desktop.dialItems(items), active: source, held: false, screen: display, mode: .moveWindow) {
                         [weak owner] target in
                         guard let owner else { return }
                         owner.perform {

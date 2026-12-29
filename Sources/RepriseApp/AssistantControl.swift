@@ -536,7 +536,11 @@ extension AppDelegate {
         _ = desktop.placeAssistantWindows(windows, input: .capture())
         let running = targets.filter { !LinkedCopies.running($0.app.bundleID).isEmpty }
         // A switch opens closed apps by itself, unless the user has turned that off.
-        if running.count < targets.count, !switched || !ResumeService.shared.enabled { resumeAppsIfNeeded(asked: true) }
+        if !switched || !ResumeService.shared.enabled {
+            for target in targets where !running.contains(where: { $0.app == target.app }) {
+                openLinkedApp(target.app.bundleID, service: .shared)
+            }
+        }
         for target in running where !windows.contains(where: { $0.application.bundleIdentifier == target.app.bundleID }) {
             reopenWindow(of: target, in: project)
         }
@@ -545,7 +549,7 @@ extension AppDelegate {
     /// The app is running without any window. Asks it for one, as a click in the Dock would, and links that.
     private func reopenWindow(of target: AssistantTarget, in project: UUID) {
         let app = target.app
-        guard !LinkPolicy.isBrowser(app.bundleID), LinkedCopies.running(app.bundleID).count == 1 else { return }
+        guard LinkedCopies.running(app.bundleID).count == 1 else { return }
         Task { @MainActor [weak self] in
             let options = NSWorkspace.OpenConfiguration()
             options.activates = false

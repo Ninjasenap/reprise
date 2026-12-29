@@ -78,36 +78,91 @@ struct SaveOnLinkTests {
         }
         #expect(check() == nil && check(pinned: true) == .pinned)
         #expect(check(id: "com.microsoft.edgemac") == nil && check(id: nil) == .unsupported)
-        #expect(check(id: "com.microsoft.edgemac.Beta") == .browser && check(id: "com.microsoft.edgemac.app.x") == .browser)
+        #expect(check(id: "com.microsoft.edgemac.Beta") == nil && check(id: "com.microsoft.edgemac.app.x") == nil)
         #expect(check(regular: false) == .unsupported && check(location: false) == .location)
     }
 
     // MARK: Edge
 
-    /// Chosen profiles: A and B share one, C has another, D has none.
-    @Test func oneEdgeWindowStandsOnlyForTheSameChoiceOfProfile() throws {
-        let d = UUID(), work = UUID(), other = UUID()
-        let choices = [a: work, b: work, c: other]
-        let all = RestoreRules.Plan(workspaces: [a, b, c, d], zones: [a: try zone(0), c: try zone(1)])
-        #expect(RestoreRules.browser(all, home: a, choices: choices) == .init(workspaces: [a, b], zones: [a: try zone(0)]))
-        #expect(RestoreRules.browser(all, home: c, choices: choices) == .init(workspaces: [c], zones: [c: try zone(1)]))
-        #expect(RestoreRules.browser(all, home: d, choices: choices)?.workspaces == [d])
-        // Without any choice, Edge is an app like any other.
-        #expect(RestoreRules.browser(all, home: a, choices: [:]) == all)
-        #expect(RestoreRules.browser(all, home: nil, choices: [:]) == all)
-        // After a restart nothing says which profile the window has.
-        #expect(RestoreRules.browser(all, home: nil, choices: choices) == nil)
-        let same = RestoreRules.Plan(workspaces: [a, b], zones: [:])
-        #expect(RestoreRules.browser(same, home: nil, choices: choices) == same)
-        // Unreadable choices never widen a link.
-        #expect(RestoreRules.browser(all, home: a, choices: nil)?.workspaces == [a])
-        #expect(RestoreRules.browser(all, home: nil, choices: nil) == nil)
-    }
-
     @Test func onlyOneProcessIsTheOrdinaryEdge() {
         let all: [pid_t] = [1, 2, 3]
         #expect(LinkedCopies.ordinary(all, of: "com.Microsoft.edgemac", isolated: { [2, 3] }, pid: { $0 }) == [1])
         #expect(LinkedCopies.ordinary(all, of: "test.synthetic", isolated: { [2, 3] }, pid: { $0 }) == all)
+    }
+
+    /// LaunchServices would hand the request to the project's process if that is the only one.
+    @Test func theOrdinaryEdgeOpensBesideAProjectsOwn() {
+        func needs(_ all: [pid_t], _ id: String = "com.microsoft.edgemac") -> Bool {
+            LinkedCopies.needsNewInstance(all, of: id, isolated: { [2, 3] }, pid: { $0 })
+        }
+        #expect(needs([2]) && needs([2, 3]))
+        #expect(!needs([]) && !needs([1]) && !needs([1, 2]) && !needs([2], "test.synthetic"))
+    }
+
+    /// The whole life of a link to the ordinary Edge, with and without a project's own Edge beside it.
+    @Test(arguments: [false, true])
+    func edgeIsLinkedLikeAnyOtherApp(besideProjectBrowser: Bool) throws {
+        let edge = "com.microsoft.edgemac"
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let saving = AutoLink(store: DurableStore(directory: root))
+        let app = try #require(LinkApp(bundleID: edge, team: "ABCDE12345", requirement: "anchor apple generic"))
+        let own: Set<pid_t> = besideProjectBrowser ? [9] : []
+        func copies(_ ordinary: [pid_t]) -> [pid_t] {
+            LinkedCopies.ordinary(ordinary + own, of: edge, isolated: { own }, pid: { $0 })
+        }
+        func save(_ window: Window, in group: WindowGroup<Window>, hadRule: Bool) throws {
+            let places = [a, b, c].filter { group.isMember(window, of: $0) }
+            var zones: [UUID: SharedZone] = [:]
+            for id in places { zones[id] = group.zone(of: window, in: id) }
+            try saving.commit(app, live: .init(workspaces: Set(places), zones: zones), removed: [],
+                              hadRule: hadRule, known: known)
+        }
+
+        // Linked in A and shared with B, with a zone of its own in each.
+        let first = WindowGroup<Window>(), window = Window(), ownWindow = Window()
+        if besideProjectBrowser { Desktop.remember(ownWindow, session: c, group: first) }
+        try Desktop.adopt(window, plan: RestoreRules.joining(nil, active: a, sole: true, known: known), active: a, group: first)
+        try first.setZone(zone(0), for: window, in: a)
+        try save(window, in: first, hadRule: false)
+        try Desktop.join(window, in: b, group: first, minimized: { _ in false }, confirm: {})
+        try first.setZone(zone(1), for: window, in: b)
+        try save(window, in: first, hadRule: true)
+
+        // A second window belongs only where it was linked.
+        let second = Window()
+        try Desktop.adopt(second, plan: RestoreRules.joining(try saving.rule(for: edge), active: b, sole: false, known: known),
+                          active: b, group: first)
+        #expect(!first.isMember(second, of: a) && first.isMember(second, of: b))
+
+        // Reprise restarts. Exactly one ordinary copy is running, whatever the project has open.
+        let saved = try saving.store.load()
+        let rule = try #require(RestoreRules.eligible(saved, active: a, known: known, everywhere: true).first)
+        #expect(saved.count == 1 && copies([1]) == [1])
+        let plan = RestoreRules.plan(rule, known: known)
+        #expect(plan == .init(workspaces: [a, b], zones: [a: try zone(0), b: try zone(1)]))
+        let restarted = WindowGroup<Window>()
+        if besideProjectBrowser { Desktop.remember(ownWindow, session: c, group: restarted) }
+        try Desktop.adopt(window, plan: plan, active: a, group: restarted)
+        #expect(try restarted.zone(of: window, in: a) == zone(0) && restarted.zone(of: window, in: b) == zone(1))
+
+        // Edge quits and is opened again from B with two windows. Only the main one gets everything.
+        restarted.detach(window)
+        #expect(copies([]).isEmpty)
+        #expect(LinkedCopies.needsNewInstance(Array(own), of: edge, isolated: { own }, pid: { $0 }) == besideProjectBrowser)
+        let main = Window(), extra = Window()
+        #expect(try Desktop.adoptAll([main, extra], plan: plan, active: b, group: restarted) === main)
+        #expect(restarted.isMember(main, of: a) && restarted.isMember(main, of: b))
+        #expect(!restarted.isMember(extra, of: a) && restarted.isMember(extra, of: b))
+
+        // The project's own window never left its project.
+        if besideProjectBrowser {
+            #expect(restarted.isPresent(ownWindow, in: c) && !restarted.isPresent(ownWindow, in: a))
+            #expect(restarted.owner(of: ownWindow) == nil)
+        }
     }
 
     // MARK: Policy
@@ -127,7 +182,11 @@ struct SaveOnLinkTests {
             #expect(!allowed(path))
         }
         #expect(LinkPolicy.allows("com.apple.TextEdit") && LinkPolicy.allows("com.microsoft.edgemac"))
-        for id in ["com.microsoft.edgemac.Beta", "com.Microsoft.EdgeMac.app.x", "plain", "test.a\" or anchor apple"] {
+        for id in ["com.microsoft.edgemac.Beta", "com.microsoft.edgemac.app.x"] {
+            #expect(LinkPolicy.allows(id))
+            _ = try ResumeSignature.distribution(id)
+        }
+        for id in ["plain", "test.a\" or anchor apple"] {
             #expect(!LinkPolicy.allows(id))
             #expect(throws: ResumeFailure.identity) { try ResumeSignature.distribution(id) }
         }

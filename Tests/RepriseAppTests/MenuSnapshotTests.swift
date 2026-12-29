@@ -47,7 +47,7 @@ struct MenuSnapshotTests {
         #expect(group.owner(of: pin) == other && group.isPinned(pin))
         #expect(items.map(\.id) == book.projects.map(\.id))
         #expect(items.allSatisfy { $0.display == display && !$0.snapshot })
-        #expect(items.map(\.apps) == [["Editor", "Fäst · Pin", "Editor"], ["Fäst · Pin", "Other"], ["Fäst · Pin"]])
+        #expect(items.map(\.apps) == [["Editor", "Editor", "Fäst · Pin"], ["Other", "Fäst · Pin"], ["Fäst · Pin"]])
         #expect(items.map(\.countLabel) == ["3 fönster", "2 fönster", "1 fönster"])
         #expect(rows.map(\.label) == ["Editor (1)", "Pin · Fäst på alla arbetsytor", "Editor (2)"])
         #expect(rows.map { ObjectIdentifier($0.handle) } == [first, pin, second].map(ObjectIdentifier.init))

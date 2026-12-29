@@ -26,13 +26,18 @@ private final class DialPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     var key: ((UInt16, NSEvent.ModifierFlags, Bool) -> Void)?
+    var scroll: ((_ backwards: Bool) -> Void)?
+    /// True if the press has been handled.
+    var press: ((_ location: CGPoint) -> Bool)?
     var outside: (() -> Void)?
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown {
             key?(event.keyCode, event.modifierFlags, event.isARepeat)
         } else if event.type == .scrollWheel, event.momentumPhase.isEmpty, (event.phase == .began || event.phase.isEmpty) {
-            if abs(event.scrollingDeltaY) > 0.1 { key?(event.scrollingDeltaY > 0 ? 126 : 125, [], false) }
+            if abs(event.scrollingDeltaY) > 0.1 { scroll?(event.scrollingDeltaY > 0) }
+        } else if event.type == .leftMouseDown, press?(event.locationInWindow) == true {
+            return
         } else {
             super.sendEvent(event)
         }
@@ -48,13 +53,14 @@ private final class DialPanel: NSPanel {
 final class DialController {
     private let ring = DialPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                  backing: .buffered, defer: false)
-    private let detail = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                 backing: .buffered, defer: false)
+    /// The ring's place in the panel, with y down. The panel also covers every fan.
+    private var frame = CGRect.zero
+    private var animates = false
+    /// Updates left until the shadow follows the fan. The content reaches the window after the change.
+    private var shadowUpdates = 0
     private var clock = ContinuousClock.now
     private var lastMouse = CGPoint.zero
     private var timer: Task<Void, Never>?
-    private var previewIndex: Int?
-    private var previewFrame: CGRect?
     private var items: [DialItem] = []
     private var active = UUID()
     private var state: Krans?
@@ -62,6 +68,7 @@ final class DialController {
     private var mode: DialMode = .switchProject
     private var blocked: Int?
     private var onSelect: ((UUID) -> Void)?
+    private var onWindow: ((UUID, DialWindow) -> Void)?
     private var onRecall: ((UUID) -> Void)?
     private var time: Duration { clock.duration(to: .now) }
     var visible: Bool { state != nil && ring.isVisible }
@@ -73,28 +80,27 @@ final class DialController {
 
     init(pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation }) {
         self.pointer = pointer
-        for panel in [detail, ring] {
-            panel.backgroundColor = .clear
-            panel.isOpaque = false
-            panel.hidesOnDeactivate = false
-            panel.isReleasedWhenClosed = false
-            panel.level = .popUpMenu
-            panel.hasShadow = true
-            panel.animationBehavior = .none
-            panel.isExcludedFromWindowsMenu = true
-            panel.collectionBehavior = [.canJoinAllSpaces, .transient, .fullScreenAuxiliary, .ignoresCycle]
-        }
-        detail.ignoresMouseEvents = true
+        ring.backgroundColor = .clear
+        ring.isOpaque = false
+        ring.hidesOnDeactivate = false
+        ring.isReleasedWhenClosed = false
+        ring.level = .popUpMenu
+        ring.hasShadow = true
+        ring.animationBehavior = .none
+        ring.isExcludedFromWindowsMenu = true
+        ring.collectionBehavior = [.canJoinAllSpaces, .transient, .fullScreenAuxiliary, .ignoresCycle]
         ring.title = "Reprise · Krans"
         ring.outside = { [weak self] in self?.cancel() }
         ring.key = { [weak self] code, modifiers, isRepeat in
             self?.key(code, modifiers: modifiers, isRepeat: isRepeat)
         }
+        ring.scroll = { [weak self] in self?.stepSector(backwards: $0) }
+        ring.press = { [weak self] in self?.press($0) == true }
     }
 
     func show(_ choices: [DialItem], active: UUID, held: Bool, screen: NSScreen,
               mode: DialMode = .switchProject, onRecall: ((UUID) -> Void)? = nil,
-              onSelect: @escaping (UUID) -> Void) {
+              onWindow: ((UUID, DialWindow) -> Void)? = nil, onSelect: @escaping (UUID) -> Void) {
         if visible {
             if !held { cancel() }
             return
@@ -106,13 +112,17 @@ final class DialController {
         let visible = screen.visibleFrame
         lastMouse = pointer()
         let point = held ? lastMouse : CGPoint(x: visible.midX, y: visible.midY)
-        let bounds = RingGeometry.placement(near: point, in: visible, diameter: 392, previewWidth: 248)
-        guard bounds.ring.width >= 300 else { NSSound.beep(); return }
-        previewFrame = bounds.preview
-        ring.setFrame(bounds.ring, display: false)
-        begin(choices, active: active, held: held, mode: mode, diameter: bounds.ring.width,
-              opening: local(lastMouse), delay: .milliseconds(source.project.options.previewDelay),
-              onRecall: onRecall, onSelect: onSelect)
+        guard let place = RingGeometry.placement(near: point, in: visible, diameter: 392,
+                                                 windows: choices.map(\.windows.count)) else {
+            NSSound.beep()
+            return
+        }
+        ring.setFrame(place.panel, display: false)
+        frame = CGRect(x: place.ring.minX - place.panel.minX, y: place.panel.maxY - place.ring.maxY,
+                       width: place.ring.width, height: place.ring.height)
+        animates = Self.animates
+        begin(choices, active: active, held: held, mode: mode, diameter: place.ring.width,
+              opening: local(lastMouse), onRecall: onRecall, onWindow: onWindow, onSelect: onSelect)
         refresh()
         ring.makeKeyAndOrderFront(nil)
         let hint = mode == .switchProject && !held && onRecall != nil && !isBusy()
@@ -127,9 +137,13 @@ final class DialController {
         }
     }
 
+    private static var animates: Bool {
+        !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && SystemWindowAnimationStore().read().animates
+    }
+
     private func begin(_ choices: [DialItem], active: UUID, held: Bool, mode: DialMode,
-                       diameter: CGFloat, opening: CGPoint, delay: Duration,
-                       onRecall: ((UUID) -> Void)?, onSelect: @escaping (UUID) -> Void) {
+                       diameter: CGFloat, opening: CGPoint, onRecall: ((UUID) -> Void)?,
+                       onWindow: ((UUID, DialWindow) -> Void)?, onSelect: @escaping (UUID) -> Void) {
         let ids = choices.map(\.id)
         clock = .now
         self.active = active
@@ -137,77 +151,122 @@ final class DialController {
         blocked = mode.blockedIndex(in: ids, active: active)
         self.items = choices
         self.onSelect = onSelect
+        self.onWindow = onWindow
         self.onRecall = onRecall
         self.held = held
         ring.title = "Reprise · Krans · " + mode.actionName
         state = Krans(ids: ids, active: active, diameter: diameter,
-                      opening: opening, delay: delay)
+                      opening: opening, windows: choices.map(\.windows.count),
+                      choosesWindows: mode == .switchProject && onWindow != nil)
     }
 
     #if DEBUG
     /// Drive the same selection and delivery state without showing panels or installing a timer.
     func prepareForTesting(_ choices: [DialItem], active: UUID, held: Bool, mode: DialMode,
-                           onRecall: ((UUID) -> Void)?, onSelect: @escaping (UUID) -> Void) {
+                           onRecall: ((UUID) -> Void)?, onWindow: ((UUID, DialWindow) -> Void)? = nil,
+                           onSelect: @escaping (UUID) -> Void) {
         cancel()
-        previewFrame = nil
+        frame = CGRect(x: 0, y: 0, width: 392, height: 392)
         begin(choices, active: active, held: held, mode: mode, diameter: 392, opening: .zero,
-              delay: .milliseconds(420), onRecall: onRecall, onSelect: onSelect)
+              onRecall: onRecall, onWindow: onWindow, onSelect: onSelect)
     }
+
+    var stateForTesting: Krans? { state }
+    /// The ring's upper left corner on the screen.
+    var originForTesting: CGPoint { CGPoint(x: ring.frame.minX + frame.minX, y: ring.frame.maxY - frame.minY) }
+    func tickForTesting() { tick() }
     #endif
 
     private func local(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: point.x - ring.frame.minX, y: ring.frame.maxY - point.y)
+        CGPoint(x: point.x - ring.frame.minX - frame.minX, y: ring.frame.maxY - point.y - frame.minY)
+    }
+
+    /// The ring's own buttons take presses inside it. Everything else is decided here, by the same rules as a
+    /// release, so that a press beside an icon still chooses it.
+    private func press(_ location: CGPoint) -> Bool {
+        press(at: CGPoint(x: location.x - frame.minX, y: ring.frame.height - location.y - frame.minY))
+    }
+
+    func press(at point: CGPoint) -> Bool {
+        guard let state, hypot(point.x - frame.width / 2, point.y - frame.height / 2) > RingGeometry.outerRadius(frame.width)
+        else { return false }
+        guard let open = state.open, let hit = state.fan(of: open).hit(point) else {
+            cancel()
+            return true
+        }
+        switch hit {
+        case .icon(let index) where state.choosesWindows: choose(open, window: index)
+        case .icon, .edge: choose(open)
+        }
+        return true
+    }
+
+    private func choose(_ index: Int, window: Int? = nil) {
+        let choice = state?.click(index, window: window, blocked: blocked)
+        guard state?.finished == true else { return }
+        finish(choice)
     }
 
     private func refresh() {
         guard let state else { return }
-        let view = KransView(items: items, active: active, state: state, mode: mode, select: { [weak self] i in
-            guard let self else { return }
-            let target = self.state?.click(i, blocked: self.blocked)
-            guard self.state?.finished == true else { return }
-            self.finish(target)
-        }, changePage: { [weak self] in
+        let krans = KransView(items: items, active: active, state: state, mode: mode,
+                              allowsRecall: recallTarget(at: state.candidate) != nil,
+                              select: { [weak self] in self?.choose($0) }, changePage: { [weak self] in
             self?.state?.nextPage()
             self?.refresh()
         }, cancel: { [weak self] in self?.cancel() })
-        if let host = ring.contentView as? NSHostingView<KransView> {
+        let view = DialView(ring: krans, frame: frame, animates: animates) { [weak self] index, window in
+            self?.choose(index, window: window)
+        }
+        if let host = ring.contentView as? NSHostingView<DialView> {
             host.rootView = view
         } else {
             let host = NSHostingView(rootView: view)
             host.sizingOptions = []
             ring.contentView = host
         }
-        updatePreview()
+        shadowUpdates = 3
     }
 
     private func tick() {
-        let p = pointer()
+        let before = highlight, p = pointer()
         if p != lastMouse {
-            let previous = state?.candidate
             lastMouse = p
             state?.point(local(p), at: time)
-            if previous != state?.candidate { refresh() }
         }
-        updatePreview()
+        _ = state?.settle(at: time)
+        if before != highlight {
+            refresh()
+        } else if shadowUpdates > 0 {
+            shadowUpdates -= 1
+            ring.invalidateShadow()
+        }
         if held && time > .seconds(20) { cancel() }
     }
 
-    private func updatePreview() {
-        let next = state?.preview(at: time, blocked: blocked)
-        guard previewIndex != next else { return }
-        previewIndex = next
-        guard let next, let previewFrame else { detail.orderOut(nil); return }
-        detail.contentView = NSHostingView(rootView: KompassView(item: items[next], mode: mode,
-                                                                 allowsRecall: recallTarget(at: next) != nil))
-        detail.setFrame(previewFrame, display: true)
-        detail.orderFrontRegardless()
-    }
+    private var highlight: [Int?] { [state?.candidate, state?.window, state?.open] }
 
     func release() {
         guard held, state != nil else { return }
         tick()
-        let id = state?.confirm(blocked: blocked)
-        finish(id)
+        finish(state?.confirm(blocked: blocked))
+    }
+
+    private func stepSector(backwards: Bool) {
+        state?.step(backwards: backwards, blocked: blocked)
+        refresh()
+        announceHighlight()
+    }
+
+    private func announceHighlight() {
+        guard let state, let index = state.candidate else { return }
+        let item = items[index]
+        if let window = state.window {
+            announce(item.windows[window].announcement(window, of: item.windows.count))
+        } else {
+            announce(mode.announcement(name: item.project.name, isActive: item.id == active,
+                                       countLabel: item.countLabel))
+        }
     }
 
     func key(_ code: UInt16, modifiers: NSEvent.ModifierFlags = [], isRepeat: Bool = false) {
@@ -215,16 +274,20 @@ final class DialController {
         switch code {
         case 53: cancel()
         case 36, 76, 49:
-            let id = state?.confirm(blocked: blocked)
-            finish(id)
-        case 123...126:
-            state?.step(backwards: code == 123 || code == 126, at: time, blocked: blocked)
-            refresh()
-            if let i = state?.candidate {
-                let item = items[i]
-                announce(mode.announcement(name: item.project.name, isActive: item.id == active,
-                                           countLabel: item.countLabel))
+            finish(state?.confirm(blocked: blocked))
+        case 123, 124:
+            if state?.stepWindow(backwards: code == 123) == true {
+                refresh()
+                announceHighlight()
+            } else {
+                stepSector(backwards: code == 123)
             }
+        case 125, 126:
+            let before = highlight
+            if code == 126 { state?.enterFan() } else { state?.leaveFan() }
+            guard before != highlight else { return }
+            refresh()
+            announceHighlight()
         case DialReviewKey.keyCode:
             guard DialReviewKey.isTrigger(code: code, modifiers: modifiers, isRepeat: isRepeat) else { return }
             recall()
@@ -258,10 +321,11 @@ final class DialController {
         finish(nil)
     }
 
-    private func finish(_ id: UUID?) {
+    private func finish(_ choice: Krans.Choice?) {
         guard state != nil else { return }
-        let action = onSelect
-        let destination = id.flatMap { mode.allows($0, active: active) ? $0 : nil }
+        let action = onSelect, windowAction = onWindow
+        let choice = choice.flatMap { mode.allows($0.id, active: active) ? $0 : nil }
+        let window = choice?.window.flatMap { index in items.first { $0.id == choice?.id }?.windows[index] }
         state = nil
         held = false
         mode = .switchProject
@@ -270,13 +334,12 @@ final class DialController {
         timer = nil
         onSelect = nil
         onRecall = nil
-        previewIndex = nil
-        previewFrame = nil
+        onWindow = nil
+        shadowUpdates = 0
         ring.orderOut(nil)
-        detail.orderOut(nil)
         ring.contentView = nil
-        detail.contentView = nil
         items = []
-        if let destination { action?(destination) }
+        guard let choice else { return }
+        if let window { windowAction?(choice.id, window) } else { action?(choice.id) }
     }
 }

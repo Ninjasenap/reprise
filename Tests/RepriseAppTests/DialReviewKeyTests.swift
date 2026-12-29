@@ -37,7 +37,7 @@ struct DialReviewKeyTests {
             hasRecall: Bool = true
         ) throws {
             let book = try ProjectBook(names: names)
-            let items = book.projects.map { DialItem(project: $0, apps: []) }
+            let items = book.projects.map { DialItem(project: $0) }
             ids = book.projects.map(\.id)
 
             let log = self.log

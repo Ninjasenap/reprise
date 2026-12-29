@@ -103,7 +103,6 @@ struct ConfigurationReviewTests {
         try options.setTemplate(ZoneTemplate(name: "Old display", widths: [45, 55], rows: 2),
                                 display: display.uuidString)
         options.highContrast = true
-        options.previewDelay = 640
         options.resources = try ProjectResources(
             tabs: ["https://example.test/\(marker)-a", "https://example.test/\(marker)-b"],
             chat: "https://chatgpt.com/c/\(UUID().uuidString)",
@@ -153,7 +152,7 @@ struct ConfigurationReviewTests {
         let plan = try review(#"""
         {"op":"zones","id":"\#(id)","display":"\#(display)","name":"New display","widths":"25,75","rows":"1"},
         {"op":"clearZones","id":"\#(id)"},
-        {"op":"preferences","id":"\#(id)","learning":"false","highContrast":"false","previewDelay":"900"},
+        {"op":"preferences","id":"\#(id)","learning":"false","highContrast":"false"},
         {"op":"resources","id":"\#(id)","tabs":"https://example.test/new"}
         """#, in: book)
         let new = plan.after.projects[0].options
@@ -161,7 +160,7 @@ struct ConfigurationReviewTests {
         #expect(new.resources.tabs == ["https://example.test/new"])
         let summary = ConfigurationReview.summary(plan)
         let expected = old.resources.tabs + new.resources.tabs
-            + [display.uuidString, "Old custom", "Old display", "New display", "640 ms", "900 ms"]
+            + [display.uuidString, "Old custom", "Old display", "New display"]
         for value in expected { #expect(summary.contains(value), "Missing \(value)") }
         #expect(summary.contains("Inlärningshistoriken raderas. Ångra kan inte återställa den."))
         #expect(summary.contains("Hela listan ersätts"))
@@ -224,7 +223,7 @@ struct ConfigurationReviewTests {
         #expect(undo.contains("Återställ arbetsyta"))
         #expect(undo.contains("återskapar inte raderad inlärningshistorik"))
         #expect(!undo.contains("1 observation"))
-        for value in privateValues(old) + ["\"B\"", "Old custom", "Old display", "640 ms"] {
+        for value in privateValues(old) + ["\"B\"", "Old custom", "Old display"] {
             #expect(removal.contains(value), "Removal is missing \(value)")
             #expect(undo.contains(value), "Undo is missing \(value)")
         }

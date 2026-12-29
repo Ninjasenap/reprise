@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let automaticLinks = AutomaticLinkService()
     let minimizedLinks = MinimizedLinkService()
     let assistant = AssistantControl()
+    /// The app that the user chose in the dial while it was closed.
+    var awaitedApp: AwaitedApp?
     /// Windows to put away once the start has settled.
     var leftovers: Leftovers?
     var menuGeneration: UInt64 = 0
@@ -81,7 +83,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // A saved link is confirmed only after a signature check, when the command itself has returned.
         desktop.linkNotice = { [weak self] in self?.inform($0) }
-        desktop.profileChoices = { [weak self] in (try? self?.profileController.load())?.links.mapValues(\.profile) }
         LinkedCopies.isolated = { [weak self] in
             guard let desktop = self?.desktop else { return [] }
             return desktop.browser.dedicatedProcesses(projects: desktop.book.projects.map(\.id))
@@ -89,8 +90,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startAutomaticLinks()
         startMinimizedLinks()
         startAssistantControl()
-        // Records which Edge processes were already running.
-        _ = profileController
         editMenu()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = MenuBarMark.make()
@@ -297,7 +296,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // The dial lists links, not a live audit of every app. Both review and
         // switching refresh the catalogue of windows before acting.
-        let items = desktop.items(display: display.repriseKey, refresh: false)
+        let items = desktop.dialItems(desktop.items(display: display.repriseKey, refresh: false))
         let active = desktop.active.id
         dial.isBusy = { [weak self] in
             guard let self else { return true }
@@ -308,9 +307,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                       onSelect: reviewFromDial(on: display))
         } else {
             let alternative = held || opening ? nil : reviewFromDial(on: display)
-            dial.show(items, active: active, held: held, screen: display, onRecall: alternative) { [weak self] id in
+            dial.show(items, active: active, held: held, screen: display, onRecall: alternative,
+                      onWindow: { [weak self] id, window in
+                self?.perform { try self?.choose(window, in: id) }
+            }, onSelect: { [weak self] id in
                 self?.perform { try self?.switchTo(id) }
-            }
+            })
         }
     }
 
@@ -353,10 +355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             inform("Arbetsytan byttes. Ett fönster kunde inte döljas eller visas.")
         }
         else if announce { inform("Tillbaka till " + desktop.active.name) }
-        if resume, changed {
-            if !opensLinkedBrowser(in: desktop.active.id) { reopenProfileIfNeeded() }
-            resumeAppsIfNeeded()
-        }
+        if resume, changed { resumeAppsIfNeeded() }
         guard resume else {
             blockRestore(service: service)
             return

@@ -136,15 +136,6 @@ extension AppDelegate {
         }
         contrast.state = highContrast ? .on : .off
 
-        let delays = submenu("Fördröjning före förhandsvisning", in: layout)
-        let delayNames = [250: "Kort", 420: "Normal", 700: "Lång", 1000: "Extra lång"]
-        for delay in Set(Array(delayNames.keys) + [options.previewDelay]).sorted() {
-            let row = add("\(delayNames[delay] ?? "Egen") · \(delay) ms", to: delays) { owner in
-                try owner.desktop.configure(id) { $0.previewDelay = delay }
-            }
-            row.state = delay == options.previewDelay ? .on : .off
-        }
-
         let place = submenu("Placera aktivt fönster", in: menu)
         let picker = add("Välj zon…" + guide.suffix(14), to: place) { owner in
             guard let target, target.template == current else { throw Desktop.Problem.changed }

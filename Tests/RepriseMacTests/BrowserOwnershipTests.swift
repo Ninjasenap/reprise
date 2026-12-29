@@ -28,122 +28,72 @@ struct BrowserOwnershipTests {
         return profile
     }
 
-    @Test func allowsUnrelatedAndUnlockedProfiles() throws {
-        try fixture { root in
-            let projects = [UUID(), UUID(), UUID()]
-            try profile(root, projects[0], lock: "host-4243")
-            try profile(root, projects[1], lock: "my-host.local-2147483647")
-            try profile(root, projects[2])
-            #expect(!Profile.mayBeDedicated(pid: pid, projects: projects, root: root))
-        }
-    }
-
-    @Test func rejectsLockInAnyProjectWithoutMark() throws {
-        try fixture { root in
-            let owner = UUID(), other = UUID()
-            let owned = try profile(root, owner, lock: "host-4242")
-            try profile(root, other, lock: "host-4243")
-            #expect(fgetxattr(owned.fd, "app.reprise.edge-launch.v1", nil, 0, 0, 0) == -1)
-            #expect(Profile.mayBeDedicated(pid: pid, projects: [owner, other], root: root))
-            #expect(Profile.mayBeDedicated(pid: pid, projects: [other, owner], root: root))
-            #expect(!Profile.mayBeDedicated(pid: pid, projects: [other], root: root))
-        }
+    /// The process started long ago, so every lock made here is newer.
+    private func holders(_ projects: [UUID], _ root: URL, launched: Date? = .distantPast) -> [pid_t: UUID] {
+        Profile.holders(projects: projects, root: root) { _ in launched }
     }
 
     /// A project browser that is still running after Reprise has restarted, next to the ordinary Edge.
-    @Test func findsProjectBrowsersFromBeforeARestart() throws {
+    @Test func findsTheProjectOfEveryRunningProjectBrowser() throws {
         try fixture { root in
-            let running = UUID(), closed = UUID(), damaged = UUID(), missing = UUID()
-            try profile(root, running, lock: "host-4242")
+            let first = UUID(), second = UUID(), closed = UUID(), damaged = UUID(), missing = UUID()
+            let owned = try profile(root, first, lock: "host-4242")
+            try profile(root, second, lock: "my-host.local-2147483647")
             try profile(root, closed)
             try profile(root, damaged, lock: "host-0")
-            #expect(Profile.dedicated(projects: [damaged, missing, closed, running], root: root) == [4242])
-            #expect(Profile.dedicated(projects: [damaged, missing, closed], root: root).isEmpty)
+            #expect(fgetxattr(owned.fd, "app.reprise.edge-launch.v1", nil, 0, 0, 0) == -1)
+            #expect(holders([damaged, missing, closed, first, second], root) == [4242: first, .max: second])
+            #expect(holders([damaged, missing, closed], root).isEmpty)
         }
     }
 
     @Test func skipsMissingProfilesWithoutCreatingThem() throws {
         try fixture { root in
             let projects = (0..<ProjectBook.maximumProjects).map { _ in UUID() }
-            #expect(!Profile.mayBeDedicated(pid: pid, projects: projects, root: root))
-            #expect(try files.contentsOfDirectory(atPath: root.path).isEmpty)
-
-            let owner = UUID()
-            try profile(root, owner, lock: "host-4242")
-            #expect(Profile.mayBeDedicated(pid: pid, projects: [UUID(), owner], root: root))
+            #expect(holders(projects, root).isEmpty)
+            let created = try files.contentsOfDirectory(atPath: root.path)
+            #expect(created.isEmpty)
         }
     }
 
-    @Test func rejectsInvalidInput() throws {
+    /// Edge leaves its lock behind if it crashes, and macOS can give the number to another process.
+    @Test func aLockOlderThanItsProcessSaysNothing() throws {
         try fixture { root in
             let project = UUID()
-            let excess = (0...ProjectBook.maximumProjects).map { _ in UUID() }
-            #expect(Profile.mayBeDedicated(pid: 0, projects: [project], root: root))
-            #expect(Profile.mayBeDedicated(pid: -1, projects: [project], root: root))
-            #expect(Profile.mayBeDedicated(pid: pid, projects: [], root: root))
-            #expect(Profile.mayBeDedicated(pid: pid, projects: [project, project], root: root))
-            #expect(Profile.mayBeDedicated(pid: pid, projects: excess, root: root))
-            let remote = try #require(URL(string: "https://example.invalid/profile"))
-            #expect(Profile.mayBeDedicated(pid: pid, projects: [project], root: remote))
+            try profile(root, project, lock: "host-4242")
+            #expect(holders([project], root, launched: Date()) == [4242: project])
+            #expect(holders([project], root, launched: Date().addingTimeInterval(60)).isEmpty)
+            #expect(holders([project], root, launched: nil).isEmpty)
         }
     }
 
-    @Test func rejectsRepeatedOwnerAcrossProfiles() throws {
-        try fixture { root in
-            let projects = [UUID(), UUID()]
-            for project in projects { try profile(root, project, lock: "host-4243") }
-            #expect(Profile.mayBeDedicated(pid: pid, projects: projects, root: root))
-        }
-    }
-
+    /// The ordinary Edge must not be refused because of a lock that cannot be read.
     @Test(arguments: [
-        "host", "host-", "-4243", "host-0", "host-04243", "host-+4243", "host--4243",
-        "host-2147483648", "host-99999999999", "host-4243 ", "/tmp/host-4243", " host-4243", "h\u{F6}st-4243",
+        "host", "host-", "-4242", "host-0", "host-04242", "host-+4242", "host--4242",
+        "host-2147483648", "host-99999999999", "host-4242 ", "/tmp/host-4242", " host-4242", "h\u{F6}st-4242",
     ])
-    func rejectsMalformedLock(target: String) throws {
+    func aMalformedLockSaysNothing(target: String) throws {
         try fixture { root in
             let project = UUID()
             try profile(root, project, lock: target)
-            #expect(Profile.mayBeDedicated(pid: pid, projects: [project], root: root))
+            #expect(holders([project], root).isEmpty)
         }
     }
 
-    @Test func rejectsRegularFileLock() throws {
+    @Test func aDoubtfulLockOrProfileSaysNothing() throws {
         try fixture { root in
-            let project = UUID()
-            let profile = try profile(root, project)
-            let file = openat(profile.fd, "SingletonLock", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+            let regular = UUID(), hard = UUID(), open = UUID(), linked = UUID()
+            let plain = try profile(root, regular)
+            let file = openat(plain.fd, "SingletonLock", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
             try #require(file >= 0)
             close(file)
-            #expect(Profile.mayBeDedicated(pid: pid, projects: [project], root: root))
-        }
-    }
-
-    @Test func rejectsHardLinkedLock() throws {
-        try fixture { root in
-            let project = UUID()
-            let profile = try profile(root, project, lock: "host-4243")
-            try #require(linkat(profile.fd, "SingletonLock", profile.fd, "Other", 0) == 0)
-            #expect(Profile.mayBeDedicated(pid: pid, projects: [project], root: root))
-        }
-    }
-
-    @Test func rejectsWrongProfileMode() throws {
-        try fixture { root in
-            let project = UUID()
-            let profile = try profile(root, project, lock: "host-4243")
-            try #require(fchmod(profile.fd, 0o755) == 0)
-            #expect(Profile.mayBeDedicated(pid: pid, projects: [project], root: root))
-        }
-    }
-
-    @Test func rejectsLinkedProfile() throws {
-        try fixture { root in
-            let real = UUID(), linked = UUID()
-            let profile = try profile(root, real)
-            let path = profile.url.deletingLastPathComponent().appendingPathComponent(linked.uuidString).path
-            try #require(symlink(real.uuidString, path) == 0)
-            #expect(Profile.mayBeDedicated(pid: pid, projects: [linked], root: root))
+            let doubled = try profile(root, hard, lock: "host-4242")
+            try #require(linkat(doubled.fd, "SingletonLock", doubled.fd, "Other", 0) == 0)
+            let readable = try profile(root, open, lock: "host-4242")
+            try #require(fchmod(readable.fd, 0o755) == 0)
+            let path = readable.url.deletingLastPathComponent().appendingPathComponent(linked.uuidString).path
+            try #require(symlink(hard.uuidString, path) == 0)
+            #expect(holders([regular, hard, open, linked], root).isEmpty)
         }
     }
 

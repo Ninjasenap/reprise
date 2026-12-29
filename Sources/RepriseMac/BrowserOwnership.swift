@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import RepriseCore
@@ -12,38 +13,19 @@ extension ProjectBrowser.Profile {
         let times: [timespec]
     }
 
-    /// False only when every catalogue profile is absent, unlocked or strictly owned by another PID.
-    /// Any doubt returns true. Needs no launch mark, so it also holds after a restart.
-    static func mayBeDedicated(pid: pid_t, projects: [UUID], root: URL) -> Bool {
-        guard pid > 0, root.isFileURL, (root.host ?? "").isEmpty, root.path.hasPrefix("/"),
-              !projects.isEmpty, projects.count <= ProjectBook.maximumProjects,
-              Set(projects).count == projects.count
-        else { return true }
-
-        var owners = Set<pid_t>()
+    /// Processes that certainly hold a project's profile, also those from before a restart of Reprise. A lock that
+    /// cannot be read says nothing. One older than its process was left by an earlier process with the same number.
+    static func holders(projects: [UUID], root: URL, launched: (pid_t) -> Date? = {
+        NSRunningApplication(processIdentifier: $0)?.launchDate
+    }) -> [pid_t: UUID] {
+        var found: [pid_t: UUID] = [:]
         for project in projects {
-            let profile: Self
-            do {
-                profile = try Self(root: root, project: project, create: false)
-            } catch ProjectBrowser.Failure.absent {
-                continue
-            } catch {
-                return true
-            }
-            do {
-                guard let lock = try profile.readLock() else { continue }
-                guard lock.pid != pid, owners.insert(lock.pid).inserted else { return true }
-            } catch {
-                return true
-            }
+            guard let lock = try? Self(root: root, project: project, create: false).readLock(),
+                  let started = launched(lock.pid), let created = lock.times.first,
+                  Double(created.tv_sec) + 1 >= started.timeIntervalSince1970 else { continue }
+            found[lock.pid] = project
         }
-        return false
-    }
-
-    /// Processes that certainly hold a project's profile, also those from before a restart. A doubtful profile adds
-    /// nothing, so its process still counts as an ordinary Edge and prevents a second one from opening.
-    static func dedicated(projects: [UUID], root: URL) -> Set<pid_t> {
-        Set(projects.compactMap { try? Self(root: root, project: $0, create: false).readLock()?.pid })
+        return found
     }
 
     /// Returns nil only when the lock is absent at the first look. All other doubt throws `uncertain`.

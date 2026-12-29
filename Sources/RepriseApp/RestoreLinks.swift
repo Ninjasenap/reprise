@@ -46,23 +46,13 @@ enum RestoreRules {
         let workspaces = sole ? saved.workspaces.union([active]) : [active]
         return Plan(workspaces: workspaces, zones: saved.zones.filter { workspaces.contains($0.key) })
     }
-
-    /// Reprise cannot see which profile an Edge window uses. One window therefore stands only for workspaces with
-    /// the same choice of profile as `home`, where no choice counts as one. Without a `home`, every saved workspace
-    /// must have the same choice, otherwise the result is nil. `choices` is nil if they could not be read.
-    static func browser(_ plan: Plan, home: UUID?, choices: [UUID: UUID]?) -> Plan? {
-        guard let home else {
-            guard let choices, Set(plan.workspaces.map { choices[$0] }).count == 1 else { return nil }
-            return plan
-        }
-        return plan.removing(plan.workspaces.filter { $0 != home && (choices == nil || choices?[$0] != choices?[home]) })
-    }
 }
 
 /// Running copies of a linked app. The projects' own Edge windows are separate processes with the same identifier,
 /// and never count as the ordinary Edge.
 @MainActor
 enum LinkedCopies {
+    private static let browser = "com.microsoft.edgemac"
     static var isolated: @MainActor () -> Set<pid_t> = { [] }
 
     static func running(_ bundleID: String) -> [NSRunningApplication] {
@@ -73,9 +63,21 @@ enum LinkedCopies {
     /// Looks for project browsers only when Edge itself is concerned and running.
     static func ordinary<App>(_ all: [App], of bundleID: String, isolated: () -> Set<pid_t>,
                               pid: (App) -> pid_t) -> [App] {
-        guard LinkPolicy.isBrowser(bundleID), !all.isEmpty else { return all }
+        guard bundleID.lowercased() == browser, !all.isEmpty else { return all }
         let isolated = isolated()
         return all.filter { !isolated.contains(pid($0)) }
+    }
+
+    /// True if only the projects' own Edge is running. LaunchServices would otherwise hand a request to open the
+    /// ordinary Edge to that process.
+    static func needsNewInstance(_ bundleID: String) -> Bool {
+        needsNewInstance(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID), of: bundleID,
+                         isolated: isolated, pid: \.processIdentifier)
+    }
+
+    static func needsNewInstance<App>(_ all: [App], of bundleID: String, isolated: () -> Set<pid_t>,
+                                      pid: (App) -> pid_t) -> Bool {
+        !all.isEmpty && ordinary(all, of: bundleID, isolated: isolated, pid: pid).isEmpty
     }
 }
 
@@ -260,7 +262,6 @@ extension AppDelegate {
         }
     }
 
-    /// A switch may also open an Edge window. Wait for it within the usual limit.
     private func waitUntilIdle(_ current: @MainActor () -> Bool) async -> Bool {
         for _ in 0..<ResumeBinding.attempts {
             guard current(), ManagedWindow.trusted else { return false }
@@ -293,10 +294,9 @@ extension AppDelegate {
     private func restore(_ rule: DurableLink, process: NSRunningApplication, service: RestoreService,
                          current: @escaping @MainActor () -> Bool, result: inout RestoreResult) async {
         let id = rule.app.bundleID
-        let saved = RestoreRules.plan(rule, known: Set(desktop.book.projects.map(\.id)))
+        let plan = RestoreRules.plan(rule, known: Set(desktop.book.projects.map(\.id)))
             .removing(Set(desktop.book.projects.map(\.id).filter { desktop.wasRemoved(id, from: $0) }))
-        // With different profiles chosen, only the user can say where an Edge window belongs.
-        guard !saved.workspaces.isEmpty, let plan = desktop.compatible(saved, for: id, home: nil) else { return }
+        guard !plan.workspaces.isEmpty else { return }
         // Live windows keep their own workspaces. The saved link is the union of them.
         if desktop.linkedWindow(in: process) != nil {
             service.settle(rule, process)
@@ -358,9 +358,8 @@ extension AppDelegate {
         fönster kopplas, flyttas eller placeras i en zon. Det gäller signerade appar i mapparna för program, också \
         Apples. Fästa fönster sparas inte.
 
-        Edge sparas på samma sätt, men Reprise kan inte se vilken profil ett fönster har. Edge öppnas med den profil du \
-        har valt för arbetsytan under Befintlig Edge-profil, annars med den som Edge själv väljer. Ett Edge-fönster \
-        kopplas bara till flera arbetsytor av sig självt om de har samma val av profil.
+        Edge fungerar som andra appar. Reprise skiljer inte på profiler, och när Edge öppnas väljer Edge själv profil. \
+        Projektets eget Edge-fönster är separat och sparas inte här.
 
         Flyttar du ett fönster fritt finns zonen kvar och används nästa gång du kommer till arbetsytan. Ändrar du måtten \
         i en layout följer zonen med. Ändrar du antalet zoner i någon kolumn behöver du välja zon igen.

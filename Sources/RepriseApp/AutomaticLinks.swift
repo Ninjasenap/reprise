@@ -154,11 +154,14 @@ extension AppDelegate {
     func startAutomaticLinks() {
         desktop.linksAutomatically = automaticLinks.enabled
         automaticLinks.gate.mark(.current())
-        automaticLinks.watch = FocusWatch { [weak self] in
+        automaticLinks.watch = FocusWatch(minimized: { [weak self] in
+            // macOS now brings another window forward, which nobody has chosen. Unlinked windows are only seen here.
+            self?.automaticLinks.pause()
+        }, changed: { [weak self] in
             guard let self else { return }
             if let pid = automaticLinks.watch?.pid { leftovers?.focusChanged(in: pid) }
             focusChanged(activated: false)
-        }
+        })
         followFrontmost()
     }
 

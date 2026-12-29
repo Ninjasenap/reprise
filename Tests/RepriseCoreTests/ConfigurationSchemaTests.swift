@@ -26,7 +26,7 @@ struct ConfigurationSchemaTests {
         let settings = try #require(root["settings"] as? [[String: Any]])
         #expect(Set(settings.compactMap { $0["key"] as? String }) == [
             "project.name", "project.layout", "project.zones.name", "project.widths", "project.rows",
-            "project.display", "project.learning", "project.highContrast", "project.previewDelay",
+            "project.display", "project.learning", "project.highContrast",
             "project.dragModifier", "project.tabs", "project.chat"
         ])
         let operations = try #require(root["operations"] as? [[String: Any]])
@@ -94,7 +94,6 @@ struct ConfigurationSchemaTests {
         let entries = Dictionary(uniqueKeysWithValues: Schema.settings.map { ($0.key, $0) })
         #expect(entries["project.learning"]?.defaultValue == String(defaults.learning))
         #expect(entries["project.learning"]?.allowedValues == ["false"])
-        #expect(entries["project.previewDelay"]?.defaultValue == String(defaults.previewDelay))
         #expect(entries["project.highContrast"]?.defaultValue == String(defaults.highContrast))
         #expect(entries["project.highContrast"]?.allowedValues == ["true", "false"])
         let drag = try #require(entries["project.dragModifier"])
@@ -132,7 +131,7 @@ struct ConfigurationSchemaTests {
         ]
         let optionalFields = [
             "create": ["layout"], "zones": ["display"], "clearZones": ["display"],
-            "preferences": ["learning", "highContrast", "previewDelay", "dragModifier"], "resources": ["chat"]
+            "preferences": ["learning", "highContrast", "dragModifier"], "resources": ["chat"]
         ]
         #expect(Schema.operations.map(\.op) == samples.compactMap { $0["op"] })
         for (operation, change) in zip(Schema.operations, samples) {

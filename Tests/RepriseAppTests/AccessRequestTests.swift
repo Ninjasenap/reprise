@@ -63,29 +63,5 @@ struct AccessRequestTests {
     @Test func settingsLinksNameTheExactPages() {
         let base = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?"
         #expect(PrivacySettings.control.url?.absoluteString == base + "Privacy_Accessibility")
-        #expect(PrivacySettings.files.url?.absoluteString == base + "Privacy_FilesAndFolders")
-    }
-
-    // MARK: Edge folder
-
-    @Test func edgeFolderIsExplainedOnceAndRemembered() throws {
-        let name = "test.reprise." + UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        let first = EdgeFolderAccess(defaults: defaults)
-        #expect(first.needsExplanation && EdgeFolderAccess(defaults: defaults).needsExplanation)
-        first.explained()
-        #expect(!first.needsExplanation && !EdgeFolderAccess(defaults: defaults).needsExplanation)
-        #expect(first.shouldNotice() && !first.shouldNotice())
-    }
-
-    @Test func onlyADenialCountsAsBlockedUntilAnAccessSucceeds() {
-        let access = EdgeFolderAccess()
-        #expect(!access.record(ProfileLauncher.Failure.directory) && !access.blocked)
-        #expect(access.record(ProfileLauncher.Failure.blocked) && access.blocked)
-        #expect(!access.record(ProfilePicker.Failure.missing) && access.blocked)
-        access.record(nil)
-        #expect(!access.blocked)
-        #expect(access.record(ProfilePicker.Failure.blocked) && access.blocked)
     }
 }

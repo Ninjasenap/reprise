@@ -101,9 +101,7 @@ extension Desktop {
         guard let app = entry.application else { return cycleIncludes(window) }
         guard WorkspaceCycle.eligible(app), window.belongs(to: app), cycleAllows(app),
               !cycleLink(of: window).linked else { return false }
-        // An unlinked Edge window may belong to another workspace's profile.
-        return !browser.needsProfileCheck(window)
-            || browser.permitsOrdinaryBinding(window, projects: book.projects.map(\.id))
+        return leftoverProject(of: window) == nil
     }
 
     /// Focuses the exact listed window, never a replacement. Returns whether focus was confirmed.
