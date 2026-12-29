@@ -21,6 +21,9 @@ struct MinimizeGate {
         generation &+= 1
     }
 
+    /// The press behind the latest mark has been counted by now. Does not extend the quiet time.
+    mutating func settle(_ input: InputCount) { baseline = input.presses }
+
     func accepts(_ input: InputCount, now: ContinuousClock.Instant = .now) -> Bool {
         input.presses != baseline && input.secondsSince <= Self.recent && (until.map { now >= $0 } ?? true)
     }

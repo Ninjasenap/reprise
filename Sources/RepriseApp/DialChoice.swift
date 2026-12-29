@@ -5,13 +5,25 @@ import RepriseMac
 /// A closed app chosen in the dial. Its window comes forward once it is linked, unless the user has done anything
 /// else since.
 struct AwaitedApp: Equatable {
+    /// macOS counts a press up to 430 ms late, so the one that made the choice may not be counted yet.
+    static let settling = Duration.milliseconds(500)
+
+    let id = UUID()
     let bundleID: String
     let visit: UUID
-    /// Clicks and key presses, also in the app itself.
-    let presses: UInt32
+    /// Clicks and key presses, also in the app itself. Nil until the choice's own press must have been counted.
+    private(set) var presses: UInt32?
+
+    init(bundleID: String, visit: UUID) {
+        self.bundleID = bundleID
+        self.visit = visit
+    }
+
+    mutating func settle(_ presses: UInt32) { if self.presses == nil { self.presses = presses } }
 
     func isStillWanted(_ bundleID: String, visit: UUID, presses: UInt32) -> Bool {
-        self.bundleID.lowercased() == bundleID.lowercased() && self.visit == visit && self.presses == presses
+        self.bundleID.lowercased() == bundleID.lowercased() && self.visit == visit
+            && (self.presses.map { $0 == presses } ?? true)
     }
 }
 
@@ -31,6 +43,7 @@ extension AppDelegate {
     /// another window instead.
     func choose(_ window: DialWindow, in workspace: UUID) throws {
         let switching = desktop.active.id != workspace
+        awaitedApp = nil
         guard let handle = window.handle as? ManagedWindow else {
             guard let id = window.bundleID else { throw Desktop.Problem.noWindow }
             if switching { try switchTo(workspace) }
@@ -45,10 +58,29 @@ extension AppDelegate {
         if !shown { inform(Self.windowGone(window.name, switched: switching)) }
         // The activation arrives afterwards and is no choice of its own.
         quietFocus()
+        settleChoice()
+    }
+
+    /// Counts the click or key press that made the choice as part of it, once macOS has counted it. Until then no
+    /// focus change is read as the user's.
+    @discardableResult
+    func settleChoice(after delay: Duration = AwaitedApp.settling,
+                      input: @escaping @MainActor () -> InputCount = { .current() }) -> Task<Void, Never> {
+        automaticLinks.gate.switched()
+        let choice = awaitedApp?.id
+        return Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self else { return }
+            let counted = input()
+            automaticLinks.gate.settle(counted)
+            minimizedLinks.gate.settle(counted)
+            if awaitedApp?.id == choice { awaitedApp?.settle(counted.presses) }
+        }
     }
 
     private func open(_ bundleID: String, named name: String, service: ResumeService = .shared) {
-        awaitedApp = AwaitedApp(bundleID: bundleID, visit: desktop.visit, presses: InputCount.current().presses)
+        awaitedApp = AwaitedApp(bundleID: bundleID, visit: desktop.visit)
+        settleChoice()
         // The switch may already have asked for it, together with the workspace's other apps.
         guard !service.isOpening(bundleID) else { return }
         guard LinkedCopies.running(bundleID).isEmpty else {
