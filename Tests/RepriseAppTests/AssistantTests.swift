@@ -48,17 +48,19 @@ struct AssistantTests {
         automatic.setEnabled(true)
         minimized.setEnabled(true)
         let typing = InputCount(presses: InputCount.current().presses &+ 1_000, secondsSince: 0)
-        let now = ContinuousClock.now
-        #expect(automatic.gate.accepts(pid: 1, activated: true, launching: false, input: typing, now: now))
-        #expect(minimized.gate.accepts(typing, now: now))
+        func links(_ pid: pid_t, activated: Bool = true, now: ContinuousClock.Instant = .now) -> Bool {
+            automatic.gate.accepts(pid: pid, activated: activated, launching: false, input: typing, now: now)
+        }
+        #expect(links(1))
+        #expect(minimized.gate.accepts(typing))
         AssistantControl.quiet(automatic: automatic, minimized: minimized)
         // A window came forward and another was minimized as a result of the change.
-        #expect(!automatic.gate.accepts(pid: 2, activated: true, launching: false, input: typing))
-        #expect(!automatic.gate.accepts(pid: 2, activated: false, launching: false, input: typing))
+        #expect(!links(2))
+        #expect(!links(2, activated: false))
         #expect(!minimized.gate.accepts(typing))
         // The user's own choice afterwards counts again.
         let later = ContinuousClock.now + .seconds(3)
-        #expect(automatic.gate.accepts(pid: 3, activated: true, launching: false, input: typing, now: later))
+        #expect(links(3, now: later))
         #expect(minimized.gate.accepts(typing, now: later))
     }
 
