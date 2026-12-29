@@ -115,7 +115,7 @@ If the app shows several windows, nothing is linked and one notice asks the user
 
 Quitting Reprise shows every window that it had hidden. If it starts again within five minutes, for example after an update, it puts the same windows away again. This happens once, when nothing else is in progress.
 
-The windows are put away as soon as Reprise has started and has access, before the saved links are restored. Windows of an app that is linked to the active workspace wait until its link has been restored, so they are not hidden and then shown again. Links of windows that have been put away are restored without showing them.
+The windows are put away as soon as Reprise has started and has access, before the saved links are restored. Windows of an app that is linked to the active workspace wait until its link has been restored, so they are not hidden and then shown again. Such apps are restored first, and an app with several windows does not wait, since its link is not restored by itself. Links of windows that have been put away are restored without showing them.
 
 The list comes from a small note, `hidden-windows.json`, that Reprise writes when it quits and deletes as soon as it starts. The note is used only if the active workspace is still the one from the start and **Koppla fönster automatiskt** is on. These windows are left in view:
 

@@ -260,12 +260,22 @@ extension AppDelegate {
             }
             var result = RestoreResult()
             if self.leftovers != nil, await self.waitUntilIdle(current) { self.hideEarlyLeftovers(rules) }
-            let ordered = RestorePace.ordered(rules) { rule in
+            let noted = Set(self.leftovers?.windows.map(\.pid) ?? [])
+            // Apps whose windows wait to be put away come first, so that they are not left in view.
+            let first = noted.isEmpty ? rules : RestorePace.ordered(rules) { rule in
+                !LinkedCopies.running(rule.app.bundleID).contains { noted.contains($0.processIdentifier) }
+            }
+            let ordered = RestorePace.ordered(first) { rule in
                 LinkedCopies.running(rule.app.bundleID)
                     .contains { RestorePace.launching($0.launchDate) }
             }
-            for rule in ordered {
+            for (index, rule) in ordered.enumerated() {
                 guard current() else { return }
+                defer {
+                    if self.leftovers?.windows.isEmpty == false, current(), self.restoreContext() != nil {
+                        self.hideEarlyLeftovers(Array(ordered[(index + 1)...]))
+                    }
+                }
                 // Nothing to wait for unless exactly one ordinary copy is running.
                 guard let process = self.restoreProcess(rule.app.bundleID),
                       !service.isSettled(rule, process),

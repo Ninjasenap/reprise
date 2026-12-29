@@ -97,12 +97,16 @@ struct Leftovers {
 }
 
 extension AppDelegate {
-    /// Call before the saved links are restored, while Reprise is idle. `rules` are the saved links.
+    /// Call before the saved links are restored, while Reprise is idle, and again after each of them. `rules` are the
+    /// links that remain to be restored.
     func hideEarlyLeftovers(_ rules: [DurableLink]) {
-        guard leftovers != nil else { return }
+        guard let noted = leftovers.map({ Set($0.windows.map(\.pid)) }) else { return }
         let here = Set(rules.filter { $0.workspaces.contains(desktop.active.id) }.map(\.key))
         let held = Set(NSWorkspace.shared.runningApplications.filter { app in
-            app.bundleIdentifier.map { here.contains($0.lowercased()) } ?? false
+            guard noted.contains(app.processIdentifier), let id = app.bundleIdentifier?.lowercased(), here.contains(id)
+            else { return false }
+            // Only an app with a single window gets its link back by itself.
+            return ManagedWindow.ordinaryWindows(in: app).map { $0.count < 2 } ?? true
         }.map(\.processIdentifier))
         hide(leftovers?.takeEarly(held: held, visit: desktop.visit) ?? [])
     }
