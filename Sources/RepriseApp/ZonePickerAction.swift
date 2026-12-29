@@ -39,6 +39,6 @@ extension AppDelegate {
                 self.inform("Placeringen kunde inte bekräftas · " + destination + "\n" + reason)
             }
         }
-        if !shown { inform("Kunde inte visa zonerna. Välj en zon direkt i menyn Placera aktivt fönster.") }
+        if !shown { inform("Kunde inte visa zonerna. Välj en zon direkt i menyn Placera fönster.") }
     }
 }

@@ -435,49 +435,43 @@ extension AppDelegate {
         """
     }
 
-    /// Browsing the menu reads the saved rules but never verifies an app or changes a link.
-    func addRestoreMenu(to menu: NSMenu, service: RestoreService = .shared) {
-        guard let desktop else { return }
-        let section = submenu("Sparade fönsterkopplingar", in: menu)
-        let rules: [DurableLink]
-        do { rules = try service.store.load() }
-        catch {
-            add("Kopplingarna kunde inte läsas säkert", to: section) { _ in }.isEnabled = false
-            return
-        }
-        let ready = !opening && !modal
-        if rules.isEmpty { add("Inga sparade kopplingar", to: section) { _ in }.isEnabled = false }
-        let projects = desktop.book.projects
-        for rule in rules {
-            let id = rule.app.bundleID
+    /// One saved app on one workspace, as listed in the settings.
+    struct SavedLink: Identifiable, Equatable {
+        let bundleID: String
+        let workspace: UUID
+        let name: String
+        let zone: Int?
+        /// The user has unlinked the app here.
+        let excluded: Bool
+        var id: String { bundleID + workspace.uuidString }
+    }
+
+    static func savedLinks(_ rules: [DurableLink], projects: [ProjectBook.Project]) -> [SavedLink] {
+        rules.flatMap { rule in
             // Removed workspaces stay listed, so their links can always be withdrawn.
             let removed = rule.workspaces.union(rule.excluded).subtracting(projects.map(\.id))
                 .sorted { $0.uuidString < $1.uuidString }.map { ($0, "Borttagen arbetsyta") }
-            for (workspace, name) in projects.map({ ($0.id, $0.name) }) + removed {
-                if rule.workspaces.contains(workspace) {
-                    let zone = rule.zones[workspace].map { " · Zon \($0.index + 1)" } ?? ""
-                    add("Glöm \(id) · \(name)\(zone)…", to: section) { owner in
-                        guard owner.prompt("Glöm den sparade kopplingen?",
-                                           message: "\(id) hör inte längre till \(name). Appen och dess nuvarande fönster lämnas orörda.",
-                                           button: "Glöm", cancel: true, destructive: true) != nil else { return }
-                        try AppDelegate.forgetRestore(id, in: workspace, service: service)
-                        owner.inform("Den sparade kopplingen är borttagen.")
-                    }.isEnabled = ready
-                } else if rule.excluded.contains(workspace) {
-                    let row = add("Tillåt \(id) igen · \(name)", to: section) { owner in
-                        try AppDelegate.forgetRestore(id, in: workspace, service: service)
-                        owner.desktop.allowRestoring(id, in: workspace)
-                        owner.inform("Appen kan kopplas till \(name) igen.")
-                    }
-                    row.isEnabled = ready
-                    row.toolTip = "Du har kopplat loss appen här, så den öppnas eller återkopplas inte av sig själv. Tar du fram den kopplas den igen."
-                }
+            return (projects.map { ($0.id, $0.name) } + removed).compactMap { workspace, name in
+                let excluded = rule.excluded.contains(workspace)
+                guard excluded || rule.workspaces.contains(workspace) else { return nil }
+                return SavedLink(bundleID: rule.app.bundleID, workspace: workspace, name: name,
+                                 zone: rule.zones[workspace].map { $0.index + 1 }, excluded: excluded)
             }
         }
-        section.addItem(.separator())
-        add("Så fungerar det…", to: section) { owner in
-            _ = owner.prompt("Sparade fönsterkopplingar", message: Self.restoreLimits, button: "OK")
-        }.isEnabled = ready
+    }
+
+    func forgetSavedLink(_ link: SavedLink, app: String, service: RestoreService = .shared) throws {
+        guard prompt("Glöm den sparade kopplingen?",
+                     message: "\(app) hör inte längre till \(link.name). Appen och dess nuvarande fönster lämnas orörda.",
+                     button: "Glöm", cancel: true, destructive: true) != nil else { return }
+        try Self.forgetRestore(link.bundleID, in: link.workspace, service: service)
+        inform("Den sparade kopplingen är borttagen.")
+    }
+
+    func allowSavedLink(_ link: SavedLink, app: String, service: RestoreService = .shared) throws {
+        try Self.forgetRestore(link.bundleID, in: link.workspace, service: service)
+        desktop.allowRestoring(link.bundleID, in: link.workspace)
+        inform("\(app) kan kopplas till \(link.name) igen.")
     }
 
     /// Removes a saved workspace or an earlier choice to keep the app out of it.

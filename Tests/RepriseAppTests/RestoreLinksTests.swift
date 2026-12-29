@@ -183,15 +183,17 @@ struct RestoreLinksTests {
                                  excluded: [projects[1].id])
             try service.store.save([saved], replacing: [])
 
-            let menu = NSMenu()
-            delegate.addRestoreMenu(to: menu, service: service)
-            let titles = try #require(menu.items.first?.submenu).items.filter(\.isEnabled).map(\.title)
-            #expect(titles.contains("Glöm test.here · \(projects[0].name) · Zon 2…"))
-            #expect(titles.contains("Glöm test.here · Borttagen arbetsyta…"))
-            #expect(titles.contains("Tillåt test.here igen · \(projects[1].name)"))
+            let rows = AppDelegate.savedLinks(try service.store.load(), projects: projects)
+            #expect(rows == [
+                .init(bundleID: "test.here", workspace: projects[0].id, name: projects[0].name, zone: 2, excluded: false),
+                .init(bundleID: "test.here", workspace: projects[1].id, name: projects[1].name, zone: nil, excluded: true),
+                .init(bundleID: "test.here", workspace: gone, name: "Borttagen arbetsyta", zone: nil, excluded: false),
+            ])
+            #expect(Set(rows.map(\.id)).count == rows.count)
 
+            try delegate.allowSavedLink(rows[1], app: "Test", service: service)
+            #expect(try service.store.load().first?.excluded.isEmpty == true)
             try AppDelegate.forgetRestore("test.here", in: gone, service: service)
-            try AppDelegate.forgetRestore("test.here", in: projects[1].id, service: service)
             #expect(try service.store.load() == [rule("test.here", in: [projects[0].id], zones: [projects[0].id: zone()])])
         }
     }

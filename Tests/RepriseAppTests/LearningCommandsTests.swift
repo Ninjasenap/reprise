@@ -47,39 +47,12 @@ struct LearningCommandsTests {
         return Desktop.Suggestion(project: UUID(), display: display, roles: roles, layout: layout)
     }
 
-    private func section(_ app: AppDelegate) throws -> [NSMenuItem] {
-        let menu = NSMenu()
-        app.addLearning(to: menu, display: nil)
-        let section = menu.items.first { $0.title == "Layoutförslag" }?.submenu
-        return try #require(section).items
-    }
-
-    @Test func menuReflectsConsentAndHistoryWithoutChangingState() throws {
+    @Test func theMenuIsSilentWithoutASuggestion() throws {
         try withApp { app, _ in
-            let disabled = try section(app)
-            try #require(disabled.map { $0.title } == ["Lär av mina justeringar"])
-            #expect(disabled[0].state == .off && disabled[0].isEnabled)
-
-            let id = app.desktop.active.id
-            try app.desktop.configure(id) { $0.learning = true }
-            let empty = try section(app)
-            try #require(empty.map { $0.title } == ["Lär av mina justeringar", "Inget nytt förslag",
-                                                    "Granska historik", "Radera all historik…"])
-            #expect(empty[0].state == .on && !empty[1].isEnabled && !empty[3].isEnabled)
-            let placeholder = try #require(empty[2].submenu).items
-            #expect(placeholder.count == 1 && placeholder.allSatisfy { !$0.isEnabled })
-
             _ = try seed(app)
-            let (book, revision) = (app.desktop.book, app.desktop.revision)
-            let filled = try section(app)
-            try #require(filled.count == 4)
-            let titles = app.desktop.active.options.history.entries.enumerated().map {
-                LearningReview.title($0.element, number: $0.offset + 1, display: nil) + "…"
-            }
-            let history = try #require(filled[2].submenu).items
-            #expect(history.map { $0.title } == titles)
-            #expect(history.allSatisfy { $0.isEnabled } && filled[3].isEnabled)
-            #expect(app.desktop.book == book && app.desktop.revision == revision)
+            let menu = NSMenu()
+            app.addLearningSuggestion(to: menu, display: nil)
+            #expect(menu.items.isEmpty)
         }
     }
 
