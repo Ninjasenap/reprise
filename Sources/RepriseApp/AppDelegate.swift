@@ -157,7 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         restoreSchedule.request(after: delay)
     }
 
-    private var restoreState: RestoreSchedule.State {
+    var restoreState: RestoreSchedule.State {
         guard let desktop, ManagedWindow.trusted, restoreBlockedVisit != desktop.visit else { return .drop }
         let busy = opening || coversDesktop || NSEvent.pressedMouseButtons & 1 != 0
         return busy ? .wait : .ready

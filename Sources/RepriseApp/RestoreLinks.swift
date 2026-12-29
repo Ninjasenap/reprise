@@ -38,6 +38,17 @@ enum RestoreRules {
         Plan(workspaces: rule.workspaces, zones: rule.zones).removing(rule.workspaces.subtracting(known))
     }
 
+    /// Whether a rule needs another attempt, because Reprise became busy, the screen was locked or something changed in
+    /// the middle of this one. Everything else waits for the next start, switch or app launch.
+    static func isUnfinished(_ code: RestoreCode, busy: Bool, changed: Bool) -> Bool {
+        switch code {
+        case .busy, .interrupted, .refused: busy || changed
+        // Without answers from macOS the app only seems to have no window.
+        case .noWindow, .concealed: busy
+        default: false
+        }
+    }
+
     /// What an unlinked window gets when it is linked in `active`. Only the app's sole window can stand for
     /// everything saved. Any other window gets this workspace and its zone.
     static func joining(_ rule: DurableLink?, active: UUID, sole: Bool, known: Set<UUID>) -> Plan {
@@ -262,8 +273,15 @@ extension AppDelegate {
                     && self.displayGeneration == display
             }
             var result = RestoreResult()
-            // A newer pass tries by itself, and so does the one that follows when access has been granted.
-            defer { if !Task.isCancelled, ManagedWindow.trusted { self.retryLeftovers() } }
+            var unfinished = false
+            // A newer pass tries by itself, and so does the one that follows when access has been granted. The schedule
+            // waits until Reprise is no longer busy and the screen is unlocked.
+            defer {
+                if !Task.isCancelled, ManagedWindow.trusted {
+                    if unfinished || self.displayGeneration != display { self.requestRestore() }
+                    self.retryLeftovers()
+                }
+            }
             if self.startsUp, await self.waitUntilIdle(current) { self.restoreAfterQuit(before: rules) }
             let noted = self.leftovers?.pids ?? []
             // Apps whose windows wait to be put away come first, so that they are not left in view.
@@ -282,7 +300,7 @@ extension AppDelegate {
                     }
                 }
                 // Nothing to wait for unless exactly one ordinary copy is running.
-                guard let process = self.restoreProcess(rule.app.bundleID) else {
+                guard let process = self.restoreProcess(rule.app.bundleID, onlyInstalled: false) else {
                     self.automaticLinks.count(self.restoreObstacle(rule.app.bundleID), for: rule.key)
                     continue
                 }
@@ -293,10 +311,15 @@ extension AppDelegate {
                 }
                 guard await self.waitUntilIdle(current) else {
                     self.automaticLinks.count(current() ? .busy : .interrupted, for: rule.key)
+                    unfinished = true
                     return
                 }
+                let context = self.restoreContext()
                 let code = await self.restore(rule, process: process, service: service, current: current, result: &result)
                 self.automaticLinks.count(code, for: rule.key)
+                if RestoreRules.isUnfinished(code, busy: self.restoreState == .wait, changed: self.restoreContext() != context) {
+                    unfinished = true
+                }
             }
             if self.startsUp, await self.waitUntilIdle(current) { self.restoreAfterQuit() }
             if current(), let text = Self.restoreSummary(result, automatic: self.desktop.linksAutomatically) { self.inform(text) }
@@ -306,21 +329,30 @@ extension AppDelegate {
     private func waitUntilIdle(_ current: @MainActor () -> Bool) async -> Bool {
         for _ in 0..<ResumeBinding.attempts {
             guard current(), ManagedWindow.trusted else { return false }
-            if restoreContext() != nil { return true }
+            if restoreContext() != nil, !coversDesktop { return true }
             do { try await Task.sleep(for: ResumeBinding.interval) } catch { return false }
         }
         return false
     }
 
-    /// The only running copy, from the only installed copy in the application folders. An app directly in
-    /// the Applications folder is compared only with other copies there.
-    func restoreProcess(_ bundleID: String) -> NSRunningApplication? {
-        let copies = LinkedCopies.running(bundleID)
-        guard copies.count == 1, let app = copies.first, app.bundleIdentifier == bundleID,
-              LinkPolicy.allows(bundleID), !app.isTerminated, app.launchDate != nil,
-              app.activationPolicy == .regular, let url = app.bundleURL,
-              LinkPolicy.isStandardLocation(url) else { return nil }
-        return ResumeRunner.location(of: bundleID)?.path == url.path ? app : nil
+    /// The only running copy, if it is in the application folders. Linking a window that is already open asks no more,
+    /// since the signature of this very copy is checked. With `onlyInstalled` it must also be the only installed copy,
+    /// as when Reprise opens the app or asks it for a window.
+    func restoreProcess(_ bundleID: String, onlyInstalled: Bool = true) -> NSRunningApplication? {
+        guard LinkPolicy.allows(bundleID),
+              let app = Self.soleCopy(LinkedCopies.running(bundleID), url: \.bundleURL,
+                                      installed: onlyInstalled ? { ResumeRunner.location(of: bundleID) } : nil),
+              app.bundleIdentifier == bundleID, !app.isTerminated, app.launchDate != nil,
+              app.activationPolicy == .regular else { return nil }
+        return app
+    }
+
+    /// `installed` gives the only installed copy, and is nil if others do not matter.
+    static func soleCopy<App>(_ running: [App], url: (App) -> URL?, installed: (() -> URL?)?) -> App? {
+        guard running.count == 1, let app = running.first, let url = url(app), LinkPolicy.isStandardLocation(url)
+        else { return nil }
+        guard let installed else { return app }
+        return installed()?.path == url.path ? app : nil
     }
 
     /// Why `restoreProcess` finds nothing.
@@ -368,7 +400,8 @@ extension AppDelegate {
         }
         let deadline = ContinuousClock.now + ResumeBinding.limit
         let valid: @MainActor () -> Bool = {
-            guard current(), ContinuousClock.now < deadline, !process.isTerminated,
+            // Without answers from macOS the attempts would only be used up.
+            guard current(), !self.coversDesktop, ContinuousClock.now < deadline, !process.isTerminated,
                   self.restoreContext() == context else { return false }
             let copies = LinkedCopies.running(id)
             return copies.count == 1 && copies[0].isEqual(process)
@@ -418,13 +451,17 @@ extension AppDelegate {
             }
             try desktop.restoreAway(window, plan: plan) {
                 guard try service.store.load().contains(rule), !process.isTerminated, !window.closed,
-                      restoreProcess(rule.app.bundleID)?.isEqual(process) == true
+                      restoreProcess(rule.app.bundleID, onlyInstalled: false)?.isEqual(process) == true
                 else { throw Desktop.Problem.changed }
                 try desktop.confirmCatalogue()
             }
             service.settle(rule, process)
             return .linked
-        } catch { return .refused }
+        } catch {
+            // The handle is good for another attempt if macOS did not answer because the screen was locked.
+            if coversDesktop { service.putAway(window, of: process) }
+            return .refused
+        }
     }
 }
 

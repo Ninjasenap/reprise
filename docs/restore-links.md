@@ -106,7 +106,7 @@ The setting needs **Koppla fönster automatiskt**. Without that, a minimized win
 
 A window is linked only when all of these hold:
 
-- Exactly one copy of the app is running, from the only installed copy in the folders above. An app directly in `/Applications` is compared only with other copies there. Both its bundle and process pass the saved signature check.
+- Exactly one copy of the app is running, and it is in one of the folders above. Both its bundle and process pass the saved signature check. Other installed copies do not matter here. When Reprise [opens an app](resume-apps.md) or asks a running one for a window, it must also be the only installed copy, and an app directly in `/Applications` is then compared only with other copies there.
 - No window of the app is already linked.
 - The app has exactly one open ordinary window, and it is visible. Panels, dialogs, overlays above the ordinary level and what macOS keeps of closed windows and background tabs do not count. A minimized window and one on another Space do. The window is stable for three looks and one final check. An app that has just launched gets up to 12 seconds.
 - The window does not show a document reserved by a workspace.
@@ -122,9 +122,11 @@ Restoring waits while the dial, a menu or a dialog is open, and assistants are t
 
 When Reprise quits it also notes which windows were linked, with their workspaces and zones. If it starts again within five minutes, the same windows in the same processes get exactly their own links back, also when an app has several. This comes before the saved links of the apps. The saved list is not changed. A window is known by its process, start time and window number, and two that cannot be told apart are noted only if they had the same links. Pinned windows and the projects' own Edge are not noted. A window that was on another Space, or that is not found again within the attempts below, is left to the saved link of its app.
 
-Nothing is linked while the screen is locked, since macOS then answers no questions about windows. The attempts wait until it is unlocked.
+An app can be slow to answer when Reprise quits, and a window can still be on its way out of the Dock. An app with a missing window is therefore looked at up to three more times, for about a second at most. The note also counts the linked windows that were left out, by fixed reasons without names.
 
-**Automatisk koppling sedan start** counts how each saved app's latest attempt ended, with fixed reasons and no names.
+Nothing is linked while the screen is locked, since macOS then answers no questions about windows. The attempts wait until it is unlocked. If the screen locks, Reprise becomes busy, the displays change or the user links or moves something in the middle of a pass, the apps that remain get a new pass afterwards. Those that are done are not asked again.
+
+**Automatisk koppling sedan start** counts how each saved app's latest attempt ended, and why the latest quit left linked windows out of the note, with fixed reasons and no names.
 
 ### Windows that quitting brought back
 
@@ -149,7 +151,7 @@ Quitting again brings the rest back as usual. **Visa alla dolda projektfönster*
 
 ## Limits
 
-- Two windows of one app share one saved zone per workspace, and which window was which is not known after a restart. Titles, frames and window order can change or coincide, and window server numbers do not survive a restart. Any of them could attach the wrong window.
+- Two windows of one app share one saved zone per workspace. It changes only when a window is placed in a zone or its zone is chosen, undone or set by an assistant, never because a window is linked, restored or brought forward. Also, which window was which is not known after a restart. Titles, frames and window order can change or coincide, and window server numbers do not survive a restart. Any of them could attach the wrong window.
 - An app can say that it is hidden although its window is in view, for example if it was slow to carry out a hide that Reprise had already taken back. The window server decides what is in view. Such windows go to the Dock one by one, and so do all windows of an app where hiding has failed once.
 - macOS offers no public way to get a window's number from Accessibility. For the note at quit, Reprise matches process and frame within two points. If an app has several windows with the same frame, they are used only when all of them were hidden. Otherwise they stay in view.
 - Minimizing by another tool, or by the app itself, counts as the user's if it happens within 3 seconds of a click or key press. Later than that, it is unlinked a moment later instead. An app that refuses to be observed is asked three times and then left alone.
@@ -159,7 +161,7 @@ Quitting again brings the rest back as usual. **Visa alla dolda projektfönster*
 - Two kinds of hidden AppKit surface are not counted as windows. One is the backing surface of a menu bar, matched against the actual screen geometry. The other is the 500 × 500 surface that AppKit keeps at the lower left corner of the primary display after text input starts. It is accepted once per process, only with that exact geometry and only when macOS lists its window number on no Space. A minimized window with exactly that frame on another Space could be mistaken for it. This case has not been tested.
 - Some apps keep other hidden surfaces. They are saved, but not linked automatically after a restart. Bringing the window forward still works.
 - Finder is not in an application folder and is not saved.
-- A drag or window action during a restore check stops that attempt. The next trigger tries again.
+- A drag or window action during a restore check stops that attempt. A new one follows by itself.
 
 ## Manual check
 

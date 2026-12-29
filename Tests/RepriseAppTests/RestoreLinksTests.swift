@@ -213,4 +213,63 @@ struct RestoreLinksTests {
         }
     }
     #endif
+
+    /// Two copies are installed. The signature of the running one is checked, so the other does not matter for a
+    /// window that is already open. Opening the app still needs a single copy.
+    @Test func anotherInstalledCopyDoesNotKeepAnOpenWindowFromItsLink() {
+        let one = URL(fileURLWithPath: "/Applications/One.app"), two = URL(fileURLWithPath: "/Applications/Two.app")
+        let single = ResumeRunner.location(among: [one, two])
+        #expect(single == nil && ResumeRunner.location(among: [one]) == one)
+        #expect(AppDelegate.soleCopy([one], url: { $0 }, installed: nil) == one)
+        #expect(AppDelegate.soleCopy([one], url: { $0 }, installed: { single }) == nil)
+        #expect(AppDelegate.soleCopy([one], url: { $0 }, installed: { one }) == one)
+    }
+
+    @Test func twoRunningCopiesOrOneElsewhereAreNeverLinked() {
+        let one = URL(fileURLWithPath: "/Applications/One.app"), two = URL(fileURLWithPath: "/Applications/Two.app")
+        let away = URL(fileURLWithPath: "/private/tmp/One.app")
+        for running in [[], [one, two], [one, one], [away]] {
+            #expect(AppDelegate.soleCopy(running, url: { $0 }, installed: nil) == nil)
+        }
+        #expect(AppDelegate.soleCopy([one], url: { _ in nil }, installed: nil) == nil)
+    }
+
+    @Test func onlyAnAttemptThatWasDisturbedIsMadeAgain() {
+        func unfinished(_ busy: Bool, _ changed: Bool) -> Set<RestoreCode> {
+            Set(RestoreCode.allCases.filter { RestoreRules.isUnfinished($0, busy: busy, changed: changed) })
+        }
+        // Without a disturbance there would be no end to it.
+        #expect(unfinished(false, false).isEmpty)
+        #expect(unfinished(true, false) == [.busy, .interrupted, .refused, .noWindow, .concealed])
+        #expect(unfinished(false, true) == [.busy, .interrupted, .refused])
+    }
+
+    /// The screen locks after the first of three apps.
+    @Test func theRestIsLinkedOnceTheScreenIsUnlocked() async {
+        @MainActor final class Mac {
+            var locked = false, looks = 0, passes = 0
+            var linked: [Int] = []
+            var again: () -> Void = {}
+        }
+        let mac = Mac()
+        let schedule = RestoreSchedule(poll: .milliseconds(1), state: {
+            mac.looks += 1
+            if mac.looks == 5 { mac.locked = false }
+            return mac.locked ? .wait : .ready
+        }, action: {
+            mac.passes += 1
+            var unfinished = false
+            for app in 0..<3 where !mac.linked.contains(app) {
+                let code: RestoreCode = mac.locked ? .interrupted : .linked
+                if code == .linked { mac.linked.append(app) }
+                if app == 0 { mac.locked = true }
+                if RestoreRules.isUnfinished(code, busy: mac.locked, changed: false) { unfinished = true }
+            }
+            if unfinished { mac.again() }
+        })
+        mac.again = { schedule.request(after: .zero) }
+        schedule.request(after: .zero)
+        await schedule.waitForCurrent()
+        #expect(mac.linked == [0, 1, 2] && mac.passes == 2 && mac.looks == 5)
+    }
 }

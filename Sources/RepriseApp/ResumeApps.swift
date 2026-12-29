@@ -123,7 +123,10 @@ final class ResumeRunner {
     /// The only installed copy in the application folders. A copy directly in Applications is compared only with
     /// others there, as when a window is linked again.
     static func location(of bundleID: String) -> URL? {
-        let all = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID)
+        location(among: NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID))
+    }
+
+    static func location(among all: [URL]) -> URL? {
         let direct = all.filter(ResumePolicy.isStandardLocation)
         let found = direct.isEmpty ? all.filter { LinkPolicy.isStandardLocation($0) } : direct
         return Set(found.map(\.path)).count == 1 ? found.first : nil
