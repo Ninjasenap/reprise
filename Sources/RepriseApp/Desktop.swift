@@ -1487,7 +1487,7 @@ extension Desktop {
     }
 
     /// Apps may round a frame by a point or two. Do not move such a window at every switch.
-    static func settled(_ frame: CGRect, _ target: CGRect) -> Bool {
+    nonisolated static func settled(_ frame: CGRect, _ target: CGRect) -> Bool {
         abs(frame.minX - target.minX) <= 2 && abs(frame.minY - target.minY) <= 2
             && abs(frame.width - target.width) <= 2 && abs(frame.height - target.height) <= 2
     }
