@@ -663,6 +663,32 @@ extension ManagedWindow {
         return silent.isEmpty && scan.complete ? windows : []
     }
 
+    /// Every standard window of a running app, main window first, including minimized and hidden ones. Empty if the
+    /// app does not answer in full, since a partial answer could name the wrong main window. Titles are never read.
+    package static func standardWindows(in app: NSRunningApplication) -> [ManagedWindow] {
+        guard trusted, app.isFinishedLaunching, !app.isTerminated, let launched = app.launchDate else { return [] }
+        let pid = app.processIdentifier
+        var windows: [ManagedWindow] = []
+        let scan = WindowScan()
+        let silent = scan.each([app]) { app in
+            guard let live = scan.ask({ try elements(in: app) }) else { return }
+            for element in live {
+                let window = ManagedWindow(app: app, pid: pid, launched: launched, element: element, fixture: nil)
+                guard let sample = scan.ask({ try window.readVisibilitySample() }), sample.standard,
+                      !sample.fullScreen, scan.ask({ try window.requireWritable(kAXMinimizedAttribute) }) != nil,
+                      !window.isModal else { continue }
+                windows.append(window)
+            }
+            let application = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(application, 0.4)
+            if let main = scan.ask({ try read(kAXMainWindowAttribute, from: application) }),
+               let index = windows.firstIndex(where: { CFEqual($0.element, main) }) {
+                windows.insert(windows.remove(at: index), at: 0)
+            }
+        }
+        return silent.isEmpty && scan.complete ? windows : []
+    }
+
     /// Some dialogs are ordinary windows that block the rest of their app. False if the app does not say.
     package var isModal: Bool { (try? Self.read(kAXModalAttribute, from: element)) as? Bool == true }
 

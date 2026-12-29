@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let contextSuggestions = ContextSuggestionService()
     let automaticLinks = AutomaticLinkService()
     let minimizedLinks = MinimizedLinkService()
+    let assistant = AssistantControl()
     /// Windows to put away once the start has settled.
     var leftovers: Leftovers?
     var menuGeneration: UInt64 = 0
@@ -87,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         startAutomaticLinks()
         startMinimizedLinks()
+        startAssistantControl()
         // Records which Edge processes were already running.
         _ = profileController
         editMenu()
@@ -518,6 +520,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         contextSuggestions.clear()
         automaticLinks.stop()
         minimizedLinks.stop()
+        assistant.stop()
         zonePicker.cancel()
         palette.cancel()
         notice.hide()

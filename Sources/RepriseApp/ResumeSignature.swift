@@ -62,6 +62,15 @@ struct ResumeTarget: Equatable, Sendable {
 enum ResumeSignature {
     /// Record the identity of an app the user linked while that exact process is running.
     static func captureLink(bundleID: String, at url: URL, pid: pid_t) throws -> LinkApp {
+        let app = try identify(bundleID: bundleID, at: url)
+        _ = try verify(app, at: url)
+        try verifyRunning(app, pid: pid)
+        return app
+    }
+
+    /// The identity of an installed app that need not be running. Its full signature is checked here, and again
+    /// before Reprise opens it.
+    static func identify(bundleID: String, at url: URL) throws -> LinkApp {
         let (_, code, team) = try inspect(url, bundleID: bundleID)
         var designated: SecRequirement?
         var text: CFString?
@@ -69,8 +78,6 @@ enum ResumeSignature {
               SecRequirementCopyString(designated, [], &text) == errSecSuccess, let text,
               let app = LinkApp(bundleID: bundleID, team: team, requirement: text as String)
         else { throw ResumeFailure.identity }
-        _ = try verify(app, at: url)
-        try verifyRunning(app, pid: pid)
         return app
     }
 

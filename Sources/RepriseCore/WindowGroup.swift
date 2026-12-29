@@ -389,6 +389,21 @@ public final class WindowGroup<Handle: AnyObject> {
         entry.recency[target] = lastRecency()
     }
 
+    /// Links the window to a workspace that need not be active. Unlike `recover` and `setShared`, the window may
+    /// already have other links or be in the Dock. If Reprise put it there, the switch that shows it settles that.
+    package func assign(_ handle: Handle, to target: UUID) throws {
+        guard !switching else { throw Failure.busy }
+        guard let entry = entries.first(where: { $0.handle === handle }), entry.workspace != nil else {
+            return try recover(handle, in: target, pin: false)
+        }
+        guard !entry.pinned, entry.state != .uncertain else { throw Failure.invalidShare }
+        guard !entry.isLinked(to: target) else { return }
+        focusRevision &+= 1
+        entry.shares.insert(target)
+        entry.guests.remove(target)
+        entry.recency[target] = lastRecency()
+    }
+
     package func zone(of handle: Handle, in id: UUID) -> SharedZone? {
         entries.first { $0.handle === handle }?.zones[id]
     }

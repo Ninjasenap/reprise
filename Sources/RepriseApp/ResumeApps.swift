@@ -281,6 +281,12 @@ final class ResumeService {
         return true
     }
 
+    /// The user has asked for the apps, so a visit that already had its attempt gets a new one.
+    func renew(_ current: UUID) {
+        visit = current
+        cancel()
+    }
+
     private func cancel() {
         task?.cancel()
         task = nil
@@ -324,8 +330,11 @@ extension AppDelegate {
 
     /// Call after a completed workspace change that the user started. A launch has no previous workspace, so it
     /// does nothing. The switch is the request to open the apps linked to that workspace.
-    func resumeAppsIfNeeded(service: ResumeService = .shared, saved: RestoreService = .shared) {
-        guard let desktop, desktop.previousProject != nil, service.claim(desktop.visit), service.enabled else { return }
+    /// `asked` opens them also without a switch and whatever the setting says.
+    func resumeAppsIfNeeded(asked: Bool = false, service: ResumeService = .shared, saved: RestoreService = .shared) {
+        guard let desktop else { return }
+        if asked { service.renew(desktop.visit) }
+        else { guard desktop.previousProject != nil, service.claim(desktop.visit), service.enabled else { return } }
         let visit = desktop.visit
         let project = desktop.active.id
         // An unreadable list opens nothing. The restore that follows the switch reports it.
@@ -411,7 +420,7 @@ extension AppDelegate {
     /// Links the windows of an app that this request started to the workspace it was started for. There the main
     /// window moves to its saved zone. In any other workspace the windows are hidden. Never raises, activates or
     /// reveals anything, so the user can keep working elsewhere.
-    private func linkReopened(_ app: LinkApp, process: NSRunningApplication, home: UUID, saved: RestoreService,
+    func linkReopened(_ app: LinkApp, process: NSRunningApplication, home: UUID, saved: RestoreService,
                               wanted: @escaping @MainActor () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + ResumeBinding.launchLimit
         let valid: @MainActor () -> Bool = {
