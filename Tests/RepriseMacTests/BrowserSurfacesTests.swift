@@ -162,6 +162,53 @@ import Testing
         #expect(reads == 0)
     }
 
+    // MARK: - The only open window
+
+    private func only(_ surfaces: [[String: Any]], besides panels: [CGRect] = [], ordered: Set<Int>? = [1]) -> Bool {
+        ManagedWindow.onlyOpen(pid: 42, frame: expected, besides: panels, primaryTop: 1000, surfaces: surfaces,
+                               ordered: { ordered })
+    }
+
+    @Test func surfacesOfClosedWindowsAndBackgroundTabsAreNoWindows() {
+        // The whole process is refused by the strict check, which also guards hiding an app.
+        let closed = [numbered(elsewhere, 7), numbered(window, 8), numbered(CGRect(x: 0, y: 0, width: 1, height: 1), 9)]
+        #expect(!known([surface(window)] + closed, ordered: [1]))
+        #expect(only([surface(window)] + closed))
+        #expect(only(closed + [surface(window)]))
+    }
+
+    @Test func anotherOpenWindowIsStillRefused() {
+        #expect(!only([surface(window), surface(elsewhere)]))
+        #expect(!only([surface(window), surface(window)]))
+        // Ordered in on another Space.
+        #expect(!only([surface(window), numbered(elsewhere, 7)], ordered: [1, 7]))
+        #expect(!only([surface(elsewhere)]) && !only([numbered(window, 7)]) && !only([]))
+    }
+
+    @Test func withoutProofNothingIsAssumed() {
+        #expect(!only([surface(window), numbered(elsewhere, 7)], ordered: nil))
+        #expect(!only([surface(window), numbered(elsewhere, nil)]))
+        #expect(only([surface(window)], ordered: nil))
+    }
+
+    @Test func panelsDoNotCountAsWindows() {
+        let panel = CGRect(x: 600, y: 780, width: 300, height: 200)
+        #expect(only([surface(window), surface(elsewhere)], besides: [panel]))
+        #expect(!only([surface(window), surface(elsewhere), surface(elsewhere)], besides: [panel]))
+        #expect(only([surface(elsewhere, layer: 3), surface(window)]))
+        #expect(only([surface(window), surface(elsewhere, pid: 7)]))
+    }
+
+    @Test func aWindowAboveTheOrdinaryLevelIsAnOverlay() {
+        func floating(_ surfaces: [[String: Any]]) -> Bool {
+            ManagedWindow.floating(pid: 42, frame: expected, primaryTop: 1000, surfaces: surfaces)
+        }
+        #expect(floating([surface(window, layer: 3)]))
+        #expect(!floating([surface(window)]) && !floating([]))
+        #expect(!floating([surface(window, layer: 3), surface(window)]))
+        #expect(!floating([surface(window, layer: 3, onScreen: false)]) && !floating([surface(window, pid: 7, layer: 3)]))
+    }
+
     // MARK: - Menu bar geometry
 
     @Test func derivesMenuBarBackingFromScreenGeometry() {

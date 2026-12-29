@@ -999,34 +999,64 @@ package enum SoleWindow<Handle> {
 }
 
 extension ManagedWindow {
+    /// macOS answers no questions about windows while the screen is locked.
+    package static var screenLocked: Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
     /// Read-only. The caller must verify this exact process first. No titles are read, and the
-    /// window server must agree that the single AX window is the application's only surface.
+    /// window server must agree that no other window is open on any Space. Panels, dialogs and surfaces of closed
+    /// windows do not count.
     package static func soleWindow(in app: NSRunningApplication) -> SoleWindow<ManagedWindow> {
         guard trusted, app.isFinishedLaunching, !app.isTerminated, !conceals(app),
               let launched = app.launchDate, let live = try? elements(in: app),
-              let only = live.first else { return .waiting }
-        guard live.count == 1 else { return .ambiguous }
-        let window = ManagedWindow(app: app, pid: app.processIdentifier, launched: launched,
-                                   element: only, fixture: nil)
+              !live.isEmpty,
+              let surfaces = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]]
+        else { return .waiting }
+        let pid = app.processIdentifier
+        let windows = live.map { ManagedWindow(app: app, pid: pid, launched: launched, element: $0, fixture: nil) }
+        var ordinary: [ManagedWindow] = [], panels: [CGRect] = []
         do {
-            guard window.sameProcess, try window.positionFrame(requireSoleSurface: true) != nil
-            else { return .waiting }
+            for window in windows {
+                // Some overlays answer no more than that they are not ordinary windows.
+                if let kind = try? read(kAXSubroleAttribute, from: window.element) as? String,
+                   kind != kAXStandardWindowSubrole {
+                    if let frame = try? window.frame() { panels.append(frame) }
+                    continue
+                }
+                let sample = try window.readVisibilitySample()
+                let frame = sample.minimized ? nil : try window.frame()
+                let floats = try frame.map {
+                    try floating(pid: pid, frame: $0, primaryTop: window.primaryTop(), surfaces: surfaces)
+                } ?? false
+                if !floats, !window.isModal { ordinary.append(window) }
+                else if let frame { panels.append(frame) }
+            }
+        } catch { return .waiting }
+        guard let window = ordinary.first else { return .waiting }
+        guard ordinary.count == 1 else { return .ambiguous }
+        do {
+            guard window.sameProcess, try window.positionFrame(besides: panels) != nil else { return .waiting }
             // A second enumeration rejects a window that opened during the checks.
-            try window.requireExactWindows([window])
+            try window.requireExactWindows(windows)
         } catch { return .waiting }
         return .ready(window)
     }
 
     /// For explicit checkpoints and recovery. A hidden or minimized window is excluded.
     /// An ambiguous surface (including a different Space) stops the review.
-    package func positionFrame(requireSoleSurface: Bool = false) throws -> CGRect? {
+    /// With `panels`, no other window may be open on any Space.
+    package func positionFrame(requireSoleSurface: Bool = false, besides panels: [CGRect]? = nil) throws -> CGRect? {
         guard alive else { throw Failure.unavailable }
         if try minimized() || applicationConcealed() { return nil }
         try requireStandardWindow()
         let current = try frame()
         let top = try primaryTop()
         guard let surfaces = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]],
-              Self.uniquelyVisible(pid: pid, frame: current, primaryTop: top, surfaces: surfaces)
+              panels.map({
+                  Self.onlyOpen(pid: pid, frame: current, besides: $0, primaryTop: top, surfaces: surfaces,
+                                ordered: Self.orderedWindows)
+              }) ?? Self.uniquelyVisible(pid: pid, frame: current, primaryTop: top, surfaces: surfaces)
         else { throw Failure.unavailable }
         if requireSoleSurface {
             try Self.verifySurfaces(pid: pid, frames: [current], primaryTop: top, surfaces: surfaces)
@@ -1110,6 +1140,48 @@ extension ManagedWindow {
     }
 
     /// Off-screen surfaces count as duplicates, since they may be windows on another Space.
+    /// True if `frame` is the process's only open window. Apps keep surfaces of closed windows and background tabs,
+    /// which are ordered out on every Space. Accessibility leaves out windows on other Spaces, so one that is ordered
+    /// in there counts. `panels` are windows that Accessibility calls something else.
+    static func onlyOpen(pid: pid_t, frame: CGRect, besides panels: [CGRect], primaryTop top: CGFloat,
+                         surfaces: [[String: Any]], ordered: () -> Set<Int>?) -> Bool {
+        guard pid > 0, top.isFinite, valid(frame) else { return false }
+        var found = false, panels = panels, known: Set<Int>?
+        for surface in surfaces {
+            guard let owner = surface[kCGWindowOwnerPID as String] as? NSNumber else { return false }
+            guard owner.int32Value == pid else { continue }
+            guard let layer = surface[kCGWindowLayer as String] as? Int,
+                  let alpha = surface[kCGWindowAlpha as String] as? Double,
+                  let raw = surface[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary) else { return false }
+            guard layer == 0, alpha > 0, !bounds.isEmpty else { continue }
+            guard surface[kCGWindowIsOnscreen as String] as? Bool == true else {
+                known = known ?? ordered()
+                guard let known, let number = surface[kCGWindowNumber as String] as? Int, !known.contains(number)
+                else { return false }
+                continue
+            }
+            let place = flipped(bounds, primaryTop: top)
+            if !found, matches(place, frame) { found = true }
+            else if let index = panels.firstIndex(where: { matches(place, $0) }) { panels.remove(at: index) }
+            else { return false }
+        }
+        return found
+    }
+
+    /// True if the window is only on a level above ordinary windows, like a palette or an overlay.
+    static func floating(pid: pid_t, frame: CGRect, primaryTop top: CGFloat, surfaces: [[String: Any]]) -> Bool {
+        let layers = surfaces.compactMap { surface -> Int? in
+            guard (surface[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                  surface[kCGWindowIsOnscreen as String] as? Bool == true,
+                  let raw = surface[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary),
+                  matches(flipped(bounds, primaryTop: top), frame) else { return nil }
+            return surface[kCGWindowLayer as String] as? Int
+        }
+        return !layers.isEmpty && layers.allSatisfy { $0 > 0 }
+    }
+
     static func uniquelyVisible(pid: pid_t, frame: CGRect, primaryTop top: CGFloat,
                                 surfaces: [[String: Any]]) -> Bool {
         guard pid > 0, top.isFinite, valid(frame) else { return false }
