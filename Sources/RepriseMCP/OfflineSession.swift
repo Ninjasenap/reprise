@@ -105,6 +105,8 @@ struct OfflineSession {
         switch method {
         case "initialize" where control != nil:
             return try initializeControl(message)
+        case "ping" where control != nil:
+            return [:]
         case "tools/list" where control != nil:
             guard phase == .ready else { throw Failure.notReady }
             return ["tools": ControlTools.list]

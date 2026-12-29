@@ -162,7 +162,8 @@ extension AppDelegate {
 
     /// Carries out a request, asks the user about it or refuses it.
     private func consider(_ request: ControlRequest) async -> ControlReply {
-        guard !assistant.working, await assistantReady() else {
+        // Checked after the wait, because another request can have started meanwhile.
+        guard await assistantReady(), !assistant.working else {
             return .init(ok: false, text: "Reprise är upptaget eller används just nu. Inget har ändrats. Försök igen om en stund.")
         }
         do {
@@ -197,7 +198,7 @@ extension AppDelegate {
         Task { @MainActor in
             // macOS counts the click up to 0.4 seconds late. It would otherwise look like a new one and stop the switch.
             try? await Task.sleep(for: .milliseconds(500))
-            guard !assistant.working, await assistantReady() else {
+            guard await assistantReady(), !assistant.working else {
                 assistant.settle(id, .failed, "Reprise var upptaget. Inget har ändrats.")
                 inform("Reprise är upptaget. Inget har ändrats.")
                 return
