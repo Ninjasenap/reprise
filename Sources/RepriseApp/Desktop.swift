@@ -124,6 +124,7 @@ final class Desktop {
     /// Bundle identifiers of apps that Reprise is opening right now.
     var isArriving: @MainActor (String?) -> Bool = { _ in false }
     private let placements = PlacementHistory<Window>()
+    private var reached = ReachedFrames<Window>()
     // Opaque role IDs and geometry live only for this process and project.
     private var positions: [UUID: SessionArrangement] = [:]
     private(set) var visit = UUID()
@@ -295,6 +296,7 @@ final class Desktop {
         group.pruneClosed(where: Window.closedCheck())
         dropped.removeAll { $0.window.applicationEnded }
         minimizedZones.prune { $0.applicationEnded }
+        reached.prune { $0.applicationEnded }
     }
 
     func items(display: String? = nil, refresh: Bool = true) -> [DialItem] {
@@ -1025,12 +1027,33 @@ final class Desktop {
         let handle = canonical(window)
         guard allowed(handle) else { throw Problem.wrongOwner }
         let display = screen(for: placement.destination)
-        try apply([(handle, placement.destination)], dragStart: placement.undoFrame)
+        let input = PlacementInput.capture()
+        try linkingAnyway(handle, zone: placement.destination, input: input) {
+            try apply([(handle, placement.destination)], dragStart: placement.undoFrame, input: input)
+        }
         group.touch(handle, in: book.active)
         let index = display.flatMap {
             placement.template.frames(in: $0.visibleFrame).firstIndex(of: placement.destination)
         }
         return keepZone(index, of: handle, template: placement.template, display: display)
+    }
+
+    /// The user chose this workspace for the window. If only the zone is refused, the window is linked all the same and
+    /// the error says what did not fit. A click meanwhile means that the user is doing something else.
+    private func linkingAnyway(_ window: Window, zone: CGRect, input: PlacementInput, _ work: () throws -> Void) throws {
+        do { try work() } catch let problem as Problem
+            where [.unsupported, .partialPlacement, .retryPlacement].contains(problem) {
+            guard input.unchanged, !group.isPinned(window), browser.sessionOwner(of: window) == nil else { throw problem }
+            let link: String
+            if group.isMember(window, of: book.active) {
+                link = "\(window.appName) är fortfarande kopplat till \(active.name)."
+            } else {
+                guard linksAutomatically, (try? linkHere(window) { !window.closed }) != nil else { throw problem }
+                link = automaticNotice(window, saving: startSavingLink(of: window, brief: true))
+            }
+            throw ZoneMisfit.explain(app: window.appName, link: link, frame: try? window.frame(), zone: zone,
+                                     canUndo: problem == .retryPlacement)
+        }
     }
 
     /// The window is already in the zone. Remembers it for this workspace and links the window here if needed.
@@ -1092,12 +1115,14 @@ final class Desktop {
             project: active.id, template: active.template(for: display.repriseKey),
             eligible: { allowed($0) && $0.stillFocused() }
         ) else { throw Problem.changed }
-        try apply([(current, destination)]) { window, prior in
-            // Never adopt a later move as the starting point for the approved command.
-            guard prior == selection.frame, window.stillFocused(), input.unchanged,
-                  self.screen(for: prior) === display, display.visibleFrame == selection.area,
-                  selection.matches(visit: self.visit, revision: self.revision, generation: generation)
-            else { throw Problem.changed }
+        try linkingAnyway(current, zone: destination, input: input) {
+            try apply([(current, destination)]) { window, prior in
+                // Never adopt a later move as the starting point for the approved command.
+                guard prior == selection.frame, window.stillFocused(), input.unchanged,
+                      self.screen(for: prior) === display, display.visibleFrame == selection.area,
+                      selection.matches(visit: self.visit, revision: self.revision, generation: generation)
+                else { throw Problem.changed }
+            }
         }
         group.touch(current, in: book.active)
         return keepZone(zone, of: current, template: selection.template, display: display)
@@ -1142,9 +1167,10 @@ final class Desktop {
         manualGeneration &+= 1
         replacedZones = []
         do {
-            try placements.apply(targets, dragStart: dragStart, allowed: allowed,
-                                 reachable: reachable, canWrite: { Window.trusted && input.unchanged },
-                                 verify: verify)
+            let frames = try placements.apply(targets, dragStart: dragStart, allowed: allowed,
+                                              reachable: reachable, canWrite: { Window.trusted && input.unchanged },
+                                              verify: verify)
+            for (target, frame) in zip(targets, frames) { reached.note(target.0, target: target.1, frame: frame) }
         } catch Problem.incomplete {
             throw canUndo ? Problem.retryPlacement : Problem.partialPlacement
         }
@@ -1435,7 +1461,8 @@ extension Desktop {
                   let display = NSScreen.screens.first(where: { $0.repriseKey == zone.display }) else { continue }
             let area = display.visibleFrame
             guard let target = zone.destination(display: zone.display, template: project.template(for: zone.display),
-                                                area: area), !Self.settled(frame, target) else { continue }
+                                                area: area), !Self.settled(frame, target),
+                  !reached.holds(window, target: target, frame: frame) else { continue }
             // The reads above can block. Never prepare a choice that changed meanwhile.
             guard current(), group.zone(of: window, in: project.id) == zone else {
                 sharedPlacementFailed = true
@@ -1473,7 +1500,7 @@ extension Desktop {
     private func applyZones(_ targets: [(Window, CGRect)], prepared: [ObjectIdentifier: PreparedZone],
                             history: PlacementHistory<Window>, project: UUID,
                             input: PlacementInput, current: @escaping @MainActor () -> Bool) throws {
-        try history.apply(targets, allowed: allowed, reachable: reachable,
+        let frames = try history.apply(targets, allowed: allowed, reachable: reachable,
                              canWrite: { Window.trusted && input.unchanged && current() }) { window, prior in
             guard let expected = prepared[ObjectIdentifier(window)], prior == expected.frame,
                   self.placeableShared(window, in: project),
@@ -1484,6 +1511,7 @@ extension Desktop {
                   current(), input.unchanged
             else { throw Problem.changed }
         }
+        for (target, frame) in zip(targets, frames) { reached.note(target.0, target: target.1, frame: frame) }
     }
 
     /// Apps may round a frame by a point or two. Do not move such a window at every switch.

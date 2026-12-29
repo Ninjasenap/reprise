@@ -522,9 +522,21 @@ public final class ManagedWindow {
             && [frame.minX, frame.minY, frame.maxX, frame.maxY].allSatisfy(\.isFinite)
     }
 
-    static func matches(_ actual: CGRect, _ target: CGRect) -> Bool {
+    package static func matches(_ actual: CGRect, _ target: CGRect) -> Bool {
         abs(actual.minX - target.minX) <= 2 && abs(actual.minY - target.minY) <= 2
             && abs(actual.width - target.width) <= 2 && abs(actual.height - target.height) <= 2
+    }
+
+    /// Terminals take whole rows and columns only, and Accessibility does not say how large a step is. The limit covers
+    /// one character cell at about 36 points, where a cell is some 22 points wide and 43 high. A larger difference is a
+    /// size that the app refuses.
+    package static let largestStep = CGSize(width: 24, height: 48)
+
+    /// The top left corner is where it should be and the size is at most one step off.
+    package static func fitsInSteps(_ actual: CGRect, _ target: CGRect) -> Bool {
+        abs(actual.minX - target.minX) <= 2 && abs(actual.maxY - target.maxY) <= 2
+            && abs(actual.width - target.width) <= largestStep.width
+            && abs(actual.height - target.height) <= largestStep.height
     }
 
     static func needsReposition(_ actual: CGRect, target: CGRect) -> Bool {

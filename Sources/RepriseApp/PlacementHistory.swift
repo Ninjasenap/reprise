@@ -31,10 +31,12 @@ final class PlacementHistory<Window: PlacementWindow> {
         history.removeAll { matches($0.window) }
     }
 
+    /// Returns the frames that the windows actually reached, in the order of the targets.
+    @discardableResult
     func apply(_ targets: [(Window, CGRect)], dragStart: CGRect? = nil,
                allowed: (Window) -> Bool, reachable: (CGRect) -> Bool, canWrite: () -> Bool,
-               verify: (Window, CGRect) throws -> Void = { _, _ in }) throws {
-        guard !targets.isEmpty else { return }
+               verify: (Window, CGRect) throws -> Void = { _, _ in }) throws -> [CGRect] {
+        guard !targets.isEmpty else { return [] }
         guard Set(targets.map { ObjectIdentifier($0.0) }).count == targets.count,
               dragStart == nil || targets.count == 1 else { throw Desktop.Problem.changed }
 
@@ -88,6 +90,7 @@ final class PlacementHistory<Window: PlacementWindow> {
         history = changes.map {
             Change(window: $0.window, before: dragStart ?? $0.before, after: $0.after)
         }
+        return changes.map(\.after)
     }
 
     func undo(allowed: (Window) -> Bool, reachable: (CGRect) -> Bool, canWrite: () -> Bool) throws {
@@ -122,7 +125,13 @@ final class PlacementHistory<Window: PlacementWindow> {
                 continue
             }
             do {
-                if try window.place(change.before, ifUnchanged: current) == nil { complete = false }
+                guard let landed = try window.place(change.before, ifUnchanged: current)
+                else { complete = false; continue }
+                // A frame near enough to pass as whole rows proves nothing if the window never moved.
+                if landed == current, !ManagedWindow.matches(landed, change.before) {
+                    retry.append(change)
+                    complete = false
+                }
             } catch {
                 guard let landed = try? window.frame() else {
                     retry.append(change)
@@ -156,5 +165,7 @@ final class PlacementHistory<Window: PlacementWindow> {
         let originalPosition = current.minX == start.minX
             && (current.maxY == start.maxY || current.minY == start.minY)
         return (current.size == start.size || targetSize) && (originalPosition || targetPosition)
+            // Whole rows and columns, with the corner that we wrote exactly in place.
+            || ManagedWindow.fitsInSteps(current, target)
     }
 }

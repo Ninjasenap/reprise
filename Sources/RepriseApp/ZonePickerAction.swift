@@ -34,6 +34,8 @@ extension AppDelegate {
                 try self.desktop.confirmCatalogue()
                 let note = try self.desktop.place(target, zone: index, generation: self.displayGeneration, input: input)
                 self.inform("Placerat · " + destination + (note.map { "\n" + $0 } ?? ""))
+            } catch let misfit as ZoneMisfit {
+                self.inform(misfit.text)
             } catch {
                 let reason = (error as? Desktop.Problem)?.rawValue ?? "Kontrollera fönstret."
                 self.inform("Placeringen kunde inte bekräftas · " + destination + "\n" + reason)

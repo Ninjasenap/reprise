@@ -528,7 +528,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         quietFocus()
         defer { quietFocus() }
         do { try action() }
-        catch {
+        catch let misfit as ZoneMisfit {
+            // The window is linked, so this is a notice and not a failure.
+            updateLabel()
+            inform(misfit.text)
+        } catch {
             updateLabel()
             let detail: String
             if error as? ProjectBook.Failure == .invalidLocation {
