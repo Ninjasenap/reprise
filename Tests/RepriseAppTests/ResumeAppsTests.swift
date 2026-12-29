@@ -76,7 +76,9 @@ struct ResumeAppsTests {
                     }
                 }
             }
-            return try await group.reduce(0, +)
+            var sum = 0
+            for try await number in group { sum += number }
+            return sum
         }
         #expect(sum == 2_080)
         await #expect(throws: ResumeFailure.identity) { try await ResumeSignature.run { throw ResumeFailure.identity } }
