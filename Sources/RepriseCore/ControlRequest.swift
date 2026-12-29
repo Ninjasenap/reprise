@@ -44,6 +44,12 @@ package struct ControlRequest: Equatable, Sendable {
         package let unlinkMinimized: Bool?
         package let reopenApps: Bool?
 
+        package init(linkAutomatically: Bool?, unlinkMinimized: Bool?, reopenApps: Bool?) {
+            self.linkAutomatically = linkAutomatically
+            self.unlinkMinimized = unlinkMinimized
+            self.reopenApps = reopenApps
+        }
+
         package var isEmpty: Bool { linkAutomatically == nil && unlinkMinimized == nil && reopenApps == nil }
     }
 
