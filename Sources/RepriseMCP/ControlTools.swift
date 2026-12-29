@@ -176,8 +176,8 @@ struct ControlTools {
             return OfflineTools.result(reply.text, isError: !reply.ok)
         } catch ControlSocketError.unreachable {
             return OfflineTools.result(
-                "Reprise svarar inte. Appen är inte igång, eller så är AI-styrning avstängd under AI-styrning i "
-                    + "Reprises meny. Inget har ändrats.", isError: true)
+                "Reprise svarar inte. Appen är inte igång, eller så är AI-styrning avstängd under "
+                    + "Inställningar → AI i Reprise. Inget har ändrats.", isError: true)
         } catch ControlSocketError.noReply {
             return OfflineTools.result(
                 "Reprise svarade inte i tid. Ändringen kan ha gjorts. Kontrollera med reprise_status innan du "

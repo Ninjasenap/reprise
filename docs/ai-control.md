@@ -74,7 +74,7 @@ In a workspace that is not shown, only the link is made. Its window appears at t
 - An assistant sees workspace names, linked apps, zones, screen sizes, names of installed and running apps, and the place of visible windows. It sees no window titles or content, and cannot close windows or apps. The client sends what it reads to its own service.
 - One undo step, kept until Reprise quits.
 - Themes and keyboard shortcuts are not available to assistants yet.
-- Only clients on the same Mac. ChatGPT, Claude and Gemini on the web or a phone need a remote server, which does not exist.
+- Only clients on the same Mac, except through an OpenClaw node. ChatGPT, Claude and Gemini on the web or a phone need a remote server, which does not exist.
 
 ## Clients
 
@@ -88,6 +88,32 @@ In a workspace that is not shown, only the link is made. Its window appears at t
 | Antigravity | `mcpServers.reprise` in `~/.gemini/config/mcp_config.json` |
 | OpenClaw | `nodeHost.mcp.servers.reprise` in `~/.openclaw/openclaw.json` on the Mac, also when the gateway runs on another machine |
 | Gemini for Mac | A local MCP server, added in the app |
+| OpenClaw | See below |
+
+## OpenClaw and several Macs
+
+The other clients start the helper on the Mac they run on, so each controls that Mac only. OpenClaw can run its Gateway on another machine and reach several Macs as nodes. Each Mac then runs its own helper, configured under `nodeHost.mcp.servers` in `~/.openclaw/openclaw.json` on that Mac.
+
+Give the server a name that is unique among the Macs, such as `reprise-laptop` and `reprise-studio`. The agent then sees `reprise-laptop_reprise_status` and `reprise-studio_reprise_status`, and OpenClaw adds the node's name to each description. Reprise needs no change for this. If two Macs share a name, OpenClaw still keeps them apart, but with a 32 character device id in front of each tool name. The longest names are then cut off, and names saved in allow or deny lists stop matching.
+
+A node does not pass on the instructions that the helper gives other clients. The [OpenClaw skill](../Integrations/openclaw/reprise/SKILL.md) carries them, along with setup and how to choose the Mac.
+
+Anyone who can message an agent with these tools can ask it to control Reprise. Deny `reprise*` for agents that other people can reach.
+
+Tested on 2026-12-29 with OpenClaw 2026.12.23 on Linux: one Gateway, two nodes and a synthetic server with the six tool names. With unique and with shared names, all calls reached the intended node. `deny: ["reprise*"]` removed the tools from one agent in both cases. Not tested: two real Macs, or a model choosing between them.
+
+### Publish the skill
+
+ClawHub is OpenClaw's public registry. Publishing reaches other people and needs Henrik's approval and his GitHub sign-in. Everything on ClawHub is licensed MIT-0, which drops the attribution that MIT requires. This applies to the skill's text, not to the app.
+
+Before the first release, assistant control must be in `main`, since the skill links there. There is no ready-made download of the app, and its interface is in Swedish. The skill states both.
+
+```sh
+clawhub skill publish Integrations/openclaw/reprise --slug reprise --name Reprise \
+  --categories productivity,automation --topics "macos,window-management,workspaces" --dry-run
+```
+
+Remove `--dry-run` to publish. A dry run does not check the categories.
 
 ## Checks
 
