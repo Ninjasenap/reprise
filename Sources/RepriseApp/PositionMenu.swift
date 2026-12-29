@@ -96,6 +96,10 @@ extension AppDelegate {
                 _ = owner.prompt("Senaste arbetsytebytet", message: report.details, button: "OK")
             }.isEnabled = !opening && !modal
         }
+        let log = automaticLinks.log
+        add("Automatisk koppling, utfall…", to: section) { owner in
+            _ = owner.prompt("Automatisk koppling sedan start", message: log.report, button: "OK")
+        }.isEnabled = !opening && !modal
     }
 
     private func positionSummary(_ windows: Int, _ displays: Int) -> String {

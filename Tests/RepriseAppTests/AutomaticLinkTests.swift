@@ -12,44 +12,69 @@ struct AutomaticLinkTests {
         InputCount(presses: presses, secondsSince: seconds)
     }
 
-    private func accepts(_ gate: inout AutomaticLinkGate, _ input: InputCount, from pid: pid_t = 1,
-                         activated: Bool = true, launching: Bool = false) -> Bool {
-        gate.accepts(pid: pid, activated: activated, launching: launching, input: input)
+    private let start = ContinuousClock.now
+
+    /// The window comes forward and is judged at the same moment.
+    private func verdict(_ gate: AutomaticLinkGate, _ input: InputCount, after: Duration, waited: Duration = .zero,
+                         launching: Bool = false, broughtBack: Bool = false) -> LinkVerdict {
+        gate.verdict(event: start + after, launching: launching, broughtBack: broughtBack, input: input,
+                     now: start + after + waited)
     }
 
     @Test func onlyNewInputAfterRepriseCounts() {
         var gate = AutomaticLinkGate()
-        gate.mark(input(5))
+        gate.mark(input(5), now: start)
         // The switch raised a window. The click that chose the workspace is older.
-        #expect(!accepts(&gate, input(5)))
-        #expect(!accepts(&gate, input(5), activated: false))
-        #expect(accepts(&gate, input(6)))
-        // Another window in the same app.
-        #expect(accepts(&gate, input(6), activated: false))
+        #expect(verdict(gate, input(5), after: .seconds(1), waited: .seconds(1)) == .refuse(.noInput))
+        #expect(verdict(gate, input(6), after: .seconds(1)) == .accept)
+    }
+
+    /// macOS counts a click 70 to 430 ms late, so the window is often in front first. This used to lose the first
+    /// window after every switch.
+    @Test func aClickThatIsCountedLateIsWaitedFor() {
+        var gate = AutomaticLinkGate()
+        gate.mark(input(5), now: start)
+        #expect(verdict(gate, input(5), after: .seconds(3), waited: .milliseconds(430)) == .wait)
+        #expect(verdict(gate, input(6), after: .seconds(3), waited: .milliseconds(431)) == .accept)
+        #expect(verdict(gate, input(5), after: .seconds(3), waited: .milliseconds(500)) == .refuse(.noInput))
+    }
+
+    @Test func focusThatFollowsWhatRepriseDidIsNotTheUsers() {
+        var gate = AutomaticLinkGate()
+        #expect(!gate.isSettling(now: start))
+        gate.mark(input(5), now: start)
+        #expect(gate.isSettling(now: start + .milliseconds(499)) && !gate.isSettling(now: start + .milliseconds(500)))
+        // The command's own press is counted afterwards.
+        #expect(verdict(gate, input(6), after: .milliseconds(499), waited: .seconds(1)) == .refuse(.settling))
+        #expect(verdict(gate, input(6), after: .milliseconds(500)) == .accept)
+        // macOS never takes a window out of the Dock by itself.
+        #expect(verdict(gate, input(6), after: .milliseconds(100), broughtBack: true) == .accept)
+        #expect(verdict(gate, input(5), after: .milliseconds(100), waited: .seconds(1), broughtBack: true) == .refuse(.noInput))
+        gate.settle(input(6))
+        #expect(verdict(gate, input(6), after: .seconds(1), waited: .seconds(1)) == .refuse(.noInput))
     }
 
     @Test func anAppThatShowsItselfIsIgnored() {
         var gate = AutomaticLinkGate()
-        gate.mark(input(1))
-        #expect(accepts(&gate, input(2, AutomaticLinkGate.recent)))
-        #expect(!accepts(&gate, input(2, AutomaticLinkGate.recent + 1)))
+        gate.mark(input(1), now: start)
+        let recent = AutomaticLinkGate.recent, launching = AutomaticLinkGate.launching
+        #expect(verdict(gate, input(2, recent), after: .seconds(9)) == .accept)
+        #expect(verdict(gate, input(2, recent + 1), after: .seconds(9)) == .refuse(.oldInput))
         // A slow launch still belongs to the click that started it.
-        #expect(accepts(&gate, input(2, AutomaticLinkGate.recent + 1), launching: true))
-        #expect(!accepts(&gate, input(2, AutomaticLinkGate.launching + 1), launching: true))
+        #expect(verdict(gate, input(2, recent + 1), after: .seconds(9), launching: true) == .accept)
+        #expect(verdict(gate, input(2, launching + 1), after: .seconds(9), launching: true) == .refuse(.oldInput))
     }
 
-    @Test func closingADialogOnlyReturnsToTheAppBehindIt() {
-        var gate = AutomaticLinkGate()
-        #expect(accepts(&gate, input(1), from: 1))
-        gate.ownActivation()
-        #expect(!accepts(&gate, input(2), from: 1))
-        #expect(accepts(&gate, input(3), from: 1))
-        gate.ownActivation()
-        #expect(accepts(&gate, input(4), from: 2))
-        // After a switch, the same app is a new choice.
-        gate.ownActivation()
-        gate.mark(input(5))
-        #expect(accepts(&gate, input(6), from: 2))
+    @Test func aPauseCountsItsOwnPressOnceItHasArrived() async {
+        let service = AutomaticLinkService()
+        @MainActor final class Counter { var presses: UInt32 = 1 }
+        let counter = Counter()
+        service.pause { InputCount(presses: counter.presses, secondsSince: 0) }
+        counter.presses = 2
+        await service.waitForSettling()
+        let later = ContinuousClock.now + .seconds(1)
+        #expect(service.gate.verdict(event: later, launching: false, input: input(2), now: later + .seconds(1)) == .refuse(.noInput))
+        #expect(service.gate.verdict(event: later, launching: false, input: input(3), now: later) == .accept)
     }
 
     @Test func theSettingIsOnUntilTurnedOff() throws {
@@ -64,50 +89,61 @@ struct AutomaticLinkTests {
         #expect(AutomaticLinkService(defaults: defaults).enabled)
     }
 
-    @Test func aNewFocusChangeReplacesTheCheckInProgress() async {
+    /// Some apps report one change several times. Starting over each time could go on for ever.
+    @Test func reportsFromTheSameAppDoNotStartOver() async {
         let service = AutomaticLinkService()
-        var finished: [Int] = []
-        for index in 0..<2 {
-            service.start {
-                guard (try? await Task.sleep(for: .milliseconds(5))) != nil else { return }
-                finished.append(index)
+        var runs: [Int] = []
+        func follow(_ pid: pid_t, _ index: Int, broughtBack: Bool = false) {
+            service.follow(pid, broughtBack: broughtBack) {
+                guard (try? await Task.sleep(for: .milliseconds(5))) != nil else { return .refused(.interrupted) }
+                runs.append(index)
+                return .linked("")
             }
         }
+        follow(1, 0)
+        follow(1, 1, broughtBack: true)
+        #expect(service.broughtBack && service.checking == 1)
         await service.waitForCurrent()
-        #expect(finished == [1])
-        var cancelled = false
-        service.start { cancelled = Task.isCancelled }
-        let pending = Task { await service.waitForCurrent() }
-        service.cancel()
-        await pending.value
-        await Task.yield()
-        #expect(cancelled)
+        #expect(runs == [0] && service.checking == nil)
+        // Another app takes over, and the first one is noted as passed through.
+        follow(1, 2)
+        follow(2, 3)
+        #expect(!service.broughtBack)
+        await service.waitForCurrent()
+        #expect(runs == [0, 3])
+        #expect(service.log.entries.map(\.code) == [nil, .leftFront, nil])
+        follow(1, 4)
+        service.pause { InputCount(presses: 0, secondsSince: 0) }
+        #expect(service.checking == nil && service.log.entries.last?.code == .interrupted)
+        // Nothing was in progress, so there is nothing to note.
+        service.pause { InputCount(presses: 0, secondsSince: 0) }
+        #expect(service.log.entries.count == 4)
+    }
+
+    @Test func theLogHoldsOnlyCodesTimesAndPositions() {
+        var log = LinkLog()
+        #expect(log.report == "Inget fönster har prövats sedan Reprise startade.")
+        log.add(nil, workspace: 0)
+        log.add(.noInput, workspace: 1)
+        log.add(.standing, workspace: 1)
+        log.add(.noInput, workspace: 0)
+        #expect(log.report.components(separatedBy: "\n") == [
+            "Kopplade: 1 (arbetsyta 1: 1)",
+            LinkRefusalCode.noInput.text + ": 2 (arbetsyta 1: 1, arbetsyta 2: 1)",
+            LinkRefusalCode.standing.text + ": 1 (arbetsyta 2: 1)"
+        ])
+        for _ in 0..<LinkLog.limit { log.add(.busy, workspace: 0) }
+        #expect(log.entries.count == LinkLog.limit && log.entries.allSatisfy { $0.code == .busy })
+        #expect(Set(LinkRefusalCode.allCases.map(\.text)).count == LinkRefusalCode.allCases.count)
     }
 }
 
 /// Which window counts as brought forward after a switch.
 @MainActor
 struct StandingWindowTests {
-    private func input(_ presses: UInt32) -> InputCount { InputCount(presses: presses, secondsSince: 0) }
     private func passes(_ standing: inout StandingWindow<Int>, _ window: Int) -> Bool {
         standing.isPassed(by: window, same: ==)
     }
-    private func accepts(_ gate: inout AutomaticLinkGate, at now: ContinuousClock.Instant = .now) -> Bool {
-        gate.accepts(pid: 1, activated: true, launching: false, input: input(2), now: now)
-    }
-
-    /// Repeated keys and early typing raise the count before the switch's own focus change arrives.
-    @Test func focusThatMovesRightAfterASwitchIsNotTheUsers() {
-        var gate = AutomaticLinkGate()
-        let start = ContinuousClock.now
-        gate.mark(input(1))
-        gate.switched(now: start)
-        for early in [Duration.zero, .milliseconds(499)] {
-            #expect(!accepts(&gate, at: start + early))
-        }
-        #expect(accepts(&gate, at: start + AutomaticLinkGate.settling))
-    }
-
     @Test func theWindowInFrontCountsOnlyAfterAnotherOne() {
         var standing = StandingWindow<Int>()
         #expect(passes(&standing, 1))
@@ -151,14 +187,13 @@ struct StandingWindowTests {
     @Test func theServiceNotesTheWindowOnceFocusHasSettled() async {
         let service = AutomaticLinkService()
         var looks = 0
-        service.switched { looks += 1; return nil }
-        #expect(!accepts(&service.gate))
+        service.switched({ looks += 1; return nil })
         // A new switch replaces the look, and nothing is read before focus has settled.
-        service.switched { looks += 10; return nil }
+        service.switched({ looks += 10; return nil })
         #expect(looks == 0)
         await service.waitForLook()
         #expect(looks == 10)
-        service.switched { looks += 100; return nil }
+        service.switched({ looks += 100; return nil })
         service.stop()
         await service.waitForLook()
         #expect(looks == 10)

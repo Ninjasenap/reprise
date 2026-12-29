@@ -368,15 +368,25 @@ final class Desktop {
         browser.leftoverOwner(of: window, projects: book.projects.map(\.id))
     }
 
-    func toggleBinding(_ captured: Window) throws -> String {
+    /// `confirmed` is asked only about a window that is linked here. The first press changes nothing.
+    func toggleBinding(_ captured: Window, confirmed: (Window, UUID) -> Bool) throws -> String {
         manualGeneration &+= 1
         prune()
         let current = canonical(captured)
         guard current.stillFocused() else { throw Problem.noWindow }
         let action = try Self.linkAction(for: current, in: book.active, group: group)
-        guard action != .unlink else { return try unlinkHere(current) }
+        guard action != .unlink else {
+            guard confirmed(current, book.active) else {
+                return Self.linkedAlready(app: current.appName, here: active.name)
+            }
+            return try unlinkHere(current)
+        }
         try linkHere(current) { current.stillFocused() }
         return "\(current.appName) är nu kopplat till \(memberNames(of: current)). " + startSavingLink(of: current)
+    }
+
+    static func linkedAlready(app: String, here: String) -> String {
+        "\(app) är redan kopplat till \(here). Tryck igen för att koppla loss."
     }
 
     /// Links the window to the active workspace, in addition to any other. An unlinked window that is the app's
@@ -421,30 +431,56 @@ final class Desktop {
         return try window.applicationConcealed() || minimized
     }
 
-    /// Links the window that the user brought forward. Returns nil without any change if it is already linked
-    /// here, was unlinked here or needs a choice from the user.
-    func linkAutomatically(_ captured: Window) throws -> String? {
+    /// Links the window that the user brought forward. That it was unlinked here before does not matter, since
+    /// unlinking puts a window away and bringing it back is a new choice.
+    func linkAutomatically(_ captured: Window) -> LinkOutcome {
         prune()
         let window = canonical(captured), here = book.active
-        guard linksAutomatically, !group.isPinned(window), !group.isMember(window, of: here),
-              browser.sessionOwner(of: window) == nil,
-              !dropped.contains(where: { $0.workspace == here && $0.window.same(as: window) }),
-              let id = process(of: window)?.bundleIdentifier, !wasRemoved(id, from: here),
-              // An unreadable list could hide that the user unlinked the app here.
-              let rules = try? autoLink.store.load(),
-              rules.first(where: { $0.key == id.lowercased() })?.excluded.contains(here) != true,
-              !book.projects.contains(where: {
-                  $0.id != here && $0.options.resources.document.map(window.represents) == true
-              }) else { return nil }
+        guard linksAutomatically else { return .refused(.switchedOff) }
+        if let code = Self.automaticRefusal(of: window, in: here, group: group,
+                                            reserved: browser.sessionOwner(of: window) != nil) { return .refused(code) }
+        guard !book.projects.contains(where: {
+            $0.id != here && $0.options.resources.document.map(window.represents) == true
+        }) else { return .refused(.otherDocument) }
         manualGeneration &+= 1
         do { try linkHere(window) { window.stillFocused() } }
         catch Problem.projectBrowser {
             if let project = leftoverProject(of: window), group.owner(of: window) == nil {
                 group.remember(window, in: [project])
             }
-            return nil
+            return .refused(.projectBrowser)
+        } catch { return Self.automaticOutcome(of: error) }
+        return .linked(automaticNotice(window, saving: startSavingLink(of: window, brief: true)))
+    }
+
+    /// The same on every workspace, and reads nothing.
+    static func automaticRefusal<Handle: AnyObject>(
+        of window: Handle, in active: UUID, group: WindowGroup<Handle>, reserved: Bool
+    ) -> LinkRefusalCode? {
+        if reserved { return .projectBrowser }
+        if group.isPinned(window) { return .pinned }
+        return group.isMember(window, of: active) ? .alreadyLinked : nil
+    }
+
+    /// A window that is still on its way out of the Dock, or an app that is slow to answer, deserves another try.
+    static func automaticOutcome(of error: Error) -> LinkOutcome {
+        switch error as? Problem {
+        case .noWindow, .notVisible, .changed: .retry(.noAnswer)
+        case .dedicated: .refused(.otherDocument)
+        default: .refused(.failed)
         }
-        return automaticNotice(window, saving: startSavingLink(of: window, brief: true))
+    }
+
+    /// Reprise has put this unlinked window away, so it is in view only if the user has brought it back.
+    func wasPutAway(_ captured: Window) -> Bool {
+        let window = canonical(captured)
+        return group.isTracked(window) && group.owner(of: window) == nil
+            && (!group.unowned(window) || visibility.claims(window))
+    }
+
+    /// Closing a window leaves its handle behind until something looks.
+    func forgetClosed(in app: NSRunningApplication) {
+        group.pruneClosed { $0.belongs(to: app) && $0.closed }
     }
 
     /// One short line. A link that cannot be saved says so at once.

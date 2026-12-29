@@ -66,13 +66,12 @@ extension AppDelegate {
     @discardableResult
     func settleChoice(after delay: Duration = AwaitedApp.settling,
                       input: @escaping @MainActor () -> InputCount = { .current() }) -> Task<Void, Never> {
-        automaticLinks.gate.switched()
+        automaticLinks.pause(input: input)
         let choice = awaitedApp?.id
         return Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
             guard let self else { return }
             let counted = input()
-            automaticLinks.gate.settle(counted)
             minimizedLinks.gate.settle(counted)
             if awaitedApp?.id == choice { awaitedApp?.settle(counted.presses) }
         }

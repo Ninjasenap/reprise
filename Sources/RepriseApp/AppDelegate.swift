@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let contextSuggestions = ContextSuggestionService()
     let automaticLinks = AutomaticLinkService()
     let minimizedLinks = MinimizedLinkService()
+    /// The latest ordinary app in front, for when Reprise's own dialog covers it.
+    var lastFrontApp: NSRunningApplication?
     /// The app that the user chose in the dial while it was closed.
     var awaitedApp: AwaitedApp?
     /// Windows to put away once the start has settled.
@@ -268,7 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let note = try desktop.place(target, zone: zone, generation: displayGeneration)
                 inform("Placerat i zon \(zone + 1) · " + target.display.localizedName + (note.map { ". " + $0 } ?? ""))
             case 6: try desktop.undoPlacement()
-            case 7: inform(try desktop.toggleBinding(desktop.front()))
+            case 7: try toggleLink(of: desktop.front())
             case 12:
                 guard let handle = desktop.pinCandidate(for: try desktop.front())?.window else { throw Desktop.Problem.noGroup }
                 inform(try desktop.togglePin(handle))
@@ -470,6 +472,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func inform(_ message: String) {
         if let button = item?.button { notice.show(message, from: button) }
+    }
+
+    func inform(_ message: String, near window: ManagedWindow) { inform(message, at: try? window.frame()) }
+
+    func inform(_ message: String, at frame: CGRect?) {
+        if let button = item?.button { notice.show(message, from: button, near: frame) }
+    }
+
+    /// Links the window, or unlinks it if this is the second press in a row.
+    func toggleLink(of window: ManagedWindow) throws {
+        // Unlinking puts the window away, so its place is read first.
+        let frame = try? window.frame()
+        inform(try desktop.toggleBinding(window, confirmed: { linked, workspace in
+            automaticLinks.unlinking.confirm(linked, in: workspace, same: { $0.same(as: $1) })
+        }), at: frame)
+        // A window that has been put away counts as chosen when it comes back.
+        automaticLinks.putAway()
     }
 
     func perform(_ action: () throws -> Void) {

@@ -219,21 +219,17 @@ struct DialFanAppTests {
         func input(_ presses: UInt32) -> InputCount { InputCount(presses: presses, secondsSince: 0.1) }
         let start = ContinuousClock.now
         var links = AutomaticLinkGate(), minimized = MinimizeGate()
-        func changed(_ presses: UInt32, _ time: Duration) -> Bool {
-            links.accepts(pid: 1, activated: true, launching: false, input: input(presses), now: start + time)
+        func changed(_ presses: UInt32, _ time: Duration) -> LinkVerdict {
+            links.verdict(event: start + time, launching: false, input: input(presses), now: start + time + .seconds(1))
         }
-        links.mark(input(7))
-        links.switched(now: start)
+        links.mark(input(7), now: start)
         minimized.mark(input(7), now: start)
-        let early = changed(8, .milliseconds(300))
-        #expect(!early)
+        #expect(changed(8, .milliseconds(300)) == .refuse(.settling))
         links.settle(input(8))
         minimized.settle(input(8))
-        let late = changed(8, .seconds(1)), minimizedLate = minimized.accepts(input(8), now: start + .seconds(3))
-        #expect(!late && !minimizedLate)
+        #expect(changed(8, .seconds(1)) == .refuse(.noInput) && !minimized.accepts(input(8), now: start + .seconds(3)))
         // A second, real press counts, and the quiet time has not been extended.
-        let real = changed(9, .seconds(1))
-        #expect(real && minimized.accepts(input(9), now: start + .seconds(2)))
+        #expect(changed(9, .seconds(1)) == .accept && minimized.accepts(input(9), now: start + .seconds(2)))
         #expect(minimized.generation == 1)
     }
 
@@ -254,13 +250,13 @@ struct DialFanAppTests {
         delegate.awaitedApp = AwaitedApp(bundleID: "test.app", visit: visit)
         let choice = delegate.settleChoice(after: .zero, input: { input(8) })
         // Before the count has settled, no focus change is the user's.
-        let early = delegate.automaticLinks.gate.accepts(pid: 1, activated: true, launching: false, input: input(8))
-        #expect(!early)
+        #expect(delegate.automaticLinks.gate.verdict(event: .now, launching: false, input: input(8)) == .refuse(.settling))
         await choice.value
+        await delegate.automaticLinks.waitForSettling()
         #expect(wanted(8) == true && wanted(9) == false)
-        let linked = delegate.automaticLinks.gate.accepts(pid: 1, activated: true, launching: false,
-                                                          input: input(8), now: .now + .seconds(1))
-        #expect(!linked)
+        let later = ContinuousClock.now + .seconds(1)
+        #expect(delegate.automaticLinks.gate.verdict(event: later, launching: false, input: input(8), now: later + .seconds(1))
+            == .refuse(.noInput))
         #expect(!delegate.minimizedLinks.gate.accepts(input(8), now: .now + .seconds(3)))
         // A new choice of the same app waits for its own press.
         delegate.awaitedApp = AwaitedApp(bundleID: "test.app", visit: visit)

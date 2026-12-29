@@ -295,8 +295,8 @@ struct SharedVisibilityTests {
         func pid(_ window: SyntheticWindow) -> pid_t { window === x ? 2 : 1 }
         func focus(_ window: SyntheticWindow, activated: Bool = true) throws {
             if activated { standing.activated(pid(window)) }
-            guard gate.accepts(pid: pid(window), activated: activated, launching: false,
-                               input: .init(presses: presses, secondsSince: 0), now: now),
+            guard gate.verdict(event: now, launching: false, input: .init(presses: presses, secondsSince: 0),
+                               now: now) == .accept,
                   standing.isPassed(by: window, same: { $0 === $1 }), !group.isMember(window, of: active),
                   !window.app.hidden else { return }
             try Desktop.adopt(window, plan: RestoreRules.joining(nil, active: active, sole: true, known: [a, b, c]),
@@ -307,8 +307,7 @@ struct SharedVisibilityTests {
             presses += 1
             try leave(active, for: target, open: [own, x])
             active = target
-            gate.mark(.init(presses: presses, secondsSince: 0))
-            gate.switched(now: now)
+            gate.mark(.init(presses: presses, secondsSince: 0), now: now)
             // The shortcut repeats, and both apps report focus late.
             presses += 1
             for window in [x, own] { try focus(window) }

@@ -85,10 +85,11 @@ extension AppDelegate {
         }
         let binding = add("Koppla eller lossa fönster" + shortcuts.suffix(7), to: menu) { owner in
             guard let front else { throw Desktop.Problem.noWindow }
-            owner.inform(try owner.desktop.toggleBinding(front))
+            try owner.toggleLink(of: front)
         }
         binding.isEnabled = front != nil
-        binding.toolTip = "Gäller bara den här arbetsytan och sparas direkt. Ett fönster som lossas minimeras. "
+        binding.toolTip = "Gäller bara den här arbetsytan och sparas direkt. Är fönstret redan kopplat lossar du det med "
+            + "två val inom tre sekunder. Det minimeras då. "
             + "Hör fönstret också till en annan arbetsyta finns det kvar där när du lossar det här."
         let automatic = desktop.linksAutomatically
         let toggle = add("Koppla fönster automatiskt", to: menu) { owner in
