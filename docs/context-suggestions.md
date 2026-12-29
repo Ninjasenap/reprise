@@ -20,7 +20,7 @@ Activations within two seconds of a Reprise command or switch are ignored, as is
 
 ## Acting on it
 
-The notice does not accept clicks. The submenu **Förslag på arbetsyta** offers the switch, dismissal, the on/off setting and an explanation. The click repeats the target, rule, window and catalogue checks. A stale suggestion changes nothing.
+The notice does not accept clicks. The submenu **Förslag på arbetsyta** appears only while there is a suggestion, and offers the switch and dismissal. The on/off setting and the explanation are under **Inställningar → Kopplingar**. The click repeats the target, rule, window and catalogue checks. A stale suggestion changes nothing.
 
 The switch uses `switchTo(_:resume: false)`. It opens no apps, and link restoration is blocked for that visit. It does not link the app's window.
 
@@ -32,13 +32,7 @@ Only the on/off choice is stored, under `contextSuggestionsEnabled` in the app's
 
 ## Integration
 
-In `StatusMenu.swift`, inside `menuNeedsUpdate`, directly after `addRestoreMenu(to: menu, front: front)`:
-
-```swift
-addContextSuggestions(to: menu)
-```
-
-Without this line the setting cannot be reached and the feature stays off.
+`fillMenu` in `StatusMenu.swift` calls `addContextSuggestions(to: menu)`. The setting is in `SettingsPanelLinks.swift`.
 
 ## Limitations
 

@@ -173,9 +173,9 @@ extension AppDelegate {
             lines.append("Nuvarande standard är inte sparad separat och ersätts.")
         }
         if let override {
-            lines.append("\nDen här skärmen behåller \(layoutDetails(override)). Välj Följ arbetsytans standard i Layout för att använda den nya här.")
+            lines.append("\nDen här skärmen behåller \(layoutDetails(override)). Välj Följ arbetsytans standard under Inställningar › Layout för att använda den nya här.")
         }
-        lines.append("\nInga fönster flyttas. Du kan ångra under Konfigurera med AI fram till nästa ändring, byte av arbetsyta eller avslut.")
+        lines.append("\nInga fönster flyttas. Du kan ångra under Inställningar fram till nästa ändring, byte av arbetsyta eller avslut.")
         return lines.joined(separator: "\n")
     }
 
@@ -202,7 +202,7 @@ extension AppDelegate {
             lines.append("\nDen sparade layouten med samma namn ersätts i arbetsytans gemensamma lista.")
         }
         lines.append("Arbetsytans standard och andra skärmars layouter ändras inte.")
-        lines.append("\nInga fönster flyttas. Ångra under Konfigurera med AI före nästa ändring, byte av arbetsyta eller avslut.")
+        lines.append("\nInga fönster flyttas. Ångra under Inställningar före nästa ändring, byte av arbetsyta eller avslut.")
         return lines.joined(separator: "\n")
     }
 

@@ -355,31 +355,6 @@ struct SettingsPanelStorageTests {
         try expectPersisted(desktop, in: root)
     }
 
-    #if DEBUG
-    // MARK: Launcher menu
-
-    /// The menu stays detached. No item is invoked and nothing is presented.
-    @Test func launcherMenuKeepsFirstRowsAndPlacesSettingsNearTop() throws {
-        let application = NSApplication.shared
-        let wasActive = application.isActive
-        let root = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let app = try AppDelegate(testing: Desktop(directory: root))
-        let guide = ShortcutGuide(failures: [])
-        let menu = NSMenu()
-        app.addLaunchers(to: menu, shortcuts: guide)
-
-        try #require(menu.items.count >= 4)
-        #expect(menu.items[0].title == "Visa Krans" + guide.dialSuffix)
-        #expect(menu.items[1].title == "Sök arbetsyta…" + guide.searchSuffix)
-        #expect(menu.items[2].title == "Granska projekt i Krans…")
-        #expect(menu.items[3].title == "Inställningar…")
-        #expect(menu.items[3].image != nil)
-        #expect(menu.items.filter { $0.title == "Inställningar…" }.count == 1)
-        #expect(application.isActive == wasActive)
-    }
-    #endif
-
     // MARK: Helpers
 
     private func makeRoot() throws -> URL {

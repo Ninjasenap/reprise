@@ -320,18 +320,6 @@ final class ResumeService {
 }
 
 extension AppDelegate {
-    func addReopenToggle(to menu: NSMenu, service: ResumeService = .shared) {
-        let enabled = service.enabled
-        let toggle = add("Öppna kopplade appar vid byte", to: menu) { owner in
-            service.setEnabled(!enabled)
-            owner.inform(enabled ? "Stängda appar öppnas inte vid byte."
-                : "Stängda appar öppnas när du byter till en arbetsyta där de är kopplade.")
-        }
-        toggle.state = enabled ? NSControl.StateValue.on : .off
-        toggle.toolTip = "Gäller appar med en sparad koppling, inte när Reprise startar. En app som du inte vill få "
-            + "öppnad tar du bort från arbetsytan under Sparade fönsterkopplingar."
-    }
-
     /// Call after a completed workspace change that the user started. A launch has no previous workspace, so it
     /// does nothing. The switch is the request to open the apps linked to that workspace.
     func resumeAppsIfNeeded(service: ResumeService = .shared, saved: RestoreService = .shared) {

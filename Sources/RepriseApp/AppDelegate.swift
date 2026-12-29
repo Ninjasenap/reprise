@@ -39,6 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var opening: Bool { resourceOpening.id != nil }
     private(set) var displayGeneration: UInt64 = 0
     var modal = false
+    /// Set while the settings panel is open, which then shows messages itself.
+    private var settingsReport: ((String) -> Void)?
     var reviewingDialogs = false
     private let directory = URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
     private(set) lazy var drag = ShiftDrag(modifier: { [weak self] in
@@ -474,13 +476,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func showSettings() {
         guard !modal, !opening else { return }
+        // Read before the panel takes focus. This is the display the user was working on.
+        let model = SettingsModel(owner: self, screen: currentScreen())
+        settingsReport = { [weak model] in model?.report($0) }
         _ = withDialog { () -> Void? in
-            SettingsPanel.show(owner: self)
+            SettingsPanel.show(model)
             return ()
         }
+        settingsReport = nil
+        // Some commands need another workspace or panel, so they wait until the settings are gone.
+        if let next = model.followup { perform { try next(self) } }
+    }
+
+    /// The settings panel holds `modal` for as long as it is open. A command from it may open its own dialog on top.
+    /// This never returns to the event loop with `modal` released.
+    func performFromSettings(_ action: (AppDelegate) throws -> Void) {
+        let held = modal
+        modal = false
+        defer { modal = held }
+        perform { try action(self) }
     }
 
     func inform(_ message: String) {
+        if let settingsReport { return settingsReport(message) }
         // The dial covers the menu bar's notice, and shows what is linked now.
         guard !dial.showsLinks else { return dial.report(message) }
         if let button = item?.button { notice.show(message, from: button) }
@@ -489,6 +507,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func inform(_ message: String, near window: ManagedWindow) { inform(message, at: try? window.frame()) }
 
     func inform(_ message: String, at frame: CGRect?) {
+        if let settingsReport { return settingsReport(message) }
         guard !dial.showsLinks else { return dial.report(message) }
         if let button = item?.button { notice.show(message, from: button, near: frame) }
     }
@@ -558,19 +577,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         keys.uninstall()
         dial.cancel()
         _ = desktop?.release()
-    }
-
-    func editProject(new: Bool) throws {
-        let active = desktop.active.id
-        let name = prompt(new ? "Ny arbetsyta" : "Byt namn", message: "Välj ett namn med högst 40 tecken.",
-                          initial: new ? "" : desktop.active.name, button: "Spara", cancel: true)
-        guard let name else { return }
-        guard desktop.active.id == active else { throw Desktop.Problem.changed }
-        try desktop.edit {
-            if new { _ = try $0.create(name) }
-            else { try $0.rename(active, to: name) }
-        }
-        updateLabel()
     }
 
     func explainAccess() {

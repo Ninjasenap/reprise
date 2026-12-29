@@ -1,8 +1,8 @@
 # Opening linked apps
 
-When the user switches to a workspace, Reprise opens the apps that are [linked](restore-links.md) there but not running, and puts each one's main window in its saved zone. **Öppna kopplade appar vid byte** in the status menu is on by default. The user's switch is the request, so there is no approval per app. This replaces the earlier menu **Arbetsytans appar** and its separate list.
+When the user switches to a workspace, Reprise opens the apps that are [linked](restore-links.md) there but not running, and puts each one's main window in its saved zone. **Öppna kopplade appar vid byte** under **Inställningar → Kopplingar** is on by default. The user's switch is the request, so there is no approval per app. This replaces the earlier menu **Arbetsytans appar** and its separate list.
 
-To stop one app from opening in a workspace, unlink it there with Hyper + W, or use **Glöm** under **Sparade fönsterkopplingar**.
+To stop one app from opening in a workspace, unlink it there with Hyper + W, or use **Glöm…** under **Sparade fönsterkopplingar** in the same tab.
 
 ## When apps are opened
 

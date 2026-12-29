@@ -458,24 +458,5 @@ struct ResumeAppsTests {
             #expect(probe.opened.count == 2)
         }
     }
-
-    @Test func theMenuTurnsOpeningOff() async throws {
-        _ = NSApplication.shared
-        let (defaults, suite) = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
-        try await withRoot { root in
-            let desktop = try Desktop(directory: root.appendingPathComponent("Catalogue", isDirectory: true))
-            let delegate = AppDelegate(testing: desktop)
-            let service = ResumeService(runner: ResumeRunner(
-                running: { _ in false }, verify: { _ in Self.target }, open: { _, _ in nil }), defaults: defaults)
-            let menu = NSMenu()
-            delegate.addReopenToggle(to: menu, service: service)
-            #expect(menu.items.first?.title == "Öppna kopplade appar vid byte" && menu.items.first?.state == .on)
-            service.setEnabled(false)
-            menu.removeAllItems()
-            delegate.addReopenToggle(to: menu, service: service)
-            #expect(menu.items.first?.state == .off)
-        }
-    }
     #endif
 }

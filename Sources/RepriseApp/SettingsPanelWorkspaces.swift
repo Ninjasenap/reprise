@@ -109,6 +109,7 @@ private struct WorkspaceNotice {
 @MainActor
 struct SettingsWorkspaceTab: View {
     private let owner: AppDelegate
+    private let model: SettingsModel
     @State private var snapshot: WorkspaceSnapshot?
     @State private var newName = ""
     @State private var editing: UUID?
@@ -117,8 +118,9 @@ struct SettingsWorkspaceTab: View {
     @State private var choosing: UUID?
     @State private var notice: WorkspaceNotice?
 
-    init(owner: AppDelegate) {
+    init(owner: AppDelegate, model: SettingsModel) {
         self.owner = owner
+        self.model = model
         _snapshot = State(initialValue: WorkspaceSnapshot.capture(owner))
     }
 
@@ -135,6 +137,7 @@ struct SettingsWorkspaceTab: View {
                 .listStyle(.inset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 createRow(snapshot)
+                resourcesRow(snapshot)
             } else {
                 Label(
                     "Arbetsytorna är inte tillgängliga just nu.",
@@ -153,6 +156,7 @@ struct SettingsWorkspaceTab: View {
         }
         .padding(20)
         .onAppear { refresh() }
+        .onChange(of: model.pass) { refresh() }
     }
 
     private func header(_ snapshot: WorkspaceSnapshot) -> some View {
@@ -254,6 +258,19 @@ struct SettingsWorkspaceTab: View {
                 Label("Skapa arbetsyta", systemImage: "plus")
             }
             .disabled(isFull || isBlank(newName))
+        }
+    }
+
+    /// The editor can lead to another workspace, so it opens once the settings are closed.
+    private func resourcesRow(_ snapshot: WorkspaceSnapshot) -> some View {
+        let name = snapshot.projects.first { $0.id == snapshot.active }?.name ?? ""
+        return HStack(spacing: 10) {
+            Text("Dokument och länkar som hör till \(name), den aktiva arbetsytan.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Projektets resurser…") { model.leave { try $0.editResources() } }
+                .help("Stänger inställningarna och öppnar listan.")
         }
     }
 

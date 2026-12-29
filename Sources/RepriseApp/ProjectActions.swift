@@ -322,7 +322,7 @@ extension AppDelegate {
             case .bound:
                 inform("Word-fönstret hör nu till " + project.name)
             case .referenceUnconfirmed:
-                inform("Word-fönstret kopplades. Kontrollera sökvägen under Projektets resurser.")
+                inform("Word-fönstret kopplades. Kontrollera sökvägen under Projektets resurser i inställningarna.")
             case .remembered:
                 inform("Word-fönstret är kopplat och sökvägen sparad i " + project.name)
             }
