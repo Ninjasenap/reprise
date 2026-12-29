@@ -237,6 +237,81 @@ struct LeftoverTests {
         #expect(rig.log == [.workspaceChanged] && rig.left.windows.isEmpty && rig.hides == 0)
     }
 
+    /// Krans opens at launch and can stay open longer than the whole lifetime.
+    @Test func timeWithKransOpenDoesNotCount() {
+        let window = Window(10, 1), rig = Rig(window), hour = 3600.0
+        rig.left.cover(true, now: rig.start + .seconds(1))
+        rig.attempt(at: 2)
+        rig.left.cover(true, now: rig.start + .seconds(3))
+        rig.attempt(at: hour)
+        #expect(rig.log == [.busy] && rig.hides == 0 && rig.left.windows == [window.entry])
+        window.stubborn = true
+        rig.left.cover(false, now: rig.start + .seconds(hour + 1))
+        rig.attempt(at: hour + 1)
+        #expect(rig.log == [.busy, .noEffect])
+        // One second passed before Krans opened. The rest of the time remains, but no more.
+        rig.attempt(at: hour + QuitNote.lifetime - 1)
+        #expect(rig.left.windows == [window.entry])
+        rig.attempt(at: hour + QuitNote.lifetime)
+        #expect(rig.left.windows.isEmpty && rig.log.last == .late)
+    }
+
+    @Test func windowsArePutAwayWhenKransCloses() {
+        let window = Window(10, 1), rig = Rig(window)
+        rig.left.cover(true, now: rig.start)
+        rig.attempt(at: 1)
+        // Esc is a press but no choice of an app.
+        rig.press()
+        rig.left.cover(false, now: rig.start + .seconds(600))
+        rig.attempt(at: 600.5)
+        #expect(window.concealed && rig.log == [.busy, .putAway])
+    }
+
+    @Test func aWorkspaceChosenInKransEndsIt() {
+        let rig = Rig(Window(10, 1))
+        rig.left.cover(true, now: rig.start)
+        rig.press()
+        rig.left.cover(false, now: rig.start + .seconds(600))
+        rig.attempt(at: 600.5, visit: UUID())
+        #expect(rig.log == [.workspaceChanged] && rig.left.windows.isEmpty && rig.hides == 0)
+    }
+
+    @Test func anAppChosenWhileKransIsOpenKeepsItsWindow() {
+        let chosen = Window(10, 1), other = Window(20, 2), rig = Rig(chosen, other, front: 30)
+        rig.left.cover(true, now: rig.start)
+        rig.press()
+        rig.left.activated(10, input: rig.input, now: rig.start + .seconds(600))
+        rig.left.cover(false, now: rig.start + .seconds(600))
+        rig.attempt(at: 600.5)
+        #expect(!chosen.concealed && other.concealed && rig.log == [.visited, .putAway])
+    }
+
+    /// `open` tells whether Krans is open at a time. Returns the times of the attempts.
+    private func attempts(until end: Duration = .seconds(9999), open: (Duration) -> Bool) async throws -> [Duration] {
+        var time = Duration.zero, made: [Duration] = []
+        try await Leftovers<Window>.retry(covered: { open(time) }, attempt: {
+            made.append(time)
+            return time < end
+        }, sleep: { time += $0 })
+        return made
+    }
+
+    @Test func attemptsFollowTheirPausesAndStopWhenDone() async throws {
+        #expect(try await attempts { _ in false } == [1, 3, 7, 15, 30].map { .seconds($0) })
+        #expect(try await attempts(until: .seconds(3)) { _ in false } == [.seconds(1), .seconds(3)])
+    }
+
+    @Test func noAttemptIsSpentWhileKransIsOpen() async throws {
+        // Open from the third attempt and for longer than all the pauses together.
+        let made = try await attempts { $0 >= .seconds(5) && $0 < .seconds(100) }
+        #expect(made == [1, 3, 100.5, 101.5, 103.5, 107.5, 115.5, 130.5].map { .seconds($0) })
+    }
+
+    @Test func kransOpenedAgainAtOnceIsWaitedForToo() async throws {
+        let made = try await attempts { $0 < .seconds(10) || $0 >= .seconds(10.25) && $0 < .seconds(20) }
+        #expect(made.first == .seconds(20.5) && made.count == 6)
+    }
+
     @Test func windowsThatLookAlikeAreConfirmedTogether() {
         let first = Window(10, 1), second = Window(10, 2), rig = Rig(first, second)
         rig.alike = true

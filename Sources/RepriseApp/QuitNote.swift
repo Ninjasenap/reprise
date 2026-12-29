@@ -80,7 +80,9 @@ final class Leftovers<Window> {
 
     private(set) var windows: [HiddenWindow]
     let visit: UUID
-    private let until: ContinuousClock.Instant
+    private var until: ContinuousClock.Instant
+    /// Since when Reprise's own dial, menu or dialog is open.
+    private var coveredSince: ContinuousClock.Instant?
     private let presses: UInt32
     private let log: (LeftoverCode) -> Void
     private var gate = AutomaticLinkGate()
@@ -104,6 +106,34 @@ final class Leftovers<Window> {
     }
 
     var pids: Set<pid_t> { Set(windows.map(\.pid)) }
+
+    /// Nothing is put away while Reprise's own dial, menu or dialog is open, so that time does not count.
+    func cover(_ covered: Bool, now: ContinuousClock.Instant = .now) {
+        if covered {
+            if coveredSince == nil { coveredSince = now }
+        } else if let since = coveredSince {
+            until += since.duration(to: now)
+            coveredSince = nil
+        }
+    }
+
+    /// Tries after each pause. When Reprise's own dial, menu or dialog has been open, the pauses start over once it is
+    /// closed. The first attempt then waits until the press that closed it has been counted.
+    static func retry(pauses: [Duration] = pauses, covered: () -> Bool, attempt: () -> Bool,
+                      sleep: (Duration) async throws -> Void) async throws {
+        var remaining = pauses[...]
+        while let pause = remaining.popFirst() {
+            try await sleep(pause)
+            if covered() {
+                while covered() { try await sleep(.milliseconds(250)) }
+                try await sleep(AutomaticLinkGate.settling)
+                // Opened again meanwhile.
+                if covered() { remaining = [.zero] + pauses; continue }
+                remaining = pauses[...]
+            }
+            guard attempt() else { return }
+        }
+    }
 
     /// Returning to the app that was in front all along is no choice.
     func activated(_ pid: pid_t, input: InputCount, now: ContinuousClock.Instant = .now) {
@@ -139,6 +169,7 @@ final class Leftovers<Window> {
     func attempt(held: Set<pid_t> = [], visit: UUID, input: InputCount, now: ContinuousClock.Instant = .now,
                  desk: LeftoverDesk<Window>) {
         guard visit == self.visit else { return end(.workspaceChanged) }
+        guard coveredSince == nil else { return note(windows, .busy) }
         guard now < until else { return end(.late) }
         settle(input, now: now)
         confirm(desk)
@@ -194,6 +225,18 @@ extension AppDelegate {
         leftovers = Leftovers(note, visit: desktop.visit,
                               front: NSWorkspace.shared.frontmostApplication?.processIdentifier, input: .current(),
                               log: { [weak self] in self?.automaticLinks.count($0) })
+        // The dial opens at launch and can stay open for a long time before the first attempt.
+        Task { @MainActor [weak self, weak leftovers] in
+            while let self, let leftovers, self.leftovers === leftovers {
+                leftovers.cover(coversDesktop)
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
+
+    /// Reprise's own dial, menu or dialog is open.
+    private var coversDesktop: Bool {
+        modal || reviewingDialogs || menuOpen || dial.visible || palette.visible || zonePicker.active
     }
 
     /// An app or window came forward. The press behind it may not have been counted yet.
@@ -210,6 +253,7 @@ extension AppDelegate {
     /// links that remain to be restored.
     func hideLeftovers(before rules: [DurableLink] = []) {
         guard let left = leftovers else { return }
+        left.cover(coversDesktop)
         let noted = left.pids
         let here = Set(rules.filter { $0.workspaces.contains(desktop.active.id) }.map(\.key))
         let held = here.isEmpty ? [] : Set(NSWorkspace.shared.runningApplications.filter { app in
@@ -227,11 +271,13 @@ extension AppDelegate {
         leftoverRetry?.cancel()
         guard let left = leftovers else { return }
         leftoverRetry = Task { @MainActor [weak self] in
-            for pause in Leftovers<ManagedWindow>.pauses {
-                do { try await Task.sleep(for: pause) } catch { return }
-                guard let self, leftovers === left else { return }
-                hideLeftovers()
-            }
+            do {
+                try await Leftovers<ManagedWindow>.retry(covered: { self?.coversDesktop == true }, attempt: {
+                    guard let self, self.leftovers === left else { return false }
+                    self.hideLeftovers()
+                    return self.leftovers != nil
+                }, sleep: { try await Task.sleep(for: $0) })
+            } catch { return }
             guard let self, leftovers === left else { return }
             left.end(.late)
             leftovers = nil
@@ -243,7 +289,7 @@ extension AppDelegate {
         let focused = front.flatMap { try? ManagedWindow.focused(in: $0) }
         return LeftoverDesk(blocked: { [self] in
             if !desktop.linksAutomatically { return .switchedOff }
-            if restoreContext() == nil || menuOpen || dial.visible || palette.visible || zonePicker.active { return .busy }
+            if restoreContext() == nil || coversDesktop { return .busy }
             return NSEvent.pressedMouseButtons == 0 ? nil : .buttonDown
         }, find: ManagedWindow.find, belongs: { [self] in desktop.staysHere($0) }, inFront: { window in
             guard let front, window.belongs(to: front) else { return false }
