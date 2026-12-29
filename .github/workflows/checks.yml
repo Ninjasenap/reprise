@@ -1,9 +1,9 @@
 name: Source and local package
 
+# Run by hand only. The deciding check is Scripts/check-commit.sh on a Mac. GitHub often has no macOS
+# runner to give, and such a run fails without testing anything.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
