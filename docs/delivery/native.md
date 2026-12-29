@@ -12,7 +12,7 @@ Open Krans with Control + Command + K or choose **Visa Krans**. Highlight a work
 
 Reprise tries to focus the most recently used linked window that is still available and unminimized. A new left click interrupts that attempt. If the app does not immediately confirm the exact foreground window, the switch stays in effect. Check **Fönster här** to choose a window. Reprise never retries that activation in the background.
 
-When space permits, Kompass appears beside Krans after a pause of 420 ms by default. It shows linked app names and the layout for that display. You can select a workspace without waiting. Kompass never shows document titles or web addresses.
+Highlighting a workspace opens a fan outside its sector with one icon for each linked window. Point at an icon and release, or click it, to switch and bring that window forward in one step. A badge shows the zone. Several windows of one app are numbered. A dimmed icon with a power symbol is a linked app that is not running. Choosing it opens the app, also when **Öppna kopplade appar vid byte** is off. Up to six windows are shown with names. With more, the hub names the highlighted app. In the keyboard dial, press Up to go out into the fan, Left and Right to move and Down to return. Krans never shows document titles or web addresses.
 
 | Shortcut | Action |
 | --- | --- |
@@ -37,7 +37,7 @@ Hyper means Control, Option, Shift and Command together. Keys follow physical AN
 
 To investigate a slow switch, choose **Fönsterlägen** and **Senaste byte**. For a completed switch you can see how many entire apps were hidden or shown, how many had pinned or shared windows and how many could not be hidden as a group. Dock requests have a separate count. These figures describe the work Reprise performed. macOS animation can outlast the measurement. The report stays in memory and contains no window or app names.
 
-Krans lists the most recently linked windows without checking every app as it opens. The count can include a recently closed window until the next review or switch. Kompass numbers the same zones as the keyboard picker, starting at the top left. Wider cells show their share of the screen.
+Krans lists the most recently linked windows without checking every app as it opens. The count can include a recently closed window until the next review or switch. The zone numbers are the same as in the keyboard picker.
 
 **Fönster här** lists accessible linked windows by app, with zone number and pinned or shared state. Choose a window to focus it. For a transfer, focus an unpinned linked window, then choose **Flytta kopplat fönster till…** and **Välj i Krans…** or pick a destination directly. The dial identifies the move action and disables the source sector. Escape cancels. A transfer keeps the source workspace active. Reprise excludes known dedicated Edge sessions from pinning and transfers.
 
@@ -93,7 +93,7 @@ To keep a layout for later, choose **Spara bara som mall** in **Anpassa zoner…
 
 **Spara och använd** changes future placement. **Ordna kopplade fönster** and the quick layout shortcuts arrange visible, unpinned linked windows on the current display without changing the saved layout. A three-zone arrangement uses the centre first. Surplus windows stay put. **Placera aktivt fönster** uses the window, display and template captured when the menu opened. A change of focus, screen or configuration cancels the command.
 
-**Hög kontrast** changes Krans for the current workspace. The preview delay menu offers 250, 420, 700 and 1000 ms. Configuration proposals accept 150 to 1500 ms.
+**Hög kontrast** changes Krans for the current workspace.
 
 Reprise checks the window after a placement, including when a position or size is temporarily missing. A match returns immediately. Waiting between reads is limited to 155 ms, with one more such allowance after a correction. The application can take additional time to answer. A new click interrupts further writes in a placement or undo.
 

@@ -11,7 +11,7 @@ Open **Inställningar…** from the status menu. The panel has five tabs.
 | **Kortkommandon** | Key and modifiers for each global shortcut. Changes apply after **Spara kortkommandon**. Duplicates and Hyper + V are rejected. If a new shortcut cannot be registered, Reprise tries to restore the previous set. |
 | **Zoner** | Change the drag modifier for the active workspace. The selection takes effect immediately. |
 | **Arbetsytor** | Create, rename and remove workspaces. At least two must remain. Unlink a workspace's windows before removing it. Files and browser profiles stay on the Mac. |
-| **Utseende** | Theme for Krans and Kompass. |
+| **Utseende** | Theme for Krans. |
 | **Animationer** | One macOS window animation setting, plus links to System Settings. |
 
 Keys follow physical positions on an ANSI keyboard, so the printed character can differ on other layouts.

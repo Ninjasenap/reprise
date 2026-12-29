@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let contextSuggestions = ContextSuggestionService()
     let automaticLinks = AutomaticLinkService()
     let minimizedLinks = MinimizedLinkService()
+    /// The app that the user chose in the dial while it was closed.
+    var awaitedApp: AwaitedApp?
     /// Windows to put away once the start has settled.
     var leftovers: Leftovers?
     var menuGeneration: UInt64 = 0
@@ -295,7 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // The dial lists links, not a live audit of every app. Both review and
         // switching refresh the catalogue of windows before acting.
-        let items = desktop.items(display: display.repriseKey, refresh: false)
+        let items = desktop.dialItems(desktop.items(display: display.repriseKey, refresh: false))
         let active = desktop.active.id
         dial.isBusy = { [weak self] in
             guard let self else { return true }
@@ -306,9 +308,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                       onSelect: reviewFromDial(on: display))
         } else {
             let alternative = held || opening ? nil : reviewFromDial(on: display)
-            dial.show(items, active: active, held: held, screen: display, onRecall: alternative) { [weak self] id in
+            dial.show(items, active: active, held: held, screen: display, onRecall: alternative,
+                      onWindow: { [weak self] id, window in
+                self?.perform { try self?.choose(window, in: id) }
+            }, onSelect: { [weak self] id in
                 self?.perform { try self?.switchTo(id) }
-            }
+            })
         }
     }
 

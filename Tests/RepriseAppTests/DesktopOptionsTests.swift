@@ -184,11 +184,11 @@ struct DesktopOptionsTests {
             let name = desktop.active.name
             let mixed = request(#"""
             {"op":"rename","id":"\#(desktop.active.id)","name":"Experiment"},
-            {"op":"preferences","id":"\#(desktop.active.id)","learning":"false","highContrast":"true","previewDelay":"600"}
+            {"op":"preferences","id":"\#(desktop.active.id)","learning":"false","highContrast":"true"}
             """#, revision: desktop.revision)
             try desktop.applyConfiguration(desktop.previewConfiguration(mixed))
             #expect(desktop.canUndoConfiguration && desktop.active.name == "Experiment")
-            #expect(desktop.active.options.highContrast && desktop.active.options.previewDelay == 600)
+            #expect(desktop.active.options.highContrast)
 
             let restored = try desktop.previewUndo()
             try desktop.undoConfiguration(expected: desktop.revision)

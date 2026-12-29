@@ -66,7 +66,7 @@ struct Launch {
             application.finishLaunching()
             do {
                 try DialCheck.run()
-                print("PASS · Krans, Kompass, selection and cancellation")
+                print("PASS · Krans, fan, selection and cancellation")
             } catch {
                 print("Failed dial check · \(error)")
                 exit(1)
@@ -89,22 +89,29 @@ private enum DialCheck {
     static func run() throws {
         guard let screen = NSScreen.main else { throw Failure.failed(#line) }
         let book = try ProjectBook(names: ["Atlas", "Studio", "Analys", "Skriva", "Kod", "Arkiv"])
-        let choices = book.projects.map { DialItem(project: $0, apps: ["Microsoft Edge", "Microsoft Word", "ChatGPT"]) }
+        let choices = book.projects.map { project in
+            DialItem(project: project, windows: DialWindow.arranged([
+                DialWindow(app: "Text", bundleID: "com.apple.TextEdit", zone: 2),
+                DialWindow(app: "Kalkylator", bundleID: "com.apple.calculator", zone: 1),
+                DialWindow(app: "Kartor", bundleID: "com.apple.Maps")
+            ]))
+        }
         let pointer = CGPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY)
         let dial = DialController { pointer }
-        var results: [UUID] = []
+        var results: [UUID] = [], windows: [UUID] = []
         let show = { (held: Bool) in
-            dial.show(choices, active: book.active, held: held, screen: screen) { results.append($0) }
+            dial.show(choices, active: book.active, held: held, screen: screen,
+                      onWindow: { id, _ in windows.append(id) }, onSelect: { results.append($0) })
         }
         show(false)
         guard dial.visible else { throw Failure.failed(#line) }
         dial.key(124)
         dial.key(124)
-        let end = Date(timeIntervalSinceNow: 0.62)
-        while Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.015)) }
-        guard NSApp.windows.contains(where: {
-            $0.isVisible && $0.contentView is NSHostingView<KompassView>
-        }), results.isEmpty else { throw Failure.failed(#line) }
+        // The fan belongs to the same update as the highlight.
+        guard let host = NSApp.windows.compactMap({ $0.contentView as? NSHostingView<DialView> }).first,
+              host.window?.isVisible == true, host.rootView.ring.state.open == 1, results.isEmpty else {
+            throw Failure.failed(#line)
+        }
         dial.key(36)
         dial.key(36)
         show(false)
@@ -112,15 +119,19 @@ private enum DialCheck {
         dial.key(53)
         show(true)
         dial.release()
-        guard results == [choices[1].id], !dial.visible else { throw Failure.failed(#line) }
-        var state = Krans(ids: choices.map(\.id), active: book.active, diameter: 392, opening: .zero)
-        state.step(backwards: false, at: .zero)
-        state.step(backwards: false, at: .zero)
-        let view = HStack(spacing: 12) {
-            KransView(items: choices, active: book.active, state: state, select: { _ in },
-                      changePage: {}, cancel: {}).frame(width: 392, height: 392)
-            KompassView(item: choices[1])
-        }.padding(24)
+        show(false)
+        dial.key(124)
+        dial.key(126)
+        dial.key(36)
+        guard results == [choices[1].id], windows == [choices[0].id], !dial.visible else { throw Failure.failed(#line) }
+        let counts = choices.map(\.windows.count)
+        var state = Krans(ids: choices.map(\.id), active: book.active, diameter: 392, opening: .zero, windows: counts)
+        state.step(backwards: false)
+        state.step(backwards: false)
+        let ring = KransView(items: choices, active: book.active, state: state, select: { _ in }, changePage: {},
+                             cancel: {})
+        let view = DialView(ring: ring, frame: CGRect(x: 120, y: 120, width: 392, height: 392)) { _, _ in }
+            .frame(width: 632, height: 632)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
         guard let cg = renderer.cgImage, cg.width > 1000, cg.height > 700,

@@ -7,9 +7,19 @@ protocol MenuSnapshotWindow: AnyObject {
     var appName: String { get }
     var applicationEnded: Bool { get }
     var closed: Bool { get }
+    var bundleIdentifier: String? { get }
+    var dialIcon: NSImage? { get }
 }
 
-extension ManagedWindow: MenuSnapshotWindow {}
+extension MenuSnapshotWindow {
+    var bundleIdentifier: String? { nil }
+    var dialIcon: NSImage? { nil }
+}
+
+extension ManagedWindow: MenuSnapshotWindow {
+    var bundleIdentifier: String? { application.bundleIdentifier }
+    var dialIcon: NSImage? { bundleIdentifier.flatMap { AppIcons.shared.entry(for: $0)?.icon } ?? application.icon }
+}
 
 extension WindowGroup {
     func pruneClosed(where closed: (Handle) -> Bool) {
@@ -28,20 +38,20 @@ extension WindowGroup where Handle: MenuSnapshotWindow {
         let book = catalogue()
         var windows: [LocalWindow<Handle>] = []
         let items = book.projects.map { project in
-            let apps = visibleWindows(in: project.id).compactMap { window -> String? in
-                guard refresh || !window.applicationEnded else { return nil }
-                let name = window.appName
-                // A window is never both pinned and shared.
-                let mark: String? = isPinned(window) ? "Fäst" : shares(of: window).isEmpty ? nil : "Delat"
+            var shown: [DialWindow] = []
+            for window in visibleWindows(in: project.id) where refresh || !window.applicationEnded {
+                let name = window.appName, pinned = isPinned(window), serial = serial(of: window)
+                let zone = zone(of: window, in: project.id).map { $0.index + 1 }
+                shown.append(DialWindow(app: name, bundleID: window.bundleIdentifier, zone: zone, pinned: pinned,
+                                        shared: !shares(of: window).isEmpty, icon: window.dialIcon, handle: window, serial: serial))
                 if refresh && includeLocal && project.id == book.active {
                     let others = book.projects.filter { $0.id != project.id && isMember(window, of: $0.id) }
-                    windows.append(LocalWindow(handle: window, app: name,
-                                               zone: zone(of: window, in: project.id).map { $0.index + 1 },
-                                               pinned: isPinned(window), others: others.map(\.name)))
+                    windows.append(LocalWindow(handle: window, app: name, zone: zone, pinned: pinned,
+                                               others: others.map(\.name), serial: serial))
                 }
-                return (mark.map { $0 + " · " } ?? "") + name
             }
-            return DialItem(project: project, apps: apps, display: display, snapshot: !refresh)
+            return DialItem(project: project, windows: DialWindow.arranged(shown), display: display,
+                            snapshot: !refresh)
         }
         return (items, LocalWindow.numbered(windows))
     }
@@ -57,6 +67,7 @@ struct LocalWindow<Handle: AnyObject> {
     let pinned: Bool
     /// Other workspaces that show the window, for one that is not pinned.
     let others: [String]
+    let serial: Int
     /// Set only when the app has several rows.
     var number: Int?
 
@@ -70,16 +81,14 @@ struct LocalWindow<Handle: AnyObject> {
 
     var symbol: String { pinned ? "pin.fill" : others.isEmpty ? "macwindow" : "square.on.square" }
 
+    /// Numbers windows as in the dial. The rows keep their order.
     static func numbered(_ rows: [Self]) -> [Self] {
-        let totals = Dictionary(rows.map { ($0.app, 1) }, uniquingKeysWith: +)
-        var seen: [String: Int] = [:]
-        return rows.map { row in
-            guard totals[row.app, default: 0] > 1 else { return row }
-            seen[row.app, default: 0] += 1
-            var next = row
-            next.number = seen[row.app]
-            return next
+        let order = rows.indices.sorted {
+            (rows[$0].zone ?? .max, rows[$0].serial) < (rows[$1].zone ?? .max, rows[$1].serial)
         }
+        var next = rows
+        for (index, number) in zip(order, WindowNumbers.assign(order.map { rows[$0].app })) { next[index].number = number }
+        return next
     }
 }
 
@@ -754,6 +763,31 @@ final class Desktop {
         }
         let remaining = release()
         return (remaining, ManagedWindow.identify(hidden.filter { (try? Self.concealed($0)) == false }, besides: before))
+    }
+
+    /// The dial's items, also with linked apps that are not running. Asks no app.
+    func dialItems(_ items: [DialItem], saved: RestoreService = .shared) -> [DialItem] {
+        guard let rules = try? saved.store.load(), !rules.isEmpty else { return items }
+        var running: [String: Bool] = [:]
+        return items.map { item in
+            item.adding(rules, running: { id in
+                if let known = running[id] { return known }
+                let now = !LinkedCopies.running(id).isEmpty
+                running[id] = now
+                return now
+            }, removed: { wasRemoved($0, from: item.id) })
+        }
+    }
+
+    /// The user chose this window in the dial, so a switch there focuses it first.
+    func prefer(_ window: Window, in workspace: UUID) {
+        if group.visibleWindows(in: workspace).contains(where: { $0 === window }) { group.touch(window, in: workspace) }
+    }
+
+    /// Focuses a window that was chosen by the user, also from the Dock. False if it is gone or not linked here.
+    func bringForward(_ window: Window) -> Bool {
+        guard !window.closed else { return false }
+        return (try? focus(window)) != nil
     }
 
     /// Hides windows that were hidden when Reprise last quit, in the same way as a switch would. Windows that

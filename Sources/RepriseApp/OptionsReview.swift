@@ -60,10 +60,6 @@ extension ConfigurationReview {
             lines += comparison("tangent för zoner", adjective: "Ny",
                                 before: old.dragModifier.label, after: new.dragModifier.label)
         }
-        if old.previewDelay != new.previewDelay {
-            lines += comparison("fördröjning för förhandsvisning", adjective: "Ny",
-                                before: "\(old.previewDelay) ms", after: "\(new.previewDelay) ms")
-        }
 
         lines += describeResources(from: old.resources, to: new.resources)
 
@@ -82,8 +78,7 @@ extension ConfigurationReview {
         var lines = [
             "Inlärning  \(switchLabel(options.learning)), \(observationLabel(options.history.observationCount))",
             "Hög kontrast  \(switchLabel(options.highContrast))",
-            "Tangent för zoner  \(options.dragModifier.label)",
-            "Fördröjning för förhandsvisning  \(options.previewDelay) ms"
+            "Tangent för zoner  \(options.dragModifier.label)"
         ]
 
         if let custom = options.custom {
@@ -145,15 +140,14 @@ extension ConfigurationReview {
 
         Inställningar
 
-        {"op":"preferences","id":"<id>","highContrast":"true","previewDelay":"420"}
+        {"op":"preferences","id":"<id>","highContrast":"true"}
         {"op":"preferences","id":"<id>","learning":"false"}
         {"op":"preferences","id":"<id>","dragModifier":"shiftOption"}
 
-        • Ta med minst ett av fälten learning, highContrast, dragModifier och previewDelay. Utelämnade fält ändras inte.
+        • Ta med minst ett av fälten learning, highContrast och dragModifier. Utelämnade fält ändras inte.
         • dragModifier styr zoner när jag drar fönster i arbetsytan. Välj "shift" (Skift), "option" (Alternativ), "shiftOption" (Skift + Alternativ), "controlOption" (Kontroll + Alternativ) eller "disabled" (av). Menyn och kortkommandona fungerar även när zoner vid dragning är av.
         • learning får bara vara "false". Det stänger av inlärningen och raderar inlärningshistoriken. Ångra kan inte återställa historiken eller slå på inlärning igen. Föreslå det bara om jag har bett om det.
         • highContrast är "true" eller "false".
-        • previewDelay anges i millisekunder som ett heltal från 150 till 1500.
 
         Länkar
 

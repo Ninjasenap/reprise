@@ -255,7 +255,9 @@ final class ResumeService {
     private var task: Task<Void, Never>?
     private var reported: Set<String> = []
     /// True until the current run has opened its apps and finished linking them.
-    var isBusy: Bool { task != nil }
+    var isBusy: Bool { task != nil || chosen > 0 }
+    /// Apps being opened because the user chose them.
+    private var chosen = 0
 
     init(runner: ResumeRunner, defaults: UserDefaults = .standard, delay: Duration = settle) {
         self.runner = runner
@@ -279,6 +281,20 @@ final class ResumeService {
         visit = current
         cancel()
         return true
+    }
+
+    /// Opens one app that the user asked for by name. Independent of the visit's own run and of the setting.
+    func open(_ app: LinkApp, stillCurrent: @escaping @MainActor () -> Bool,
+              wanted: @escaping @MainActor (LinkApp) -> Bool, prepare: @escaping ResumeRunner.Prepare,
+              link: @escaping ResumeRunner.Link,
+              finished: @escaping @MainActor (ResumeRunner.Result) -> Void) {
+        chosen += 1
+        Task { @MainActor [runner] in
+            defer { chosen -= 1 }
+            let result = await runner.run([app], stillCurrent: stillCurrent, wanted: wanted, prepare: prepare,
+                                          link: link)
+            if stillCurrent() { finished(result) }
+        }
     }
 
     private func cancel() {
@@ -326,21 +342,49 @@ extension AppDelegate {
     /// does nothing. The switch is the request to open the apps linked to that workspace.
     func resumeAppsIfNeeded(service: ResumeService = .shared, saved: RestoreService = .shared) {
         guard let desktop, desktop.previousProject != nil, service.claim(desktop.visit), service.enabled else { return }
-        let visit = desktop.visit
-        let project = desktop.active.id
         // An unreadable list opens nothing. The restore that follows the switch reports it.
         guard let rules = try? saved.store.load() else { return }
+        let request = openingRequest(service: service, saved: saved)
+        service.start(rules.filter { $0.workspaces.contains(request.project) }.map(\.app),
+                      stillCurrent: request.current, wanted: request.wanted, prepare: request.prepare,
+                      link: request.link, finished: request.finished)
+    }
+
+    /// Opens one linked app of the active workspace. The user chose it, so the setting for switches does not matter.
+    func openLinkedApp(_ bundleID: String, service: ResumeService, saved: RestoreService = .shared) {
+        let request = openingRequest(service: service, saved: saved)
+        guard let rule = (try? saved.store.load())?.first(where: {
+            $0.app.bundleID.lowercased() == bundleID.lowercased() && $0.workspaces.contains(request.project)
+        }) else {
+            inform("Appens sparade koppling kunde inte läsas. Inget öppnades.")
+            return
+        }
+        service.open(rule.app, stillCurrent: request.current, wanted: request.wanted, prepare: request.prepare,
+                     link: request.link, finished: request.finished)
+    }
+
+    private struct OpeningRequest {
+        let project: UUID
+        let current: @MainActor () -> Bool
+        let wanted: @MainActor (LinkApp) -> Bool
+        let prepare: ResumeRunner.Prepare
+        let link: ResumeRunner.Link
+        let finished: @MainActor (ResumeRunner.Result) -> Void
+    }
+
+    /// Bound to the workspace and visit that are active now.
+    private func openingRequest(service: ResumeService, saved: RestoreService) -> OpeningRequest {
+        let visit = desktop.visit
+        let project = desktop.active.id
         // Kept when the user turns to another app, so the saved link is read again at each step.
         let wanted: @MainActor (LinkApp) -> Bool = { [weak desktop] app in
             guard let desktop, !desktop.wasRemoved(app.bundleID, from: project) else { return false }
             return (try? saved.store.load())?.contains { $0.app == app && $0.workspaces.contains(project) } == true
         }
-        let current: @MainActor () -> Bool = { [weak desktop] in
-            desktop?.visit == visit && desktop?.active.id == project
-        }
         desktop.isArriving = { [weak service] in service?.isOpening($0) == true }
-        service.start(rules.filter { $0.workspaces.contains(project) }.map(\.app), stillCurrent: current,
-                      wanted: wanted, prepare: { [weak self] in try self?.browserLaunch($0, in: project) }, link: { [weak self] app, process in
+        return OpeningRequest(project: project, current: { [weak desktop] in
+            desktop?.visit == visit && desktop?.active.id == project
+        }, wanted: wanted, prepare: { [weak self] in try self?.browserLaunch($0, in: project) }, link: { [weak self] app, process in
             guard let self else { return false }
             self.automaticLinks.reopened.opened(process.processIdentifier)
             self.minimizedLinks.pause()
@@ -448,6 +492,7 @@ extension AppDelegate {
             }
             return true
         }
+        bringForwardIfAwaited(main, of: app.bundleID)
         await placeReopened(main) { valid() && self.desktop.isHere(main) }
         return true
     }

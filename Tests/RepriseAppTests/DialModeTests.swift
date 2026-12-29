@@ -45,7 +45,7 @@ struct DialModeTests {
         var state = dial(makeIDs(4), active: 1)
         var visited: [Int?] = []
         for _ in expected {
-            state.step(backwards: backwards, at: .zero, blocked: 1)
+            state.step(backwards: backwards, blocked: 1)
             visited.append(state.candidate)
         }
         #expect(visited == expected.map(Optional.some))
@@ -53,7 +53,7 @@ struct DialModeTests {
 
     @Test func arrowsReachActiveWhenSwitching() {
         var state = dial(makeIDs(4), active: 0)
-        state.step(backwards: false, at: .zero, blocked: nil)
+        state.step(backwards: false, blocked: nil)
         #expect(state.candidate == 0)
     }
 
@@ -61,16 +61,16 @@ struct DialModeTests {
         let ids = makeIDs(12)
         var state = dial(ids, active: 6)
         #expect(state.page == 1)
-        state.step(backwards: false, at: .zero, blocked: 6)
+        state.step(backwards: false, blocked: 6)
         #expect(state.candidate == 7)
-        state.step(backwards: true, at: .zero, blocked: 6)
+        state.step(backwards: true, blocked: 6)
         #expect(state.candidate == 5)
         #expect(state.page == 0)
         state.nextPage()
         #expect(state.page == 1)
         #expect(state.candidate == nil)
         let chosen = state.click(8, blocked: 6)
-        #expect(chosen == ids[8])
+        #expect(chosen?.id == ids[8])
     }
 
     @Test func blockedClickKeepsDialOpen() {
@@ -80,7 +80,7 @@ struct DialModeTests {
         #expect(ignored == nil)
         #expect(!state.finished)
         let chosen = state.click(2, blocked: 0)
-        #expect(chosen == ids[2])
+        #expect(chosen?.id == ids[2])
         #expect(state.finished)
     }
 
@@ -96,7 +96,7 @@ struct DialModeTests {
         var onTarget = dial(ids, active: 0)
         onTarget.point(point(1, of: 4), at: .zero)
         let chosen = onTarget.confirm(blocked: 0)
-        #expect(chosen == ids[1])
+        #expect(chosen?.id == ids[1])
     }
 
     @Test func escapeWhileHeldPreventsSelectionOnRelease() {
@@ -113,20 +113,11 @@ struct DialModeTests {
         let ids = makeIDs(3)
         let blocked = mode.blockedIndex(in: ids, active: ids[0])
         var state = dial(ids, active: 0)
-        state.step(backwards: false, at: .zero, blocked: blocked)
+        state.step(backwards: false, blocked: blocked)
         state.cancel()
         let confirmed = state.confirm(blocked: blocked)
         let clicked = state.click(1, blocked: blocked)
         #expect(confirmed == nil)
         #expect(clicked == nil)
-    }
-
-    @Test func previewSkipsOnlyBlockedItem() {
-        var state = dial(makeIDs(4), active: 0)
-        state.point(point(0, of: 4), at: .zero)
-        #expect(state.preview(at: .seconds(1), blocked: 0) == nil)
-        #expect(state.preview(at: .seconds(1), blocked: nil) == 0)
-        state.point(point(1, of: 4), at: .seconds(1))
-        #expect(state.preview(at: .seconds(2), blocked: 0) == 1)
     }
 }

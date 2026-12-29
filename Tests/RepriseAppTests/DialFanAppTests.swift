@@ -1,0 +1,235 @@
+import AppKit
+import RepriseCore
+import RepriseMac
+import Testing
+@testable import RepriseApp
+
+@Suite(.serialized)
+@MainActor
+struct DialFanAppTests {
+    init() { _ = NSApplication.shared }
+
+    private final class Token {}
+
+    private func rule(_ id: String, _ workspaces: [UUID], zones: [UUID: Int] = [:]) throws -> DurableLink {
+        let app = try #require(LinkApp(bundleID: id, team: "ABCDE12345",
+                                       requirement: "identifier \"\(id)\" and anchor apple generic"))
+        let display = UUID().uuidString
+        let saved = try zones.mapValues {
+            try #require(SharedZone(display: display, template: .preset(.thirds), index: $0))
+        }
+        return try #require(DurableLink(app: app, workspaces: Set(workspaces), zones: saved))
+    }
+
+    private let icons = AppIcons { id in
+        id == "test.missing" ? nil : .init(name: "App " + id.suffix(1), icon: NSImage())
+    }
+
+    // MARK: Content
+
+    @Test func zonesComeFirstAndWindowsOfOneAppAreNumberedInThatOrder() {
+        let windows = DialWindow.arranged([
+            DialWindow(app: "Chat", handle: Token(), serial: 4),
+            DialWindow(app: "Text", zone: 3, handle: Token(), serial: 1),
+            DialWindow(app: "Text", zone: 1, handle: Token(), serial: 3),
+            DialWindow(app: "Closed", zone: 1),
+            DialWindow(app: "Text", handle: Token(), serial: 2)
+        ])
+        #expect(windows.map(\.name) == ["Text 1", "Closed", "Text 2", "Text 3", "Chat"])
+        #expect(windows.map(\.zone) == [1, 1, 3, nil, nil])
+        #expect(DialFanView.labels(windows) == ["Text 1", "Closed", "Text 2", "Text 3", "Chat"])
+    }
+
+    @Test func theMenuUsesTheSameNumbers() {
+        func row(_ zone: Int?, _ serial: Int) -> LocalWindow<Token> {
+            LocalWindow(handle: Token(), app: "Text", zone: zone, pinned: false, others: [], serial: serial)
+        }
+        #expect(LocalWindow.numbered([row(nil, 1), row(2, 3), row(1, 2)]).map(\.number) == [3, 2, 1])
+    }
+
+    @Test func longNamesAreShortenedLikeWorkspaces() {
+        let names = ["Synthetic Planner Editor", "Synthetic Reader Editor"]
+        let labels = DialFanView.labels(DialWindow.arranged([
+            DialWindow(app: names[0], zone: 1), DialWindow(app: names[1], zone: 2), DialWindow(app: names[1], zone: 3)
+        ]))
+        let short = SectorName.labels(names)
+        #expect(short != names && labels == [short[0], short[1] + " 1", short[1] + " 2"])
+    }
+
+    @Test func closedAppsAreAddedOnlyWhereTheyBelong() throws {
+        let book = try ProjectBook(names: ["Alfa", "Beta"])
+        let here = book.projects[0].id, there = book.projects[1].id
+        let open = DialWindow(app: "App 1", bundleID: "Test.App1", zone: 1, handle: Token(), serial: 1)
+        let item = DialItem(project: book.projects[0], windows: [open], snapshot: true)
+        let rules = try [rule("TEST.app1", [here]), rule("test.app2", [here, there], zones: [here: 2, there: 0]),
+                         rule("test.app3", [there]), rule("test.app4", [here]), rule("test.app5", [here]),
+                         rule("test.missing", [here]), rule("test.app6", [here])]
+        let result = item.adding(rules, running: { $0 == "test.app4" }, removed: { $0 == "test.app5" }, icons: icons)
+        #expect(result.windows.map(\.app) == ["App 1", "App 2", "App 6"])
+        #expect(result.windows.map(\.closed) == [false, true, true])
+        #expect(result.windows.map(\.zone) == [1, 3, nil])
+        #expect(result.countLabel == "3 kopplingar")
+        // The written review names open windows only.
+        #expect(result.apps == ["App 1"])
+    }
+
+    @Test func iconsAreReadOnce() {
+        var reads = 0
+        let icons = AppIcons { _ in reads += 1; return .init(name: "A", icon: NSImage()) }
+        _ = icons.entry(for: "test.a")
+        _ = icons.entry(for: "TEST.A")
+        #expect(reads == 1)
+    }
+
+    @Test func voiceOverHearsAppZoneStateAndPosition() {
+        let open = DialWindow(app: "Text", zone: 2, pinned: true, handle: Token(), number: 1)
+        #expect(open.announcement(0, of: 3) == "Text 1, zon 2, fäst, öppen, 1 av 3")
+        #expect(open.detail == "Zon 2 · Fäst")
+        #expect(DialWindow(app: "Chat").announcement(2, of: 3) == "Chat, utan zon, stängd, öppnas, 3 av 3")
+        #expect(DialWindow(app: "Chat").detail == "Stängd app")
+    }
+
+    // MARK: Choice
+
+    private final class Log {
+        var workspaces: [UUID] = []
+        var windows: [(id: UUID, name: String)] = []
+    }
+
+    private func dial(_ mode: DialMode = .switchProject, held: Bool = false, pointer: @escaping () -> CGPoint = { .zero })
+        throws -> (DialController, Log, [UUID]) {
+        let book = try ProjectBook(names: ["Alfa", "Beta", "Gamma", "Delta"])
+        let items = book.projects.map { project in
+            DialItem(project: project, windows: ["A", "B", "C"].map { DialWindow(app: $0, handle: Token()) })
+        }
+        let dial = DialController(pointer: pointer), log = Log()
+        dial.prepareForTesting(items, active: book.active, held: held, mode: mode, onRecall: nil,
+                               onWindow: { log.windows.append(($0, $1.app)) }, onSelect: { log.workspaces.append($0) })
+        return (dial, log, items.map(\.id))
+    }
+
+    private let up: UInt16 = 126, down: UInt16 = 125, right: UInt16 = 124, left: UInt16 = 123, enter: UInt16 = 36
+
+    @Test func arrowsGoOutIntoTheFanAndChooseOneWindow() throws {
+        let (dial, log, ids) = try dial()
+        for key in [right, right, up, right, enter, enter] { dial.key(key) }
+        #expect(log.windows.map(\.id) == [ids[1]] && log.windows.map(\.name) == ["C"])
+        #expect(log.workspaces.isEmpty)
+    }
+
+    @Test func downReturnsToTheWorkspace() throws {
+        let (dial, log, ids) = try dial()
+        for key in [right, right, up, left, down, enter] { dial.key(key) }
+        #expect(log.windows.isEmpty && log.workspaces == [ids[1]])
+    }
+
+    @Test(arguments: [DialMode.moveWindow, .recallProject])
+    func otherModesOnlyShowTheFan(mode: DialMode) throws {
+        let (dial, log, ids) = try dial(mode)
+        dial.key(right)
+        dial.key(right)
+        let target = try #require(dial.stateForTesting?.candidate)
+        dial.key(up)
+        #expect(dial.stateForTesting?.window == nil && dial.stateForTesting?.open == target)
+        let icon = try #require(dial.stateForTesting?.fan(of: target).position(of: 0))
+        #expect(dial.press(at: icon))
+        #expect(log.windows.isEmpty && log.workspaces == [ids[target]])
+    }
+
+    @Test func aPressChoosesTheIconTheWorkspaceOrCancels() throws {
+        for part in ["icon", "edge", "outside", "ring"] {
+            let (dial, log, ids) = try dial()
+            dial.key(right)
+            dial.key(right)
+            let fan = try #require(dial.stateForTesting?.fan(of: 1))
+            let icon = try #require(fan.position(of: 2))
+            switch part {
+            case "icon":
+                #expect(dial.press(at: icon))
+                #expect(log.windows.map(\.name) == ["C"] && log.windows.map(\.id) == [ids[1]])
+            case "edge":
+                #expect(dial.press(at: CGPoint(x: 196 + 195, y: 196)))
+                #expect(log.workspaces == [ids[1]] && log.windows.isEmpty)
+            case "outside":
+                #expect(dial.press(at: CGPoint(x: 196 - 240, y: 196)))
+                #expect(log.workspaces.isEmpty && log.windows.isEmpty && dial.stateForTesting == nil)
+            default:
+                // The ring's own buttons take it.
+                #expect(!dial.press(at: CGPoint(x: 330, y: 196)) && dial.stateForTesting != nil)
+            }
+        }
+    }
+
+    @Test func releasingTheKeyOverAnIconChoosesIt() throws {
+        final class Mouse { var point = CGPoint.zero }
+        let mouse = Mouse()
+        let (dial, log, ids) = try dial(held: true, pointer: { mouse.point })
+        // The hidden panel has its lower left corner at the origin and no height, so y is mirrored.
+        func move(_ x: CGFloat, _ y: CGFloat) {
+            let origin = dial.originForTesting
+            mouse.point = CGPoint(x: origin.x + x, y: origin.y - y)
+            dial.tickForTesting()
+        }
+        move(332, 196)
+        #expect(dial.stateForTesting?.open == 1)
+        let icon = try #require(dial.stateForTesting?.fan(of: 1).position(of: 0))
+        move(icon.x, icon.y)
+        #expect(log.windows.isEmpty && log.workspaces.isEmpty)
+        dial.release()
+        #expect(log.windows.map(\.id) == [ids[1]] && log.windows.map(\.name) == ["A"])
+    }
+
+    // MARK: Delivery
+
+    @Test func aWindowIsReachedOnlyAfterItsWorkspace() throws {
+        struct Refused: Error {}
+        var calls: [String] = []
+        func reach(front: Bool, forward: Bool, change: (() throws -> Void)?) throws -> Bool {
+            calls = []
+            return try AppDelegate.reach(change: change, inFront: { calls.append("front"); return front },
+                                         forward: { calls.append("forward"); return forward })
+        }
+        #expect(try reach(front: true, forward: false) { calls.append("switch") } && calls == ["switch", "front"])
+        #expect(try reach(front: false, forward: true, change: nil) && calls == ["front", "forward"])
+        #expect(try !reach(front: false, forward: false) { calls.append("switch") })
+        #expect(throws: Refused.self) { try reach(front: false, forward: true) { throw Refused() } }
+        #expect(calls.isEmpty)
+        #expect(AppDelegate.windowGone("Text 2", switched: true)
+            == "Arbetsytan byttes, men Text 2 kunde inte tas fram. Fönstret kan ha stängts.")
+    }
+
+    @Test func anOpenedAppComesForwardOnlyWhileTheUserWaits() {
+        let visit = UUID()
+        let awaited = AwaitedApp(bundleID: "test.App", visit: visit, presses: 7)
+        #expect(awaited.isStillWanted("TEST.app", visit: visit, presses: 7))
+        #expect(!awaited.isStillWanted("test.other", visit: visit, presses: 7))
+        #expect(!awaited.isStillWanted("test.app", visit: UUID(), presses: 7))
+        #expect(!awaited.isStillWanted("test.app", visit: visit, presses: 8))
+    }
+
+    @Test func aChosenAppOpensEvenWhenReopeningIsOff() async throws {
+        let suite = "DialFanAppTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var opened: [String] = []
+        let runner = ResumeRunner(running: { _ in false }, verify: { app in
+            ResumeTarget(url: URL(fileURLWithPath: "/Applications/\(app.bundleID).app"),
+                         executable: URL(fileURLWithPath: "/Applications/Synthetic"),
+                         stamp: .init(bundleDevice: 1, bundleInode: 2, device: 1, inode: 3, size: 4, seconds: 5,
+                                      nanoseconds: 6))
+        }, open: { app, _, _ in
+            opened.append(app.bundleID)
+            return nil
+        })
+        let service = ResumeService(runner: runner, defaults: defaults, delay: .zero)
+        service.setEnabled(false)
+        let app = try rule("test.app1", [UUID()]).app
+        await withCheckedContinuation { done in
+            service.open(app, stillCurrent: { true }, wanted: { _ in true }, prepare: { _ in nil },
+                         link: { _, _ in true }, finished: { _ in done.resume() })
+            #expect(service.isBusy)
+        }
+        for _ in 0..<100 where service.isBusy { await Task.yield() }
+        #expect(opened == ["test.app1"] && !service.isBusy)
+    }
+}

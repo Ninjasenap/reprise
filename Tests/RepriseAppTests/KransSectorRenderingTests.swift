@@ -13,7 +13,7 @@ struct KransSectorRenderingTests {
         options.highContrast = highContrast
         try book.setOptions(options, for: book.active)
 
-        let items = book.projects.map { DialItem(project: $0, apps: []) }
+        let items = book.projects.map { DialItem(project: $0) }
         var state = Krans(ids: items.map(\.id), active: book.active, diameter: 392,
                           opening: CGPoint(x: 196, y: 196))
         if let index { state.point(CGPoint(x: index == 1 ? 332 : 60, y: 196), at: .zero) }

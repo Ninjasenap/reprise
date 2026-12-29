@@ -125,7 +125,7 @@ extension AppDelegate {
                     }
                     owner.drag.cancel()
                     owner.palette.cancel()
-                    owner.dial.show(items, active: source, held: false, screen: display, mode: .moveWindow) {
+                    owner.dial.show(owner.desktop.dialItems(items), active: source, held: false, screen: display, mode: .moveWindow) {
                         [weak owner] target in
                         guard let owner else { return }
                         owner.perform {

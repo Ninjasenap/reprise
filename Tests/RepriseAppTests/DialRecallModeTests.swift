@@ -23,7 +23,7 @@ struct DialRecallModeTests {
 
         var state = dial(ids, active: 1)
         let chosen = state.click(1, blocked: blocked)
-        #expect(chosen == ids[1])
+        #expect(chosen?.id == ids[1])
     }
 
     @Test func allTwelveProjectsAreReachable() {
@@ -32,13 +32,13 @@ struct DialRecallModeTests {
         var state = dial(ids, active: 0)
         var visited: [Int] = []
         for _ in ids {
-            state.step(backwards: false, at: .zero, blocked: blocked)
+            state.step(backwards: false, blocked: blocked)
             if let candidate = state.candidate { visited.append(candidate) }
         }
         #expect(visited == Array(0..<12))
         #expect(state.page == 1)
         let chosen = state.confirm(blocked: blocked)
-        #expect(chosen == ids[11])
+        #expect(chosen?.id == ids[11])
     }
 
     @Test func currentProjectOnSecondPageCanBeReviewed() {
@@ -46,17 +46,17 @@ struct DialRecallModeTests {
         let blocked = DialMode.recallProject.blockedIndex(in: ids, active: ids[6])
         var state = dial(ids, active: 6)
         #expect(state.page == 1)
-        state.step(backwards: false, at: .zero, blocked: blocked)
+        state.step(backwards: false, blocked: blocked)
         #expect(state.candidate == 6)
         let chosen = state.confirm(blocked: blocked)
-        #expect(chosen == ids[6])
+        #expect(chosen?.id == ids[6])
     }
 
     @Test func cancellationSelectsNothing() {
         let ids = makeIDs(3)
         let blocked = DialMode.recallProject.blockedIndex(in: ids, active: ids[0])
         var state = dial(ids, active: 0)
-        state.step(backwards: false, at: .zero, blocked: blocked)
+        state.step(backwards: false, blocked: blocked)
         state.cancel()
         let confirmed = state.confirm(blocked: blocked)
         let clicked = state.click(0, blocked: blocked)
@@ -80,13 +80,33 @@ struct DialRecallModeTests {
     }
 
     @MainActor
-    @Test func shortcutOnlyAppearsWhenOfferedForSwitching() throws {
-        let project = try ProjectBook(names: ["Alfa"]).projects[0]
-        let item = DialItem(project: project, apps: [])
-        #expect(KompassView(item: item).recallHint == nil)
-        #expect(KompassView(item: item, allowsRecall: true).recallHint == "R · Granska projekt")
-        #expect(KompassView(item: item, mode: .moveWindow, allowsRecall: true).recallHint == nil)
-        #expect(KompassView(item: item, mode: .recallProject, allowsRecall: true).recallHint == nil)
+    @Test func theHubOffersReviewOnlyForAHighlightedWorkspaceWhenSwitching() throws {
+        let book = try ProjectBook(names: ["Alfa", "Beta"])
+        let items = book.projects.map { DialItem(project: $0, windows: [DialWindow(app: "Editor")]) }
+        func hint(_ mode: DialMode, allows: Bool, prepare: (inout Krans) -> Void) -> String? {
+            var state = Krans(ids: items.map(\.id), active: book.active, diameter: diameter, opening: .zero,
+                              windows: [1, 1])
+            prepare(&state)
+            return KransView(items: items, active: book.active, state: state, mode: mode, allowsRecall: allows,
+                             select: { _ in }, changePage: {}, cancel: {}).recallHint
+        }
+        let step: (inout Krans) -> Void = { $0.step(backwards: false) }
+        #expect(hint(.switchProject, allows: true, prepare: step) == "R · Granska projekt")
+        #expect(hint(.switchProject, allows: true) { _ in } == nil)
+        #expect(hint(.switchProject, allows: true) { $0.enterFan() } == nil)
+        #expect(hint(.switchProject, allows: false, prepare: step) == nil)
+        #expect(hint(.moveWindow, allows: true, prepare: step) == nil)
+        #expect(hint(.recallProject, allows: true, prepare: step) == nil)
+    }
+
+    @MainActor
+    @Test func snapshotCountsDescribeLinks() throws {
+        let project = try ProjectBook(names: ["Studio"]).projects[0]
+        for (number, title) in ["Inga kopplingar", "1 koppling", "2 kopplingar"].enumerated() {
+            let windows = Array(repeating: DialWindow(app: "Sample"), count: number)
+            #expect(DialItem(project: project, windows: windows, snapshot: true).countLabel == title)
+        }
+        #expect(DialItem(project: project, windows: [DialWindow(app: "Sample")]).countLabel == "1 fönster")
     }
 
     @Test func moveAndSwitchLabelsAreUnchanged() {
