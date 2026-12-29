@@ -54,10 +54,10 @@ The same window can be on several workspaces with a zone on each. It is one wind
 | Hyper + W on a window that is | Result |
 | --- | --- |
 | Not linked here | Linked here too. Other workspaces keep it. |
-| Linked here | Unlinked here only and minimized. It is not linked here again until you use Hyper + W or place it in a zone here. |
+| Linked here | Nothing changes, and a notice says that it is linked. Press again within three seconds to unlink it here only and minimize it. Bring it forward to link it again. |
 | Pinned | Refused. A pinned window is already on every workspace. |
 
-Minimizing a linked window also unlinks it from the active workspace. Bring it forward here to link it again, with the same zone. Turn this off with **Koppla loss fönster som minimeras** in the status menu. The [exact rules](restore-links.md#minimizing-a-linked-window) say when Reprise leaves the link alone.
+A linked window is always in view. Minimizing it, or hiding its app with Command + H, also unlinks it from the active workspace. Bring it forward here to link it again, with the same zone. Turn this off with **Koppla loss fönster som minimeras** in the status menu. The [exact rules](restore-links.md#minimizing-a-linked-window) say when Reprise leaves the link alone.
 
 **Fönster här** in the status menu lists the windows linked to the active workspace: app name, zone number, and whether the window is pinned or shared with other workspaces. Each kind has its own symbol. Several windows of one app are numbered. If the window in front is not linked here, the last row says so. Window titles are not shown.
 

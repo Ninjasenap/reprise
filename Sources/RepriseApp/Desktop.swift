@@ -795,8 +795,15 @@ final class Desktop {
         return (remaining, ManagedWindow.identify(hidden.filter { (try? $0.minimized()) == false }, besides: before))
     }
 
-    /// The dial's items, also with linked apps that are not running. Asks no app.
+    /// The dial's items, also with linked apps that have no window here. Asks no app.
     func dialItems(_ items: [DialItem], saved: RestoreService = .shared) -> [DialItem] {
+        // A window of an app without any open window is not open here either.
+        let open = ManagedWindow.processesWithOpenWindows()
+        let items = items.map { item in
+            item.id != active.id ? item : item.inView { handle in
+                (handle as? Window).flatMap { open?.contains($0.application.processIdentifier) } ?? true
+            }
+        }
         guard let rules = try? saved.store.load(), !rules.isEmpty else { return items }
         var running: [String: Bool] = [:]
         return items.map { item in
@@ -1084,22 +1091,79 @@ extension Desktop {
     func unlinkMinimized(_ matches: (Window) -> Bool,
                          blocked: (NSRunningApplication) -> Bool) throws -> MinimizedOutcome {
         let here = active
-        guard linksAutomatically, let window = group.members(in: here.id).first(where: matches),
-              !blocked(window.application) else { return .ignored }
+        guard linksAutomatically, let window = group.members(in: here.id).first(where: matches) else { return .ignored }
+        // Another look follows once Reprise has finished with the app.
+        guard !blocked(window.application) else { return .waiting }
         if let outcome = Self.minimizedOutcome(
             of: window, in: here.id, group: group, reserved: browser.sessionOwner(of: window) != nil,
             ended: window.applicationEnded, minimized: { try? window.minimized() },
             hidden: { try? window.applicationConcealed() }
         ) { return outcome }
         guard book.active == here.id else { return .ignored }
+        return .unlinked(try unlinkAway(window))
+    }
+
+    /// The window is in the Dock or its app is hidden.
+    func unlinkAway(_ window: Window) throws -> String {
+        let here = active
         manualGeneration &+= 1
-        let zone = try Self.unlinkMinimized(window, from: here.id, group: group)
+        let zone = try Self.unlinkMinimized(window, from: here.id, group: group,
+                                            inDock: (try? window.minimized()) == true)
         placements.remove { $0.same(as: window) }
         if group.owner(of: window) == nil { pendingLinks.cancel(window) }
         let siblings = try forgetLink(of: window, in: here.id, excluding: false)
         minimizedZones.keep(zone, of: window, in: here.id, saved: savedRule(for: window)?.zones[here.id])
-        return .unlinked(Self.unlinkedMessage(app: window.appName, here: here.name, siblings: siblings,
-                                              others: sharing(for: window) == nil ? "" : memberNames(of: window)))
+        return Self.unlinkedMessage(app: window.appName, here: here.name, siblings: siblings,
+                                    others: sharing(for: window) == nil ? "" : memberNames(of: window))
+    }
+
+    /// Windows linked here that are neither in view nor put away by Reprise.
+    func linkedOutOfView() -> [Window] {
+        Self.outOfView(in: active.id, group: group,
+                       reserved: { browser.sessionOwner(of: $0) != nil || visibility.claims($0) || $0.closed },
+                       concealed: { try? Self.concealed($0) })
+    }
+
+    static func outOfView<Handle: AnyObject>(
+        in active: UUID, group: WindowGroup<Handle>, reserved: (Handle) -> Bool, concealed: (Handle) -> Bool?
+    ) -> [Handle] {
+        group.members(in: active).filter {
+            !group.isPinned($0) && group.unowned($0) && !reserved($0) && concealed($0) == true && group.unowned($0)
+        }
+    }
+
+    /// Any linked window of the app in this workspace, whether or not it is in view.
+    func hasWindow(of app: NSRunningApplication, in workspace: UUID) -> Bool {
+        prune()
+        return group.members(in: workspace).contains { $0.belongs(to: app) }
+    }
+
+    /// Takes a window out of the Dock or shows its app. Raises and activates nothing.
+    func bringOut(_ window: Window) throws {
+        if try window.applicationConcealed() { try window.setApplicationHidden(false, members: [window]) }
+        if try window.minimized() { try window.setMinimized(false) }
+    }
+
+    /// Links a window that the user has asked for by app, wherever it was. It is brought into view first, and the
+    /// link is made only once it is there.
+    func linkShown(_ captured: Window, focus: Bool) throws -> String {
+        prune()
+        let window = canonical(captured)
+        guard !group.isPinned(window) else { throw Problem.pinnedEverywhere }
+        try requireRestorable(window)
+        try bringOut(window)
+        if focus { try window.focus() }
+        if !group.isMember(window, of: active.id) {
+            manualGeneration &+= 1
+            try linkHere(window) { (try? Self.concealed(window)) == false }
+        } else {
+            // Reprise no longer has to bring it back.
+            try? group.settleRestored(window, read: Self.concealed)
+        }
+        let text = automaticNotice(window, saving: startSavingLink(of: window, brief: true))
+        // Showing an app also shows its windows from other workspaces.
+        hideAgain(group.all.filter { $0 !== window && $0.sameApplication(as: window) })
+        return text
     }
 
     /// A menu row for one of several workspaces.

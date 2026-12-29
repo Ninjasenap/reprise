@@ -121,14 +121,16 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 
 - With linked, unlinked and pinned windows open in Alfa, switch to an empty Beta. Only the pinned one stays. Switch back. The linked windows return. The unlinked one stays hidden until it is brought forward or Reprise quits.
 - With linked windows in Alfa, bring another app forward in Beta. It must be hidden on return to Alfa, also after several switches and with an unlinked window from before in view.
-- A window the user minimized, an app the user hid and a full screen window are never changed.
+- An unlinked window the user minimized, an unlinked app the user hid and a full screen window are never changed. A linked window is brought out where it is linked.
 - An unlinked window that cannot be hidden must not stop the switch. A linked one rolls it back.
 - Quitting Reprise brings back everything it hid. A start within five minutes hides the same windows again within about 2 seconds, and at most 5, except those linked here, pinned, focused, turned to since the start or impossible to tell apart. A later start, a missing or damaged note and a changed workspace hide nothing.
 
-**AUTO-02 Link what the user brings forward.** A standard window that stays in front for about 1.5 seconds after a click or key press is linked and saved, with a notice and no dialog.
+**AUTO-02 Link what the user brings forward.** A standard window that stays in front for 0.6 to 0.8 seconds after a click or key press is linked and saved, with a notice at the window and no dialog. The same sequence gives the same result on every workspace.
 
-- Test a second window of the same app, a glance under one second, an app that shows itself, a dialog, a drag in progress and the focus change after a switch. Only the first is linked.
+- Test a second window of the same app, a glance under half a second, an app that shows itself, a dialog, a drag in progress and the focus change after a switch. Only the first is linked.
 - Type and click in a window that was already in front when the workspace became active. It must not be linked there.
+- A click in the Dock right after a switch, a press that macOS counts late, a window still on its way out of the Dock, a slow app, a dial opened meanwhile, a launcher and a window that was unlinked here before must all end in a link.
+- Every refusal has a reason code. The diagnostic list shows counts per reason and workspace position, and no names.
 - An ordinary Edge window is linked like any other. A project's own Edge window never is.
 - Turning **Koppla fönster automatiskt** off restores manual linking, shows hidden unlinked windows and leaves them alone from then on.
 
@@ -136,17 +138,20 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 
 - Test a cold start with one window, one with two windows, an Apple app, an app that is already running, a switch away during launch and an app whose signature no longer matches.
 - Switch away while an app is starting, with typing on the next workspace. The app is linked only where it was opened for, and hidden elsewhere. Quitting Reprise brings it back.
+- A linked app that runs without a window is asked for one. Its only window elsewhere is brought here. Several windows are left alone.
 - Starting Reprise, a reviewed switch and passing through a workspace open nothing.
 - Keep typing in another app throughout. Reprise must not move focus.
 
 **AUTO-04 Bounded wait.** Apps that do not answer must not delay a switch without limit. Looking for unlinked windows ends within one second plus one read, whatever the number of apps and windows.
 
-**AUTO-05 Put a window away.** Unlinking a window minimizes it at once, and minimizing a linked window unlinks it. Both concern the active workspace only and are saved at once.
+**AUTO-05 A linked window is in view.** Unlinking a window minimizes it at once, and minimizing a linked window or hiding its app unlinks it. Both concern the active workspace only and are saved at once.
 
 - A window that cannot be minimized is still unlinked, and the notice says so.
 - Minimize with the yellow button, Command + M and a double-click in the title bar, also for a window that is not in front. Each is unlinked here with one notice and no dialog.
-- Bring it forward again. It is linked here with its earlier zone. After Hyper + W it is not.
-- Command + H, closing, quitting, Mission Control, sleep, lock, a display change, a workspace switch, an app that Reprise opens and Reprise quitting never unlink anything. Neither does a window that is minimized without recent user input.
+- Bring it forward again. It is linked here with its earlier zone.
+- The first Hyper + W on a linked window changes nothing and says so. The second within three seconds unlinks. Another window or workspace in between starts over.
+- A minimize that could not be handled at once is looked at again. No linked window may stay out of view.
+- Closing, quitting, Mission Control, sleep, lock, a display change, a workspace switch, an app that Reprise opens and Reprise quitting never unlink anything. Linked windows that go out of view for such a reason are brought out again.
 - Pinned windows and a project's own Edge are never unlinked this way.
 - With two windows of one app linked here, minimizing one keeps the saved link.
 
@@ -165,7 +170,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 **LINK-02 Unlink one project.** Unlinking with the shortcut or menu affects the active project only, also where the window was first linked. A switch there no longer opens the app.
 
 - Unlink in Alfa. Beta's link and zone must remain, and a switch to Beta still opens the app.
-- Bring the window forward in Alfa, before and after a restart. It must not be linked until the user links it or places it in a zone there.
+- Restart. The app must not be linked in Alfa by itself. Bring its window forward there. It is linked again.
 - Closing the window, quitting the app and quitting Reprise must keep the link.
 
 **LINK-03 Restore from any project.** After a restart, the app's only window gets every saved project and zone, wherever Reprise starts.

@@ -110,7 +110,8 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                     guard !members.allSatisfy({ group.isSetAside($0) }) else { continue }
                     let claimed = hidden.contains { $0.first.sameApplication(as: window) }
                     if !claimed, (try? timing.measure(.applications) { try window.applicationConcealed() }) == true {
-                        aside.formUnion(members.map(ObjectIdentifier.init))
+                        // One that Reprise put in the Dock earlier still has to come back from there.
+                        aside.formUnion(members.filter(group.unowned).map(ObjectIdentifier.init))
                         continue
                     }
                     guard !members.isEmpty, members.allSatisfy({

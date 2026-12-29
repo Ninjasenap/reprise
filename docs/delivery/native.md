@@ -20,7 +20,7 @@ Highlighting a workspace opens a fan outside its sector with one icon for each l
 | Control + Command + K (⌃⌘K) or Hyper + K | Open Krans, then use arrows and Return or click. |
 | Hyper + B | Return to the previous workspace. Press again to switch back. |
 | Hyper + E or Hyper + F | Search workspaces and preview resources. |
-| Hyper + W | Link the focused standard window to this workspace, or unlink it from this workspace only and minimize it. See [windows and workspaces](../workflow-settings.md#windows-and-workspaces). Eligible links are [saved automatically](../restore-links.md). |
+| Hyper + W | Link the focused standard window to this workspace, or, with a second press within three seconds, unlink it from this workspace only and minimize it. See [windows and workspaces](../workflow-settings.md#windows-and-workspaces). Eligible links are [saved automatically](../restore-links.md). |
 | Hyper + P | Pin a linked window across workspaces or unpin it from its owning workspace. |
 | Hyper + G | Preview the numbered zones, then move one focused window with Return. |
 | Hyper + 1 | Place the front window in the second zone of a three-column layout, otherwise the first. |

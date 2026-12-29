@@ -11,8 +11,10 @@ struct DialWindow {
     var pinned = false
     var shared = false
     var icon: NSImage?
-    /// The linked window, or nil for a linked app that is not running.
+    /// The linked window, or nil for a linked app without a window here.
     var handle: AnyObject?
+    /// Only for an app without a window here.
+    var running = false
     /// Order in which the windows became known. Unlike the focus order, it never changes.
     var serial = 0
     /// Set only when the app has several windows in the workspace.
@@ -23,12 +25,12 @@ struct DialWindow {
 
     /// For the hub and VoiceOver.
     var detail: String {
-        [zone.map { "Zon \($0)" }, pinned ? "Fäst" : nil, closed ? "Stängd app" : nil]
+        [zone.map { "Zon \($0)" }, pinned ? "Fäst" : nil, closed ? (running ? "Inget kopplat fönster" : "Stängd app") : nil]
             .compactMap { $0 }.joined(separator: " · ")
     }
 
     func announcement(_ index: Int, of count: Int) -> String {
-        [name, zone.map { "zon \($0)" } ?? "utan zon", pinned ? "fäst" : nil, closed ? "stängd, öppnas" : "öppen",
+        [name, zone.map { "zon \($0)" } ?? "utan zon", pinned ? "fäst" : nil, closed ? (running ? "inget kopplat fönster, visas" : "stängd, öppnas") : "öppen",
          "\(index + 1) av \(count)"].compactMap { $0 }.joined(separator: ", ")
     }
 
@@ -91,7 +93,15 @@ final class AppIcons {
 }
 
 extension DialItem {
-    /// Adds linked apps that are not running. An app with a window here is never listed as closed.
+    /// Without windows whose app has nothing in view. They have been closed or put away and are not open here.
+    @MainActor
+    func inView(_ shown: (AnyObject) -> Bool) -> Self {
+        var next = self
+        next.windows = DialWindow.arranged(windows.filter { $0.pinned || $0.handle.map(shown) ?? true })
+        return next
+    }
+
+    /// Adds linked apps without a window here, running or not. An app with a window here is never listed as closed.
     @MainActor
     func adding(_ rules: [DurableLink], running: (String) -> Bool, removed: (String) -> Bool,
                 icons: AppIcons = .shared) -> Self {
@@ -99,10 +109,10 @@ extension DialItem {
         let shown = Set(windows.compactMap { $0.bundleID?.lowercased() })
         let closed = rules.compactMap { rule -> DialWindow? in
             let id = rule.app.bundleID
-            guard rule.workspaces.contains(self.id), !shown.contains(id.lowercased()), !removed(id), !running(id),
+            guard rule.workspaces.contains(self.id), !shown.contains(id.lowercased()), !removed(id),
                   let entry = icons.entry(for: id) else { return nil }
             return DialWindow(app: entry.name, bundleID: id, zone: rule.zones[self.id].map { $0.index + 1 },
-                              icon: entry.icon)
+                              icon: entry.icon, running: running(id))
         }
         next.windows = DialWindow.arranged(windows + closed)
         return next

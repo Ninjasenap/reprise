@@ -168,6 +168,24 @@ final class ResumeRunner {
     }
 }
 
+/// What to do about a linked app that is running without a linked window here.
+enum MissingWindow {
+    enum Step: Equatable { case ask, show, leave }
+    /// Longer than an app needs to answer a click in the Dock.
+    static let limit = Duration.seconds(6)
+
+    /// `windows` is nil if the app did not answer. `chosen` means that the user asked for this app by name.
+    static func step(windows: Int?, chosen: Bool) -> Step {
+        guard let windows else { return .leave }
+        if windows == 0 { return .ask }
+        return chosen || windows == 1 ? .show : .leave
+    }
+
+    static func failure(_ app: String, here: String) -> String {
+        "\(app) visade inget fönster, så inget kopplades till \(here). Öppna ett fönster i appen, så kopplas det."
+    }
+}
+
 /// Merges requests to restore window links into one attempt after the latest requested delay.
 @MainActor
 final class RestoreSchedule {
@@ -321,7 +339,9 @@ extension AppDelegate {
         // An unreadable list opens nothing. The restore that follows the switch reports it.
         guard let rules = try? saved.store.load() else { return }
         let request = openingRequest(service: service, saved: saved)
-        service.start(rules.filter { $0.workspaces.contains(request.project) }.map(\.app),
+        let here = rules.filter { $0.workspaces.contains(request.project) }.map(\.app)
+        showMissingWindows(of: here, request: request, service: service)
+        service.start(here,
                       stillCurrent: request.current, wanted: request.wanted, link: request.link, finished: request.finished)
     }
 
@@ -335,6 +355,93 @@ extension AppDelegate {
             return
         }
         service.open(rule.app, stillCurrent: request.current, wanted: request.wanted, link: request.link, finished: request.finished)
+    }
+
+    /// A linked app that is running without a window here shows one after the switch. Several windows elsewhere are
+    /// left alone, since only the user can say which one is meant.
+    private func showMissingWindows(of apps: [LinkApp], request: OpeningRequest, service: ResumeService) {
+        Task { @MainActor [weak self] in
+            // As for closed apps, passing through a workspace shows nothing.
+            try? await Task.sleep(for: ResumeService.settle)
+            for app in apps {
+                guard let self, request.current() else { return }
+                guard request.wanted(app), !service.isOpening(app.bundleID),
+                      // A choice in Krans may have asked the app already.
+                      let process = restoreProcess(app.bundleID), !isArriving(process),
+                      !desktop.hasWindow(of: process, in: request.project) else { continue }
+                switch MissingWindow.step(windows: ManagedWindow.ordinaryWindows(in: process)?.count, chosen: false) {
+                case .ask: await reopenWindow(of: app, process: process, in: request.project, wanted: request.wanted)
+                case .show:
+                    guard NSEvent.pressedMouseButtons == 0, !modal,
+                          let window = ManagedWindow.ordinaryWindows(in: process)?.first else { continue }
+                    minimizedLinks.pause()
+                    if (try? desktop.linkShown(window, focus: false)) != nil {
+                        _ = desktop.placeReopened(window, input: .capture())
+                    }
+                    minimizedLinks.pause()
+                case .leave: continue
+                }
+            }
+        }
+    }
+
+    /// The user chose a linked app that is running without a linked window here. The choice is confirmed only when
+    /// a window is in view.
+    func showWindow(of bundleID: String, named name: String, service: ResumeService = .shared,
+                    saved: RestoreService = .shared) {
+        let request = openingRequest(service: service, saved: saved)
+        guard let process = restoreProcess(bundleID), let rule = (try? saved.store.load())?.first(where: {
+            $0.key == bundleID.lowercased() && $0.workspaces.contains(request.project)
+        }) else {
+            awaitedApp = nil
+            inform(MissingWindow.failure(name, here: desktop.active.name))
+            return
+        }
+        let windows = ManagedWindow.ordinaryWindows(in: process)
+        switch MissingWindow.step(windows: windows?.count, chosen: true) {
+        case .show:
+            awaitedApp = nil
+            guard let window = windows?.first else { return }
+            quietFocus()
+            do { inform(try desktop.linkShown(window, focus: true), near: window) }
+            catch { inform(MissingWindow.failure(name, here: desktop.active.name)) }
+            quietFocus()
+        case .ask:
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let linked = await reopenWindow(of: rule.app, process: process, in: request.project, wanted: request.wanted)
+                guard request.current() else { return }
+                if !linked { awaitedApp = nil }
+                inform(linked ? "\(name) är kopplat till \(desktop.active.name)."
+                    : MissingWindow.failure(name, here: desktop.active.name))
+            }
+        case .leave:
+            awaitedApp = nil
+            inform(MissingWindow.failure(name, here: desktop.active.name))
+        }
+    }
+
+    /// The app is running without any window. Asks it for one, as a click in the Dock would, and links that.
+    @discardableResult
+    func reopenWindow(of app: LinkApp, process: NSRunningApplication, in project: UUID,
+                      wanted: @escaping @MainActor (LinkApp) -> Bool) async -> Bool {
+        guard LinkedCopies.running(app.bundleID).count == 1, let url = process.bundleURL,
+              (try? await Self.verifyRestore(app, process: process)) != nil, wanted(app) else { return false }
+        let options = NSWorkspace.OpenConfiguration()
+        options.activates = false
+        options.addsToRecentItems = false
+        options.promptsUserIfNeeded = false
+        guard let opened = try? await NSWorkspace.shared.openApplication(at: url, configuration: options),
+              opened.isEqual(process) else { return false }
+        let pid = process.processIdentifier
+        automaticLinks.reopened.opened(pid)
+        minimizedLinks.pause()
+        let linked = await linkReopened(app, process: process, home: project, saved: .shared,
+                                        limit: MissingWindow.limit) { wanted(app) }
+        // An app that shows nothing now may still be brought forward by the user.
+        automaticLinks.reopened.finished(pid, linked: true)
+        minimizedLinks.pause()
+        return linked
     }
 
     private struct OpeningRequest {
@@ -391,8 +498,8 @@ extension AppDelegate {
     /// window moves to its saved zone. In any other workspace the windows are hidden. Never raises, activates or
     /// reveals anything, so the user can keep working elsewhere.
     private func linkReopened(_ app: LinkApp, process: NSRunningApplication, home: UUID, saved: RestoreService,
-                              wanted: @escaping @MainActor () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + ResumeBinding.launchLimit
+                              limit: Duration = ResumeBinding.launchLimit, wanted: @escaping @MainActor () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + limit
         let valid: @MainActor () -> Bool = {
             guard ContinuousClock.now < deadline, ManagedWindow.trusted, !process.isTerminated, wanted() else { return false }
             let copies = LinkedCopies.running(app.bundleID)

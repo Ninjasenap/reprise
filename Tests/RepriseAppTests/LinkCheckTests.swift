@@ -295,12 +295,111 @@ struct LinkCheckTests {
             == "App är redan kopplat till Alfa. Tryck igen för att koppla loss.")
     }
 
+    // MARK: A linked window is in view
+
+    @Test func linkedWindowsOutOfViewAreFound() throws {
+        let group = stage.group, here = stage.active
+        let shown = Window(1), docked = Window(2), hidden = Window(3), pinned = Window(4), reserved = Window(5)
+        for window in [shown, docked, hidden, pinned, reserved] { group.bind(window, to: here) }
+        try group.setPinned(pinned, true, in: here)
+        for window in [docked, pinned, reserved] { window.minimized = true }
+        hidden.hidden = true
+        let elsewhere = Window(6), silent = Window(7)
+        group.bind(elsewhere, to: stage.workspaces[1])
+        group.bind(silent, to: here)
+        elsewhere.minimized = true
+        let found = Desktop.outOfView(in: here, group: group, reserved: { $0 === reserved },
+                                      concealed: { $0 === silent ? nil : $0.minimized || $0.hidden })
+        #expect(found.count == 2 && found.contains { $0 === docked } && found.contains { $0 === hidden })
+        // One that Reprise itself put in the Dock is not the user's doing.
+        try stage.go(to: stage.workspaces[1])
+        #expect(shown.minimized)
+        #expect(Desktop.outOfView(in: here, group: group, reserved: { _ in false }, concealed: { $0.minimized })
+            .allSatisfy { $0 !== shown })
+    }
+
+    @Test func whatHappensToThem() {
+        typealias Service = MinimizedLinkService
+        #expect(Service.fate(arriving: false, protected: false, unlinks: true) == .unlink)
+        #expect(Service.fate(arriving: false, protected: false, unlinks: false) == .keep)
+        #expect(Service.fate(arriving: false, protected: true, unlinks: true) == .show)
+        #expect(Service.fate(arriving: false, protected: true, unlinks: false) == .show)
+        #expect(Service.fate(arriving: true, protected: true, unlinks: true) == .later)
+    }
+
+    @Test func nothingIsDecidedWhileTheUserIsAway() {
+        let service = MinimizedLinkService()
+        #expect(!service.isSuspended)
+        service.note(NSWorkspace.willSleepNotification)
+        service.note(NSWorkspace.sessionDidResignActiveNotification)
+        service.note(NSWorkspace.didWakeNotification)
+        #expect(service.isSuspended)
+        service.note(NSWorkspace.sessionDidBecomeActiveNotification)
+        #expect(!service.isSuspended)
+    }
+
+    /// Command + H on a window that is also linked elsewhere must not leave a claim on the Dock.
+    @Test func aHiddenWindowLeavesWithoutADockClaim() throws {
+        let group = stage.group, visibility = WorkspaceVisibility<Window>()
+        let (a, b, c) = (stage.workspaces[0], stage.workspaces[1], stage.workspaces[2])
+        let window = Window(1)
+        group.bind(window, to: a)
+        try group.setShared(window, with: b, true, in: a)
+        window.hidden = true
+        #expect(try Desktop.unlinkMinimized(window, from: a, group: group, inDock: false) == nil)
+        #expect(group.unowned(window) && group.isMember(window, of: b))
+        // Reprise put this one in the Dock before the user hid the app. The switches must still work.
+        let docked = Window(1)
+        group.bind(docked, to: b)
+        docked.minimized = true
+        group.claimMinimized(docked)
+        func go(_ from: UUID, _ to: UUID) throws {
+            try visibility.transition(group: group, from: from, to: to) { excluded in
+                try group.transitionBatched(to: to, excluding: excluded, read: { $0.minimized },
+                                            begin: { window, hide in { window.minimized = hide } },
+                                            write: { $0.minimized = $1 }, commit: {})
+            }
+        }
+        try go(b, c)
+        #expect(docked.minimized)
+        try go(c, b)
+        #expect(!docked.minimized)
+    }
+
+    /// Reprise put one window in the Dock, and then the user hid the app from another workspace.
+    @Test func aDockedWindowOfAHiddenAppStillComesBack() throws {
+        let group = stage.group, visibility = WorkspaceVisibility<Window>()
+        let (here, there) = (stage.workspaces[0], stage.workspaces[1])
+        let docked = Window(1), sibling = Window(1)
+        group.bind(docked, to: there)
+        group.bind(sibling, to: here)
+        docked.minimized = true
+        group.claimMinimized(docked)
+        (docked.hidden, sibling.hidden) = (true, true)
+        try visibility.transition(group: group, from: here, to: there) { excluded in
+            try group.transitionBatched(to: there, excluding: excluded, read: { $0.minimized },
+                                        begin: { window, hide in { window.minimized = hide } },
+                                        write: { $0.minimized = $1 }, commit: {})
+        }
+        #expect(!docked.minimized && !sibling.minimized)
+    }
+
     @Test func pinnedWindowsAndTheProjectsOwnBrowserAreNamedAsSuch() throws {
         let window = Window(1)
         stage.group.bind(window, to: stage.active)
         try stage.group.setPinned(window, true, in: stage.active)
         #expect(Desktop.automaticRefusal(of: window, in: stage.active, group: stage.group, reserved: false) == .pinned)
         #expect(Desktop.automaticRefusal(of: window, in: stage.active, group: stage.group, reserved: true) == .projectBrowser)
+    }
+
+    @Test func anAppWithoutAWindowIsAskedForOne() {
+        #expect(MissingWindow.step(windows: 0, chosen: false) == .ask && MissingWindow.step(windows: 0, chosen: true) == .ask)
+        #expect(MissingWindow.step(windows: 1, chosen: false) == .show && MissingWindow.step(windows: 3, chosen: true) == .show)
+        // Only the user can say which one is meant.
+        #expect(MissingWindow.step(windows: 2, chosen: false) == .leave)
+        #expect(MissingWindow.step(windows: nil, chosen: true) == .leave)
+        #expect(MissingWindow.failure("App", here: "Alfa")
+            == "App visade inget fönster, så inget kopplades till Alfa. Öppna ett fönster i appen, så kopplas det.")
     }
 
     // MARK: The notice

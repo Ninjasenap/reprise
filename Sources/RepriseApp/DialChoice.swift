@@ -83,8 +83,7 @@ extension AppDelegate {
         // The switch may already have asked for it, together with the workspace's other apps.
         guard !service.isOpening(bundleID) else { return }
         guard LinkedCopies.running(bundleID).isEmpty else {
-            awaitedApp = nil
-            inform("\(name) är redan igång. Ta fram fönstret själv, så kopplas det.")
+            showWindow(of: bundleID, named: name)
             return
         }
         inform("Öppnar \(name).")

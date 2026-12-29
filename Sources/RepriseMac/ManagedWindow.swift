@@ -663,6 +663,40 @@ extension ManagedWindow {
         return silent.isEmpty && scan.complete ? windows : []
     }
 
+    /// The app's ordinary windows, minimized and hidden ones included, main window first. Nil if the app did not
+    /// answer or has windows that Accessibility does not list, such as those on another Space.
+    package static func ordinaryWindows(in app: NSRunningApplication) -> [ManagedWindow]? {
+        guard trusted, app.isFinishedLaunching, !app.isTerminated, let launched = app.launchDate else { return nil }
+        let pid = app.processIdentifier
+        guard let live = try? elements(in: app) else { return nil }
+        guard !live.isEmpty else {
+            // Closed windows can leave surfaces behind, but none that is ordered in on any Space.
+            guard let ordered = orderedWindows() else { return nil }
+            return DragSurface.all().contains { $0.pid == pid && ordered.contains(Int($0.number)) } ? nil : []
+        }
+        var windows: [ManagedWindow] = []
+        for element in live {
+            let window = ManagedWindow(app: app, pid: pid, launched: launched, element: element, fixture: nil)
+            guard let sample = try? window.readVisibilitySample() else { return nil }
+            if sample.standard, !sample.fullScreen, !window.isModal { windows.append(window) }
+        }
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.4)
+        if let main = try? read(kAXMainWindowAttribute, from: application),
+           let index = windows.firstIndex(where: { CFEqual($0.element, main) }) {
+            windows.insert(windows.remove(at: index), at: 0)
+        }
+        return windows
+    }
+
+    /// Processes with an ordinary window that is neither minimized, hidden nor closed, on any Space. Asks only the
+    /// window server. Nil if it did not answer.
+    package static func processesWithOpenWindows() -> Set<pid_t>? {
+        orderedWindows().map { ordered in
+            Set(DragSurface.all().filter { ordered.contains(Int($0.number)) }.map(\.pid))
+        }
+    }
+
     /// Some dialogs are ordinary windows that block the rest of their app. False if the app does not say.
     package var isModal: Bool { (try? Self.read(kAXModalAttribute, from: element)) as? Bool == true }
 

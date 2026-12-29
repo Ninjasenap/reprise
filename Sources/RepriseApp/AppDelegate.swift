@@ -103,9 +103,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         loadShortcuts()
         updateLabel()
         checkPermission()
-        NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged),
+        NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displaysChanged),
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displaysChanged(_:)),
             name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appLaunched(_:)),
             name: NSWorkspace.didLaunchApplicationNotification, object: nil)
@@ -201,9 +201,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if trusted { start() } else { stop() }
     }
 
-    @objc private func displaysChanged() {
+    @objc private func displaysChanged(_ notification: Notification) {
         displayGeneration &+= 1
-        minimizedLinks.pause()
+        // Another Space is the user's own choice, but a display that comes or goes can move windows out of view.
+        if notification.name == NSWorkspace.activeSpaceDidChangeNotification { minimizedLinks.pause() }
+        else { viewInterrupted() }
         contextSuggestions.clear()
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
         zonePicker.cancel()
@@ -355,7 +357,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             inform("Arbetsytan byttes. Ett fönster kunde inte döljas eller visas.")
         }
         else if announce { inform("Tillbaka till " + desktop.active.name) }
-        if resume, changed { resumeAppsIfNeeded() }
+        if resume, changed {
+            showLinkedWindows()
+            resumeAppsIfNeeded()
+        }
         guard resume else {
             blockRestore(service: service)
             return

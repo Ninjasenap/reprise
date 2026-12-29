@@ -407,12 +407,12 @@ extension AppDelegate {
         Flyttar du ett fönster fritt finns zonen kvar och används nästa gång du kommer till arbetsytan. Ändrar du måtten \
         i en layout följer zonen med. Ändrar du antalet zoner i någon kolumn behöver du välja zon igen.
 
-        Kopplar du loss ett fönster minimeras det, och det gäller bara den arbetsyta du är på. Appen kopplas inte dit \
-        automatiskt igen förrän du själv kopplar den eller placerar den i en zon där. Minimerar du ett fönster kopplas \
-        det också loss där, men det kopplas igen när du tar fram det. Stänger du bara fönstret eller appen finns \
-        kopplingen kvar.
+        Ett kopplat fönster syns alltid på arbetsytan. Kopplar du loss det minimeras det, och minimerar du det eller \
+        döljer appen kopplas det loss. Det gäller bara den arbetsyta du är på. Tar du fram fönstret igen kopplas det \
+        igen. Stänger du bara fönstret eller appen finns kopplingen kvar.
 
-        Byter du till en arbetsyta där en stängd app är kopplad öppnas appen och placeras i sin zon. Det stänger du av \
+        Byter du till en arbetsyta där en stängd app är kopplad öppnas appen och placeras i sin zon. Är den igång utan \
+        fönster ber Reprise den om ett. Det stänger du av \
         med Öppna kopplade appar vid byte.
 
         När Reprise har startats om kopplas appens fönster igen om appen är igång med exakt ett vanligt fönster. Det kan \
@@ -456,7 +456,7 @@ extension AppDelegate {
                         owner.inform("Appen kan kopplas till \(name) igen.")
                     }
                     row.isEnabled = ready
-                    row.toolTip = "Du har kopplat loss appen här, så den kopplas inte automatiskt."
+                    row.toolTip = "Du har kopplat loss appen här, så den öppnas eller återkopplas inte av sig själv. Tar du fram den kopplas den igen."
                 }
             }
         }

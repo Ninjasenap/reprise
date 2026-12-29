@@ -65,12 +65,29 @@ struct DialFanAppTests {
                          rule("test.app3", [there]), rule("test.app4", [here]), rule("test.app5", [here]),
                          rule("test.missing", [here]), rule("test.app6", [here])]
         let result = item.adding(rules, running: { $0 == "test.app4" }, removed: { $0 == "test.app5" }, icons: icons)
-        #expect(result.windows.map(\.app) == ["App 1", "App 2", "App 6"])
-        #expect(result.windows.map(\.closed) == [false, true, true])
-        #expect(result.windows.map(\.zone) == [1, 3, nil])
-        #expect(result.countLabel == "3 kopplingar")
+        #expect(result.windows.map(\.app) == ["App 1", "App 2", "App 4", "App 6"])
+        #expect(result.windows.map(\.closed) == [false, true, true, true])
+        // Running without a window here looks the same but is not called closed.
+        #expect(result.windows.map(\.running) == [false, false, true, false])
+        #expect(result.windows.map(\.zone) == [1, 3, nil, nil])
+        #expect(result.countLabel == "4 kopplingar")
         // The written review names open windows only.
         #expect(result.apps == ["App 1"])
+    }
+
+    /// Closed, or hidden with Command + H, but the app is still running.
+    @Test func aWindowThatIsNotInViewIsNotShownAsOpen() throws {
+        let book = try ProjectBook(names: ["Alfa", "Beta"]), here = book.projects[0].id
+        let open = Token(), gone = Token(), pinned = Token()
+        let item = DialItem(project: book.projects[0], windows: [
+            DialWindow(app: "App 1", bundleID: "test.app1", handle: open, serial: 1),
+            DialWindow(app: "App 2", bundleID: "test.app2", handle: gone, serial: 2),
+            DialWindow(app: "App 3", bundleID: "test.app3", pinned: true, handle: pinned, serial: 3)
+        ], snapshot: true)
+        let result = item.inView { $0 === open }
+            .adding([try rule("test.app2", [here])], running: { _ in true }, removed: { _ in false }, icons: icons)
+        #expect(result.windows.map(\.app) == ["App 1", "App 3", "App 2"])
+        #expect(result.windows.map(\.closed) == [false, false, true])
     }
 
     @Test func iconsAreReadOnce() {
@@ -87,6 +104,9 @@ struct DialFanAppTests {
         #expect(open.detail == "Zon 2 · Fäst")
         #expect(DialWindow(app: "Chat").announcement(2, of: 3) == "Chat, utan zon, stängd, öppnas, 3 av 3")
         #expect(DialWindow(app: "Chat").detail == "Stängd app")
+        let running = DialWindow(app: "Chat", running: true)
+        #expect(running.detail == "Inget kopplat fönster")
+        #expect(running.announcement(0, of: 1) == "Chat, utan zon, inget kopplat fönster, visas, 1 av 1")
     }
 
     // MARK: Choice

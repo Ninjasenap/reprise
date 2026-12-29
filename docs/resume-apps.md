@@ -8,13 +8,23 @@ To stop one app from opening in a workspace, unlink it there with Hyper + W, or 
 
 - Only after a switch that the user starts. Never when Reprise starts, and never after a reviewed or assistant switch.
 - After 0.6 seconds in the workspace, so that passing through it opens nothing.
-- Once per visit. An app that the user quits stays closed until the next visit.
+- Once per visit. An app that the user quits, or whose last window the user closes, stays that way until the next visit.
 - One at a time. The next app opens while the previous one is still showing its windows.
 - Every app that can have a saved link qualifies, Apple's included. Background apps and apps outside the application folders do not.
 
 Reprise verifies the full signature of the only installed copy against the saved identity. It checks that the files are unchanged immediately before the request, and verifies the running process afterwards. A failure is reported once per app until Reprise restarts.
 
 The app is opened without documents or activation. It gets no arguments. It may still restore windows, use the network or take focus by itself.
+
+## Apps that run without a window
+
+A linked app can be running with no window here. After the same 0.6 seconds, Reprise counts its ordinary windows:
+
+- None: it asks the app for one, as a click in the Dock does, and waits up to 6 seconds.
+- Exactly one: it brings that window out and links it here.
+- Several: it leaves them, since only the user can say which one is meant.
+
+Choosing such an app in Krans does the same at once, and takes the app's main window if there are several. The link is confirmed only when a window is in view. If none comes, Reprise says so and claims no link.
 
 ## Linking and placing
 
@@ -57,4 +67,5 @@ Use disposable apps in `/Applications` that are linked to an empty workspace wit
 4. Quit it, switch to the workspace and leave at once after it starts to open. Type on the next workspace. The window must disappear there, not be linked there, and be in its zone when you return.
 5. Quit it during the visit. It must stay closed until the next visit.
 6. Restart Reprise in the workspace. Nothing may open.
-7. Unlink the app with Hyper + W, quit it, and return. It must stay closed.
+7. Close its last window but leave the app running. Krans must show it as an app without a window. Leave and return. A window must come.
+8. Unlink the app with Hyper + W twice, quit it, and return. It must stay closed.
