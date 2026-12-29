@@ -1409,7 +1409,7 @@ extension Desktop {
 
     /// The switch has already committed, so a failure here never undoes it. Minimized or hidden windows,
     /// disconnected displays and layouts with another structure are skipped without any write.
-    private func placeSharedWindows(input: PlacementInput, only: Window? = nil,
+    private func placeSharedWindows(input: PlacementInput, only: [Window]? = nil,
                                     history: PlacementHistory<Window>? = nil) {
         let history = history ?? placements
         let project = active
@@ -1420,7 +1420,7 @@ extension Desktop {
         }
         var prepared: [ObjectIdentifier: PreparedZone] = [:]
         var targets: [(Window, CGRect)] = []
-        for window in group.members(in: project.id) where only == nil || window === only {
+        for window in group.members(in: project.id) where only?.contains(where: { $0 === window }) != false {
             guard let zone = group.zone(of: window, in: project.id) else { continue }
             guard input.unchanged else { return }
             guard placeableShared(window, in: project.id), let frame = try? window.frame(),
@@ -1741,7 +1741,7 @@ extension Desktop {
         let earlier = sharedPlacementFailed
         defer { sharedPlacementFailed = earlier }
         sharedPlacementFailed = false
-        placeSharedWindows(input: input, only: window, history: PlacementHistory())
+        placeSharedWindows(input: input, only: [window], history: PlacementHistory())
         return !sharedPlacementFailed && input.unchanged
     }
 }
@@ -1983,5 +1983,93 @@ extension Desktop {
         }
         for move in moves { try requireAgentEligible(move.window) }
         for move in moves { try group.recover(move.window, in: project, pin: false) }
+    }
+}
+
+// MARK: - Assistant control
+
+/// Called only by `AssistantControl`, which has checked the request and paused the automatic links.
+extension Desktop {
+    /// Windows linked in this run. Reads only process-local state.
+    func assistantMembers(in project: UUID) -> [(bundleID: String?, name: String, zone: SharedZone?)] {
+        group.members(in: project).filter { !$0.applicationEnded && browser.sessionOwner(of: $0) == nil }
+            .map { ($0.application.bundleIdentifier, $0.appName, group.zone(of: $0, in: project)) }
+    }
+
+    func assistantLinks() throws -> [DurableLink] { try autoLink.store.load() }
+
+    /// Saves the link at once, like a link that the user makes. Without a `zone`, a zone saved earlier remains.
+    func saveAssistantLink(_ app: LinkApp, in project: UUID, zone: SharedZone?) throws {
+        let known = Set(book.projects.map(\.id))
+        guard known.contains(project) else { throw Problem.changed }
+        let hadRule = try autoLink.rule(for: app.bundleID) != nil
+        try autoLink.commit(app, live: .init(workspaces: [project], zones: zone.map { [project: $0] } ?? [:]),
+                            removed: [], hadRule: hadRule, known: known)
+        allowRestoring(app.bundleID, in: project)
+    }
+
+    /// Takes back a link that was just saved, when no window could be shown.
+    func forgetAssistantLink(_ bundleID: String, in project: UUID) throws {
+        try autoLink.remove(bundleID, from: project, excluding: false)
+    }
+
+    /// Links the app's latest window by the same rules as a drag in the dial. In the active workspace it is brought
+    /// into view first. Elsewhere nothing changes in view. Nil only if the app has no ordinary window at all.
+    func linkAssistantWindow(of app: NSRunningApplication, in project: UUID) throws -> Window? {
+        prune()
+        guard Window.trusted, let id = app.bundleIdentifier else { throw Problem.noPermission }
+        let member = group.members(in: project).first {
+            $0.belongs(to: app) && browser.sessionOwner(of: $0) == nil
+        }
+        let chosen: Window
+        if let member { chosen = member } else {
+            guard let windows = Window.ordinaryWindows(in: app) else {
+                throw AssistantFailure(AppDelegate.unanswered(app.localizedName ?? id))
+            }
+            guard let window = latest(of: windows) ?? windows.first else { return nil }
+            chosen = canonical(window)
+        }
+        // A pinned window is already in view everywhere.
+        guard !group.isPinned(chosen) else { return chosen }
+        if project == active.id { _ = try linkShown(chosen, focus: false) }
+        else if member == nil { _ = try linkAway([chosen], to: project) }
+        if let zone = try autoLink.rule(for: id)?.zones[project] { try group.setZone(zone, for: chosen, in: project) }
+        return chosen
+    }
+
+    /// False if a window could not be placed. The user can take it back with Ångra placering.
+    func placeAssistantWindows(_ windows: [Window], input: PlacementInput) -> Bool {
+        let earlier = sharedPlacementFailed
+        defer { sharedPlacementFailed = earlier }
+        sharedPlacementFailed = false
+        placeSharedWindows(input: input, only: windows)
+        return !sharedPlacementFailed && input.unchanged
+    }
+
+    /// Ends an app's links to one workspace. In the active one its windows are minimized, as when the user unlinks
+    /// them. `excluding` also keeps the app from being linked there automatically.
+    func unlinkAssistantApp(_ bundleID: String, from project: UUID, excluding: Bool) throws {
+        let id = bundleID.lowercased()
+        manualGeneration &+= 1
+        for window in group.members(in: project) where !group.isPinned(window) && linkedID(of: window)?.lowercased() == id {
+            if project == book.active { guard try group.unlink(window, from: project) else { continue } }
+            else { try Self.unlinkAway(window, from: project, group: group) }
+            placements.remove { $0.same(as: window) }
+            minimizedZones.forget(window, in: project)
+            if excluding { dropped.append((window, project)) }
+            if group.owner(of: window) == nil { pendingLinks.cancel(window) }
+            if project == book.active {
+                try? group.putAway(window, read: { try $0.minimized() }, write: { try $0.setMinimized($1) })
+            }
+        }
+        if excluding { removedLinks[project, default: []].insert(id) }
+        try autoLink.remove(bundleID, from: project, excluding: excluding)
+    }
+
+    func setAssistantZone(_ zone: SharedZone?, of bundleID: String, in project: UUID) throws {
+        for window in group.members(in: project) where linkedID(of: window)?.lowercased() == bundleID.lowercased() {
+            try group.setZone(zone, for: window, in: project)
+        }
+        _ = try autoLink.setZone(zone, for: bundleID, in: project)
     }
 }

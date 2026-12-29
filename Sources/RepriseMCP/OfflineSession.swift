@@ -56,10 +56,17 @@ struct OfflineSession {
     private var usedIDs = Set<Data>()
     /// Present only when the process was started with `--context`.
     private let context: ContextTools?
+    /// Present only when the process was started with `--control`. Such a session lasts as long as its client, so
+    /// it keeps no request IDs, and it tolerates fields that later protocol versions add.
+    private let control: ControlTools?
+    private var client = ""
 
-    init(context: ContextTools? = nil) { self.context = context }
+    init(context: ContextTools? = nil, control: ControlTools? = nil) {
+        self.context = context
+        self.control = control
+    }
 
-    var isExhausted: Bool { usedIDs.count >= Self.maxRetainedIDs }
+    var isExhausted: Bool { control == nil && usedIDs.count >= Self.maxRetainedIDs }
 
     mutating func reply(_ data: Data) throws -> Data? {
         guard let message = MessageObject.decode(data) else {
@@ -74,7 +81,7 @@ struct OfflineSession {
             guard let id else { throw Failure.request }
             guard !usedIDs.contains(id.key) else { throw Failure.reusedID }
             guard !isExhausted else { throw Failure.limit }
-            usedIDs.insert(id.key)
+            if control == nil { usedIDs.insert(id.key) }
             guard Self.validEnvelope(message), let method = message["method"] as? String else {
                 throw Failure.request
             }
@@ -96,6 +103,21 @@ struct OfflineSession {
 
     private mutating func handle(_ method: String, _ message: [String: Any]) throws -> [String: Any] {
         switch method {
+        case "initialize" where control != nil:
+            return try initializeControl(message)
+        case "ping" where control != nil:
+            return [:]
+        case "tools/list" where control != nil:
+            guard phase == .ready else { throw Failure.notReady }
+            return ["tools": ControlTools.list]
+        case "tools/call" where control != nil:
+            guard phase == .ready else { throw Failure.notReady }
+            guard let params = message["params"] as? [String: Any], let name = params["name"] as? String,
+                  let arguments = (params["arguments"] ?? [String: Any]()) as? [String: Any]
+            else { throw Failure.params }
+            guard let result = control?.call(name: name, arguments: arguments, client: client)
+            else { throw Failure.unknownTool }
+            return result
         case "initialize":
             guard phase == .new else { throw Failure.alreadyInitialized }
             let params = try Self.params(message, allowing: ["protocolVersion", "capabilities", "clientInfo"])
@@ -131,6 +153,23 @@ struct OfflineSession {
         default:
             throw Failure.method
         }
+    }
+
+    private static let controlVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+
+    private mutating func initializeControl(_ message: [String: Any]) throws -> [String: Any] {
+        guard phase == .new else { throw Failure.alreadyInitialized }
+        guard let params = message["params"] as? [String: Any], let asked = params["protocolVersion"] as? String
+        else { throw Failure.params }
+        let info = params["clientInfo"] as? [String: Any]
+        client = info?["title"] as? String ?? info?["name"] as? String ?? ""
+        phase = .initializing
+        return [
+            "protocolVersion": Self.controlVersions.contains(asked) ? asked : Self.protocolVersion,
+            "capabilities": ["tools": ["listChanged": false]],
+            "serverInfo": ["name": "reprise", "title": "Reprise", "version": "1"],
+            "instructions": ControlTools.instructions,
+        ]
     }
 
     private static func validEnvelope(_ message: [String: Any]) -> Bool {

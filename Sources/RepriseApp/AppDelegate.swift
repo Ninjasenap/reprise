@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let minimizedLinks = MinimizedLinkService()
     /// The latest ordinary app in front, for when Reprise's own dialog covers it.
     var lastFrontApp: NSRunningApplication?
+    let assistant = AssistantControl()
     /// The app that the user chose in the dial while it was closed.
     var awaitedApp: AwaitedApp?
     /// Windows to put away once the start has settled.
@@ -90,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         startAutomaticLinks()
         startMinimizedLinks()
+        startAssistantControl()
         editMenu()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = MenuBarMark.make()
@@ -546,6 +548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         contextSuggestions.clear()
         automaticLinks.stop()
         minimizedLinks.stop()
+        assistant.stop()
         zonePicker.cancel()
         palette.cancel()
         notice.hide()
