@@ -1103,17 +1103,18 @@ final class Desktop {
             return "\(window.appName) placerades men kopplades inte. " + error.localizedDescription
         }
         guard isNew else { return saveZone(zone, of: window, in: here) }
-        return automaticNotice(window, zone: index, saving: startSavingLink(of: window, brief: true))
+        return automaticNotice(window, zone: index, saving: startSavingLink(of: window, brief: true, placed: [here]))
     }
 
     /// Returns a notice only if the zone could not be saved.
     private func saveZone(_ zone: SharedZone?, of window: Window, in workspace: UUID) -> String? {
         // A pending save reads the current state when it commits.
+        pendingLinks.place(window, in: workspace)
         guard !pendingLinks.contains(window), let id = linkedID(of: window), LinkPolicy.allows(id)
         else { return nil }
         do {
             if try autoLink.setZone(zone, for: id, in: workspace) { return nil }
-            _ = startSavingLink(of: window, brief: true)
+            _ = startSavingLink(of: window, brief: true, placed: [workspace])
             return nil
         } catch { return AutoLinkFailure.notUpdated.rawValue }
     }
@@ -1626,7 +1627,7 @@ extension Desktop {
     /// Saves the window's app with its live workspaces and zones. Only the app's identity is checked, off the
     /// main thread, so the user may switch workspace meanwhile. Returns the feedback to show immediately.
     /// `brief` reports only what the user has to know, also when the save has finished.
-    private func startSavingLink(of window: Window, brief: Bool = false) -> String {
+    private func startSavingLink(of window: Window, brief: Bool = false, placed: Set<UUID> = []) -> String {
         func sessionOnly(_ reason: LinkRefusal) -> String {
             "Gäller tills Reprise avslutas" + (brief ? "." : ". \(reason.text).")
         }
@@ -1641,7 +1642,7 @@ extension Desktop {
         do { hadRule = try autoLink.rule(for: id) != nil }
         catch { return "Kopplingen sparades inte. " + error.localizedDescription }
 
-        let token = pendingLinks.begin(window)
+        let token = pendingLinks.begin(window, placed: placed)
         let name = window.appName, plan = state.plan, pid = app.processIdentifier
         Task { @MainActor [weak self] in
             // A newer save of the same window covers this one.
@@ -1649,10 +1650,12 @@ extension Desktop {
             let captured = try? await ResumeSignature.run {
                 try ResumeSignature.captureLink(bundleID: id, at: url, pid: pid)
             }
-            guard let self, self.pendingLinks.finish(window, token) else { return }
+            guard let self else { return }
+            let placed = self.pendingLinks.placed(window)
+            guard self.pendingLinks.finish(window, token) else { return }
             // Save first: optional chaining would skip the save itself without a listener.
             let notice = self.finishSavingLink(of: window, name: name, captured: captured, linked: plan,
-                                               hadRule: hadRule, brief: brief)
+                                               placed: placed, hadRule: hadRule, brief: brief)
             if let notice { self.linkNotice?(notice) }
         }
         return brief ? "" : "Sparar kopplingen…"
@@ -1661,7 +1664,7 @@ extension Desktop {
     /// No suspension from here on, so an unlink or a move comes entirely before or after the save. `linked` is
     /// what the user chose, in case the window or app has closed during the check.
     private func finishSavingLink(of window: Window, name: String, captured: LinkApp?, linked: RestoreRules.Plan,
-                                  hadRule: Bool, brief: Bool) -> String? {
+                                  placed: Set<UUID>, hadRule: Bool, brief: Bool) -> String? {
         let unsaved = "Kopplingen för \(name) sparades inte. "
         guard let captured else { return unsaved + LinkRefusal.signature.text + "." }
         let state = sharing(for: window)
@@ -1671,7 +1674,7 @@ extension Desktop {
         do {
             try confirmCatalogue()
             let known = Set(book.projects.map(\.id))
-            try autoLink.commit(captured, live: live, removed: removed, hadRule: hadRule, known: known)
+            try autoLink.commit(captured, live: live, placed: placed, removed: removed, hadRule: hadRule, known: known)
             guard !brief, state != nil else { return nil }
             return "Kopplingen för \(name) är sparad på \(memberNames(of: window))."
         } catch { return unsaved + error.localizedDescription }
@@ -2086,7 +2089,7 @@ extension Desktop {
         guard known.contains(project) else { throw Problem.changed }
         let hadRule = try autoLink.rule(for: app.bundleID) != nil
         try autoLink.commit(app, live: .init(workspaces: [project], zones: zone.map { [project: $0] } ?? [:]),
-                            removed: [], hadRule: hadRule, known: known)
+                            placed: zone == nil ? [] : [project], removed: [], hadRule: hadRule, known: known)
         allowRestoring(app.bundleID, in: project)
     }
 

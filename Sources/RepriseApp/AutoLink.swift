@@ -48,14 +48,17 @@ struct AutoLink {
 
     /// Adds the live workspaces and zones to what is saved for the app. `hadRule` is the state when the
     /// signature check began: a link forgotten since then is not recreated. `removed` holds workspaces where
-    /// the app was unlinked in this run.
-    func commit(_ app: LinkApp, live: RestoreRules.Plan, removed: Set<UUID>, hadRule: Bool, known: Set<UUID>) throws {
+    /// the app was unlinked in this run. A saved zone changes only in `placed`, where the user has placed the window
+    /// or chosen its zone. The window may otherwise carry an older zone than the one saved from another window.
+    func commit(_ app: LinkApp, live: RestoreRules.Plan, placed: Set<UUID> = [], removed: Set<UUID>, hadRule: Bool,
+                known: Set<UUID>) throws {
         let existing = try store.load()
         let old = existing.first { $0.key == app.bundleID.lowercased() }
         guard !hadRule || old != nil else { throw AutoLinkFailure.forgotten }
         let excluded = (old?.excluded ?? []).union(removed).subtracting(live.workspaces).intersection(known)
         let workspaces = (old?.workspaces ?? []).union(live.workspaces).subtracting(excluded).intersection(known)
-        let zones = (old?.zones ?? [:]).merging(live.zones) { _, new in new }.filter { workspaces.contains($0.key) }
+        let zones = (old?.zones ?? [:]).filter { !placed.contains($0.key) }.merging(live.zones) { saved, _ in saved }
+            .filter { workspaces.contains($0.key) }
         try replace(old, with: (app, workspaces, zones, excluded), in: existing)
     }
 
@@ -103,13 +106,19 @@ struct AutoLink {
 @MainActor
 final class AutoLinkPending<Handle: AnyObject> {
     // The strong handle keeps its identifier from being reused while a save is pending.
-    private var entries: [ObjectIdentifier: (handle: Handle, token: UUID)] = [:]
+    private var entries: [ObjectIdentifier: (handle: Handle, token: UUID, placed: Set<UUID>)] = [:]
 
-    func begin(_ handle: Handle) -> UUID {
+    /// `placed` are the workspaces whose zone the user has just chosen. A new save takes over those of the one it replaces.
+    func begin(_ handle: Handle, placed: Set<UUID> = []) -> UUID {
         let token = UUID()
-        entries[ObjectIdentifier(handle)] = (handle, token)
+        entries[ObjectIdentifier(handle)] = (handle, token, self.placed(handle).union(placed))
         return token
     }
+
+    /// The user chose a zone while the save was pending.
+    func place(_ handle: Handle, in workspace: UUID) { entries[ObjectIdentifier(handle)]?.placed.insert(workspace) }
+
+    func placed(_ handle: Handle) -> Set<UUID> { entries[ObjectIdentifier(handle)]?.placed ?? [] }
 
     /// The window has left every workspace, so there is nothing to save.
     func cancel(_ handle: Handle) { entries[ObjectIdentifier(handle)] = nil }

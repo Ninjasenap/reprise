@@ -28,8 +28,8 @@ struct AutoLinkTests {
     }
 
     private func commit(_ links: AutoLink, _ workspaces: Set<UUID>, zones: [UUID: SharedZone] = [:],
-                        removed: Set<UUID> = [], hadRule: Bool = false) throws {
-        try links.commit(app(), live: .init(workspaces: workspaces, zones: zones), removed: removed,
+                        placed: Set<UUID> = [], removed: Set<UUID> = [], hadRule: Bool = false) throws {
+        try links.commit(app(), live: .init(workspaces: workspaces, zones: zones), placed: placed, removed: removed,
                          hadRule: hadRule, known: known)
     }
 
@@ -60,7 +60,7 @@ struct AutoLinkTests {
             let expected = try link([a, b], zones: [a: zone(0), b: zone(1)])
             #expect(try links.store.load() == [expected, other])
             // The latest placement in a workspace counts. A window without a zone keeps the saved one.
-            try commit(links, [a], zones: [a: zone(1)], hadRule: true)
+            try commit(links, [a], zones: [a: zone(1)], placed: [a], hadRule: true)
             try commit(links, [b], hadRule: true)
             #expect(try links.rule(for: id)?.zones == [a: zone(1), b: zone(1)])
         }
@@ -154,5 +154,29 @@ struct AutoLinkTests {
         #expect(pending.finish(first, new))
         #expect(!pending.finish(first, new) && !pending.contains(first))
         #expect(pending.finish(second, other))
+    }
+
+    /// Bringing an older window forward links it here. It must not take its old zone elsewhere along.
+    @Test func linkingAWindowNeverChangesAZoneThatNobodyHasChosen() throws {
+        try withLinks([try link([a], zones: [a: zone(1)])]) { (links, _) throws in
+            try commit(links, [a, b], zones: [a: zone(0), b: zone(0)], hadRule: true)
+            #expect(try links.rule(for: id)?.zones == [a: zone(1), b: zone(0)])
+            try commit(links, [a, b], zones: [a: zone(0), b: zone(1)], placed: [b], hadRule: true)
+            #expect(try links.rule(for: id)?.zones == [a: zone(1), b: zone(1)])
+            // A zone that the user has taken away while the save was pending.
+            try commit(links, [a, b], zones: [a: zone(0)], placed: [b], hadRule: true)
+            #expect(try links.rule(for: id)?.zones == [a: zone(1)])
+        }
+    }
+
+    @Test func aZoneChosenDuringTheCheckIsRememberedByTheSaveThatCounts() {
+        let pending = AutoLinkPending<Window>(), window = Window()
+        pending.place(window, in: a)
+        #expect(pending.placed(window).isEmpty)
+        _ = pending.begin(window, placed: [a])
+        pending.place(window, in: b)
+        let latest = pending.begin(window)
+        #expect(pending.placed(window) == [a, b])
+        #expect(pending.finish(window, latest) && pending.placed(window).isEmpty)
     }
 }
