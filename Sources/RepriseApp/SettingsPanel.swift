@@ -114,6 +114,7 @@ struct SettingsRoot: View {
                 AnimationSettingsView()
                     .tabItem { Label("Animationer", systemImage: "sparkles") }.tag(SettingsTab.animations)
             }
+            .modifier(VisibleTabs())
             .padding([.horizontal, .top], 16)
             .padding(.bottom, 12)
 
@@ -142,6 +143,17 @@ struct SettingsRoot: View {
             .padding(.vertical, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Later systems move automatic tabs to the title bar, where seven of them collapse into a menu.
+private struct VisibleTabs: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.tabViewStyle(.grouped)
+        } else {
+            content
+        }
     }
 }
 
