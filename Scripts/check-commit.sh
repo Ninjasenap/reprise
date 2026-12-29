@@ -4,6 +4,12 @@
 set -euo pipefail
 unset CDPATH
 cd -P "$(dirname "$0")/.."
+# The standalone Command Line Tools cannot build the SwiftUI macros.
+if [[ -z ${DEVELOPER_DIR:-} && $(xcode-select -p 2>/dev/null) == */CommandLineTools ]]; then
+    for xcode in /Applications/Xcode.app /Applications/Xcode-beta.app; do
+        [[ -d $xcode/Contents/Developer ]] && export DEVELOPER_DIR="$xcode/Contents/Developer" && break
+    done
+fi
 commit=$(git rev-parse --verify "${1:-HEAD}^{commit}")
 common=$(cd -P "$(git rev-parse --git-common-dir)" && pwd)
 logs="$(dirname "$common")/.local/checks"
