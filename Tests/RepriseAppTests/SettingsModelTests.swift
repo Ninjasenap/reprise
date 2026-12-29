@@ -57,7 +57,8 @@ struct SettingsModelTests {
                 try owner.setDefaultLayout(.preset(.halves), for: id)
             }
             #expect(!seen && app.modal)
-            #expect(try Desktop(directory: root).active.layout == .halves)
+            let stored = try Desktop(directory: root).active
+            #expect(stored.layout == .halves)
         }
     }
 
@@ -80,7 +81,8 @@ struct SettingsModelTests {
             for value in [ZoneModifier.option, .shiftOption, .controlOption, .disabled, .shift] {
                 let selection = SettingsZoneSelection(app.desktop)
                 model.run(model.token) { try selection.apply(value, to: $0.desktop) }
-                #expect(try Desktop(directory: root).active.options.dragModifier == value)
+                let stored = try Desktop(directory: root).active
+                #expect(stored.options.dragModifier == value)
             }
         }
     }

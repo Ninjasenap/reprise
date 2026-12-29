@@ -1,3 +1,4 @@
+import Foundation
 import RepriseCore
 
 /// The workspace state behind a visible choice. A stale choice must never be saved.

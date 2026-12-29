@@ -451,7 +451,7 @@ extension AppDelegate {
             // Removed workspaces stay listed, so their links can always be withdrawn.
             let removed = rule.workspaces.union(rule.excluded).subtracting(projects.map(\.id))
                 .sorted { $0.uuidString < $1.uuidString }.map { ($0, "Borttagen arbetsyta") }
-            return (projects.map { ($0.id, $0.name) } + removed).compactMap { workspace, name in
+            return (projects.map { ($0.id, $0.name) } + removed).compactMap { workspace, name -> SavedLink? in
                 let excluded = rule.excluded.contains(workspace)
                 guard excluded || rule.workspaces.contains(workspace) else { return nil }
                 return SavedLink(bundleID: rule.app.bundleID, workspace: workspace, name: name,
