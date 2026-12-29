@@ -77,6 +77,13 @@ struct TerminalZoneTests {
         #expect(try place(zone) == [window.snapped(zone)])
     }
 
+    /// Measured on a real terminal: 3 points too wide and 3 too low.
+    @Test func aDifferenceOfThreePointsIsAccepted() throws {
+        let target = CGRect(x: 0, y: 0, width: 1126, height: 493)
+        window.reply = .userMoves(CGRect(x: 0, y: 3, width: 1129, height: 490))
+        #expect(try place(target) == [CGRect(x: 0, y: 3, width: 1129, height: 490)])
+    }
+
     @Test func undoOfADragReturnsToWhereTheDragBegan() throws {
         window.current = start.offsetBy(dx: 300, dy: 50)
         try place(zone, from: start)

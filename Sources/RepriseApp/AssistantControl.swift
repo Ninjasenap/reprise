@@ -142,6 +142,23 @@ struct AssistantFailure: LocalizedError {
 
 // MARK: - Requests
 
+/// Looks for a window that comes later than the ordinary wait allows.
+@MainActor
+enum LateWindow {
+    static let looks = 15
+
+    /// `valid` is asked again after `ready`, which suspends, so an undo meanwhile is always seen before a link.
+    static func wait<Window>(valid: @MainActor () -> Bool, ready: @MainActor () async -> Bool,
+                             link: @MainActor () -> Window?, pause: @MainActor () async throws -> Void) async -> Window? {
+        for _ in 0..<looks {
+            guard valid() else { return nil }
+            if await ready(), valid(), let window = link() { return window }
+            do { try await pause() } catch { return nil }
+        }
+        return nil
+    }
+}
+
 extension AppDelegate {
     /// Follows the setting. Call once the catalogue is open.
     func startAssistantControl() {
@@ -649,21 +666,19 @@ extension AppDelegate {
     /// unlink in the meantime removes the saved link, and then nothing is linked.
     private func lateWindow(of process: NSRunningApplication, in project: UUID, visit: UUID,
                             wanted: @MainActor () -> Bool) async -> ManagedWindow? {
-        for _ in 0..<Self.lateLooks {
-            guard let desktop, desktop.active.id == project, desktop.visit == visit, !process.isTerminated,
-                  wanted() else { return nil }
-            if !assistant.working, await assistantReady(), desktop.visit == visit, wanted(),
-               !ManagedWindow.launchedWindows(in: process).isEmpty {
-                quietFocus()
-                defer { quietFocus() }
-                if let window = try? desktop.linkAssistantWindow(of: process, in: project) { return window }
-            }
-            do { try await Task.sleep(for: .seconds(1)) } catch { return nil }
-        }
-        return nil
+        await LateWindow.wait(valid: { [weak self] in
+            guard let desktop = self?.desktop else { return false }
+            return desktop.active.id == project && desktop.visit == visit && !process.isTerminated && wanted()
+        }, ready: { [weak self] in
+            guard let self, !assistant.working else { return false }
+            return await assistantReady()
+        }, link: { [weak self] in
+            guard let self, !ManagedWindow.launchedWindows(in: process).isEmpty else { return nil }
+            quietFocus()
+            defer { quietFocus() }
+            return try? desktop.linkAssistantWindow(of: process, in: project)
+        }, pause: { try await Task.sleep(for: .seconds(1)) })
     }
-
-    private static let lateLooks = 15
 
     private func settleLate(_ window: ManagedWindow, name: String, in project: UUID, request: UUID?) {
         quietFocus()
