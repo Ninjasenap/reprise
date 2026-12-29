@@ -43,11 +43,11 @@ struct ControlSocketTests {
 
     @Test func nothingAnswersBeforeOrAfter() async throws {
         try await withFolder { folder in
-            #expect(throws: ControlSocketError.unreachable) { try await send(Data("a".utf8), directory: folder) }
+            await #expect(throws: ControlSocketError.unreachable) { try await send(Data("a".utf8), directory: folder) }
             let server = try ControlServer(directory: folder) { $0 }
             server.stop()
             #expect(mode(ControlSocket.path(in: folder)) == 0)
-            #expect(throws: ControlSocketError.unreachable) { try await send(Data("a".utf8), directory: folder) }
+            await #expect(throws: ControlSocketError.unreachable) { try await send(Data("a".utf8), directory: folder) }
         }
     }
 
@@ -97,8 +97,8 @@ struct ControlSocketTests {
     @Test func refusesTooLongRequests() async throws {
         try await withFolder { folder in
             let long = Data(repeating: 0x61, count: ControlSocket.requestLimit)
-            #expect(throws: ControlSocketError.tooLarge) { try await send(long, directory: folder) }
-            #expect(throws: ControlSocketError.tooLarge) { try await send(Data("a\nb".utf8), directory: folder) }
+            await #expect(throws: ControlSocketError.tooLarge) { try await send(long, directory: folder) }
+            await #expect(throws: ControlSocketError.tooLarge) { try await send(Data("a\nb".utf8), directory: folder) }
         }
     }
 }
