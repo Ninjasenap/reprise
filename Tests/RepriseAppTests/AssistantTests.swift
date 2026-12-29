@@ -74,6 +74,8 @@ struct AssistantTests {
     @Test func aWindowThatDoesNotFitIsReported() {
         let zone = CGRect(x: 0, y: 0, width: 300, height: 400)
         #expect(AssistantZone.misfit("One", frame: zone.insetBy(dx: 1, dy: 1), number: 2, zone: zone) == nil)
+        // A terminal shows whole rows only.
+        #expect(AssistantZone.misfit("One", frame: CGRect(x: 0, y: -6, width: 303, height: 406), number: 2, zone: zone) == nil)
         let wide = AssistantZone.misfit("One", frame: CGRect(x: 0, y: 0, width: 500, height: 400), number: 2, zone: zone)
         #expect(wide?.contains("500 × 400") == true && wide?.contains("minsta storlek") == true)
         let moved = AssistantZone.misfit("One", frame: zone.offsetBy(dx: 50, dy: 0), number: 2, zone: zone)

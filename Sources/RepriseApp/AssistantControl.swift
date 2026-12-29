@@ -678,9 +678,9 @@ extension AppDelegate {
             }
             let single = ResumeRunner.location(of: entry.bundleID)?.path == entry.url.path
             if single {
-                apps[entry.bundleID] = await Task.detached(priority: .userInitiated) {
-                    try? ResumeSignature.identify(bundleID: entry.bundleID, at: entry.url)
-                }.value
+                apps[entry.bundleID] = try? await ResumeSignature.run {
+                    try ResumeSignature.identify(bundleID: entry.bundleID, at: entry.url)
+                }
             }
             guard apps[entry.bundleID] == nil, LinkedCopies.running(entry.bundleID).isEmpty else { continue }
             throw AssistantFailure(single ? "Signaturen för \(entry.name) kunde inte bekräftas. Inget har ändrats."

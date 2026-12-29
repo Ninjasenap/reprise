@@ -134,9 +134,9 @@ final class ResumeRunner {
             !LinkedCopies.running(id).isEmpty
         }, verify: { app in
             guard let url = location(of: app.bundleID) else { throw ResumeFailure.location }
-            return try await Task.detached(priority: .userInitiated) {
+            return try await ResumeSignature.run {
                 try ResumeSignature.verify(app, at: url)
-            }.value
+            }
         }, open: { app, target in
             let config = NSWorkspace.OpenConfiguration()
             config.activates = false
@@ -157,9 +157,9 @@ final class ResumeRunner {
             let pid = opened.processIdentifier
             guard !opened.isTerminated, opened.bundleIdentifier == app.bundleID,
                   opened.bundleURL?.path == target.url.path else { throw ResumeFailure.launch }
-            try await Task.detached(priority: .userInitiated) {
+            try await ResumeSignature.run {
                 try ResumeSignature.verifyRunning(app, pid: pid)
-            }.value
+            }
             guard absent, !opened.isTerminated, opened.processIdentifier == pid,
                   ResumeBinding.isNew(launched: opened.launchDate, requested: requested, now: Date())
             else { return nil }

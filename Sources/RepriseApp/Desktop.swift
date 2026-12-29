@@ -1487,7 +1487,7 @@ extension Desktop {
     }
 
     /// Apps may round a frame by a point or two. Do not move such a window at every switch.
-    nonisolated static func settled(_ frame: CGRect, _ target: CGRect) -> Bool {
+    private static func settled(_ frame: CGRect, _ target: CGRect) -> Bool {
         abs(frame.minX - target.minX) <= 2 && abs(frame.minY - target.minY) <= 2
             && abs(frame.width - target.width) <= 2 && abs(frame.height - target.height) <= 2
     }
@@ -1590,9 +1590,11 @@ extension Desktop {
         let token = pendingLinks.begin(window)
         let name = window.appName, plan = state.plan, pid = app.processIdentifier
         Task { @MainActor [weak self] in
-            let captured = try? await Task.detached(priority: .userInitiated) {
+            // A newer save of the same window covers this one.
+            guard self?.pendingLinks.isLatest(window, token) == true else { return }
+            let captured = try? await ResumeSignature.run {
                 try ResumeSignature.captureLink(bundleID: id, at: url, pid: pid)
-            }.value
+            }
             guard let self, self.pendingLinks.finish(window, token) else { return }
             // Save first: optional chaining would skip the save itself without a listener.
             let notice = self.finishSavingLink(of: window, name: name, captured: captured, linked: plan,

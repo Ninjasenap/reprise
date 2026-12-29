@@ -116,6 +116,8 @@ final class AutoLinkPending<Handle: AnyObject> {
 
     func contains(_ handle: Handle) -> Bool { entries[ObjectIdentifier(handle)] != nil }
 
+    func isLatest(_ handle: Handle, _ token: UUID) -> Bool { entries[ObjectIdentifier(handle)]?.token == token }
+
     /// True exactly once, and only for the latest save.
     func finish(_ handle: Handle, _ token: UUID) -> Bool {
         guard entries[ObjectIdentifier(handle)]?.token == token else { return false }

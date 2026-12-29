@@ -171,10 +171,10 @@ extension AppDelegate {
         let pid = app.processIdentifier
         do {
             // Blocking disk work, possibly for seconds. Everything is checked again afterwards.
-            try await Task.detached(priority: .utility) {
+            try await ResumeSignature.run(qos: .utility) {
                 _ = try ResumeSignature.verify(approved, at: url)
                 try ResumeSignature.verifyRunning(approved, pid: pid)
-            }.value
+            }
         } catch { return }
         guard steady(), contextWindowAgrees(app, rule: rule), contextRule(for: app) == rule,
               (try? desktop.confirmCatalogue()) != nil,

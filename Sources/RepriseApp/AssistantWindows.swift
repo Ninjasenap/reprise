@@ -62,11 +62,17 @@ struct AssistantZone: Equatable {
          "width": Int(frame.width.rounded()), "height": Int(frame.height.rounded())]
     }
 
+    /// Many apps keep to whole rows of text or a grid. A gap that small is not worth another attempt.
+    static func fits(_ frame: CGRect, _ zone: CGRect) -> Bool {
+        abs(frame.minX - zone.minX) <= 24 && abs(frame.maxX - zone.maxX) <= 24
+            && abs(frame.minY - zone.minY) <= 24 && abs(frame.maxY - zone.maxY) <= 24
+    }
+
     /// What to tell about a window after it was placed. Nil if it is where it should be.
     static func misfit(_ name: String, frame: CGRect, number: Int, zone: CGRect) -> String? {
-        guard !Desktop.settled(frame, zone) else { return nil }
+        guard !fits(frame, zone) else { return nil }
         func size(_ frame: CGRect) -> String { "\(Int(frame.width.rounded())) × \(Int(frame.height.rounded()))" }
-        let reason = frame.width > zone.width + 2 || frame.height > zone.height + 2
+        let reason = frame.width > zone.width + 24 || frame.height > zone.height + 24
             ? " Appen kan ha en minsta storlek som är större än zonen." : ""
         return "\(name) fyller inte zon \(number). Fönstret är \(size(frame)) och zonen \(size(zone)).\(reason)"
     }
@@ -97,7 +103,7 @@ extension AppDelegate {
                 // A zone from a quick layout has a number that means nothing in the workspace's own.
                 if zone.fixed, zone.template != project.template(for: zone.display) { value["zone_in_other_layout"] = true }
                 else { value["zone"] = zone.index + 1 }
-                value["fills_zone"] = Desktop.settled(item.frame, target)
+                value["fills_zone"] = AssistantZone.fits(item.frame, target)
             }
             return value
         }

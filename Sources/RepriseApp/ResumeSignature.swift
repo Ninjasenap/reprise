@@ -61,8 +61,26 @@ struct ResumeTarget: Equatable, Sendable {
     var name: String { url.deletingPathExtension().lastPathComponent }
 }
 
-/// Blocking disk and signature work. Call from a detached task.
+/// Blocking disk and signature work. Call through `run`.
 enum ResumeSignature {
+    /// Security waits for work of its own on other threads. Checks that fill Swift's thread pool therefore never end,
+    /// and nothing else in the app gets to run there again. Two at a time also spares the disk.
+    private static let queue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "se.ninjasenap.Reprise.signatures"
+        queue.maxConcurrentOperationCount = 2
+        return queue
+    }()
+
+    static func run<Value: Sendable>(qos: QualityOfService = .userInitiated,
+                                     _ work: @escaping @Sendable () throws -> Value) async throws -> Value {
+        try await withCheckedThrowingContinuation { continuation in
+            let operation = BlockOperation { continuation.resume(with: Result(catching: work)) }
+            operation.qualityOfService = qos
+            queue.addOperation(operation)
+        }
+    }
+
     /// Record the identity of an app the user linked while that exact process is running.
     static func captureLink(bundleID: String, at url: URL, pid: pid_t) throws -> LinkApp {
         let app = try identify(bundleID: bundleID, at: url)

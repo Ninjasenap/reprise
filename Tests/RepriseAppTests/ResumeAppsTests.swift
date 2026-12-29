@@ -62,6 +62,26 @@ struct ResumeAppsTests {
         }
     }
 
+    /// Like the Security framework, each check waits for work on another thread. In Swift's own pool, this many at once
+    /// would wait for each other for good.
+    @Test(.timeLimit(.minutes(1))) func manyChecksAtOnceAllFinish() async throws {
+        let sum = try await withThrowingTaskGroup(of: Int.self) { group in
+            for number in 1...64 {
+                group.addTask {
+                    try await ResumeSignature.run {
+                        let inner = DispatchGroup()
+                        DispatchQueue.global(qos: .userInitiated).async(group: inner) { usleep(1_000) }
+                        inner.wait()
+                        return number
+                    }
+                }
+            }
+            return try await group.reduce(0, +)
+        }
+        #expect(sum == 2_080)
+        await #expect(throws: ResumeFailure.identity) { try await ResumeSignature.run { throw ResumeFailure.identity } }
+    }
+
     @Test func backgroundFlagsAcceptCommonEncodings() {
         #expect(ResumePolicy.isMenuBar(["LSUIElement": true]))
         #expect(ResumePolicy.isMenuBar(["LSUIElement": "1"]))

@@ -107,9 +107,9 @@ extension AppDelegate {
         guard let id = bundleID, let process, let url = process.bundleURL else { throw Desktop.Problem.noWindow }
         let pid = process.processIdentifier
         Task { @MainActor [weak self] in
-            let captured = try? await Task.detached(priority: .userInitiated) {
+            let captured = try? await ResumeSignature.run {
                 try ResumeSignature.captureLink(bundleID: id, at: url, pid: pid)
-            }.value
+            }
             guard let self else { return }
             guard let captured else { return inform("\(name) kopplades inte. \(LinkRefusal.signature.text).") }
             do { inform(try desktop.linkApp(captured, name: name, to: target, hadRule: false)) }

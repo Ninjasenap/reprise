@@ -315,10 +315,10 @@ extension AppDelegate {
     static func verifyRestore(_ app: LinkApp, process: NSRunningApplication) async throws {
         guard let url = process.bundleURL else { throw ResumeFailure.location }
         let pid = process.processIdentifier
-        try await Task.detached(priority: .userInitiated) {
+        try await ResumeSignature.run {
             _ = try ResumeSignature.verify(app, at: url)
             try ResumeSignature.verifyRunning(app, pid: pid)
-        }.value
+        }
     }
 
     private func restore(_ rule: DurableLink, process: NSRunningApplication, service: RestoreService,
