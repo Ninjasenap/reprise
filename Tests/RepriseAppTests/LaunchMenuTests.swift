@@ -18,7 +18,6 @@ struct LaunchMenuTests {
         #expect(menu.items[0].title == "Visa Krans" + guide.dialSuffix)
         #expect(menu.items[0].image?.isTemplate == true)
         #expect(menu.items[1].title == "Sök arbetsyta…" + guide.searchSuffix)
-        #expect(menu.items.contains { $0.title == "Granska projekt i Krans…" && $0.isEnabled })
         let retry = menu.items.filter { $0.title.hasPrefix("Försök aktivera") }
         #expect(retry.count == (failures.isEmpty ? 0 : 1))
         for label in guide.unavailable { #expect(retry.first?.toolTip?.contains(label) == true) }

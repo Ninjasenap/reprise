@@ -4,15 +4,19 @@ This page describes behaviour in the current source. It is not evidence of a tes
 
 ## Settings panel
 
-Open **Inställningar…** from the status menu. The panel has five tabs.
+Open **Inställningar…** from the status menu. Lasting choices live here. The [status menu](#status-menu) only operates windows and workspaces. The panel has seven tabs.
 
 | Tab | What it changes |
 | --- | --- |
+| **Arbetsytor** | Create, rename and remove workspaces. At least two must remain. Unlink a workspace's windows before removing it. Files and browser profiles stay on the Mac. **Projektets resurser…** edits the links and documents of the active workspace. |
+| **Kopplingar** | Automatic linking, unlinking of minimized windows, opening of linked apps and workspace suggestions. Lists the saved window links, and reports outcomes under **Felsökning**. |
+| **Layout** | Default layout, layout for one display, saved layouts, drag modifier and layout suggestions for the active workspace. No windows move. |
+| **AI** | Assistant control, and configuration through the clipboard. |
 | **Kortkommandon** | Key and modifiers for each global shortcut. Changes apply after **Spara kortkommandon**. Duplicates and Hyper + V are rejected. If a new shortcut cannot be registered, Reprise tries to restore the previous set. |
-| **Zoner** | Change the drag modifier for the active workspace. The selection takes effect immediately. |
-| **Arbetsytor** | Create, rename and remove workspaces. At least two must remain. Unlink a workspace's windows before removing it. Files and browser profiles stay on the Mac. |
-| **Utseende** | Theme for Krans. |
+| **Utseende** | Theme for Krans, and high contrast for the active workspace. |
 | **Animationer** | One macOS window animation setting, plus links to System Settings. |
+
+Changes take effect at once, except shortcuts and custom themes, which are saved with their own buttons. If the active workspace or its settings change while the panel is open, a choice made for the earlier state is refused with a message. **Ångra inställningsändring…** appears at the bottom of the panel when the latest change to the project catalogue can be undone.
 
 Keys follow physical positions on an ANSI keyboard, so the printed character can differ on other layouts.
 
@@ -28,19 +32,32 @@ Reprise asks before each change, saves the previous value and reads the result b
 
 Reprise only reads **Minska rörelse** and does not change the Dock. The button opens **Hjälpmedel → Rörelse** on macOS 26 and later, and **Hjälpmedel → Bildskärm** on earlier versions. This setting does not remove Dock, Mission Control or Space animations.
 
+## Status menu
+
+The top level holds Krans, search, the way back, the workspaces and **Koppla eller lossa fönster**. The rest is grouped.
+
+| Submenu | Content |
+| --- | --- |
+| **Fönster här** | The linked windows, pinning, closing, sharing, moving, **Växla fönster på arbetsytan** and hidden windows |
+| **Placera fönster** | Zones, arranging, **Fönsterlägen** and undo |
+| **Projektets innehåll** | Project review in Krans, and the project's Edge window and Word documents |
+| **Planera fönster med AI** | A window plan exchanged with an assistant |
+
+Rows for a repair, an ongoing opening, an assistant's question or a suggestion appear only when there is something to act on. A choice that only changes a lasting setting does not belong in this menu.
+
 ## Window shortcut cycle
 
 Hyper + Tab is the default shortcut for **Växla mellan fönster**. Each press moves to the next available window on the active workspace. Linked windows come first, followed by eligible apps with unlinked windows. Focusing an unlinked window this way does not link it.
 
 - For an unlinked app, only its own focused window is considered.
 - Hidden apps and minimized windows are skipped. An app with a window linked only to other workspaces does not contribute unlinked windows.
-- **Växla fönster på arbetsytan** in the status menu lists the same choices by app name, without window titles.
+- **Växla fönster på arbetsytan** under **Fönster här** lists the same choices by app name, without window titles.
 
 This does not replace Command + Tab, which still shows every app.
 
 ## Windows and workspaces
 
-Workspaces fill themselves as you work. **Koppla fönster automatiskt** in the status menu is on by default.
+Workspaces fill themselves as you work. **Koppla fönster automatiskt** under **Kopplingar** in the settings is on by default.
 
 1. Switch to an empty workspace. All windows are hidden.
 2. Bring a window forward and use it for a moment. It is linked here, and a short notice says so.
@@ -57,7 +74,7 @@ The same window can be on several workspaces with a zone on each. It is one wind
 | Linked here | Nothing changes, and a notice says that it is linked. Press again within three seconds to unlink it here only and minimize it. Bring it forward to link it again. |
 | Pinned | Refused. A pinned window is already on every workspace. |
 
-A linked window is always in view. Minimizing it, or hiding its app with Command + H, also unlinks it from the active workspace. Bring it forward here to link it again, with the same zone. Turn this off with **Koppla loss fönster som minimeras** in the status menu. The [exact rules](restore-links.md#minimizing-a-linked-window) say when Reprise leaves the link alone.
+A linked window is always in view. Minimizing it, or hiding its app with Command + H, also unlinks it from the active workspace. Bring it forward here to link it again, with the same zone. Turn this off with **Koppla loss fönster som minimeras** in the same tab. The [exact rules](restore-links.md#minimizing-a-linked-window) say when Reprise leaves the link alone.
 
 **Fönster här** in the status menu lists the windows linked to the active workspace: app name, zone number, and whether the window is pinned or shared with other workspaces. Each kind has its own symbol. Several windows of one app are numbered. If the window in front is not linked here, the last row says so. Window titles are not shown.
 
@@ -69,17 +86,17 @@ With **Koppla fönster automatiskt** off, only Hyper + W and the menu link windo
 
 Workspaces, zones and unlinks are saved per app as soon as they change. After a restart of Reprise, an app with exactly one ordinary window is linked again. If it has several, bring the right one forward. Starting Reprise never opens an app. A switch does, see [opening linked apps](resume-apps.md).
 
-Background apps, pinned windows, a project's own Edge window and apps outside the application folders are not saved. The notice then says that the link lasts until Reprise quits. **Sparade fönsterkopplingar** lists what is saved and removes it per workspace. See [saved links](restore-links.md) for the exact rules, limits and a manual check.
+Background apps, pinned windows, a project's own Edge window and apps outside the application folders are not saved. The notice then says that the link lasts until Reprise quits. **Sparade fönsterkopplingar** in the settings lists what is saved and removes it per workspace. See [saved links](restore-links.md) for the exact rules, limits and a manual check.
 
 ## Shift during a drag
 
 Shift can be pressed before or during a window drag. Reprise keeps the original press position and earliest observed frame, so a late press or a briefly delayed window read need not end the gesture. A preview alone never permits a drop. The key must be held at release, and the movement must be verified for the same focused window. Escape cancels.
 
-Each workspace can use other keys or turn this off under **Zoner vid dragning** in the layout menu.
+Each workspace can use other keys or turn this off under **Zoner vid dragning** in the **Layout** tab.
 
 ## Independent column splits
 
-In **Anpassa zoner…**, choose **Egna** under **Rader**. Enter heights from top to bottom, with `/` between zones and `;` between columns. For widths `26/37/37`, the heights `100;60/40;100` split only the middle column.
+In **Inställningar → Layout → Anpassa zoner…**, choose **Egna** under **Rader**. Enter heights from top to bottom, with `/` between zones and `;` between columns. For widths `26/37/37`, the heights `100;60/40;100` split only the middle column.
 
 Each column must total 100. A zone needs at least 10%, with up to 6 zones per column and 12 in total. Assistant proposals can use the same splits through [`heights`](configuration-splits.md).
 

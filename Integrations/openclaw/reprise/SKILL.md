@@ -58,7 +58,7 @@ If a call times out, the change may have been made. Check `reprise_status` befor
 
 Only do this when the user asks for it. Show the change before you write to a configuration file, and keep the other settings in the file.
 
-Requirements: a Mac with macOS 14 or later and Reprise built from [the source](https://github.com/Ninjasenap/reprise). There is no ready-made download, and the interface is in Swedish. The user must turn on **AI-styrning › Låt AI styra Reprise** in Reprise's menu. It is off by default. Do not turn it on for them.
+Requirements: a Mac with macOS 14 or later and Reprise built from [the source](https://github.com/Ninjasenap/reprise). There is no ready-made download, and the interface is in Swedish. The user must turn on **Inställningar → AI → Låt AI styra Reprise** in Reprise. It is off by default. Do not turn it on for them.
 
 `HELPER` below is the absolute path to `Reprise.app/Contents/Helpers/reprise-mcp`, for example `/Users/NAME/Applications/Reprise.app/Contents/Helpers/reprise-mcp`.
 

@@ -5,8 +5,8 @@ import RepriseMac
 /// Except for `forgotten`, the live change has already happened when these are thrown. The text must say so.
 enum AutoLinkFailure: String, LocalizedError {
     case forgotten = "Den sparade kopplingen togs bort under kontrollen och återskapades inte."
-    case notRemoved = "Fönstret är losskopplat, men den sparade kopplingen kunde inte ändras. Appen kan kopplas igen när Reprise har startats om. Granska Sparade fönsterkopplingar i menyn."
-    case notUpdated = "Ändringen gäller nu, men kunde inte sparas. Granska Sparade fönsterkopplingar i menyn."
+    case notRemoved = "Fönstret är losskopplat, men den sparade kopplingen kunde inte ändras. Appen kan kopplas igen när Reprise har startats om. Granska Sparade fönsterkopplingar i inställningarna."
+    case notUpdated = "Ändringen gäller nu, men kunde inte sparas. Granska Sparade fönsterkopplingar i inställningarna."
     var errorDescription: String? { rawValue }
 }
 

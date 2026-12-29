@@ -33,63 +33,51 @@ extension AppDelegate {
         }
     }
 
-    func addLearning(to menu: NSMenu, display: NSScreen?) {
+    /// Shown only when there is a suggestion. Consent and history are in the settings.
+    func addLearningSuggestion(to menu: NSMenu, display: NSScreen?) {
+        guard !opening, let desktop, let display, let suggestion = desktop.suggestion(on: display) else { return }
         let scope = LearningContext(self)
-        let section = submenu("Layoutförslag", in: menu)
-        let enabled = desktop.active.options.learning
-        let consent = add("Lär av mina justeringar", to: section) { owner in
-            try scope.validate(owner)
-            let detail = enabled ? "All inlärningshistorik för arbetsytan raderas. Sparade layouter finns kvar."
-                : "Reprise sparar lokalt hur du manuellt fördelar kopplade fönster över skärmen. Efter tre liknande besök kan du välja ett förslag i menyn. Inga titlar eller dokument sparas för inlärning."
-            guard owner.prompt(enabled ? "Avsluta inlärning?" : "Lär av arbetsytan?",
-                               message: detail, button: enabled ? "Stäng av och radera" : "Aktivera",
-                               cancel: true, destructive: enabled) != nil else { return }
-            try scope.validate(owner)
-            try owner.desktop.configure(scope.project) { $0.learning = !enabled }
+        let section = submenu("Layoutförslag · " + suggestion.layout.name, in: menu)
+        add("Granska förslaget…", to: section) {
+            try $0.approveLearning(suggestion, on: display, scope: scope)
         }
-        consent.state = enabled ? .on : .off
-        consent.isEnabled = !opening
-        guard enabled else { return }
+        add("Avvisa förslaget", to: section) { owner in
+            try scope.validate(owner)
+            try owner.desktop.resolve(suggestion, on: display, accept: false)
+            owner.inform("Förslaget har avvisats. Layouten är oförändrad.")
+        }
+    }
 
-        if !opening, let display, let suggestion = desktop.suggestion(on: display) {
-            add("Granska förslag · " + suggestion.layout.name + "…", to: section) {
-                try $0.approveLearning(suggestion, on: display, scope: scope)
-            }
-            add("Avvisa förslaget", to: section) { owner in
-                try scope.validate(owner)
-                try owner.desktop.resolve(suggestion, on: display, accept: false)
-                owner.inform("Förslaget har avvisats. Layouten är oförändrad.")
-            }
-        } else {
-            add(opening ? "Öppning pågår" : "Inget nytt förslag", to: section) { _ in }.isEnabled = false
-        }
+    func setLearning(_ enable: Bool) throws {
+        let scope = LearningContext(self)
+        try scope.validate(self)
+        guard desktop.active.options.learning != enable else { return }
+        let detail = enable ? "Reprise sparar lokalt hur du manuellt fördelar kopplade fönster över skärmen. Efter tre liknande besök kan du välja ett förslag i menyn. Inga titlar eller dokument sparas för inlärning."
+            : "All inlärningshistorik för arbetsytan raderas. Sparade layouter finns kvar."
+        guard prompt(enable ? "Lär av arbetsytan?" : "Avsluta inlärning?",
+                     message: detail, button: enable ? "Aktivera" : "Stäng av och radera",
+                     cancel: true, destructive: !enable) != nil else { return }
+        try scope.validate(self)
+        try desktop.configure(scope.project) { $0.learning = enable }
+    }
 
-        let entries = desktop.active.options.history.entries
-        let list = submenu("Granska historik", in: section)
-        let displayID = display?.repriseKey.flatMap(UUID.init(uuidString:))
-        if entries.isEmpty {
-            add("Inga manuella justeringar sparade", to: list) { _ in }.isEnabled = false
-        }
-        for (index, entry) in entries.enumerated() {
-            let number = index + 1
-            let title = LearningReview.title(entry, number: number, display: displayID)
-            add(title + "…", to: list) { owner in
-                try scope.validate(owner)
-                let alert = LearningReview.alert(entry, number: number, display: displayID,
-                                                 project: owner.desktop.active.name)
-                guard owner.withDialog({ alert.runModal() == .alertSecondButtonReturn }) == true else { return }
-                try scope.forget(entry, in: owner)
-                owner.inform("Grupp \(number) har raderats. Sparade layouter finns kvar.")
-            }.isEnabled = !opening
-        }
-        add("Radera all historik…", to: section) { owner in
-            try scope.validate(owner)
-            guard owner.prompt("Radera arbetsytans inlärningshistorik?",
-                               message: "Alla grupper raderas. Det går inte att ångra. Sparade layouter finns kvar.",
-                               button: "Radera", cancel: true, destructive: true) != nil else { return }
-            try scope.validate(owner)
-            try owner.desktop.configure(scope.project) { $0.history = .empty }
-        }.isEnabled = !entries.isEmpty && !opening
+    func reviewLearning(_ entry: ZoneLearning.Entry, number: Int, display: UUID?) throws {
+        let scope = LearningContext(self)
+        try scope.validate(self)
+        let alert = LearningReview.alert(entry, number: number, display: display, project: desktop.active.name)
+        guard withDialog({ alert.runModal() == .alertSecondButtonReturn }) == true else { return }
+        try scope.forget(entry, in: self)
+        inform("Grupp \(number) har raderats. Sparade layouter finns kvar.")
+    }
+
+    func clearLearning() throws {
+        let scope = LearningContext(self)
+        try scope.validate(self)
+        guard prompt("Radera arbetsytans inlärningshistorik?",
+                     message: "Alla grupper raderas. Det går inte att ångra. Sparade layouter finns kvar.",
+                     button: "Radera", cancel: true, destructive: true) != nil else { return }
+        try scope.validate(self)
+        try desktop.configure(scope.project) { $0.history = .empty }
     }
 
     private func approveLearning(_ suggestion: Desktop.Suggestion, on display: NSScreen,

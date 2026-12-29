@@ -148,7 +148,7 @@ struct ContextSuggestionTests {
     // MARK: Menu
 
     #if DEBUG
-    @Test func theMenuShowsTheSettingAndHidesAStaleSuggestion() throws {
+    @Test func theMenuHidesAStaleSuggestion() throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("reprise-context-" + UUID().uuidString, isDirectory: true)
@@ -159,22 +159,21 @@ struct ContextSuggestionTests {
         let delegate = AppDelegate(testing: desktop)
         try withDefaults { defaults in
             let service = ContextSuggestionService(defaults: defaults)
-            @MainActor func rows() throws -> [NSMenuItem] {
+            @MainActor func rows() -> [NSMenuItem] {
                 let menu = NSMenu()
                 delegate.addContextSuggestions(to: menu, service: service)
-                return try #require(menu.items.first?.submenu).items
+                return menu.items
             }
-            let title = "Föreslå arbetsyta när jag byter app"
-            #expect(try rows().first { $0.title == title }?.state == .off)
+            #expect(rows().isEmpty)
             service.setEnabled(true)
-            #expect(try rows().first { $0.title == title }?.state == .on)
+            #expect(rows().isEmpty)
 
             let target = try #require(desktop.book.projects.first { $0.id != desktop.active.id })
             let active = desktop.active.id
             // Reprise's own process is never eligible, so this suggestion is stale by construction.
             service.present(.init(rule: .init(link: try rule(in: [target.id]), workspace: target.id), app: .current,
                                   anchor: .init(visit: UUID(), revision: 0, manual: 0, display: 0)))
-            #expect(try !rows().contains { $0.title.hasPrefix("Byt till") })
+            #expect(rows().isEmpty)
             #expect(desktop.active.id == active)
         }
     }

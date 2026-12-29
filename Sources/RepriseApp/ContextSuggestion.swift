@@ -248,41 +248,23 @@ extension AppDelegate {
         """
     }
 
-    // HOOK (StatusMenu.swift, menuNeedsUpdate), directly after `addRestoreMenu(to: menu, front: front)`:
-    //     addContextSuggestions(to: menu)
-    // It must stay after the early return for `opening`. No other hook is needed.
     func addContextSuggestions(to menu: NSMenu) {
         addContextSuggestions(to: menu, service: contextSuggestions)
     }
 
-    /// Browsing the menu never verifies an app or switches workspace.
+    /// Shown only while there is a suggestion. Browsing the menu never verifies an app or switches workspace.
     func addContextSuggestions(to menu: NSMenu, service: ContextSuggestionService) {
         guard let desktop else { return }
         let ready = !opening && !modal
-        let section = submenu("Förslag på arbetsyta", in: menu)
-        if let suggestion = service.current, contextStillCurrent(suggestion, service: service),
-           let project = desktop.book.projects.first(where: { $0.id == suggestion.rule.workspace }) {
-            let row = add("Byt till \(project.name)", to: section) {
-                try $0.acceptContextSuggestion(suggestion, service: service)
-            }
-            row.isEnabled = ready
-            row.toolTip = "\(suggestion.app.localizedName ?? "Appen") är sparad på \(project.name). Inga appar öppnas."
-            add("Avfärda förslaget", to: section) { _ in service.dismiss(suggestion) }.isEnabled = ready
-            section.addItem(.separator())
+        guard let suggestion = service.current, contextStillCurrent(suggestion, service: service),
+              let project = desktop.book.projects.first(where: { $0.id == suggestion.rule.workspace }) else { return }
+        let section = submenu("Förslag på arbetsyta · " + project.name, in: menu)
+        let row = add("Byt till \(project.name)", to: section) {
+            try $0.acceptContextSuggestion(suggestion, service: service)
         }
-        let enabled = service.enabled
-        let toggle = add("Föreslå arbetsyta när jag byter app", to: section) { owner in
-            service.setEnabled(!enabled)
-            owner.inform(enabled ? "Förslag på arbetsyta är av." : "Förslag på arbetsyta är på. Reprise byter aldrig själv.")
-        }
-        toggle.state = enabled ? .on : .off
-        toggle.isEnabled = ready && !desktop.linksAutomatically
-        if desktop.linksAutomatically {
-            toggle.toolTip = "Används inte medan Koppla fönster automatiskt är på."
-        }
-        add("Så fungerar det…", to: section) { owner in
-            _ = owner.prompt("Förslag på arbetsyta", message: Self.contextSuggestionLimits, button: "OK")
-        }.isEnabled = ready
+        row.isEnabled = ready
+        row.toolTip = "\(suggestion.app.localizedName ?? "Appen") är sparad på \(project.name). Inga appar öppnas."
+        add("Avfärda förslaget", to: section) { _ in service.dismiss(suggestion) }.isEnabled = ready
     }
 
     private func contextStillCurrent(_ suggestion: ContextSuggestionService.Suggestion,

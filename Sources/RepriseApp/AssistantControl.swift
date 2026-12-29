@@ -744,7 +744,7 @@ extension AppDelegate {
         En AI på den här datorn, till exempel Claude, ChatGPT eller Gemini, kan byta arbetsyta, skapa och ändra \
         arbetsytor, koppla appar, placera fönster i zoner och ändra inställningar.
 
-        Ber du om något gör Reprise det direkt. Kommer AI:n själv på det gäller ditt val i menyn. Reprise kan inte \
+        Ber du om något gör Reprise det direkt. Kommer AI:n själv på det gäller ditt val här. Reprise kan inte \
         kontrollera att du verkligen har bett om det, utan litar på vad AI:n uppger. Den senaste ändringen går att ångra.
 
         AI:n kan se namnen på arbetsytorna, vilka appar som hör till dem, zonerna, skärmarnas mått och vilka appar som \
@@ -755,48 +755,35 @@ extension AppDelegate {
         nätet, men AI:n skickar det den läser till sin egen tjänst.
         """
 
-    private static let autonomyNames: [(ControlAutonomy, String)] = [
+    static let autonomyNames: [(ControlAutonomy, String)] = [
         (.ask, "Fråga alltid mig"),
         (.idle, "Fråga, men gör det direkt när datorn är orörd"),
         (.always, "Gör det alltid direkt"),
     ]
 
-    func addAssistantMenu(to menu: NSMenu) {
-        let section = submenu("AI-styrning", in: menu)
+    /// A question that waits for an answer, and the latest change while it can be undone.
+    func addAssistantRows(to menu: NSMenu) {
         if let question = assistant.question {
-            add(question.title, to: section) { _ in }.isEnabled = false
-            add(question.accept, to: section) { $0.answerQuestion(question.id, accept: true) }
+            add(question.title, to: menu) { _ in }.isEnabled = false
+            add(question.accept, to: menu) { $0.answerQuestion(question.id, accept: true) }
                 .image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
-            add("Inte nu", to: section) { $0.answerQuestion(question.id, accept: false) }
+            add("Inte nu", to: menu) { $0.answerQuestion(question.id, accept: false) }
                 .image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
-            section.addItem(.separator())
-        }
-        let enabled = assistant.enabled
-        let toggle = add("Låt AI styra Reprise", to: section) { owner in
-            owner.assistant.setEnabled(!enabled)
-            if enabled { owner.assistant.stop() } else { owner.startAssistantControl() }
-            if enabled || owner.assistant.listening {
-                owner.inform(enabled ? "AI-styrning är av." : "AI-styrning är på.")
-            }
-        }
-        toggle.state = enabled ? .on : .off
-        let current = assistant.autonomy
-        let choices = submenu("När AI:n själv tar initiativ", in: section)
-        for (value, name) in Self.autonomyNames {
-            let row = add(name, to: choices) { $0.assistant.setAutonomy(value) }
-            row.state = value == current ? .on : .off
-            row.isEnabled = enabled
+            menu.addItem(.separator())
         }
         if let change = assistant.change {
-            let undo = add("Ångra AI:ns senaste ändring", to: section) { owner in
+            let undo = add("Ångra AI:ns senaste ändring", to: menu) { owner in
                 owner.inform(try owner.undoForAssistant())
             }
+            undo.image = NSImage(systemSymbolName: "arrow.uturn.backward.circle", accessibilityDescription: nil)
             undo.toolTip = change.summary
             undo.isEnabled = !assistant.working
         }
-        section.addItem(.separator())
-        add("Så fungerar det…", to: section) { owner in
-            _ = owner.prompt("AI-styrning", message: Self.assistantLimits, button: "OK")
-        }
+    }
+
+    func setAssistantControl(_ enable: Bool) {
+        assistant.setEnabled(enable)
+        if enable { startAssistantControl() } else { assistant.stop() }
+        if !enable || assistant.listening { inform(enable ? "AI-styrning är på." : "AI-styrning är av.") }
     }
 }

@@ -25,7 +25,7 @@ macOS counts a press up to 430 ms after the window has come forward. Reprise wai
 
 Closing a Reprise dialog returns focus to the app behind it, and that does not link. Neither does a window that is already in front when Reprise starts or when a workspace becomes active, however much the user types or clicks in it. Focus changes during the first half second after a switch count as part of the switch, except for a window that comes out of the Dock. Click another window first, or use one of the other ways.
 
-**Fönsterlägen → Automatisk koppling, utfall…** counts how many windows were linked since Reprise started, and why the others were not, per workspace position. The list holds times, reasons and positions in memory only, never names or titles.
+**Inställningar → Kopplingar → Automatisk koppling, utfall…** counts how many windows were linked since Reprise started, and why the others were not, per workspace position. The list holds times, reasons and positions in memory only, never names or titles.
 
 ## Switching
 
@@ -98,7 +98,7 @@ An app that Reprise is opening is left alone until it is ready. Pinned windows a
 
 The setting needs **Koppla fönster automatiskt**. Without that, a minimized window could not be linked again by bringing it forward, so minimizing then never unlinks.
 
-**Sparade fönsterkopplingar** lists every saved app and workspace. **Glöm** removes one and leaves live windows alone. **Tillåt … igen** clears an earlier unlink. Links to removed workspaces are listed as **Borttagen arbetsyta** until the app's next change.
+**Sparade fönsterkopplingar** under **Inställningar → Kopplingar** lists every saved app and workspace. **Glöm…** removes one after a confirmation and leaves live windows alone. **Tillåt igen** clears an earlier unlink. Links to removed workspaces are listed as **Borttagen arbetsyta** until the app's next change.
 
 ## After a restart
 
@@ -129,7 +129,7 @@ The list comes from a small note, `hidden-windows.json`, that Reprise writes whe
 - windows in a process that has been restarted
 - windows that cannot be told apart, see [limits](#limits)
 
-**Fönsterlägen → Automatisk koppling, utfall…** also counts how many windows were put away and why others were not. It holds reasons only, never names.
+**Inställningar → Kopplingar → Automatisk koppling, utfall…** also counts how many windows were put away and why others were not. It holds reasons only, never names.
 
 Quitting again brings the rest back as usual. **Visa alla dolda projektfönster** writes no note. Without a valid note nothing is hidden.
 
