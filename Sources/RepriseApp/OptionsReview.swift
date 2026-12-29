@@ -119,7 +119,7 @@ extension ConfigurationReview {
         • I widths och i kortformen för layout anger du kolumnernas bredd i hela procent från vänster till höger. Använd antingen snedstreck eller kommatecken genom hela listan. Mellanslag runt avgränsarna går bra. Exempelvis ger 26/37/37 och 26, 37, 37 samma bredder. Välj 2 till 6 kolumner med minst 10 procent per kolumn och sammanlagt 100 procent.
         • Utan display ändrar du arbetsytans standardrutnät. Skärmar med egna rutnät behåller dem.
         • Om jag ber om den här skärmen, använd "display":"current". Skriv current exakt så, med små bokstäver. Då behövs inget UUID för skärmen. Bara zones och clearZones tillåter display.
-        • Med current väljer Reprise skärmen lokalt när jag öppnar Reprise-menyn för att granska förslaget. Jag ser vilken skärm det gäller i förhandsvisningen. Reprise kontrollerar skärmen igen innan ändringen sparas.
+        • Med current väljer Reprise skärmen lokalt när jag öppnar Reprises inställningar för att granska förslaget. Jag ser vilken skärm det gäller i förhandsvisningen. Reprise kontrollerar skärmen igen innan ändringen sparas.
         • Ange skärmens UUID i display bara om jag redan har delat det. Gissa aldrig. Fråga mig om det är oklart vilken ändring jag vill göra.
         • Rutnätet sparas också som mall och ersätter en sparad mall med samma namn, oavsett stora och små bokstäver.
         • När layout är focus, halves eller thirds tas arbetsytans eget rutnät bort. Rutnät för enskilda skärmar finns kvar.

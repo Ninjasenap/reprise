@@ -82,7 +82,7 @@ struct DisplayGuidanceTests {
     @Test(arguments: [false, true])
     func promptExplainsCaptureReviewAndExactSpelling(singleProject: Bool) throws {
         let text = try prompt(ProjectBook(names: ["Alpha"]), singleProject: singleProject)
-        #expect(text.contains("när jag öppnar Reprise-menyn för att granska förslaget"))
+        #expect(text.contains("när jag öppnar Reprises inställningar för att granska förslaget"))
         #expect(text.contains("vilken skärm det gäller i förhandsvisningen"))
         #expect(text.contains("kontrollerar skärmen igen innan ändringen sparas"))
         #expect(text.contains("Skriv current exakt så, med små bokstäver"))

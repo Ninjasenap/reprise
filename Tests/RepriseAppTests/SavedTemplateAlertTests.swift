@@ -36,7 +36,7 @@ struct SavedTemplateAlertTests {
         #expect(text.contains("Du stannar i samma arbetsyta"))
         #expect(text.contains("Standardlayouten och skärmarnas egna layouter behålls"))
         #expect(text.contains("Inga fönster flyttas"))
-        #expect(text.contains("Konfigurera med AI › Ångra inställningsändring…"))
+        #expect(text.contains("Inställningar › Ångra inställningsändring…"))
         #expect(text.contains("före nästa ändring, byte av arbetsyta eller avslut"))
         let diagram = try #require(alert.accessoryView as? LayoutDiagram)
         let label = try #require(diagram.accessibilityLabel())

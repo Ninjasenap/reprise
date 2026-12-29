@@ -16,7 +16,7 @@ extension AppDelegate {
         lines.append("Ny mall  \(layoutDetails(template))")
         lines.append("\nBara listan med sparade mallar ändras. Du stannar i samma arbetsyta. "
                      + "Standardlayouten och skärmarnas egna layouter behålls. Inga fönster flyttas.")
-        lines.append("\nVälj Konfigurera med AI › Ångra inställningsändring… före nästa ändring, byte av arbetsyta eller avslut.")
+        lines.append("\nVälj Inställningar › Ångra inställningsändring… före nästa ändring, byte av arbetsyta eller avslut.")
         alert.informativeText = lines.joined(separator: "\n")
         return finishLayoutAlert(alert, template: template, area: area, replacing: replaced != nil,
                                  title: replaced == nil ? "Spara mall" : "Ersätt mall")

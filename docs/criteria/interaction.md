@@ -44,7 +44,7 @@ For the keyboard switch dial, select a sector and press plain R, as the hub sugg
 
 **ZONE-01** During a window drag, an exact modifier match reveals numbered zones on the pointer's display. Outline exactly one destination and preview its frame, even on a shared boundary. Crossing displays replaces the preview. Dropping on a valid target with the modifier held places only the dragged window, once.
 
-Choose Shift (default), Option, Shift + Option, Control + Option or off per workspace. The menu must show the current choice with text and a check mark. Ignore Caps Lock and numeric pad flags. Reject other extra modifiers. Test direct drags with all choices and repeat with a latched layout shortcut, including when direct activation is off.
+Choose Shift (default), Option, Shift + Option, Control + Option or off per workspace. The settings must show the current choice as text. Ignore Caps Lock and numeric pad flags. Reject other extra modifiers. Test direct drags with all choices and repeat with a latched layout shortcut, including when direct activation is off.
 
 Take the topmost ordinary window under the press from public window list metadata: owner, number and bounds, never a title. This must work for a background app and for a background window of the frontmost app. Follow only that window number for the rest of the press. Never select a window behind one of Reprise's own.
 
