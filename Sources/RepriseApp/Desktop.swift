@@ -2071,11 +2071,15 @@ extension Desktop {
     }
 
     func setAssistantZone(_ zone: SharedZone?, of window: Window, in project: UUID) throws {
+        let window = canonical(window)
         guard group.isMember(window, of: project) else { return }
         try group.setZone(zone, for: window, in: project)
     }
 
-    func assistantZone(of window: Window, in project: UUID) -> SharedZone? { group.zone(of: window, in: project) }
+    /// The window may have been linked since the assistant read the list.
+    func assistantZone(of window: Window, in project: UUID) -> SharedZone? {
+        group.zone(of: canonical(window), in: project)
+    }
 
     /// Ends an app's links to one workspace. In the active one its windows are minimized, as when the user unlinks
     /// them. `excluding` also keeps the app from being linked there automatically.
