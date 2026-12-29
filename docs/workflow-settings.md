@@ -83,12 +83,6 @@ In **Anpassa zoner…**, choose **Egna** under **Rader**. Enter heights from top
 
 Each column must total 100. A zone needs at least 10%, with up to 6 zones per column and 12 in total. Assistant proposals can use the same splits through [`heights`](configuration-splits.md).
 
-## Existing Edge profiles
-
-**Befintlig Edge-profil** links a workspace to an ordinary Edge profile by its directory name. Several workspaces can use the same profile, but they then share logins, cookies, history and extensions.
-
-**Öppna nytt Edge-fönster** requests a window in that profile. **Öppna vid byte hit om Edge är stängt** is off by default. **Öppna vid byte hit även om Edge är igång** is a separate choice for when another profile is open. It can open a duplicate window. The new window is not linked when it opens. Bring it forward later or use Hyper + W. Edge windows are linked and saved per workspace [like other apps](edge-profiles.md#saved-links), also without a chosen profile. The dedicated project profile under **Öppna projektets Edge-fönster** is separate and unchanged. See [profile limits and storage](edge-profiles.md).
-
 ## Extensions pending
 
 These areas are still being extended. Do not rely on their details as a stable contract.
@@ -97,4 +91,4 @@ These areas are still being extended. Do not rely on their details as a stable c
 
 ## Local storage
 
-Settings are stored in separate files under `~/Library/Application Support/Reprise/`. [Security and privacy](../SECURITY.md#what-stays-on-disk) lists their contents. The undo action for configuration changes covers the project catalogue only, not shortcuts, themes, profile links, saved window links or the macOS animation setting.
+Settings are stored in separate files under `~/Library/Application Support/Reprise/`. [Security and privacy](../SECURITY.md#what-stays-on-disk) lists their contents. The undo action for configuration changes covers the project catalogue only, not shortcuts, themes, saved window links or the macOS animation setting.

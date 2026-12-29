@@ -82,15 +82,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // A saved link is confirmed only after a signature check, when the command itself has returned.
         desktop.linkNotice = { [weak self] in self?.inform($0) }
-        desktop.profileChoices = { [weak self] in (try? self?.profileController.load())?.links.mapValues(\.profile) }
         LinkedCopies.isolated = { [weak self] in
             guard let desktop = self?.desktop else { return [] }
             return desktop.browser.dedicatedProcesses(projects: desktop.book.projects.map(\.id))
         }
         startAutomaticLinks()
         startMinimizedLinks()
-        // Records which Edge processes were already running.
-        _ = profileController
         editMenu()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = MenuBarMark.make()
@@ -356,10 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             inform("Arbetsytan byttes. Ett fönster kunde inte döljas eller visas.")
         }
         else if announce { inform("Tillbaka till " + desktop.active.name) }
-        if resume, changed {
-            if !opensLinkedBrowser(in: desktop.active.id) { reopenProfileIfNeeded() }
-            resumeAppsIfNeeded()
-        }
+        if resume, changed { resumeAppsIfNeeded() }
         guard resume else {
             blockRestore(service: service)
             return

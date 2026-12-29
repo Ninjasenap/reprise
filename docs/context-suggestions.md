@@ -11,7 +11,7 @@ All of the following must hold:
 - The app has a saved link to exactly one existing workspace, and that is not the active one.
 - One copy of the app is running, from the only installed copy directly in `/Applications`.
 - `ResumeSignature` confirms both the bundle and the running process. This runs in a detached task.
-- The app has exactly one window, and it is visible. If that window is already linked, it belongs to that workspace and is neither pinned, linked to the active workspace nor reserved for an Edge profile.
+- The app has exactly one window, and it is visible. If that window is already linked, it belongs to that workspace and is neither pinned, linked to the active workspace nor a project's own Edge window.
 - No menu, dialog, dial, palette, zone picker, opening or app resume is active, and the mouse button is up.
 
 State is checked again after the signature check. An uncertain result shows nothing.
@@ -44,7 +44,7 @@ Without this line the setting cannot be reached and the feature stays off.
 
 - An app whose window remains minimized after activation gives no suggestion. The same applies to apps with several windows.
 - Activating an app on another Space usually gives no suggestion, because the Space change cancels the check.
-- Edge, Apple apps and apps outside `/Applications` itself are never suggested, even if they have a saved rule.
+- Apple apps and apps outside `/Applications` itself are never suggested, even if they have a saved rule.
 - Clicking from a Reprise window directly to an app gives no suggestion for that activation.
 - The click relies on the signature check made before the notice for the same running process. It does not repeat it.
 - The assistant cannot propose a switch through this feature. That belongs to the local MCP route in P3.

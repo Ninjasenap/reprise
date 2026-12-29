@@ -59,27 +59,19 @@ public final class ProjectBrowser {
             && sessions[project]?.app.isTerminated != false && sessionOwner(of: candidate) == nil
     }
 
-    package func isEdge(_ window: ManagedWindow) -> Bool { window.hasBundleIdentifier(Self.bundleID) }
-
     /// Processes that Reprise itself started for isolated project profiles.
     package var isolatedProcesses: Set<pid_t> { Set(sessions.values.map(\.app.processIdentifier)) }
 
     /// Also finds project browsers left over from an earlier run, through the locks in Reprise's own folder.
     package func dedicatedProcesses(projects: [UUID]) -> Set<pid_t> {
-        isolatedProcesses.union(Profile.dedicated(projects: projects, root: .applicationSupportDirectory))
+        isolatedProcesses.union(Profile.holders(projects: projects, root: .applicationSupportDirectory).keys)
     }
 
-    package func needsProfileCheck(_ window: ManagedWindow) -> Bool {
-        window.hasBundleIdentifier(Self.bundleID) && sessionOwner(of: window) == nil
-    }
-
-    /// Only after approval of a generic link. A lock can disqualify an ordinary
-    /// binding, but it can never grant a dedicated session or delivery permission.
-    package func permitsOrdinaryBinding(_ window: ManagedWindow, projects: [UUID]) -> Bool {
-        guard pending.isEmpty, needsProfileCheck(window),
-              let pid = window.processIdentifier(for: Self.bundleID) else { return false }
-        return !Profile.mayBeDedicated(pid: pid, projects: projects, root: .applicationSupportDirectory)
-            && window.processIdentifier(for: Self.bundleID) == pid
+    /// A project's own Edge that has been running since before Reprise restarted, told by the lock in that project's
+    /// profile. Any doubt gives nil, so that an ordinary Edge window is never refused without cause.
+    package func leftoverOwner(of window: ManagedWindow, projects: [UUID]) -> UUID? {
+        guard sessionOwner(of: window) == nil, let pid = window.processIdentifier(for: Self.bundleID) else { return nil }
+        return Profile.holders(projects: projects, root: .applicationSupportDirectory)[pid]
     }
 
     /// Keep all windows of a known dedicated browser instance with that project's profile.

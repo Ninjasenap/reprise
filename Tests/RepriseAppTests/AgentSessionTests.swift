@@ -171,7 +171,7 @@ struct AgentSessionTests {
         #expect(line.contains("30/70 · 100"))
     }
 
-    @Test func rejectsOwnedAndEdgeWindows() {
+    @Test func rejectsLinkedWindowsAndProjectBrowsers() {
         let active = UUID()
         #expect(AgentProblem.rejection(owner: nil, active: active, browser: false) == nil)
         #expect(AgentProblem.rejection(owner: active, active: active, browser: false) == .alreadyLinked)

@@ -50,8 +50,6 @@ extension AppDelegate {
         addRestoreMenu(to: menu)
         addAgentMenu(to: menu)
         addContextSuggestions(to: menu)
-        addProfileMenu(to: menu)
-        addProfileBinding(to: menu, front: front)
         addCycleMenu(to: menu)
         let edit = submenu("Arbetsytor", in: menu)
         add("Ny arbetsyta…", to: edit) { try $0.editProject(new: true) }.isEnabled = items.count < ProjectBook.maximumProjects

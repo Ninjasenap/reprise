@@ -24,7 +24,7 @@ Closing a Reprise dialog returns focus to the app behind it, and that does not l
 
 When the user switches workspace with the setting on, every ordinary window on the current Space that does not belong to the destination is hidden, linked or not. Pinned windows stay. Only linked and pinned windows are shown with a workspace. An unlinked window stays hidden until the user brings it forward, for example from the Dock, or until Reprise quits. A window that was merely in view in a workspace never becomes part of it.
 
-A project's own Edge window follows its project. One left over from an earlier Reprise run cannot be linked this way. Until Reprise quits, it belongs to the workspace where the user last brought it forward.
+A project's own Edge window follows its project, also when it is left over from an earlier Reprise run. See [Microsoft Edge](edge-profiles.md#the-projects-own-edge-window).
 
 - Full screen windows, and windows that cannot be minimized, are left alone.
 - Windows that the user minimized stay minimized. With [the setting on](#minimizing-a-linked-window), that also ends their link here.
@@ -53,7 +53,7 @@ A saved link names an app, not a window. Any number of windows can therefore be 
 
 Other windows can still be linked until Reprise quits, and the notice says so. The same policy (`LinkPolicy`) decides which apps Reprise opens.
 
-Edge is saved like any other app, with [some extra rules](edge-profiles.md#saved-links), since Reprise cannot see which profile a window uses. Preview versions of Edge and its web apps are not saved.
+Edge is saved like any other app, and names no profile. See [Microsoft Edge](edge-profiles.md).
 
 Builds without support for Edge refuse a list that contains it. They leave the file unchanged, but link nothing from it. To go back to such a build, restore the list from a backup.
 

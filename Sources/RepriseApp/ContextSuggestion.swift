@@ -210,7 +210,7 @@ extension AppDelegate {
               let rule = ContextSuggestionRules.rule(for: id, in: rules, active: desktop.active.id,
                                                      known: Set(desktop.book.projects.map(\.id))),
               !desktop.wasRemoved(id, from: rule.workspace) else { return nil }
-        let copies = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+        let copies = LinkedCopies.running(id)
         guard copies.count == 1, copies[0].isEqual(app) else { return nil }
         let installed = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id)
             .filter(ResumePolicy.isStandardLocation)

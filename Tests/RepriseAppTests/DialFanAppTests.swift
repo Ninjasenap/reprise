@@ -217,7 +217,7 @@ struct DialFanAppTests {
                          executable: URL(fileURLWithPath: "/Applications/Synthetic"),
                          stamp: .init(bundleDevice: 1, bundleInode: 2, device: 1, inode: 3, size: 4, seconds: 5,
                                       nanoseconds: 6))
-        }, open: { app, _, _ in
+        }, open: { app, _ in
             opened.append(app.bundleID)
             return nil
         })
@@ -225,7 +225,7 @@ struct DialFanAppTests {
         service.setEnabled(false)
         let app = try rule("test.app1", [UUID()]).app
         await withCheckedContinuation { done in
-            service.open(app, stillCurrent: { true }, wanted: { _ in true }, prepare: { _ in nil },
+            service.open(app, stillCurrent: { true }, wanted: { _ in true },
                          link: { _, _ in true }, finished: { _ in done.resume() })
             #expect(service.isBusy)
         }

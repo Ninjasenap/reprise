@@ -121,8 +121,6 @@ final class Desktop {
             }
         }
     }
-    /// The Edge profile chosen for each workspace that has one. Nil if the choices cannot be read.
-    var profileChoices: @MainActor () -> [UUID: UUID]? = { nil }
     /// Bundle identifiers of apps that Reprise is opening right now.
     var isArriving: @MainActor (String?) -> Bool = { _ in false }
     private let placements = PlacementHistory<Window>()
@@ -160,7 +158,7 @@ final class Desktop {
         case savedDocument = "En arbetsyta har redan sparat den sökvägen. Välj ett annat filnamn."
         case alreadyLinked = "Dokumentet är redan kopplat. Du kan välja det under Fönster här."
         case protectedProfile = "Projektets Edge-profil hör till sin egen arbetsyta."
-        case possibleProfile = "Det kan vara en arbetsytas Edge-profil. Byt till rätt arbetsyta och använd Återkoppla Edge-fönstret. Om profilen är låst av en annan instans behöver du kontrollera den först."
+        case projectBrowser = "Det är en arbetsytas eget Edge-fönster. Byt till den arbetsytan och använd Återkoppla Edge-fönstret."
         case inUse = "Koppla loss arbetsytans fönster innan du tar bort den."
         case incomplete = "Några fönster kunde inte återställas. Kontrollera Dock."
         case unsupported = "Appen kunde inte bekräfta placeringen. Reprise försökte återställa den."
@@ -360,13 +358,14 @@ final class Desktop {
         }, fallback: fallback)
     }
 
-    func needsProfileReview(_ window: Window) -> Bool {
-        group.owner(of: canonical(window)) == nil && browser.needsProfileCheck(window)
+    /// The project whose own Edge window this is. Nil for every other window, the ordinary Edge's included.
+    private func browserProject(of window: Window) -> UUID? {
+        browser.sessionOwner(of: window) ?? leftoverProject(of: window)
     }
 
-    /// Counts shared and isolated project windows. A window that cannot be read counts as present.
-    func hasLinkedEdgeWindow(in project: UUID) -> Bool {
-        group.members(in: project).contains { browser.isEdge($0) && !$0.closed }
+    /// A project's own Edge from before a restart of Reprise. It has to be reconnected before it can be linked.
+    func leftoverProject(of window: Window) -> UUID? {
+        browser.leftoverOwner(of: window, projects: book.projects.map(\.id))
     }
 
     func toggleBinding(_ captured: Window) throws -> String {
@@ -386,12 +385,7 @@ final class Desktop {
         let here = book.active
         let start = (visit: visit, generation: manualGeneration)
         if let source = browser.sessionOwner(of: window), source != here { throw Problem.protectedProfile }
-        if browser.needsProfileCheck(window) {
-            try confirmCatalogue()
-            guard browser.permitsOrdinaryBinding(window, projects: book.projects.map(\.id)) else {
-                throw Problem.possibleProfile
-            }
-        }
+        guard leftoverProject(of: window) == nil else { throw Problem.projectBrowser }
         let rule = savedRule(for: window)
         if group.owner(of: window) != nil {
             try requireShareable(window)
@@ -403,9 +397,6 @@ final class Desktop {
         } else {
             var plan = RestoreRules.joining(rule, active: here, sole: window.soleInApplication,
                                             known: Set(book.projects.map(\.id)))
-            if browser.needsProfileCheck(window) {
-                plan = RestoreRules.browser(plan, home: here, choices: profileChoices()) ?? plan
-            }
             // A window that shows a workspace's own document must not appear anywhere else.
             if plan.workspaces.count > 1, isDedicated(window) { plan = .init(workspaces: [here], zones: [:]) }
             if group.isTracked(window) {
@@ -447,9 +438,10 @@ final class Desktop {
               }) else { return nil }
         manualGeneration &+= 1
         do { try linkHere(window) { window.stillFocused() } }
-        catch Problem.possibleProfile {
-            // Possibly a project's own Edge from before a restart. Belongs here for this run, and nowhere else.
-            if group.owner(of: window) == nil { group.remember(window, in: [here]) }
+        catch Problem.projectBrowser {
+            if let project = leftoverProject(of: window), group.owner(of: window) == nil {
+                group.remember(window, in: [project])
+            }
             return nil
         }
         return automaticNotice(window, saving: startSavingLink(of: window, brief: true))
@@ -608,7 +600,7 @@ final class Desktop {
         Self.leaveAlone(allBut: found, group: group) { window in open.silent.contains { window.belongs(to: $0) } }
         silentApps = open.silent.count + (open.complete ? 0 : 1)
         for window in found {
-            Self.remember(window, session: browser.sessionOwner(of: window), group: group)
+            Self.remember(window, session: browserProject(of: window), group: group)
         }
     }
 
@@ -795,7 +787,7 @@ final class Desktop {
     func hideAgain(_ captured: [Window]) {
         prune()
         let windows = captured.map(canonical).filter { !group.isMember($0, of: active.id) && !group.isPinned($0) }
-        for window in windows { Self.remember(window, session: browser.sessionOwner(of: window), group: group) }
+        for window in windows { Self.remember(window, session: browserProject(of: window), group: group) }
         // One app that refuses must not keep the others in view.
         for app in Self.byApplication(windows) {
             Self.hide(app, in: active.id, group: group, visibility: visibility) { only, excluded in
@@ -862,7 +854,7 @@ final class Desktop {
             }
             replacedZones.append((window, here, group.zone(of: window, in: here)))
             try group.setZone(zone, for: window, in: here)
-        } catch Problem.possibleProfile {
+        } catch Problem.projectBrowser {
             return nil
         } catch {
             return "\(window.appName) placerades men kopplades inte. " + error.localizedDescription
@@ -1091,11 +1083,7 @@ extension Desktop {
     /// Every blocking check before a window may appear in more workspaces.
     private func requireShareable(_ window: Window) throws {
         guard browser.sessionOwner(of: window) == nil else { throw Problem.protectedProfile }
-        // An ordinary Edge link may be old, so check the profile again before widening access.
-        if browser.needsProfileCheck(window) {
-            guard browser.permitsOrdinaryBinding(window, projects: book.projects.map(\.id))
-            else { throw Problem.possibleProfile }
-        }
+        guard leftoverProject(of: window) == nil else { throw Problem.projectBrowser }
         guard !isDedicated(window) else { throw Problem.dedicated }
     }
 
@@ -1288,12 +1276,6 @@ extension Desktop {
         browser.sessionOwner(of: window) == nil ? process(of: window)?.bundleIdentifier : nil
     }
 
-    /// The part of a saved plan that one window can stand for. Limits only Edge. Nil if it cannot be told.
-    func compatible(_ plan: RestoreRules.Plan, for bundleID: String, home: UUID?) -> RestoreRules.Plan? {
-        guard LinkPolicy.isBrowser(bundleID) else { return plan }
-        return RestoreRules.browser(plan, home: home, choices: profileChoices())
-    }
-
     /// Nil if the app is not saved or the list cannot be read. Saving reports an unreadable list.
     private func savedRule(for window: Window) -> DurableLink? {
         guard let app = process(of: window), let id = linkedID(of: window), LinkPolicy.allows(id),
@@ -1380,10 +1362,7 @@ extension Desktop {
     /// The same exclusions as manual sharing. Document checks can block on another process.
     private func requireRestorable(_ window: Window) throws {
         guard browser.sessionOwner(of: window) == nil else { throw Problem.protectedProfile }
-        if browser.needsProfileCheck(window) {
-            guard browser.permitsOrdinaryBinding(window, projects: book.projects.map(\.id))
-            else { throw Problem.possibleProfile }
-        }
+        guard leftoverProject(of: window) == nil else { throw Problem.projectBrowser }
         guard !isDedicated(window) else { throw Problem.dedicated }
     }
 
@@ -1669,12 +1648,11 @@ extension Desktop {
         let after: CGRect
     }
 
-    /// Only an unowned window outside Edge can join a handoff. Edge needs its own profile review.
+    /// Only an unlinked window can join a handoff, and never a project's own Edge window.
     func requireAgentEligible(_ window: Window) throws {
         guard Window.trusted else { throw Problem.noPermission }
-        let browserWindow = browser.sessionOwner(of: window) != nil || browser.needsProfileCheck(window)
         if let problem = AgentProblem.rejection(owner: group.owner(of: canonical(window)),
-                                                active: book.active, browser: browserWindow) { throw problem }
+                                                active: book.active, browser: browserProject(of: window) != nil) { throw problem }
     }
 
     /// Read-only evidence in the caller's order. Refuse closed, hidden or ambiguous windows.

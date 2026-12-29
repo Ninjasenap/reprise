@@ -10,11 +10,11 @@ To stop one app from opening in a workspace, unlink it there with Hyper + W, or 
 - After 0.6 seconds in the workspace, so that passing through it opens nothing.
 - Once per visit. An app that the user quits stays closed until the next visit.
 - One at a time. The next app opens while the previous one is still showing its windows.
-- Every app that can have a saved link qualifies, Apple's included. Background apps and apps outside the application folders do not. Edge follows the workspace's [choice of profile](edge-profiles.md#saved-links).
+- Every app that can have a saved link qualifies, Apple's included. Background apps and apps outside the application folders do not.
 
 Reprise verifies the full signature of the only installed copy against the saved identity. It checks that the files are unchanged immediately before the request, and verifies the running process afterwards. A failure is reported once per app until Reprise restarts.
 
-The app is opened without documents or activation. Only Edge gets arguments, for its profile and a new window. It may still restore windows, use the network or take focus by itself.
+The app is opened without documents or activation. It gets no arguments. It may still restore windows, use the network or take focus by itself.
 
 ## Linking and placing
 
@@ -26,7 +26,7 @@ Reprise links the new windows only when all of these hold:
 - None of the app's windows has been linked meanwhile.
 - No Reprise dialog is open and no mouse button is pressed. Reprise waits for both.
 
-The app's main window gets all of its saved workspaces and zones. For Edge, only those with the same choice of profile. Any other windows belong to this workspace until Reprise quits. The main window is then moved to the zone. If the app applies its own saved position afterwards, Reprise places it up to two more times, but never after a click. This does not raise, activate or reveal anything, and does not replace **Ångra placering**.
+The app's main window gets all of its saved workspaces and zones. Any other windows belong to this workspace until Reprise quits. The main window is then moved to the zone. If the app applies its own saved position afterwards, Reprise places it up to two more times, but never after a click. This does not raise, activate or reveal anything, and does not replace **Ångra placering**.
 
 Typing, clicks and drags in other apps do not stop this.
 

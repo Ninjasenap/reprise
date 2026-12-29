@@ -83,7 +83,7 @@ Edge link delivery requires existing macOS Automation permission and never promp
 
 Reprise records a 32-byte continuity mark in an extended attribute on the private profile directory after verifying the first window at launch. This binds the project, directory identity, process lifetime and lock metadata. The mark is a local consistency check. It cannot authenticate an account, identify earlier tabs or prove that the window survived unchanged. Software running as the same user may be able to modify local evidence. No recovery mark is included in AI settings. Removing a project leaves the profile and its metadata in place.
 
-Only sessions started by a build that records a matching mark can be recovered. An unsupported filesystem, an unusual lock name or timestamp, another visible or off-screen window, a changed lock, a hidden app or another instance holding the directory can prevent recovery. Reprise never removes an Edge lock. To link an ordinary Edge window using Hyper + W, confirm a check of the current catalogue's profile locks. A potential dedicated session is refused on this path. This check cannot identify profiles of projects already deleted from the catalogue.
+Only sessions started by a build that records a matching mark can be recovered. An unsupported filesystem, an unusual lock name or timestamp, another visible or off-screen window, a changed lock, a hidden app or another instance holding the directory can prevent recovery. Reprise never removes an Edge lock. Ordinary Edge windows are linked like those of any other app. A window whose process holds a workspace's profile lock is refused on that path. This check cannot identify profiles of projects already deleted from the catalogue.
 
 ## Adjust layouts and settings
 
