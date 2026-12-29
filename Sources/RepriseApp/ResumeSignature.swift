@@ -24,8 +24,7 @@ enum ResumePolicy {
         guard isWellFormed(bundleID) else { return false }
         // LaunchServices compares identifiers without regard to case.
         let folded = bundleID.lowercased()
-        return !folded.hasPrefix("com.apple.") && !folded.hasPrefix("com.microsoft.edgemac")
-            && folded != Bundle.main.bundleIdentifier?.lowercased()
+        return !folded.hasPrefix("com.apple.") && folded != Bundle.main.bundleIdentifier?.lowercased()
     }
 
     /// Only a bundle directly inside /Applications, never a subfolder or another volume.

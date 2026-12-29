@@ -17,6 +17,7 @@ public struct ProjectOptions: Equatable, Codable, Sendable {
     public var byDisplay: [String: ZoneTemplate] = [:]
     public var saved: [ZoneTemplate] = []
     public var highContrast = false
+    /// No longer used. Kept so that saved options still decode and keep their exact bytes.
     public var previewDelay = 420
     // Omit the default to preserve the canonical bytes of older SQLite payloads.
     private var zoneGesture: ZoneModifier?

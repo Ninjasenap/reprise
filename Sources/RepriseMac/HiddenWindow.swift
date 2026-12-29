@@ -20,6 +20,12 @@ package struct HiddenWindow: Codable, Hashable, Sendable {
 enum HiddenWindowMatch {
     typealias Frame = (pid: pid_t, frame: CGRect)
 
+    /// Leaves out every window of an app where one has no frame, since that one could be mistaken for another.
+    static func readable(_ windows: [(pid: pid_t, frame: CGRect?)]) -> [Int] {
+        let unknown = Set(windows.filter { $0.frame == nil }.map(\.pid))
+        return windows.indices.filter { !unknown.contains(windows[$0].pid) }
+    }
+
     /// The possible numbers for each window, or nil if other surfaces fit as well.
     static func numbers(_ windows: [Frame], among surfaces: [DragSurface]) -> [Set<UInt32>?] {
         func fits(_ first: CGRect, _ second: CGRect) -> Bool {
@@ -83,9 +89,9 @@ extension ManagedWindow {
         // A partial list could hide a second window with the same frame.
         guard open.complete else { return [] }
         let windows = open.found.filter { window in !open.silent.contains { window.belongs(to: $0) } }
-        let frames = windows.map { try? $0.dragFrame() }
-        guard frames.allSatisfy({ $0 != nil }) else { return [] }
-        return HiddenWindowMatch.chosen(zip(windows, frames).map { ($0.pid, $1!) }, among: DragSurface.onscreen(),
-                                        noted: live).map { windows[$0] }
+        let frames = windows.map { window in (try? window.dragFrame()).flatMap { $0 } }
+        let read = HiddenWindowMatch.readable(zip(windows, frames).map { ($0.pid, $1) })
+        return HiddenWindowMatch.chosen(read.map { (windows[$0].pid, frames[$0]!) }, among: DragSurface.onscreen(),
+                                        noted: live).map { windows[read[$0]] }
     }
 }

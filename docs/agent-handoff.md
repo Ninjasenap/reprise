@@ -52,7 +52,7 @@ Both strings are required and must use this exact form, without spaces. The limi
 - A changed catalogue, workspace visit, selection, screen or usable area makes the handoff stale. Changing Space between copy and paste is allowed.
 - The saved layout must match the handoff exactly, including heights, at preview, before the first effect and before each placement. This also applies when the plan proposes its own layout.
 - A proposed layout is never saved. Later arrangements, zone choices and shared-window zones keep using the saved layout, so a shared window can overlap a temporary zone. Window cycling depends on links, not on layouts.
-- Windows already linked to any workspace are rejected, as are all Edge windows. Edge requires the existing profile review.
+- Windows already linked to any workspace are rejected, as are the windows of a project's own Edge. Ordinary Edge windows can be included.
 - Every window must be unambiguously visible with the frame shown at preview. New clicks stop placement.
 - Links are added only after all placements succeed. A failed batch attempts to restore the frames and links nothing. The workspace switch is not reversed.
 - **Ångra placering** restores frames, not links or the previous workspace.
@@ -67,7 +67,7 @@ Synthetic tests cover the format, independent splits, switch-only plans, propose
 
 1. Hand off two unlinked windows to another workspace. Verify the switch, zones and links, then undo the placement.
 2. Move or close a selected window during preview. Verify that nothing changes.
-3. Select a linked window and an Edge window. Verify that both are refused.
+3. Select a linked window and a window from **Öppna projektets Edge-fönster**. Verify that both are refused.
 4. Paste an approved reply again. Verify that it is refused.
 5. Click during placement. Verify that no windows are linked and that the result asks for a check of the frames.
 6. Copy a handoff without selected windows and approve a switch. Verify that the preview comes first and that no new windows are linked.

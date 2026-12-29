@@ -229,8 +229,9 @@ struct ThemeRenderingTests {
         var options = book.projects[0].options
         options.highContrast = highContrast
         try book.setOptions(options, for: book.active)
-        let items = book.projects.map { DialItem(project: $0, apps: []) }
-        let state = Krans(ids: items.map(\.id), active: book.active, diameter: 392, opening: .zero)
+        let items = book.projects.map { DialItem(project: $0, windows: [DialWindow(app: "Editor")]) }
+        let state = Krans(ids: items.map(\.id), active: book.active, diameter: 392, opening: .zero,
+                          windows: [1, 1, 1, 1])
 
         for (id, light) in [("macos-light", true), ("tokyo-night", false)] {
             let theme = try #require(DialTheme.presets.first { $0.id == id })
@@ -239,9 +240,14 @@ struct ThemeRenderingTests {
                 .frame(width: 392, height: 392))
             // Inside East's sector, away from its label.
             #expect(try (brightness(krans, x: 296, y: 148) > 0.5) == light)
-            let kompass = try bitmap(KompassView(item: items[0], theme: theme))
-            // Inside the lower-right padding.
-            #expect(try (brightness(kompass, x: 230, y: 210) > 0.5) == light)
+            var open = state
+            open.step(backwards: false)
+            let ring = KransView(items: items, active: book.active, state: open, theme: theme,
+                                 select: { _ in }, changePage: {}, cancel: {})
+            let dial = try bitmap(DialView(ring: ring, frame: CGRect(x: 0, y: 120, width: 392, height: 392)) { _, _ in }
+                .frame(width: 392, height: 512))
+            // In the fan's surface, between the ring and the only icon.
+            #expect(try (brightness(dial, x: 196, y: 114) > 0.5) == light)
         }
     }
 }

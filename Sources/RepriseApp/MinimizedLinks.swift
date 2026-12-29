@@ -169,7 +169,16 @@ extension AppDelegate {
 
     /// Also called when access has been granted.
     func followLinkedApps() {
+        // The dial shows these icons and must open without reading them.
+        if minimizedLinks.watch != nil { loadDialIcons() }
         minimizedLinks.watch?.follow(unlinksMinimized ? desktop.linkedApplications : [])
+    }
+
+    private func loadDialIcons() {
+        let saved = (try? RestoreService.shared.store.load())?.map(\.app.bundleID) ?? []
+        for id in Set(desktop.linkedApplications.compactMap(\.bundleIdentifier) + saved) {
+            _ = AppIcons.shared.entry(for: id)
+        }
     }
 
     /// Unlike a focus change, this names the exact window. Which app is in front does not matter.

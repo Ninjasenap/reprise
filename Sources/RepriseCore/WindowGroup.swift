@@ -27,6 +27,8 @@ public final class WindowGroup<Handle: AnyObject> {
         var zones: [UUID: SharedZone] = [:]
         /// Focus recency for each workspace where the window is a member. Higher is more recent.
         var recency: [UUID: Int]
+        /// Order of arrival. Zero until the entry is in the list.
+        var serial = 0
 
         init(_ handle: Handle, in workspace: UUID?, recency: Int) {
             self.handle = handle
@@ -60,7 +62,16 @@ public final class WindowGroup<Handle: AnyObject> {
     private var focusRevision: UInt64 = 0 { didSet { changed?() } }
     /// Called while links or focus order change, so it must only schedule work.
     package var changed: (() -> Void)?
-    private var entries: [Entry] = [] { didSet { focusRevision &+= 1 } }
+    private var entries: [Entry] = [] {
+        didSet {
+            for entry in entries where entry.serial == 0 {
+                arrivals += 1
+                entry.serial = arrivals
+            }
+            focusRevision &+= 1
+        }
+    }
+    private var arrivals = 0
     private var switching = false { didSet { focusRevision &+= 1 } }
     private var newest = 0
     private var oldest = 0
@@ -98,6 +109,9 @@ public final class WindowGroup<Handle: AnyObject> {
     package var linked: [Handle] { entries.filter { $0.workspace != nil }.map(\.handle) }
 
     package func isTracked(_ handle: Handle) -> Bool { entries.contains { $0.handle === handle } }
+
+    /// Position in the order that windows became known. Focus never changes it.
+    package func serial(of handle: Handle) -> Int { entries.first { $0.handle === handle }?.serial ?? 0 }
 
     public func owner(of window: Handle) -> UUID? {
         entries.first { $0.handle === window }?.workspace

@@ -17,40 +17,58 @@ public struct RingGeometry: Sendable {
         let dx = point.x - diameter / 2
         let dy = point.y - diameter / 2
         let radius = hypot(dx, dy)
-        guard radius >= 0.214 * diameter, radius <= 0.49 * diameter else { return nil }
+        guard radius >= 0.214 * diameter, radius <= Self.outerRadius(diameter) else { return nil }
 
         let turns = atan2(dx, -dy) / (2 * CGFloat.pi)
         let index = Int(floor(turns * CGFloat(count) + 0.5))
         return (index + count) % count
     }
 
-    /// Use the screen's global visible frame. Place the ring independently of
-    /// the optional preview. Use the resulting ring width for local hit testing.
-    public static func placement(
-        near point: CGPoint, in screen: CGRect, diameter: CGFloat, previewWidth: CGFloat
-    ) -> (ring: CGRect, preview: CGRect?) {
-        let margin: CGFloat = 12
-        let gap: CGFloat = 12
-        let previewHeight: CGFloat = 236
-        guard screen.size.width > 2 * margin, screen.size.height > 2 * margin,
-              diameter.isFinite, diameter > 0 else {
-            return (CGRect(x: screen.midX, y: screen.midY, width: 0, height: 0), nil)
-        }
-        let bounds = screen.insetBy(dx: margin, dy: margin)
-        let size = min(diameter, bounds.width, bounds.height)
-        let ring = CGRect(
-            x: min(max(point.x - size / 2, bounds.minX), bounds.maxX - size),
-            y: min(max(point.y - size / 2, bounds.minY), bounds.maxY - size),
-            width: size, height: size
-        )
-        guard previewWidth > 0, previewWidth <= bounds.width,
-              previewHeight <= bounds.height else { return (ring, nil) }
+    public static func outerRadius(_ diameter: CGFloat) -> CGFloat { 0.49 * diameter }
 
-        let y = min(max(ring.midY - previewHeight / 2, bounds.minY), bounds.maxY - previewHeight)
-        for x in [ring.maxX + gap, ring.minX - gap - previewWidth] {
-            let rect = CGRect(x: x, y: y, width: previewWidth, height: previewHeight)
-            if bounds.contains(rect) { return (ring, rect) }
+    public static let smallest: CGFloat = 300
+    static let margin: CGFloat = 12
+    /// Around everything that is drawn, for shadows and outlines.
+    static let padding: CGFloat = 8
+
+    /// Places the ring near the pointer, with room for the fan of every workspace, so that it never has to move
+    /// while it is open. The ring shrinks before a fan is allowed outside the screen. The screen's visible frame and
+    /// both results have y up. Nil if the screen has no room for a ring.
+    public static func placement(near point: CGPoint, in screen: CGRect, diameter: CGFloat,
+                                 windows: [Int]) -> (panel: CGRect, ring: CGRect)? {
+        guard screen.width > 2 * margin, screen.height > 2 * margin, diameter.isFinite else { return nil }
+        let bounds = screen.insetBy(dx: margin, dy: margin)
+        let largest = min(diameter, bounds.width, bounds.height)
+        guard largest >= smallest else { return nil }
+        var size = largest, box = extent(of: windows, diameter: largest)
+        while size > smallest, box.width > bounds.width || box.height > bounds.height {
+            size = max(smallest, size - 4)
+            box = extent(of: windows, diameter: size)
         }
-        return (ring, nil)
+        func origin(_ wanted: CGFloat, _ low: CGFloat, _ high: CGFloat, before: CGFloat, after: CGFloat) -> CGFloat {
+            // Without room for everything, the ring itself still has to be on the screen.
+            let fits = high - low >= before + size + after
+            let first = fits ? low + before : low, last = fits ? high - size - after : high - size
+            return min(max(wanted, first), last)
+        }
+        // The extent has y down.
+        let ring = CGRect(
+            x: origin(point.x - size / 2, bounds.minX, bounds.maxX, before: -box.minX, after: box.maxX - size),
+            y: origin(point.y - size / 2, bounds.minY, bounds.maxY, before: box.maxY - size, after: -box.minY),
+            width: size, height: size)
+        let panel = CGRect(x: ring.minX + box.minX, y: ring.maxY - box.maxY, width: box.width, height: box.height)
+        return (panel.insetBy(dx: -padding, dy: -padding), ring)
+    }
+
+    /// The ring and all fans, local to the ring.
+    static func extent(of windows: [Int], diameter: CGFloat) -> CGRect {
+        let size = Krans.pageSize(for: windows.count)
+        var box = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+        for (index, count) in windows.enumerated() where count > 0 {
+            let page = index / size
+            box = box.union(DialFan(count: count, diameter: diameter, sector: index % size,
+                                    sectors: min(size, windows.count - page * size)).bounds)
+        }
+        return box
     }
 }

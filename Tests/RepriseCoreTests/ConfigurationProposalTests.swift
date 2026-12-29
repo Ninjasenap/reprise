@@ -24,7 +24,7 @@ struct ConfigurationProposalTests {
         let items = try #require(root["projects"] as? [[String: String]])
         let expected = book.projects.map {
             ["id": $0.id.uuidString, "name": $0.name, "layout": $0.layout.rawValue,
-             "learning": "false", "highContrast": "false", "previewDelay": "420",
+             "learning": "false", "highContrast": "false",
              "dragModifier": "shift",
              "hasResources": "false", "hasCustomZones": "false", "displayCount": "0", "savedCount": "0"]
         }
@@ -271,14 +271,14 @@ struct ConfigurationProposalTests {
         }
         let id = book.projects[0].id
         let after = try ConfigurationProposal.preview(request(#"""
-        {"op":"preferences","id":"\#(id)","learning":"false","highContrast":"true","previewDelay":"1500"},
-        {"op":"preferences","id":"\#(id)","previewDelay":"150"},
+        {"op":"preferences","id":"\#(id)","learning":"false","highContrast":"true"},
+        {"op":"preferences","id":"\#(id)","dragModifier":"option"},
         {"op":"resources","id":"\#(id)","tabs":"https://example.test/a\nhttps://example.test/b"}
         """#), in: book, revision: 1).after
         var expected = book.projects[0].options
         expected.learning = false
         expected.highContrast = true
-        expected.previewDelay = 150
+        expected.dragModifier = .option
         expected.resources = try ProjectResources(
             tabs: ["https://example.test/a", "https://example.test/b"], chat: Self.chat, document: document)
         #expect(after.projects[0].options == expected)
@@ -325,7 +325,7 @@ struct ConfigurationProposalTests {
         let project = book.projects[0]
         #expect(items[0] == [
             "id": project.id.uuidString, "name": project.name, "layout": project.layout.rawValue,
-            "learning": "false", "highContrast": "false", "previewDelay": "420", "hasResources": "true",
+            "learning": "false", "highContrast": "false", "hasResources": "true",
             "dragModifier": "shift",
             "hasCustomZones": "true", "displayCount": "1", "savedCount": "2",
         ])
@@ -351,10 +351,8 @@ struct ConfigurationProposalTests {
         invalid += ["0", "3", "01", "+1", " 1", ""].map { #"\#(zones),"widths":"60,40","rows":"\#($0)""# }
         invalid += [#""display":"main""#, #""display":"""#, #""path":"/tmp/a""#]
             .flatMap { [#"\#(zones),"widths":"60,40","rows":"1",\#($0)"#, "\(clear),\($0)"] }
-        invalid += ["149", "1501", "0420", "+420", "420.0", " 420", "４２０", ""]
-            .map { #"\#(preferences),"previewDelay":"\#($0)""# }
         invalid += [#""learning":"true""#, #""learning":"False""#, #""highContrast":"TRUE""#, #""highContrast":"1""#,
-                    #""previewDelay":420"#, #""highContrast":"true","permission":"accessibility""#]
+                    #""previewDelay":"420""#, #""highContrast":"true","permission":"accessibility""#]
             .map { "\(preferences),\($0)" }
         invalid += [#""tabs":"https://example.test/a\n""#, #""tabs":"https://example.test/a\n\nhttps://example.test/b""#,
                     #""tabs":"https://example.test/a\r\nhttps://example.test/b""#, #""tabs":"https://example.test/?q=1""#,
