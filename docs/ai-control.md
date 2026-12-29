@@ -96,7 +96,7 @@ Before the first release, assistant control must be in `main`, since the skill l
 
 ```sh
 clawhub skill publish Integrations/openclaw/reprise --slug reprise --name Reprise \
-  --categories productivity,automation --topics "macos,windows,workspaces" --dry-run
+  --categories productivity,automation --topics "macos,window-management,workspaces" --dry-run
 ```
 
 Remove `--dry-run` to publish. A dry run does not check the categories.
