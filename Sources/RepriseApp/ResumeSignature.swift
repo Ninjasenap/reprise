@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import RepriseCore
 import Security
 
@@ -72,12 +73,25 @@ enum ResumeSignature {
         return queue
     }()
 
-    static func run<Value: Sendable>(qos: QualityOfService = .userInitiated,
+    /// Fails after the limit, the time in line included, so that a check that hangs never looks like a saved link.
+    static func run<Value: Sendable>(qos: QualityOfService = .userInitiated, limit: TimeInterval = 60,
                                      _ work: @escaping @Sendable () throws -> Value) async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
-            let operation = BlockOperation { continuation.resume(with: Result(catching: work)) }
+            let answered = OSAllocatedUnfairLock(initialState: false)
+            @Sendable func answer(_ result: Result<Value, any Error>) {
+                let first = answered.withLock { done in
+                    defer { done = true }
+                    return !done
+                }
+                if first { continuation.resume(with: result) }
+            }
+            let operation = BlockOperation { answer(Result(catching: work)) }
             operation.qualityOfService = qos
             queue.addOperation(operation)
+            DispatchQueue.global().asyncAfter(deadline: .now() + limit) {
+                operation.cancel()
+                answer(.failure(ResumeFailure.identity))
+            }
         }
     }
 

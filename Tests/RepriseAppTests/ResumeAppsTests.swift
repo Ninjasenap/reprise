@@ -82,6 +82,15 @@ struct ResumeAppsTests {
         await #expect(throws: ResumeFailure.identity) { try await ResumeSignature.run { throw ResumeFailure.identity } }
     }
 
+    @Test(.timeLimit(.minutes(1))) func aCheckThatHangsFailsAndLetsOthersRun() async throws {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        await #expect(throws: ResumeFailure.identity) {
+            try await ResumeSignature.run(limit: 0.1) { release.wait() }
+        }
+        #expect(try await ResumeSignature.run { 1 } == 1)
+    }
+
     @Test func backgroundFlagsAcceptCommonEncodings() {
         #expect(ResumePolicy.isMenuBar(["LSUIElement": true]))
         #expect(ResumePolicy.isMenuBar(["LSUIElement": "1"]))
