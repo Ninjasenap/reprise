@@ -310,13 +310,14 @@ extension AppDelegate {
         let current = currentScreen()?.repriseKey
         let screens = NSScreen.screens
         func number(_ key: String) -> Int? { screens.firstIndex { $0.repriseKey == key }.map { $0 + 1 } }
-        func app(_ name: String, _ id: String?, _ zone: SharedZone?, in project: ProjectBook.Project?, saved: Bool) -> [String: Any] {
+        func app(_ name: String, _ id: String?, _ zone: SharedZone?, in project: ProjectBook.Project,
+                 saved: Bool) -> [String: Any] {
             var value: [String: Any] = ["app": name, "saved": saved]
             if let id {
                 value["bundle_id"] = id
                 value["running"] = !LinkedCopies.running(id).isEmpty
             }
-            if let zone, let project {
+            if let zone {
                 if zone.layout(for: project.template(for: zone.display)) != nil { value["zone"] = zone.index + 1 }
                 else { value["zone_missing"] = "The layout has changed since a zone was chosen. Choose a new one." }
                 value["display"] = number(zone.display) ?? "disconnected"
@@ -463,6 +464,7 @@ extension AppDelegate {
         var window: ManagedWindow?
         var id: String { entry.bundleID }
         @MainActor var process: NSRunningApplication? {
+            if let window { return window.application }
             let copies = LinkedCopies.running(id)
             return copies.first { $0.bundleURL?.path == entry.url.path } ?? copies.first
         }
