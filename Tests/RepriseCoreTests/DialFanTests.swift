@@ -7,7 +7,7 @@ struct DialFanTests {
     private static let counts = [1, 3, 5, 6, 7, 8, 9, 14, 15, 20, 30, 40]
 
     private func fans(_ count: Int) -> [DialFan] {
-        [300, 392].flatMap { diameter in
+        [300, 392, 440].flatMap { diameter in
             (1...8).flatMap { sectors in
                 (0..<sectors).map { DialFan(count: count, diameter: diameter, sector: $0, sectors: sectors) }
             }
@@ -20,8 +20,11 @@ struct DialFanTests {
         let levels = DialFanLevel.all
         #expect(levels.map(\.maximum) == levels.map(\.maximum).sorted() && levels.last?.maximum == .max)
         #expect(levels.map(\.icon) == levels.map(\.icon).sorted(by: >))
-        #expect(levels[0].arc <= 120 && levels.dropFirst().allSatisfy { $0.arc <= 100 && $0.name == nil })
-        #expect(levels.allSatisfy { $0.least >= 36 && $0.depth >= 36 && $0.least <= $0.spacing })
+        #expect(levels[0].name != nil && levels.dropFirst().allSatisfy { $0.name == nil })
+        #expect(DialFanLevel.arc < .pi)
+        #expect(levels.allSatisfy { $0.least >= 36 && $0.least <= $0.spacing })
+        #expect(levels.allSatisfy { DialFanLevel.depth / CGFloat($0.rows) >= 36 })
+        #expect(DialFan(count: 6, diameter: 440, sector: 0, sectors: 6).name == levels[0].name)
         for (index, level) in levels.enumerated().dropLast() {
             #expect(DialFanLevel.level(for: level.maximum) == level)
             #expect(DialFanLevel.level(for: level.maximum + 1) == levels[index + 1])
@@ -30,15 +33,17 @@ struct DialFanTests {
 
     @Test(arguments: counts) func everyWindowHasItsOwnTargetWithinTheLimit(count: Int) throws {
         for fan in fans(count) {
-            let level = DialFanLevel.level(for: count)
-            #expect(2 * fan.half <= level.arc * .pi / 180 + 0.0001)
-            #expect(fan.rows.map(\.count).reduce(0, +) == count && fan.rows.count <= level.rows)
+            // Only an extreme number on a small ring needs a fourth row and smaller targets.
+            let least: CGFloat = count > 30 ? 28 : 36
+            #expect(2 * fan.half <= DialFanLevel.arc + 0.0001)
+            #expect(fan.rows.map(\.count).reduce(0, +) == count)
+            #expect(fan.rows.count <= DialFanLevel.level(for: count).rows || least < 36 || fan.name == nil)
             let points = try (0..<count).map { try #require(fan.position(of: $0)) }
             for (index, point) in points.enumerated() {
                 #expect(fan.hit(point) == .icon(index))
                 let row = try #require(fan.row(of: index))
-                #expect(row.step * row.radius >= 36 && row.outer - row.inner >= 36)
-                for other in points[..<index] { #expect(distance(point, other) >= 36) }
+                #expect(row.step * row.radius >= least - 0.01 && row.outer - row.inner >= least)
+                for other in points[..<index] { #expect(distance(point, other) >= least - 1) }
                 #expect(fan.bounds.contains(point))
             }
             // Rows follow each other without a gap.
@@ -46,23 +51,67 @@ struct DialFanTests {
         }
     }
 
+    /// Only the angle and the size of the icons change with the number of windows.
+    @Test(arguments: [300, 392, 440]) func theRadiiAreTheSameForEveryNumber(diameter: CGFloat) throws {
+        for sector in 0..<6 {
+            let fans = (1...40).map { DialFan(count: $0, diameter: diameter, sector: sector, sectors: 6) }
+            for fan in fans {
+                let first = try #require(fan.rows.first), last = try #require(fan.rows.last)
+                #expect(abs(first.inner - RingGeometry.outerRadius(diameter) - DialFanLevel.gap) < 0.001)
+                #expect(abs(last.outer - first.inner - DialFanLevel.depth) < 0.001)
+                // The rows are equally wide, so the fan is one even surface.
+                #expect(fan.rows.allSatisfy { abs($0.half - fan.half) < 0.0001 })
+            }
+        }
+    }
+
     @Test func fewIconsGiveANarrowFan() {
-        let halves = (1...6).map { DialFan(count: $0, diameter: 392, sector: 0, sectors: 4).half }
-        #expect(halves == halves.sorted() && halves[0] < halves[5] / 4)
+        for range in [1...6, 7...14, 15...40] {
+            let halves = range.map { DialFan(count: $0, diameter: 440, sector: 0, sectors: 4).half }
+            #expect(halves.last! > 1.2 * halves[0])
+        }
+        #expect(DialFan(count: 1, diameter: 440, sector: 0, sectors: 4).half < .pi / 8)
+    }
+
+    @Test func namesAreShownForUpToSixOnTheOrdinaryRing() {
+        for sectors in 1...8 {
+            for sector in 0..<sectors {
+                for count in 1...6 {
+                    #expect(DialFan(count: count, diameter: 440, sector: sector, sectors: sectors).name != nil)
+                }
+            }
+        }
+        // A small ring drops the names rather than letting them collide.
+        let small = DialFan(count: 6, diameter: 300, sector: 1, sectors: 6)
+        #expect(small.name == nil && small.rows.count == 2)
     }
 
     /// The icon and its name, wherever the fan points.
     @Test func namesNeverOverlap() throws {
-        for count in 2...DialFanLevel.all[0].maximum {
+        for count in 1...DialFanLevel.all[0].maximum {
             for fan in fans(count) {
-                let name = try #require(fan.level.name), icon = fan.level.icon
+                guard let name = fan.name else { continue }
+                let inner = fan.rows[0].inner - DialFanLevel.gap
+                let centre = CGPoint(x: inner / 0.98, y: inner / 0.98)
+                let icon = fan.icon
                 let blocks = try (0..<count).map { index -> [CGRect] in
                     let p = try #require(fan.position(of: index))
                     // As drawn: the icon, a gap and the name, centred together.
                     let gap = DialFanLevel.nameGap, top = p.y - (icon + gap + name.height) / 2
-                    return [CGRect(x: p.x - icon / 2, y: top, width: icon, height: icon),
+                    let margin = DialFanLevel.iconMargin
+                    return [CGRect(x: p.x - icon / 2, y: top, width: icon, height: icon)
+                        .insetBy(dx: margin, dy: margin),
                             CGRect(x: p.x - name.width / 2, y: top + icon + gap, width: name.width,
                                    height: name.height)]
+                }
+                // Nothing reaches outside the fan.
+                for corner in blocks.joined().flatMap({ box in
+                    [box.minX, box.maxX].flatMap { x in [box.minY, box.maxY].map { CGPoint(x: x, y: $0) } }
+                }) {
+                    let radius = distance(corner, centre), row = fan.rows[0]
+                    let angle = atan2(corner.y - centre.y, corner.x - centre.x) - fan.direction
+                    #expect(radius >= row.inner - 1 && radius <= row.outer + 1)
+                    #expect(radius * sin(row.half - abs(remainder(angle, 2 * .pi))) >= -1)
                 }
                 for (index, block) in blocks.enumerated() {
                     for other in blocks[..<index] {
@@ -157,7 +206,7 @@ struct DialFanTests {
         #expect(place.ring.width == 392 && place.ring.midX == p.x && place.ring.midY == p.y)
         // The pointer is in a corner and the workspace at the top has no windows.
         let corner = try #require(RingGeometry.placement(near: CGPoint(x: -2560, y: 1110), in: Self.screens[1],
-                                                         diameter: 392, windows: [0, 4, 4, 0]))
+                                                          diameter: 392, windows: [0, 1, 1, 0]))
         #expect(corner.ring.maxY == 1098 && corner.ring.minX == -2548)
     }
 

@@ -2,37 +2,42 @@ import AppKit
 import RepriseCore
 import SwiftUI
 
-/// The area between two radii and two angles, in the ring's coordinates.
+/// The area between two radii and two angles with rounded corners, in the ring's coordinates.
 private struct Wedge: Shape {
     let centre: CGPoint
     let inner: CGFloat
     let outer: CGFloat
     let angles: ClosedRange<CGFloat>
+    /// The margin to the area's edges, equal on all sides.
+    var inset: CGFloat = 0
+    let corner: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let start = Angle.radians(angles.lowerBound), end = Angle.radians(angles.upperBound)
+        let core = inset + corner, low = inner + core, high = outer - core
+        guard high > low, low > 0 else { return Path() }
+        // The sides are parallel to the area's own, so the margin is the same all the way out.
+        func angle(_ edge: CGFloat, _ radius: CGFloat, _ sign: CGFloat) -> Angle {
+            .radians(edge + sign * asin(min(1, core / radius)))
+        }
         var path = Path()
-        path.addArc(center: centre, radius: outer, startAngle: start, endAngle: end, clockwise: false)
-        path.addArc(center: centre, radius: inner, startAngle: end, endAngle: start, clockwise: true)
+        path.addArc(center: centre, radius: high, startAngle: angle(angles.lowerBound, high, 1),
+                    endAngle: angle(angles.upperBound, high, -1), clockwise: false)
+        path.addArc(center: centre, radius: low, startAngle: angle(angles.upperBound, low, -1),
+                    endAngle: angle(angles.lowerBound, low, 1), clockwise: true)
         path.closeSubpath()
-        return path
+        return path.union(path.strokedPath(StrokeStyle(lineWidth: 2 * corner, lineJoin: .round)))
     }
 }
 
-/// All rows of a fan as one surface that starts at the ring.
+/// All rows of a fan as one surface just outside the ring.
 private struct FanPlate: Shape {
     let fan: DialFan
     let diameter: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        fan.rows.enumerated().reduce(Path()) { plate, item in
-            let (index, row) = item
-            let wedge = Wedge(centre: CGPoint(x: diameter / 2, y: diameter / 2),
-                              // Rows overlap slightly so that no seam shows.
-                              inner: index == 0 ? RingGeometry.outerRadius(diameter) : row.inner - 1, outer: row.outer,
-                              angles: (fan.direction - row.half)...(fan.direction + row.half)).path(in: rect)
-            return plate.union(wedge)
-        }
+        guard let first = fan.rows.first, let last = fan.rows.last else { return Path() }
+        return Wedge(centre: CGPoint(x: diameter / 2, y: diameter / 2), inner: first.inner - 3, outer: last.outer,
+                     angles: (fan.direction - fan.half)...(fan.direction + fan.half), corner: 16).path(in: rect)
     }
 }
 
@@ -59,6 +64,10 @@ struct DialFanView: View {
         return windows.map { (short[$0.app] ?? $0.app) + ($0.number.map { " \($0)" } ?? "") }
     }
 
+    static func fit(_ name: String, short: String, in room: CGSize) -> DialLabel {
+        DialText.fit(name, short: short, widths: [room.width, room.width], size: 14, least: 12)
+    }
+
     var body: some View {
         let labels = Self.labels(item.windows)
         ZStack(alignment: .topLeading) {
@@ -66,7 +75,7 @@ struct DialFanView: View {
             FanPlate(fan: fan, diameter: diameter)
                 .stroke(ink.stroke.color, style: StrokeStyle(lineWidth: 1, lineJoin: .round))
             ForEach(item.windows.indices, id: \.self) { index in
-                app(index, label: labels[index]).zIndex(index == window ? 1 : 0)
+                app(index, label: item.windows[index].name, short: labels[index]).zIndex(index == window ? 1 : 0)
             }
         }
         .frame(width: diameter, height: diameter, alignment: .topLeading)
@@ -81,29 +90,33 @@ struct DialFanView: View {
     }
 
     @ViewBuilder
-    private func app(_ index: Int, label: String) -> some View {
+    private func app(_ index: Int, label: String, short: String) -> some View {
         if let row = fan.row(of: index), let angles = fan.angles(of: index), let point = fan.position(of: index) {
             let value = item.windows[index], hot = index == window
             let centre = CGPoint(x: diameter / 2, y: diameter / 2)
-            let wedge = Wedge(centre: centre, inner: row.inner + 2, outer: row.outer - 2,
-                              angles: (angles.lowerBound + 0.008)...(angles.upperBound - 0.008))
+            let wedge = Wedge(centre: centre, inner: row.inner, outer: row.outer, angles: angles, corner: 1)
+            // Upright like the icon and its name, which it always holds, also where the fan points sideways.
+            let card = RoundedRectangle(cornerRadius: fan.name == nil ? fan.icon * 0.27 : 20, style: .continuous)
             // Starts at the ring and moves out to its place.
             let start = 0.72 + 0.28 * spread
             Button { select(index) } label: {
                 ZStack(alignment: .topLeading) {
                     Color.clear
-                    if hot {
-                        wedge.fill(LinearGradient(colors: ink.candidateFill.map(\.color), startPoint: .topLeading,
-                                                  endPoint: .bottomTrailing))
-                        wedge.stroke(ink.paper.color, style: StrokeStyle(lineWidth: 2.8, lineJoin: .round))
-                    }
                     VStack(spacing: DialFanLevel.nameGap) {
                         icon(value, hot: hot)
-                        if let name = fan.level.name {
-                            Text(label).font(.system(size: 11, weight: hot ? .bold : .medium))
-                                .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.middle)
-                                .frame(width: name.width, height: name.height)
+                        if let name = fan.name {
+                            DialLabelText(label: Self.fit(label, short: short, in: name))
+                                .frame(width: name.width, height: name.height, alignment: .top)
                                 .foregroundStyle(hot ? ink.onCandidate.color : ink.paper.color)
+                        }
+                    }
+                    .frame(width: fan.name.map { $0.width + 6 } ?? fan.icon + 2,
+                           height: fan.name.map { fan.icon + DialFanLevel.nameGap + $0.height + 6 } ?? fan.icon + 2)
+                    .background {
+                        if hot {
+                            card.fill(LinearGradient(colors: ink.candidateFill.map(\.color), startPoint: .topLeading,
+                                                     endPoint: .bottomTrailing))
+                                .overlay(card.strokeBorder(ink.paper.color, lineWidth: 2.5))
                         }
                     }
                     .position(x: centre.x + (point.x - centre.x) * start, y: centre.y + (point.y - centre.y) * start)
@@ -121,7 +134,7 @@ struct DialFanView: View {
     }
 
     private func icon(_ value: DialWindow, hot: Bool) -> some View {
-        let size = fan.level.icon, badge = max(13, size * 0.32)
+        let size = fan.icon, badge = max(13, size * 0.32)
         return Group {
             if let image = value.icon {
                 Image(nsImage: image).resizable().interpolation(.high)
@@ -134,7 +147,7 @@ struct DialFanView: View {
         .opacity(value.closed ? 0.4 : 1)
         .overlay(alignment: .bottomTrailing) {
             if let zone = value.zone {
-                Text(verbatim: "\(zone)").font(.system(size: badge * 0.74, weight: .bold)).monospacedDigit()
+                Text(verbatim: "\(zone)").font(.system(size: badge * 0.74, weight: .bold, design: DialText.design)).monospacedDigit()
                     .foregroundStyle(ink.zoneInk(zone - 1)).padding(.horizontal, 2)
                     .frame(minWidth: badge, minHeight: badge)
                     .background(ink.zoneFill(zone - 1), in: RoundedRectangle(cornerRadius: badge * 0.25))
@@ -143,7 +156,7 @@ struct DialFanView: View {
         }
         .overlay(alignment: .topLeading) {
             if let number = value.number {
-                Text(verbatim: "#\(number)").font(.system(size: badge * 0.66, weight: .bold)).monospacedDigit()
+                Text(verbatim: "#\(number)").font(.system(size: badge * 0.66, weight: .bold, design: DialText.design)).monospacedDigit()
                     .foregroundStyle(ink.base.color).padding(.horizontal, 3).frame(minHeight: badge)
                     .background(ink.paper.color, in: Capsule())
                     .overlay(Capsule().strokeBorder(ink.base.color, lineWidth: 1))
@@ -157,8 +170,8 @@ struct DialFanView: View {
                     .overlay(Circle().strokeBorder(ink.paper.color, lineWidth: 1))
             }
         }
-        // Selection also shows as size.
-        .scaleEffect(hot ? 1.1 : 1)
+        // Leaves room for the outline around it.
+        .scaleEffect(hot && fan.name == nil ? 0.94 : 1)
     }
 }
 

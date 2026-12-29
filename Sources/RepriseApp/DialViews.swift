@@ -177,25 +177,33 @@ struct KransView: View {
                 if let target {
                     VStack(spacing: 5) {
                         Text(window == nil ? mode.hubLabel(isActive: target.id == active) : target.project.name)
-                            .font(.system(size: 11, weight: .semibold)).tracking(window == nil ? 1.45 : 0)
+                            .font(.system(size: 12, weight: .semibold, design: DialText.design))
+                            .tracking(window == nil ? 1.2 : 0)
                             .foregroundStyle(ink.accent.color)
                             .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
-                        Text(window?.value.name ?? target.project.name)
-                            .font(.system(size: 23, weight: .semibold)).multilineTextAlignment(.center)
-                            .lineLimit(3).minimumScaleFactor(0.52).truncationMode(.middle)
+                        let name = window?.value.name ?? target.project.name
+                        let title = DialText.fit(name, widths: [d * 0.335, d * 0.335], size: 25, least: 13)
+                        if title.whole {
+                            DialLabelText(label: title).accessibilityElement().accessibilityLabel(name)
+                        } else {
+                            Text(name).font(.system(size: 20, weight: .semibold, design: DialText.design))
+                                .multilineTextAlignment(.center)
+                                .lineLimit(3).minimumScaleFactor(0.5).truncationMode(.middle)
+                        }
                         Text(window?.value.detail
                             ?? mode.hubDetail(isActive: target.id == active, countLabel: target.countLabel))
-                            .font(.system(size: 13)).foregroundStyle(ink.quiet.color)
+                            .font(.system(size: 14, weight: .medium, design: DialText.design)).foregroundStyle(ink.quiet.color)
                             .lineLimit(1).minimumScaleFactor(0.8)
                         if let recallHint {
-                            Text(recallHint).font(.system(size: 11, weight: .medium)).foregroundStyle(ink.quiet.color)
+                            Text(recallHint).font(.system(size: 12, weight: .medium, design: DialText.design))
+                                .foregroundStyle(ink.quiet.color)
                                 .lineLimit(1).minimumScaleFactor(0.8)
                                 .accessibilityLabel("Tryck R för att granska projektet")
                         }
                         if state.hasOverflow {
                             Button(action: changePage) {
                                 Label("Sida \(state.page + 1) av 2", systemImage: "arrow.right.circle")
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(.system(size: 12, weight: .medium, design: DialText.design))
                                     .padding(.horizontal, 8).padding(.vertical, 4)
                                     .background(ink.panel.color, in: Capsule())
                             }.buttonStyle(.plain).accessibilityLabel("Visa nästa grupp")
@@ -214,6 +222,44 @@ struct KransView: View {
         .accessibilityAction(.escape, cancel)
     }
 
+    private static let iconHeight: CGFloat = 30
+    private static let iconGap: CGFloat = 4
+    /// Where a sector's icon and name are centred, as a share of the diameter.
+    private static let labelRadius: CGFloat = 0.353
+
+    /// The name in a sector, measured where it is drawn, and how far sideways the sector's content moves to give a
+    /// long name more room.
+    static func label(_ name: String, short: String, sector: Int, sectors: Int,
+                      diameter: CGFloat) -> (label: DialLabel, shift: CGFloat) {
+        // Smaller rings have smaller names.
+        let compact = sectors > 6, scale = min(1, diameter / 400), full: CGFloat = compact ? 14 : 16
+        let size = max(12, (full * scale).rounded()), least = max(10, size - 4)
+        let iconHeight = iconHeight * scale
+        let ring = RingGeometry(count: sectors, diameter: diameter)
+        let angle = 2 * CGFloat.pi * CGFloat(sector) / CGFloat(sectors) - .pi / 2
+        let centre = CGPoint(x: labelRadius * diameter * cos(angle), y: labelRadius * diameter * sin(angle))
+        func fit(_ shift: CGFloat) -> DialLabel {
+            let widths = [1, 2].map { lines -> CGFloat in
+                // The icon above pushes the name down.
+                ring.room(in: sector, around: CGPoint(x: centre.x + shift, y: centre.y + (iconHeight + iconGap) / 2),
+                          height: CGFloat(lines) * DialText.lineHeight(size))
+            }
+            return DialText.fit(name, short: short, widths: widths, size: size, least: least)
+        }
+        var best = (label: fit(0), shift: CGFloat(0))
+        // Larger is better, but a hyphen costs as much as in `DialText`. Then fewer lines. The smallest move wins.
+        func rank(_ label: DialLabel) -> (Int, CGFloat, Int) {
+            (label.whole ? 1 : 0, label.size - (label.hyphenated ? DialText.near : 0), -label.lines.count)
+        }
+        for step in 1...4 where rank(best.label) < (1, size, -1) {
+            for shift in [CGFloat(step), -CGFloat(step)].map({ $0 * diameter * 0.012 }) {
+                let label = fit(shift)
+                if rank(label) > rank(best.label) { best = (label, shift) }
+            }
+        }
+        return best
+    }
+
     private func sector(_ index: Int, label: String, angle: Double, spread: Double, diameter d: CGFloat,
                         ink: DialPalette) -> some View {
         let item = items[index]
@@ -230,24 +276,16 @@ struct KransView: View {
                 slice.fill(LinearGradient(colors: fill.map(\.color),
                                           startPoint: .topLeading, endPoint: .bottomTrailing))
                 slice.stroke(hot ? ink.paper.color : ink.stroke.color, lineWidth: hot ? 2.8 : 0.75)
-                VStack(spacing: 6) {
-                    Image(systemName: item.project.symbol).font(.system(size: compact ? 20 : 23))
-                        .frame(height: 26)
-                        .overlay {
-                            if active {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .symbolRenderingMode(.palette)
-                                    .foregroundStyle(ink.activeCheck.color, ink.onActive.color)
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .offset(x: x > 0.55 ? -23 : 23, y: -7)
-                            }
-                        }
-                    Text(label).font(.system(size: compact ? 13 : 15, weight: .semibold))
-                        .lineLimit(1).minimumScaleFactor(0.82).truncationMode(.middle)
+                let name = Self.label(item.project.name, short: label, sector: index - state.indices.lowerBound,
+                                      sectors: state.indices.count, diameter: d)
+                VStack(spacing: Self.iconGap) {
+                    Image(systemName: item.project.symbol)
+                        .font(.system(size: (compact ? 22 : 26) * min(1, d / 400), weight: .medium))
+                        .frame(height: Self.iconHeight * min(1, d / 400))
+                    DialLabelText(label: name.label)
                 }
                 .foregroundStyle(foreground.color)
-                .frame(width: d * (compact ? 0.184 : 0.226))
-                .position(x: d * (0.5 + 0.35*x), y: d * (0.5 + 0.35*y))
+                .position(x: d * (0.5 + Self.labelRadius * x) + name.shift, y: d * (0.5 + Self.labelRadius * y))
             }.contentShape(slice)
         }
         .accessibilityLabel(mode.sectorLabel(name: item.project.name, isActive: active))

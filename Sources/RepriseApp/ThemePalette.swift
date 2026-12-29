@@ -26,7 +26,6 @@ struct DialPalette: Equatable {
     let candidateFill: [ThemeColor]
     let onActive: ThemeColor
     let onCandidate: ThemeColor
-    let activeCheck: ThemeColor
     let zones: [ThemeColor]
     let zoneInks: [ThemeColor]
     private let flat: Bool
@@ -92,7 +91,6 @@ struct DialPalette: Equatable {
         accent = min(candidate.contrast(with: base), candidate.contrast(with: panel)) >= minimum ? candidate : paper
         onActive = ink(activeFill)
         onCandidate = ink(candidateFill)
-        activeCheck = ink([onActive])
         self.zones = zones
         zoneInks = zones.map { ink([$0]) }
         flat = highContrast

@@ -112,7 +112,7 @@ final class DialController {
         let visible = screen.visibleFrame
         lastMouse = pointer()
         let point = held ? lastMouse : CGPoint(x: visible.midX, y: visible.midY)
-        guard let place = RingGeometry.placement(near: point, in: visible, diameter: 392,
+        guard let place = RingGeometry.placement(near: point, in: visible, diameter: RingGeometry.preferred,
                                                  windows: choices.map(\.windows.count)) else {
             NSSound.beep()
             return
@@ -166,8 +166,8 @@ final class DialController {
                            onRecall: ((UUID) -> Void)?, onWindow: ((UUID, DialWindow) -> Void)? = nil,
                            onSelect: @escaping (UUID) -> Void) {
         cancel()
-        frame = CGRect(x: 0, y: 0, width: 392, height: 392)
-        begin(choices, active: active, held: held, mode: mode, diameter: 392, opening: .zero,
+        frame = CGRect(x: 0, y: 0, width: RingGeometry.preferred, height: RingGeometry.preferred)
+        begin(choices, active: active, held: held, mode: mode, diameter: RingGeometry.preferred, opening: .zero,
               onRecall: onRecall, onWindow: onWindow, onSelect: onSelect)
     }
 

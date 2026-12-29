@@ -242,10 +242,10 @@ private struct ThemePreview: View {
         if let sample = highContrast ? Self.strong : Self.normal {
             DialView(ring: KransView(items: sample.items, active: sample.active, state: sample.state, theme: theme,
                                      select: { _ in }, changePage: {}, cancel: {}),
-                     frame: CGRect(x: 108, y: 0, width: 392, height: 392)) { _, _ in }
-                .frame(width: 500, height: 392)
+                     frame: CGRect(x: 146, y: 0, width: 392, height: 392)) { _, _ in }
+                .frame(width: 540, height: 392)
                 .scaleEffect(0.6)
-                .frame(width: 300, height: 236)
+                .frame(width: 324, height: 236)
             .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Förhandsvisning av temat \(theme.name)")

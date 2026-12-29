@@ -26,6 +26,30 @@ public struct RingGeometry: Sendable {
 
     public static func outerRadius(_ diameter: CGFloat) -> CGFloat { 0.49 * diameter }
 
+    /// The widest that a text around `middle` can be inside a sector. `middle` and `height` are local to the ring's
+    /// centre with y down.
+    public func room(in sector: Int, around middle: CGPoint, height: CGFloat) -> CGFloat {
+        let spread = 2 * CGFloat.pi / CGFloat(max(1, count)), centre = CGFloat(sector) * spread - .pi / 2
+        func isInside(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            let radius = hypot(x, y)
+            guard radius >= 0.217 * diameter + Self.inset, radius <= 0.486 * diameter - Self.inset else { return false }
+            let angle = abs(remainder(atan2(y, x) - centre, 2 * .pi))
+            // The distance to a straight side.
+            return count == 1 || angle < spread / 2 && (angle + .pi / 2 < spread / 2
+                || radius * sin(spread / 2 - angle) >= Self.inset)
+        }
+        var half: CGFloat = 0
+        while half < diameter / 2, (-2...2).allSatisfy({ step in
+            let y = middle.y + CGFloat(step) * height / 4
+            return isInside(middle.x - half - 1, y) && isInside(middle.x + half + 1, y)
+        }) { half += 1 }
+        return 2 * half
+    }
+
+    /// Between a sector's outline and its text.
+    private static let inset: CGFloat = 4
+    /// The ring's diameter where there is room.
+    public static let preferred: CGFloat = 440
     public static let smallest: CGFloat = 300
     static let margin: CGFloat = 12
     /// Around everything that is drawn, for shadows and outlines.

@@ -148,14 +148,14 @@ struct DialFanAppTests {
                 #expect(dial.press(at: icon))
                 #expect(log.windows.map(\.name) == ["C"] && log.windows.map(\.id) == [ids[1]])
             case "edge":
-                #expect(dial.press(at: CGPoint(x: 196 + 195, y: 196)))
+                #expect(dial.press(at: CGPoint(x: 220 + 219, y: 220)))
                 #expect(log.workspaces == [ids[1]] && log.windows.isEmpty)
             case "outside":
-                #expect(dial.press(at: CGPoint(x: 196 - 240, y: 196)))
+                #expect(dial.press(at: CGPoint(x: 220 - 270, y: 220)))
                 #expect(log.workspaces.isEmpty && log.windows.isEmpty && dial.stateForTesting == nil)
             default:
                 // The ring's own buttons take it.
-                #expect(!dial.press(at: CGPoint(x: 330, y: 196)) && dial.stateForTesting != nil)
+                #expect(!dial.press(at: CGPoint(x: 370, y: 220)) && dial.stateForTesting != nil)
             }
         }
     }

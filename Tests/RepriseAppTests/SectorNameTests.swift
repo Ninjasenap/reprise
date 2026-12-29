@@ -1,4 +1,3 @@
-import CoreText
 import Foundation
 import RepriseCore
 import Testing
@@ -7,22 +6,66 @@ import Testing
 struct SectorNameTests {
     private let names = ["Planering för region A kvartalsrapport", "Planering för region B kvartalsrapport"]
 
-    @Test func longMiddleDifferencesFitTheSmallestSectorWithoutChangingTheProject() throws {
+    @MainActor private func sectors(_ names: [String], page: Range<Int>? = nil, diameter: CGFloat) -> [DialLabel] {
+        let short = SectorName.labels(names), page = page ?? names.indices
+        return page.map {
+            KransView.label(names[$0], short: short[$0], sector: $0 - page.lowerBound, sectors: page.count,
+                            diameter: diameter).label
+        }
+    }
+
+    @MainActor @Test func ordinaryNamesAreWhole() {
+        let ordinary = ["Kommunikation", "Kod", "Politik", "Systemförvaltning", "Ekonomi och budget", "Utveckling"]
+        for diameter in [392, 440] as [CGFloat] {
+            for label in sectors(ordinary, diameter: diameter) { #expect(label.whole, "\(label.lines)") }
+            for label in sectors(ordinary + ["Foto", "Hem"], diameter: diameter) { #expect(label.whole, "\(label.lines)") }
+        }
+        #expect(sectors(ordinary, diameter: 440)[0] == DialLabel(lines: ["Kommunikation"], size: 16, whole: true))
+        // Also wherever the name is.
+        for sector in 0..<6 {
+            let label = KransView.label("Kommunikation", short: "", sector: sector, sectors: 6, diameter: 440).label
+            #expect(label.lines == ["Kommunikation"] && label.size >= 14, "\(sector) \(label)")
+        }
+    }
+
+    @MainActor @Test func appNamesAreWhole() {
+        let room = DialFan(count: 3, diameter: 440, sector: 0, sectors: 6).name ?? .zero
+        func lines(_ name: String) -> [String] {
+            let label = DialFanView.fit(name, short: name, in: room)
+            #expect(label.whole && label.size >= 14 && 2 * DialText.lineHeight(label.size) <= room.height)
+            return label.lines
+        }
+        #expect(lines("Systeminställningar") == ["System-", "inställningar"])
+        #expect(lines("Microsoft Outlook") == ["Microsoft", "Outlook"])
+        #expect(lines("Visual Studio Code") == ["Visual", "Studio Code"])
+        #expect(lines("Safari 2") == ["Safari 2"])
+    }
+
+    @MainActor @Test func aHyphenDividesAtACompoundWhereOneIsKnown() {
+        #expect(DialText.divisions("Kundkommunikation") == [4])
+        #expect(DialText.divisions("Lösenordshanterare") == [9])
+        #expect(DialText.divisions("Kod").isEmpty)
+        #expect(DialText.breaks("A-B C", hyphens: false).map { [$0.0, $0.1] } == [["A-", "B C"], ["A-B", "C"]])
+        for (first, second) in DialText.breaks("Min Kundkommunikation", hyphens: true) {
+            #expect((first.hasSuffix("-") ? String(first.dropLast()) + second : first + " " + second)
+                == "Min Kundkommunikation")
+        }
+    }
+
+    @MainActor @Test func extremeNamesStayDistinctAndInsideTheSmallestSector() throws {
         let book = try ProjectBook(names: names)
-        let labels = SectorName.labels(book.projects.map(\.name))
-        #expect(labels == ["…A…", "…B…"])
-        for (size, fraction) in [(13.0, 0.184), (15.0, 0.226)] {
-            let points = size * 0.82
-            let base = try #require(CTFontCreateUIFontForLanguage(.system, points, nil))
-            let traits = [kCTFontTraitsAttribute: [kCTFontWeightTrait: 0.3]] as CFDictionary
-            let descriptor = CTFontDescriptorCreateCopyWithAttributes(CTFontCopyFontDescriptor(base), traits)
-            let font = CTFontCreateWithFontDescriptor(descriptor, points, nil)
-            func width(_ text: String) -> Double {
-                let value = NSAttributedString(string: text, attributes: [.init(kCTFontAttributeName as String): font])
-                return CTLineGetTypographicBounds(CTLineCreateWithAttributedString(value), nil, nil, nil)
+        #expect(SectorName.labels(names) == ["…A…", "…B…"])
+        let extreme = names + ["Planeringsförutsättningarna för enhet Norr", "Planeringsförutsättningarna för enhet Söder"]
+            .map { String($0.prefix(40)) } + [String(repeating: "W", count: 40), "Kod"]
+        for diameter in [300, 440] as [CGFloat] {
+            let labels = sectors(extreme, diameter: diameter)
+            #expect(Set(labels.map(\.lines)).count == extreme.count)
+            for (name, label) in zip(extreme, labels) {
+                let widest = label.lines.map { DialText.width($0, DialText.font(label.size)) }.max() ?? 0
+                #expect(widest <= diameter * 0.4, "\(diameter) \(label.lines)")
+                #expect(label.whole == (label.lines.joined(separator: " ") == name || label.lines.joined() == name
+                    || label.lines.first?.hasSuffix("-") == true))
             }
-            #expect(names.allSatisfy { width($0) > 392 * fraction })
-            #expect(labels.allSatisfy { width($0) <= 300 * fraction })
         }
         for mode in [DialMode.switchProject, .moveWindow, .recallProject] {
             #expect(mode.sectorLabel(name: book.projects[1].name, isActive: false).contains(names[1]))
