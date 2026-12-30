@@ -49,8 +49,12 @@ struct ControlTools {
             "type": "string", "maxLength": ControlRequest.maximumReason,
             "description": "Why, in one short sentence in the user's language. Shown to the user.",
         ]
+        /// Clients decide from the hints whether to ask the user first. `destructive` is for a tool that can remove
+        /// or replace something, and `idempotent` for one where a second identical call changes nothing more.
+        /// Nothing reaches beyond this Mac, so no tool is open-world.
         func descriptor(_ tool: ControlRequest.Tool, _ description: String, _ properties: [String: [String: Any]],
-                        required: [String] = [], readOnly: Bool = false) -> [String: Any] {
+                        required: [String] = [], readOnly: Bool = false, destructive: Bool = false,
+                        idempotent: Bool = false) -> [String: Any] {
             var properties = properties, required = required
             if !readOnly {
                 properties["requested_by"] = requester
@@ -61,7 +65,8 @@ struct ControlTools {
                 "name": tool.rawValue, "description": description,
                 "inputSchema": ["type": "object", "properties": properties, "required": required,
                                 "additionalProperties": false] as [String: Any],
-                "annotations": ["readOnlyHint": readOnly, "destructiveHint": false, "openWorldHint": false],
+                "annotations": ["readOnlyHint": readOnly, "destructiveHint": destructive,
+                                "idempotentHint": readOnly || idempotent, "openWorldHint": false],
             ]
         }
         let percentages = "Percentages from left to right that sum to 100, such as 50/50 or 26/37/37. "
@@ -84,7 +89,7 @@ struct ControlTools {
                        "Switch to an existing workspace. Its windows return to their zones and its closed apps are "
                            + "opened. Other windows are hidden, never closed.",
                        ["workspace": ["type": "string", "description": "The workspace's name or id."]],
-                       required: ["workspace"]),
+                       required: ["workspace"], idempotent: true),
             descriptor(.arrange,
                        "Create a workspace, or change one: link apps, place each in a zone, set the zone layout and "
                            + "unlink apps. Also use this to place windows in the active workspace. Apps in the same "
@@ -124,10 +129,11 @@ struct ControlTools {
                            ],
                            "remove_apps": ["type": "array", "items": ["type": "string"],
                                            "maxItems": ControlRequest.maximumApps,
-                                           "description": "Apps to unlink from the workspace. They stay open."],
+                                           "description": "Apps to unlink from the workspace. They stay open, but "
+                                               + "their windows are minimized if the workspace is shown."],
                            "show": ["type": "boolean",
                                     "description": "Switch to the workspace afterwards. Default true."],
-                       ]),
+                       ], destructive: true),
             descriptor(.configure,
                        "Change other settings: rename or remove a workspace, zones for one screen, saved layouts, "
                            + "drag key, contrast, linked web pages and general switches. Removing a workspace always "
@@ -149,10 +155,10 @@ struct ControlTools {
                                                    "description": "Open closed linked apps on a switch."],
                                ] as [String: Any],
                            ],
-                       ]),
+                       ], destructive: true),
             descriptor(.undo,
                        "Undo the latest change that an assistant made through Reprise. Apps that were opened stay open.",
-                       [:]),
+                       [:], destructive: true),
         ]
     }
 

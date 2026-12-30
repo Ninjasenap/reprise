@@ -74,6 +74,37 @@ struct ControlToolsTests {
         }
     }
 
+    /// Clients decide from these hints whether to ask the user first, so each one has to be true of its tool.
+    @Test func annotationsSayWhatEachToolCanDo() throws {
+        struct Hints: Equatable { let readOnly, destructive, idempotent, openWorld: Bool? }
+        func hints(_ readOnly: Bool, destructive: Bool, idempotent: Bool) -> Hints {
+            Hints(readOnly: readOnly, destructive: destructive, idempotent: idempotent, openWorld: false)
+        }
+        let expected: [ControlRequest.Tool: Hints] = [
+            .status: hints(true, destructive: false, idempotent: true),
+            .windows: hints(true, destructive: false, idempotent: true),
+            .findApps: hints(true, destructive: false, idempotent: true),
+            // Hides windows and opens apps, and removes nothing. A second switch to the same workspace does nothing.
+            .switchWorkspace: hints(false, destructive: false, idempotent: true),
+            // Unlinks apps and replaces layouts.
+            .arrange: hints(false, destructive: true, idempotent: false),
+            // Removes workspaces and erases saved values.
+            .configure: hints(false, destructive: true, idempotent: false),
+            // Takes back a change, which can remove a workspace that was created.
+            .undo: hints(false, destructive: true, idempotent: false),
+        ]
+        #expect(Set(expected.keys) == Set(ControlRequest.Tool.allCases))
+        for tool in ControlTools.list {
+            let kind = try #require((tool["name"] as? String).flatMap(ControlRequest.Tool.init))
+            let stated = try #require(tool["annotations"] as? [String: Any])
+            #expect(Hints(readOnly: stated["readOnlyHint"] as? Bool, destructive: stated["destructiveHint"] as? Bool,
+                          idempotent: stated["idempotentHint"] as? Bool, openWorld: stated["openWorldHint"] as? Bool)
+                        == expected[kind], "\(kind.rawValue)")
+            // The app asks for requested_by on exactly the tools that are not read-only.
+            #expect(stated["readOnlyHint"] as? Bool == kind.isReadOnly, "\(kind.rawValue)")
+        }
+    }
+
     @Test func explainsWhatWentWrong() throws {
         let peer = Peer(), tools = peer.tools()
         func call() throws -> (String, Bool) {
