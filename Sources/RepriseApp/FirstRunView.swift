@@ -75,6 +75,9 @@ struct FirstRunStepView: View {
 
     /// The one thing a step can do besides reading. Command + Return presses it.
     private static let actionHelp = "Kommando + Retur gör samma sak."
+    /// Where the guide is found again. Names the tab of the settings that holds the button.
+    static let reopen = "Du kan stänga guiden när du vill. Du öppnar den igen med Visa guiden under Inställningar, "
+        + "fliken Allmänt."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -148,8 +151,7 @@ struct FirstRunStepView: View {
                 }
             }
         }
-        note("Du kan stänga guiden när du vill. Du öppnar den igen med Visa guiden under Inställningar, fliken "
-            + "Kortkommandon.")
+        note(Self.reopen)
     }
 
     // MARK: Access
