@@ -56,7 +56,9 @@ extension AppDelegate {
             guard !windows.isEmpty else {
                 guard target != desktop.active.id else {
                     ask(process, named: app.name, focus: false)
-                    return DialReply(text: "Ber \(app.name) om ett fönster.", pending: true)
+                    // Finder is never asked. The notice that follows says what to do.
+                    let asks = LinkPolicy.opens(app.bundleID)
+                    return DialReply(text: asks ? "Ber \(app.name) om ett fönster." : "\(app.name) har inget fönster öppet.", pending: true)
                 }
                 return try linkWithoutWindow(app.bundleID, named: app.name, process: process, to: target)
             }

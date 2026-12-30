@@ -53,17 +53,40 @@ After the switch, each linked window with a zone in the destination moves there,
 
 A saved link names an app, not a window. Any number of windows can therefore be saved. The result is the union of their workspaces, and the latest placement in a workspace decides the app's zone there.
 
-- The app is in `/Applications`, `/System/Applications` or `~/Applications`, or a subfolder of one of them.
-- It is signed by Apple, for the Mac App Store or with a Developer ID, and both the bundle and the running process satisfy its designated requirement. Ad hoc and locally signed apps are refused, since their identity changes with every build.
+- The app is in an application folder: `/Applications`, `/System/Applications` or `~/Applications`, or a subfolder of one of them. Three read-only places of the system count as well: Finder at `/System/Library/CoreServices/Finder.app`, an app directly in `/System/Library/CoreServices/Applications`, such as Keychain Access, and the folder `/System/Volumes/Preboot/Cryptexes/App/System/Applications`, where macOS keeps Safari. About a hundred helpers lie beside Finder, and none of them counts. Finder's place is accepted only for the identifier `com.apple.finder` with Apple's own signature. An app inside another app's bundle never counts.
+- The path is compared as it is written, and nothing outside these places is read. If a part of the path is a link, it counts only when it leads into the folder where macOS keeps Safari, as `/Applications/Safari.app` does. Reprise then checks and opens the real place, and reads it without following any link. A link to any other place is refused, so a link to a place that the user can change is never followed.
+- Its signature can be confirmed, as a strict or a local identity. See below.
 - It is an ordinary app, not a background app.
 
 Other windows can still be linked until Reprise quits, and the notice says so. The same policy (`LinkPolicy`) decides which apps Reprise opens.
 
+Finder is the exception to opening. It runs in every session, and a request to open it makes a new window. Reprise therefore never opens Finder and never asks it for a window. A saved link for Finder only links its windows again.
+
+### Strict and local identity
+
+**Strict.** The app is signed by Apple, for the Mac App Store or with a Developer ID. Reprise saves the team and the designated requirement. The bundle and the running process must both satisfy that requirement, so a signed update passes and nothing else does. An identifier that begins with `com.apple.` is accepted with a strict identity only.
+
+**Local.** The app has any other valid signature, ad hoc or made with a certificate of the user's own. Web apps that Edge installs under `~/Applications` are signed this way, and so are apps that the user builds. Reprise saves only the bundle identifier, as the requirement `identifier "<bundle identifier>"` without a team. All of these must hold:
+
+- The signature is valid for the whole bundle on disk, for every architecture, without network access.
+- The signing identifier and `CFBundleIdentifier` in the signed property list both equal the bundle identifier.
+- The running process is valid, carries the same identifier and runs from the bundle that was checked. When a window is linked again after a restart and when Reprise has opened the app, the process must run from an application folder, and macOS must report it at the checked bundle.
+
+An unsigned app, and one whose signature names another identifier, can only be linked until Reprise quits.
+
+With an ad hoc signature, the designated requirement is the hash of one build, so a strict identity would be lost at every update. The weakest point of a local identity follows from that: **any validly signed build with the same bundle identifier in an application folder counts as the same app.** Its window is linked again after a restart, and Reprise opens it at a switch. Only the location rule remains as protection. The bundle must lie in an application folder with no link in its path, and neither the bundle folder nor its executable may be writable by everyone. Somebody who can replace an app in those folders can also replace the apps that the user starts by hand.
+
+An identity is never weakened:
+
+- An app that passes the strict check always gets a strict identity.
+- A saved strict identity is never satisfied by an ad hoc or locally signed build, and is never replaced by a local one. Linking a window of such a build leaves the saved link as it was, and the notice says that the signature could not be confirmed. To accept the build, remove every entry of the app under **Sparade fönsterkopplingar** with **Glöm…** and **Tillåt igen**, and link it again.
+- When a properly signed build replaces a locally signed one, the saved local identity still passes, because the identifier is the same. The next time the user links one of its windows, the strict identity is saved in its place. Linking the app in Krans without a window, or through an assistant, keeps the identity that is saved.
+
 Edge is saved like any other app, and names no profile. See [Microsoft Edge](edge-profiles.md).
 
-Builds without support for Edge refuse a list that contains it. They leave the file unchanged, but link nothing from it. To go back to such a build, restore the list from a backup.
+Builds without support for Edge refuse a list that contains it. They leave the file unchanged, but link nothing from it. To go back to such a build, restore the list from a backup. The same holds for builds from before local identities, once the list holds one.
 
-The file holds the bundle identifier, the signature identity, workspace IDs, the workspaces where the app was unlinked, and the zones with display ID and layout. Titles, documents, paths and window frames are not stored. A restored window may show a different document. Pins are never saved.
+The file holds the bundle identifier, the signature identity, workspace IDs, the workspaces where the app was unlinked, and the zones with display ID and layout. The identity is a team and a requirement. For Apple's apps and for a local identity the team is empty. Titles, documents, paths and window frames are not stored. A restored window may show a different document. Pins are never saved.
 
 An app can also be linked without a window, by dragging it in Krans to a workspace that is not active. Only the saved link is made then. A window comes when the user switches there, as for any app without one.
 
@@ -147,7 +170,7 @@ Quitting again brings the rest back as usual. **Visa alla dolda projektfönster*
 
 ## Storage
 
-`Durable/links.sqlite` uses format version 2. Version 1 had one owner per app and optional shares. It is read as it is, with the owner and shares as equal workspaces. The first save converts it in one transaction and leaves the original beside it as `links-v1.sqlite`. Older builds refuse version 2. To go back, quit Reprise and restore that copy.
+`Durable/links.sqlite` uses format version 2. A local identity uses the same columns and the same version. Version 1 had one owner per app and optional shares. It is read as it is, with the owner and shares as equal workspaces. The first save converts it in one transaction and leaves the original beside it as `links-v1.sqlite`. Older builds refuse version 2. To go back, quit Reprise and restore that copy.
 
 ## Limits
 
@@ -160,7 +183,7 @@ Quitting again brings the rest back as usual. **Visa alla dolda projektfönster*
 - An app that does not answer costs one read of at most 0.4 seconds when Reprise looks for unlinked windows, and its unlinked windows are left in view for that switch. That search starts no new read after one second in total, so many such apps can leave some windows in view. The notice after the switch says so. Linked windows of an app that does not answer are still read one by one. The time with many real windows has not been measured. **Senaste byte** under **Fönsterlägen** shows it for each switch.
 - Two kinds of hidden AppKit surface are not counted as windows. One is the backing surface of a menu bar, matched against the actual screen geometry. The other is the 500 × 500 surface that AppKit keeps at the lower left corner of the primary display after text input starts. It is accepted once per process, only with that exact geometry and only when macOS lists its window number on no Space. A minimized window with exactly that frame on another Space could be mistaken for it. This case has not been tested.
 - Some apps keep other hidden surfaces. They are saved, but not linked automatically after a restart. Bringing the window forward still works.
-- Finder is not in an application folder and is not saved.
+- Web apps and other locally signed apps are known by their bundle identifier alone, see [strict and local identity](#strict-and-local-identity).
 - A drag or window action during a restore check stops that attempt. A new one follows by itself.
 
 ## Manual check

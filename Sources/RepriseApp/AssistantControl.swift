@@ -380,11 +380,7 @@ extension AppDelegate {
 
     private func assistantCatalogue(_ query: String) async -> String {
         let entries = await assistantEntries().available
-        func fold(_ text: String) -> String {
-            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        }
-        let hits = query.isEmpty ? entries
-            : entries.filter { fold($0.name).contains(fold(query)) || fold($0.bundleID).contains(fold(query)) }
+        let hits = query.isEmpty ? entries : entries.filter { AssistantApps.mentions(query, $0) }
         guard !hits.isEmpty else {
             return "Ingen app matchar \(query). En menyradsapp går att koppla först när den visar ett fönster."
         }
@@ -399,7 +395,9 @@ extension AppDelegate {
         let installed = await Task.detached(priority: .userInitiated) { AssistantApps.installed() }.value
         let saved = Set(((try? desktop.assistantLinks()) ?? []).map(\.key))
         let available = AssistantApps.available(installed, running: AssistantApps.running(), saved: saved)
-        return (available, installed.filter { !available.contains($0) })
+        // By identifier, since an app can have another name among the available ones than among the installed.
+        let listed = Set(available.map { $0.bundleID.lowercased() })
+        return (available, installed.filter { !listed.contains($0.bundleID.lowercased()) })
     }
 }
 
@@ -621,7 +619,8 @@ extension AppDelegate {
                                                                 zone: target.zone) {
                     windows.append((window, name))
                 } else if let app = target.app {
-                    notes.append("Ber \(name) om ett fönster.")
+                    // Finder is never asked. A window that the user opens meanwhile is still linked.
+                    notes.append(LinkPolicy.opens(id) ? "Ber \(name) om ett fönster." : "\(name) har inget fönster öppet.")
                     askForAssistant(app, name: name, process: process, in: project, added: added.contains(id))
                 }
             } catch { notes.append("\(name) visar inget fönster här än.") }
@@ -763,6 +762,10 @@ extension AppDelegate {
             guard let id = member.bundleID,
                   !linked.contains(where: { $0.entry.bundleID.lowercased() == id.lowercased() }) else { continue }
             linked.append(.init(entry: AssistantApps.entry(of: id), app: nil, zone: member.zone))
+        }
+        // Two linked apps that show the same name are called by their file names, as in the catalogue.
+        linked = zip(linked, AssistantApps.distinct(linked.map(\.entry))).map {
+            .init(entry: $1, app: $0.app, zone: $0.zone)
         }
         return try names.map { name in
             guard case .found(let entry) = AssistantApps.match(name, in: linked.map(\.entry)),

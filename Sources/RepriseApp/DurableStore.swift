@@ -4,8 +4,10 @@ import RepriseCore
 import SQLite3
 
 /// A small private database, separate from the project catalogue and its revision.
-/// `team` is empty for Apple's own apps. Version 1 had one owner per app and optional shares. It is read as
-/// it is and rewritten by the first save, which leaves a copy beside it. Older builds refuse version 2.
+/// `team` is empty for Apple's own apps and for a local identity, whose requirement names only the identifier.
+/// Builds from before local identities refuse a list that holds one. Version 1 had one owner per app and optional
+/// shares. It is read as it is and rewritten by the first save, which leaves a copy beside it. Older builds refuse
+/// version 2.
 /// Order is not significant. Loaded links are sorted by bundle identifier.
 struct DurableStore: Sendable {
     static let folder = "Durable"

@@ -30,6 +30,58 @@ struct AssistantTests {
         #expect(AssistantApps.match("missing", in: all) == .none && AssistantApps.match(".app", in: all) == .none)
     }
 
+    /// Two web apps from one site can show the same name, with a file each.
+    @Test func appsThatShowTheSameNameAreCalledByTheirFiles() {
+        func web(_ file: String, _ id: String, folder: String = "/Applications/Web") -> AssistantApps.Entry {
+            .init(name: "Synthetic Post", bundleID: id, url: URL(fileURLWithPath: "\(folder)/\(file).app"))
+        }
+        let notes = entry("Notes", "test.notes")
+        let all = AssistantApps.distinct([web("Synthetic Post", "test.web.one"), notes, web("Synthetic Post 1", "test.web.two")])
+        #expect(all.map(\.name) == ["Synthetic Post", "Notes", "Synthetic Post 1"])
+        #expect(all.map(\.shared) == [nil, nil, "Synthetic Post"] && all.map(\.bundleID) == ["test.web.one", "test.notes", "test.web.two"])
+        // Each name that is shown finds its own app, and so does the identifier.
+        #expect(AssistantApps.match("Synthetic Post", in: all) == .found(all[0]))
+        #expect(AssistantApps.match("synthetic post 1.app", in: all) == .found(all[2]))
+        #expect(AssistantApps.match("test.web.two", in: all) == .found(all[2]))
+        #expect(AssistantApps.match("post", in: all) == .several(["Synthetic Post", "Synthetic Post 1"]))
+        #expect(AssistantApps.distinct(all) == all)
+
+        // Neither file has the name that is shown. That name still finds both, and the question tells them apart.
+        let pair = AssistantApps.distinct([web("Post Work", "test.web.one"), web("Post Home", "test.web.two")])
+        #expect(pair.map(\.name) == ["Post Work", "Post Home"] && pair.map(\.shared) == ["Synthetic Post", "Synthetic Post"])
+        #expect(AssistantApps.match("Synthetic Post", in: pair) == .several(["Post Work", "Post Home"]))
+        #expect(AssistantApps.match("Post Home", in: pair) == .found(pair[1]))
+        #expect(AssistantApps.match("synthetic", in: pair) == .several(["Post Work", "Post Home"]))
+        #expect(AssistantApps.mentions("synthetic", pair[0]) && AssistantApps.mentions("WORK", pair[0]))
+        #expect(AssistantApps.mentions("web.one", pair[0]) && !AssistantApps.mentions("home", pair[0]))
+    }
+
+    /// The same file name in two folders. Only the identifier tells such apps apart.
+    @Test func appsWithTheSameNameAndFileAreToldApartByIdentifier() {
+        let first = AssistantApps.Entry(name: "Twin", bundleID: "test.twin.one", url: URL(fileURLWithPath: "/Applications/Twin.app"))
+        let second = AssistantApps.Entry(name: "Twin", bundleID: "test.twin.two",
+                                         url: URL(fileURLWithPath: "/Users/test/Applications/Twin.app"))
+        let all = AssistantApps.distinct([first, second, entry("Notes", "test.notes"), entry("Twin Peaks", "test.peaks")])
+        #expect(Array(all.prefix(2)) == [first, second])
+        #expect(AssistantApps.match("Twin", in: all) == .several(["Twin (test.twin.one)", "Twin (test.twin.two)"]))
+        #expect(AssistantApps.match("twi", in: all)
+            == .several(["Twin (test.twin.one)", "Twin (test.twin.two)", "Twin Peaks"]))
+        #expect(AssistantApps.match("test.twin.two", in: all) == .found(second))
+        #expect(AssistantApps.labels([first, entry("Notes", "test.notes")]) == ["Twin", "Notes"])
+        // Three that share a name, of which two also share a file, keep the name.
+        let third = AssistantApps.Entry(name: "Twin", bundleID: "test.twin.three", url: URL(fileURLWithPath: "/Applications/Other.app"))
+        #expect(AssistantApps.distinct([first, second, third]) == [first, second, third])
+    }
+
+    /// The names that are available can differ from the installed ones, when a running app shares a name.
+    @Test func aRunningAppCanShareItsNameWithAnInstalledOne() {
+        let installed = entry("Synthetic Post", "test.web.one")
+        let running = AssistantApps.Entry(name: "Synthetic Post", bundleID: "test.web.two",
+                                          url: URL(fileURLWithPath: "/tmp/Post Copy.app"))
+        let all = AssistantApps.available([installed], running: [running], saved: [])
+        #expect(all.map(\.name) == ["Post Copy", "Synthetic Post"] && all.map(\.bundleID) == ["test.web.two", "test.web.one"])
+    }
+
     /// OpenClaw is marked as a menu bar app but has ordinary windows while it is open.
     @Test func aMenuBarAppCountsWhileItHasAPlaceInTheDock() {
         var bar = entry("Synthetic Bar", "test.bar")

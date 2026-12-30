@@ -190,7 +190,7 @@ struct SaveOnLinkTests {
         }
         for path in ["/Applications/One.app/Contents/Helpers/Two.app", "/Applications/.app", "/Applications/One",
                      "/Users/other/Applications/One.app", "/Users/test/Downloads/One.app", "/tmp/One.app",
-                     "/System/Library/CoreServices/One.app", "/Volumes/Disk/Applications/One.app", "/Applications"] {
+                     "/System/Library/One.app", "/Volumes/Disk/Applications/One.app", "/Applications"] {
             #expect(!allowed(path))
         }
         #expect(LinkPolicy.allows("com.apple.TextEdit") && LinkPolicy.allows("com.microsoft.edgemac"))

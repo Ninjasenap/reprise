@@ -162,7 +162,9 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 **LINK-01 Save at once.** Linking, moving or choosing a zone saves the window's app without a prompt. A saved link names an app and its workspaces, so the number of windows never prevents saving.
 
 - Test an app with two windows, a hidden surface, a subfolder of Applications and an Apple app. Each is saved.
-- Test a failed signature check, an app outside the application folders and an ad hoc signed app. Each says that nothing was saved.
+- Test Safari, and an ad hoc signed app in an application folder, such as a web app from Edge. Each is saved, the second by its bundle identifier alone.
+- Test an unsigned app, an app whose signature names another identifier, and an app outside the application folders. Each says that nothing was saved.
+- Link an ad hoc build of an app that is saved with its signer. The saved link is unchanged, and the notice says that the signature could not be confirmed.
 - Link two windows of one app in Alfa and Beta. Both projects are saved, each with its own zone.
 - A version 1 database loads with its owner and shares as equal projects. The first save converts it and keeps an unchanged copy.
 - Pins are not saved. Document references stay unchanged.
