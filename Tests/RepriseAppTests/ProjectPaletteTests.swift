@@ -23,6 +23,19 @@ struct RankCase: Sendable {
     func ranksMatch(_ example: RankCase) {
         #expect(ProjectPalette.rank(name: example.name, query: example.query) == example.expected)
     }
+
+    /// The text for no match says that a part of the name is enough, and that a longer request needs all of it.
+    /// It used to say that the whole name is needed.
+    @Test func theAdviceForNoMatchIsTrue() {
+        #expect(ProjectPalette.noMatch
+            == "Ingen träff. Skriv en del av arbetsytans namn, eller hela namnet i en längre begäran.")
+        let name = "kvartalsrapport"
+        for part in ["k", "kvartal", "tals", "rapport"] {
+            #expect(ProjectPalette.rank(name: name, query: part) != nil, "\(part)")
+        }
+        #expect(ProjectPalette.rank(name: name, query: "visa kvartal nu") == nil)
+        #expect(ProjectPalette.rank(name: name, query: "visa kvartalsrapport nu") == 3)
+    }
 }
 
 @MainActor

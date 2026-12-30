@@ -217,6 +217,57 @@ struct ProjectPaletteEditorTests {
 }
 
 extension ProjectPaletteEditorTests {
+    private func fields(in view: NSView) -> [NSTextField] {
+        if let field = view as? NSTextField { return [field] }
+        return view.subviews.flatMap { fields(in: $0) }
+    }
+
+    private func replace(with text: String, in editor: NSTextView) {
+        editor.selectAll(nil)
+        type(text, into: editor)
+    }
+
+    /// Return is never pressed here, since it only beeps when nothing matches.
+    @Test func theNoMatchTextIsShownOnlyWhenNothingMatchesAndIsNotCutOff() throws {
+        let palette = ProjectPalette()
+        defer { palette.cancel() }
+        let session = palette.prepareForTesting(items: try makeItems()) { _ in }
+        let editor = try focus(session)
+        let root = try #require(session.panel.contentView)
+        let found = fields(in: root).filter { $0.stringValue == ProjectPalette.noMatch }
+        try #require(found.count == 1)
+        let notice = found[0]
+        #expect(notice.isHidden)
+
+        // A part from the middle of a name is enough.
+        type("phab", into: editor)
+        try expectRows(["Alphabet"], in: session.table)
+        #expect(notice.isHidden)
+
+        // A longer request with only a part of the name finds nothing.
+        replace(with: "visa alph nu", in: editor)
+        #expect(session.field.stringValue == "visa alph nu")
+        #expect(session.table.numberOfRows == 0)
+        #expect(!notice.isHidden && notice.stringValue == ProjectPalette.noMatch)
+        #expect(fields(in: root).contains { $0.stringValue.hasPrefix("Prova ett annat namn") })
+
+        // The whole text has room at the panel's ordinary width.
+        root.layoutSubtreeIfNeeded()
+        #expect(session.panel.frame.width == 620)
+        #expect(notice.frame.width >= notice.intrinsicContentSize.width - 0.5)
+        #expect(notice.intrinsicContentSize.width <= 580)
+
+        // The same request with the whole name finds the workspace.
+        replace(with: "visa alphabet nu", in: editor)
+        try expectRows(["Alphabet"], in: session.table)
+        #expect(notice.isHidden)
+
+        // Something that is in no name finds nothing either.
+        replace(with: "zz", in: editor)
+        #expect(session.table.numberOfRows == 0)
+        #expect(!notice.isHidden && notice.stringValue == ProjectPalette.noMatch)
+    }
+
     @Test func unsupportedRowsLeaveInputEditableAndExplainTheLimit() throws {
         let palette = ProjectPalette()
         defer { palette.cancel() }
