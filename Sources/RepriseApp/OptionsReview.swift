@@ -122,7 +122,7 @@ extension ConfigurationReview {
         • Med current väljer Reprise skärmen lokalt när jag öppnar Reprises inställningar för att granska förslaget. Jag ser vilken skärm det gäller i förhandsvisningen. Reprise kontrollerar skärmen igen innan ändringen sparas.
         • Ange skärmens UUID i display bara om jag redan har delat det. Gissa aldrig. Fråga mig om det är oklart vilken ändring jag vill göra.
         • Layouten läggs också i listan med sparade layouter och ersätter en sparad layout med samma namn, oavsett stora och små bokstäver.
-        • När fältet layout är focus, halves eller thirds tas arbetsytans egna layout bort. Egna layouter för enskilda skärmar finns kvar.
+        • När fältet layout är focus, halves eller thirds tas arbetsytans egen layout bort. Egna layouter för enskilda skärmar finns kvar.
 
         Ta bort en egen layout
 

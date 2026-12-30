@@ -648,6 +648,18 @@ struct FirstRunTests {
         #expect(FirstRun.Step.workspaces.title == "Namnge dina arbetsytor")
     }
 
+    @Test func theGuideNamesTheSettingsTabThatHoldsItsButton() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/RepriseApp")
+        // The button is in the pane of the general settings, and that pane is the tab named Allmänt.
+        let general = try String(contentsOf: sources.appendingPathComponent("SettingsPanelGeneral.swift"), encoding: .utf8)
+        #expect(general.contains(#"Button("Visa guiden…", action: openGuide)"#))
+        let panel = try String(contentsOf: sources.appendingPathComponent("SettingsPanel.swift"), encoding: .utf8)
+        #expect(panel.contains(#"Label("Allmänt", systemImage: "gearshape") }.tag(SettingsTab.general)"#))
+        #expect(FirstRunStepView.reopen.contains("Visa guiden under Inställningar, fliken Allmänt."))
+        #expect(!FirstRunStepView.reopen.contains("Kortkommandon"))
+    }
+
     // MARK: Layout
 
     /// The whole window, drawn without ever being shown.
