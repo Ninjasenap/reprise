@@ -275,6 +275,42 @@ struct DialRowTests {
         #expect(DialGhost.origin(at: CGPoint(x: 400, y: 400), in: screen) == CGPoint(x: 374, y: 371))
     }
 
+    /// The reported fault: the hint was one line cut in its middle, so that a long workspace name lost its middle
+    /// and a refusal lost the word that says which window it is about.
+    @Test func theHintAtThePointerKeepsEveryWord() {
+        #expect(DialGhostView.room == 228)
+        let names = ["Alfa", "Studio", "Kvartalsrapport och budgetuppföljning Q4", "Kund Norra regionen 2026 uppföljning",
+                     "Systemadministration och drift – nätverk", "Å ä ö é 12 34 56 78 90 ab cd ef gh ij kl"]
+        var texts = [DialRefusal.pinned, .project].map { DialGrip.hint(.nothing, refusal: $0, linked: false, workspace: nil).text }
+        texts += [DialGrip.hint(.nothing, refusal: nil, linked: false, workspace: nil).text,
+                  DialGrip.hint(.unlink(0), refusal: nil, linked: false, workspace: nil).text]
+        for name in names {
+            #expect(name.count <= ProjectBook.maximumNameLength)
+            texts += [false, true].map { DialGrip.hint(.link(0), refusal: nil, linked: $0, workspace: name).text }
+        }
+        for text in texts {
+            let label = DialGhostView.label(text)
+            #expect(label.whole && label.lines.joined(separator: " ") == text, "\(label.lines)")
+            #expect(label.lines.count <= 2 && label.size >= DialGhostView.textSize - DialText.near, "\(label.lines)")
+            for line in label.lines {
+                #expect(DialText.width(line, DialText.font(label.size)) <= DialGhostView.room, "\(line)")
+                #expect(!line.contains("…") && !line.hasSuffix("-"), "\(line)")
+            }
+            // Two lines and the space around them stand inside the panel that follows the pointer.
+            #expect(CGFloat(label.lines.count) * DialText.lineHeight(label.size) + 12 <= DialGhostView.size.height)
+        }
+        #expect(DialGhostView.label("Koppla loss") == DialLabel(lines: ["Koppla loss"], size: 13, whole: true))
+        // The word that the old hint lost is whole on one of the lines.
+        #expect(DialGhostView.label(DialRefusal.project.text).lines.contains { $0.contains("Edge-fönster") })
+        #expect(DialGhostView.label(DialRefusal.pinned.text).lines == ["Fäst på alla arbetsytor.", "Lossa fästet först."])
+        #expect(DialGhostView.label("Koppla till Kvartalsrapport och budgetuppföljning Q4").lines
+            == ["Koppla till Kvartalsrapport", "och budgetuppföljning Q4"])
+        // One word that no line holds is divided or shortened, never drawn outside the panel.
+        let word = DialGhostView.label("Koppla till " + String(repeating: "Kvartalsrapport", count: 3).prefix(40))
+        #expect(word.lines.count == 2)
+        for line in word.lines { #expect(DialText.width(line, DialText.font(word.size)) <= DialGhostView.room) }
+    }
+
     // MARK: Links
 
     private final class Pane { var minimized = false }
