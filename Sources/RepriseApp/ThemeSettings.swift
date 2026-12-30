@@ -132,6 +132,9 @@ struct ThemeSettingsView: View {
 
     // MARK: Preview
 
+    /// What the preview shows besides colour. The dial tests check both halves against what is drawn.
+    static let previewCaption = "Aktiv arbetsyta har även en bock. Markerat val har även en kraftig kontur."
+
     private var preview: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -140,8 +143,7 @@ struct ThemeSettingsView: View {
                 Toggle("Hög kontrast", isOn: $showsHighContrast).toggleStyle(.switch).controlSize(.small)
             }
             ThemePreview(theme: shown, highContrast: showsHighContrast)
-            Text("Aktivt projekt har även en bock. Markerat val har även en kraftig kontur.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(Self.previewCaption).font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -205,7 +207,9 @@ private struct ThemeCard: View {
 }
 
 /// The real dial views with synthetic projects, so the preview cannot drift from the app.
-private struct ThemePreview: View {
+struct ThemePreview: View {
+    nonisolated static let names = ["Atlas", "Studio", "Analys", "Skriva"]
+
     let theme: DialTheme
     let highContrast: Bool
 
@@ -215,7 +219,7 @@ private struct ThemePreview: View {
         let state: Krans
 
         init?(highContrast: Bool) {
-            guard var book = try? ProjectBook(names: ["Atlas", "Studio", "Analys", "Skriva"]) else { return nil }
+            guard var book = try? ProjectBook(names: ThemePreview.names) else { return nil }
             for project in book.projects {
                 var options = project.options
                 options.highContrast = highContrast
