@@ -6,6 +6,7 @@
 xcuserdata/
 *.xcuserstate
 /.local/
+/.claude/worktrees/
 /artifacts/
 .env
 .env.*
