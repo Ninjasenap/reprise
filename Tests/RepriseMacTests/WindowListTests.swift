@@ -86,6 +86,17 @@ struct WindowListTests {
         #expect(try !exact([Entry(name: 1), Entry(name: 2, status: .noValue, role: nil)], members: [1]))
     }
 
+    /// Many windows are not a missing answer. Only a list beyond anything a person keeps open is refused.
+    @Test func anAppWithManyWindowsStillAnswers() throws {
+        for count in [0, 1, 64, 65, 200, ManagedWindow.windowLimit] { #expect(ManagedWindow.listable(count)) }
+        #expect(!ManagedWindow.listable(ManagedWindow.windowLimit + 1))
+        #expect(ManagedWindow.windowLimit >= 256)
+        let many = (1...ManagedWindow.windowLimit).map { Entry(name: $0) }
+        #expect(try windows(many).count == many.count)
+        #expect(try exact(many, members: many.map(\.name)))
+        #expect(try !exact(many + [Entry(name: 0)], members: many.map(\.name)))
+    }
+
     @Test func aTimeoutLeavesTheMatchUnknown() {
         let silent = Entry(name: 2, status: .cannotComplete, role: nil)
         #expect(throws: (any Error).self) { try exact([Entry(name: 1), silent], members: [1]) }

@@ -142,7 +142,7 @@ public final class ManagedWindow {
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, patience)
         guard let values = try read(kAXWindowsAttribute, from: application) as? [AnyObject],
-              values.count <= 64 else { throw Failure.unavailable }
+              listable(values.count) else { throw Failure.unavailable }
         return try values.map { raw in
             guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { throw Failure.unavailable }
             let element = raw as! AXUIElement
@@ -152,6 +152,14 @@ public final class ManagedWindow {
             return element
         }
     }
+
+    /// The most entries an app's window list may hold. A longer list is taken as an app that does not answer. The
+    /// list holds the windows on the Spaces in view and the minimized ones, and every entry costs a read or more on
+    /// the main thread, so the limit is also what one app can cost a look that has no budget of its own. The earlier
+    /// limit of 64 made an app with many documents or terminals open count as silent.
+    nonisolated static let windowLimit = 256
+
+    nonisolated static func listable(_ count: Int) -> Bool { count <= windowLimit }
 
     nonisolated static func documentMatches(_ raw: String, _ file: URL) -> Bool {
         guard raw.utf8.count <= 4096, file.isFileURL,
@@ -944,7 +952,7 @@ extension ManagedWindow {
     private func requireExactWindows(_ members: [ManagedWindow]) throws {
         let application = try verifiedApplication()
         guard let listed = try Self.read(kAXWindowsAttribute, from: application) as? [AnyObject],
-              !listed.isEmpty, listed.count <= 64 else { throw Failure.unsupported }
+              !listed.isEmpty, Self.listable(listed.count) else { throw Failure.unsupported }
         let live = try listed.map { raw in
             guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { throw Failure.unavailable }
             let element = raw as! AXUIElement
@@ -1110,6 +1118,8 @@ extension ManagedWindow {
                 } ?? false
                 if !floats, !window.isModal { ordinary.append(window) }
                 else if let frame { panels.append(frame) }
+                // Two are enough to know. An app with hundreds of windows is not read to the end.
+                if ordinary.count > 1 { return .ambiguous }
             }
         } catch { return .waiting }
         guard let window = ordinary.first else { return .waiting }
