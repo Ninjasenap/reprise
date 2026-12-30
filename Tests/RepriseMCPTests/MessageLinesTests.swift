@@ -13,7 +13,8 @@ import Testing
     }
 
     private func transcript(
-        _ bytes: Data, finished: () -> Bool, reply: (Data) throws -> Data?
+        _ bytes: Data, finished: () -> Bool, recover: ((MessageLines.Defect) -> Data?)? = nil,
+        reply: (Data) throws -> Data?
     ) throws -> (status: Int32, output: Data, consumed: UInt64) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -28,7 +29,7 @@ import Testing
             try? input.close()
             try? output.close()
         }
-        let status = MessageLines.run(input: input, output: output, finished: finished, reply: reply)
+        let status = MessageLines.run(input: input, output: output, finished: finished, recover: recover, reply: reply)
         return (status, try Data(contentsOf: sink), try input.offset())
     }
 
@@ -109,6 +110,50 @@ import Testing
 
         let oneOver = Data(repeating: 0x61, count: MessageLines.limit + 1) + Data("\n".utf8)
         #expect(try transcript(oneOver).status == 65)
+    }
+
+    /// Every line that ends a strict run is refused here too. It is answered, or skipped if blank, and the next
+    /// line is read as usual.
+    @Test func goesOnAfterABadLineWhenToldHow() throws {
+        let long = Data(repeating: 0x61, count: MessageLines.limit * 4)
+        let cases: [(bytes: Data, defect: MessageLines.Defect?)] = [
+            (Data(), nil), (Data("\r".utf8), nil), (Data(" \t".utf8), nil),
+            (long, .tooLong), (Data(repeating: 0x61, count: MessageLines.limit + 1), .tooLong),
+            (Data("a\rb".utf8), .malformed), (Data("a\r\r".utf8), .malformed),
+            (Data("a\u{0}".utf8), .malformed), (Data("a\u{1B}".utf8), .malformed),
+            (Data([0xFF]), .malformed), (Data([0xC3]), .malformed), (long + [0x00], .tooLong),
+        ]
+        for (bytes, defect) in cases {
+            var defects: [MessageLines.Defect] = [], messages: [Data] = []
+            let result = try transcript(
+                Data("1\n".utf8) + bytes + Data("\n2\r\n".utf8), finished: { false },
+                recover: {
+                    defects.append($0)
+                    return Data("\"refused\"".utf8)
+                },
+                reply: {
+                    messages.append($0)
+                    return $0
+                })
+            #expect(result.status == 0)
+            #expect(defects == (defect.map { [$0] } ?? []))
+            // The refused line never reaches the session, however long it is.
+            #expect(messages == [Data("1".utf8), Data("2".utf8)])
+            #expect(result.output == Data("1\n\(defect == nil ? "" : "\"refused\"\n")2\n".utf8))
+        }
+    }
+
+    @Test func aBadLineAtTheEndOfInputStillFails() throws {
+        for bytes in [Data("{}".utf8), Data("{}\r".utf8), Data(repeating: 0x61, count: MessageLines.limit * 2)] {
+            let result = try transcript(bytes, finished: { false }, recover: { _ in Data("0".utf8) }) { $0 }
+            #expect(result.status == 65 && result.output.isEmpty)
+        }
+        // A recovery without an answer is silent, and one with an unclean answer ends the run.
+        let silent = try transcript(Data("a\u{0}\n1\n".utf8), finished: { false }, recover: { _ in nil }) { $0 }
+        #expect(silent.status == 0 && silent.output == Data("1\n".utf8))
+        let unclean = try transcript(Data("a\u{0}\n1\n".utf8), finished: { false },
+                                     recover: { _ in Data("a\nb".utf8) }) { $0 }
+        #expect(unclean.status == 65 && unclean.output.isEmpty)
     }
 
     @Test(arguments: [

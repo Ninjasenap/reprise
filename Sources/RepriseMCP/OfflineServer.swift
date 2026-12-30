@@ -24,11 +24,7 @@ struct OfflineServer {
         signal(SIGPIPE, SIG_IGN)
         let context = mode == .context ? ContextTools() : nil
         var session = OfflineSession(context: context, control: mode == .control ? ControlTools() : nil)
-        let status = MessageLines.run(
-            input: .standardInput, output: .standardOutput, finished: { session.isExhausted }
-        ) { data in
-            try session.reply(data)
-        }
+        let status = run(&session, input: .standardInput, output: .standardOutput)
         // `exit` skips deinitializers, so revoke the pairing explicitly.
         context?.close()
         if status != 0 {
@@ -36,5 +32,14 @@ struct OfflineServer {
             try? FileHandle.standardError.write(contentsOf: Data((reason + "\n").utf8))
         }
         exit(status)
+    }
+
+    /// One session over one pair of streams, until the input ends. Returns the exit status.
+    static func run(_ session: inout OfflineSession, input: FileHandle, output: FileHandle) -> Int32 {
+        MessageLines.run(
+            input: input, output: output, finished: { session.isExhausted }, recover: session.recovery
+        ) { data in
+            try session.reply(data)
+        }
     }
 }

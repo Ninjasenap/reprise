@@ -20,6 +20,12 @@ It replaces the earlier rule against AI switching without a review, for this mod
 
 The app listens only while **Inställningar → AI → Låt AI styra Reprise** is on. It is off by default. The folder has mode 0700 and the socket 0600, and both ends check that the peer has the same user. Nothing listens on the network.
 
+- A request must arrive as one line within three seconds, and the reply must be read within three seconds. The app takes eight requests at a time and tells a further client that nothing was changed.
+- A lock file, `control.lock`, beside the socket keeps a second copy of the app from replacing a live socket.
+- A blank line is skipped, and an unreadable or oversize line gets an error reply. The session goes on, since a client loses every tool when the helper ends.
+- The helper offers the protocol revisions 2025-11-25, 2025-06-18 and 2024-11-05. It does not offer 2025-03-26, which requires batches.
+- `reprise_arrange_workspace`, `reprise_configure` and `reprise_undo` are marked as able to remove or replace something, so a client may ask before it calls them. `reprise_switch_workspace` is not.
+
 ## Tools
 
 | Tool | Effect |
