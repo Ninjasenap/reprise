@@ -793,7 +793,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             updateLabel()
             let detail: String
             if error as? ProjectBook.Failure == .invalidLocation {
-                detail = "Reprise kunde inte bekräfta sparningen. Kontrollera projektlistan efter omstart innan du försöker igen. Behåll databas och journalfiler tillsammans."
+                detail = "Reprise kunde inte bekräfta sparningen. Kontrollera listan över arbetsytor efter omstart innan du försöker igen. Behåll databas och journalfiler tillsammans."
             } else if error is ProjectBook.Failure {
                 detail = "Välj ett unikt namn med 1 till 40 tecken. Du kan ha upp till 12 arbetsytor."
             } else if error is Desktop.Problem || error is LocalizedError {

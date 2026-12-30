@@ -159,15 +159,15 @@ enum ZoneEditor {
 
         var saveWarning: String? {
             guard let template else { return nil }
-            if saveOnly, replacement == template { return "Mallen är redan sparad." }
+            if saveOnly, replacement == template { return "Layouten är redan sparad." }
             if saveOnly, initial.presetLayout != nil {
                 let key = template.name.lowercased()
                 if ZoneLayout.allCases.contains(where: { ZoneTemplate.preset($0).name.lowercased() == key }) {
-                    return "Ge mallen ett eget namn i fältet Namn."
+                    return "Ge layouten ett eget namn i fältet Namn."
                 }
             }
             if template.presetLayout == nil, saved.count >= 12, replacement == nil {
-                return "Du har redan 12 mallar. Ange ett befintligt namn för att ersätta en."
+                return "Du har redan 12 sparade layouter. Ange ett befintligt namn för att ersätta en."
             }
             return nil
         }
@@ -179,7 +179,7 @@ enum ZoneEditor {
 
         var saveAction: SaveAction {
             let title = if saveOnly {
-                replacement == nil ? "Spara mall" : "Ersätt mall"
+                replacement == nil ? "Spara i listan" : "Ersätt i listan"
             } else {
                 "Spara och använd"
             }
@@ -189,7 +189,7 @@ enum ZoneEditor {
         var widthNote: String {
             if template?.presetLayout == .thirds { return "Tre lika delar. Ändringar använder hela procent." }
             if initial.presetLayout == .thirds, widths == initial.widths {
-                return "Den egna mallen använder 33/34/33 %."
+                return "Den egna layouten använder 33/34/33 %."
             }
             return "Varje kolumn får minst 10 %."
         }
@@ -357,9 +357,9 @@ enum ZoneEditor {
                         .disabled(draft.saveOnly)
                 }
                 HStack(spacing: 10) {
-                    Toggle("Spara bara som mall", isOn: $draft.saveOnly)
+                    Toggle("Spara bara i listan", isOn: $draft.saveOnly)
                         .toggleStyle(.checkbox)
-                        .accessibilityHint("Sparar i arbetsytans mallar utan att byta layout.")
+                        .accessibilityHint("Sparar bland arbetsytans sparade layouter utan att byta layout.")
                     Text(draft.saveOnly ? "Nuvarande layout behålls." : "Layouten används när du sparar.")
                         .foregroundStyle(.secondary)
                         .font(.callout)

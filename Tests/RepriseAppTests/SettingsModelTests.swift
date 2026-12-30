@@ -31,7 +31,7 @@ struct SettingsModelTests {
             app.fillMenu(menu)
             let all = titles(menu)
             for kept in ["Visa Krans", "Sök arbetsyta…", "Koppla eller lossa fönster", "Fönster här", "Placera fönster",
-                         "Projektets innehåll", "Planera fönster med AI", "Inställningar…", "Kortkommandon och hjälp…",
+                         "Arbetsytans innehåll", "Planera fönster med AI", "Inställningar…", "Kortkommandon och hjälp…",
                          "Avsluta Reprise"] {
                 #expect(menu.items.contains { $0.title.hasPrefix(kept) }, "\(kept)")
             }

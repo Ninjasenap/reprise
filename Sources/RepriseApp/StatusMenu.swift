@@ -114,7 +114,7 @@ extension AppDelegate {
         addMove(to: local, items: items, front: front)
         local.addItem(.separator())
         addCycleMenu(to: local)
-        add("Visa alla dolda projektfönster", to: local) { owner in
+        add("Visa alla dolda fönster", to: local) { owner in
             if owner.desktop.release() > 0 { throw Desktop.Problem.incomplete }
         }
     }
@@ -156,25 +156,28 @@ extension AppDelegate {
             }
             if move.items.isEmpty { add("Skapa först en annan arbetsyta", to: move) { _ in }.isEnabled = false }
         } else {
-            add("Välj ett kopplat fönster utan projektprofil", to: move) { _ in }.isEnabled = false
+            // A pinned window is already everywhere. A workspace's own Edge window gives no candidate at all.
+            let hint = candidate == nil ? "Välj ett kopplat fönster som inte är arbetsytans eget Edge-fönster"
+                : "Lossa fästet för att flytta fönstret"
+            add(hint, to: move) { _ in }.isEnabled = false
         }
     }
 
     /// Opens and reconnects what the active workspace contains. What it contains is chosen in the settings.
     private func addProjectContent(to menu: NSMenu, front: ManagedWindow?) {
-        let section = submenu("Projektets innehåll", in: menu)
-        let review = add("Granska projekt i Krans…", to: section) { $0.showDial(held: false, review: true) }
+        let section = submenu("Arbetsytans innehåll", in: menu)
+        let review = add("Granska arbetsyta i Krans…", to: section) { $0.showDial(held: false, review: true) }
         review.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: nil)
         review.toolTip = "Välj vilka resurser som ska öppnas och om fönster ska ordnas."
         section.addItem(.separator())
-        add("Öppna projektets Edge-fönster", to: section) { $0.openBrowser() }
+        add("Öppna arbetsytans eget Edge-fönster", to: section) { $0.openBrowser() }
             .isEnabled = !opening && ManagedWindow.trusted
         let edge = add("Återkoppla Edge-fönstret…", to: section) { owner in
             guard let front else { throw Desktop.Problem.noWindow }
             owner.reviewOpenBrowser(front)
         }
         edge.isEnabled = !opening && ManagedWindow.trusted && front.map(desktop.canRecoverBrowser) == true
-        edge.toolTip = "Efter en omstart av Reprise, välj först projektets enda öppna Edge-fönster. Inga länkar skickas."
+        edge.toolTip = "Efter en omstart av Reprise, välj först det enda öppna fönstret i arbetsytans eget Edge. Inga länkar skickas."
         add("Nytt Word-dokument…", to: section) { try $0.newDocument() }
             .isEnabled = !opening && ManagedWindow.trusted
         if let front, front.isWordCandidate {

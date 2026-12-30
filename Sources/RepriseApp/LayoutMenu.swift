@@ -99,7 +99,7 @@ extension AppDelegate {
         let removed = try desktop.editSavedTemplate(
             .forget(template), project: id, revision: desktop.revision, visit: desktop.visit
         ) { plan in
-            prompt("Ta bort mallen ur listan?",
+            prompt("Ta bort layouten ur listan?",
                    message: "Fönstren ligger kvar. Arbetsytan och skärmarna behåller sina layouter.",
                    button: "Ta bort", cancel: true, document: ConfigurationReview.summary(plan),
                    destructive: true) != nil
@@ -137,12 +137,12 @@ extension AppDelegate {
                                                         visit: visit) { plan in
                 // The editor already confirms a new entry. Replacing an existing one needs its own review.
                 guard replaced else { return true }
-                return prompt("Ersätt den sparade mallen?",
+                return prompt("Ersätt den sparade layouten?",
                               message: "Bara listan ändras. Arbetsytan och skärmarna behåller sina layouter.",
-                              button: "Ersätt mallen", cancel: true, document: ConfigurationReview.summary(plan),
+                              button: "Ersätt layouten", cancel: true, document: ConfigurationReview.summary(plan),
                               destructive: true) != nil
             }
-            if changed { inform("Mall sparad · " + template.name) }
+            if changed { inform("Sparad i listan · " + template.name) }
             return
         }
 

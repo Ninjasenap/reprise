@@ -21,7 +21,7 @@ struct ContextPromptTests {
 
         Regler
         • Kopiera token och id exakt från underlaget. Lägg inte till andra fält än de som beskrivs här och upprepa inga nycklar.
-        • Välj exakt ett projekt.
+        • Välj exakt en arbetsyta.
         • I underlaget visar layout kolumnernas bredd i procent. heights visar varje kolumns höjder i procent uppifrån och ned, med | mellan kolumnerna. rows är det största antalet zoner i någon kolumn.
         • zone är ett heltal från 1 till zoneCount. Räkna rad för rad uppifrån, från vänster till höger, och hoppa över kolumner som saknar den raden. Med heights 30/70|100|20/30/50 ligger zon 1, 2 och 3 överst i kolumn 1, 2 och 3. Zon 4 är den andra i kolumn 1, och zon 5 och 6 är den andra och tredje i kolumn 3.
         • Inga fönster är valda. Låt windows vara en tom lista. Planen byter då bara arbetsyta.

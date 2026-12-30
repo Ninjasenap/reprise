@@ -67,7 +67,7 @@ Synthetic tests cover the format, independent splits, switch-only plans, propose
 
 1. Hand off two unlinked windows to another workspace. Verify the switch, zones and links, then undo the placement.
 2. Move or close a selected window during preview. Verify that nothing changes.
-3. Select a linked window and a window from **Öppna projektets Edge-fönster**. Verify that both are refused.
+3. Select a linked window and a window from **Öppna arbetsytans eget Edge-fönster**. Verify that both are refused.
 4. Paste an approved reply again. Verify that it is refused.
 5. Click during placement. Verify that no windows are linked and that the result asks for a check of the frames.
 6. Copy a handoff without selected windows and approve a switch. Verify that the preview comes first and that no new windows are linked.

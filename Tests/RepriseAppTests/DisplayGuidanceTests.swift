@@ -87,7 +87,7 @@ struct DisplayGuidanceTests {
         #expect(text.contains("kontrollerar skärmen igen innan ändringen sparas"))
         #expect(text.contains("Skriv current exakt så, med små bokstäver"))
         #expect(text.contains("Då behövs inget UUID"))
-        #expect(text.contains("Utan display ändrar du arbetsytans standardrutnät"))
+        #expect(text.contains("Utan display ändrar du arbetsytans standardlayout"))
         #expect(text.contains("Gissa aldrig"))
     }
 

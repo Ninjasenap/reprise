@@ -86,7 +86,7 @@ The top level holds Krans, search, the way back, the workspaces and **Koppla ell
 | --- | --- |
 | **Fönster här** | The linked windows, pinning, closing, sharing, moving, **Växla fönster på arbetsytan** and hidden windows |
 | **Placera fönster** | Zones, arranging, **Fönsterlägen** and undo |
-| **Projektets innehåll** | Project review in Krans, and the project's Edge window and Word documents |
+| **Arbetsytans innehåll** | Workspace review in Krans, and the workspace's own Edge window and Word documents |
 | **Planera fönster med AI** | A window plan exchanged with an assistant |
 
 Rows for a repair, an ongoing opening, an assistant's question or a suggestion appear only when there is something to act on. A choice that only changes a lasting setting does not belong in this menu.

@@ -569,7 +569,7 @@ extension AppDelegate {
         Fästa fönster sparas inte.
 
         Edge fungerar som andra appar. Reprise skiljer inte på profiler, och när Edge öppnas väljer Edge själv profil. \
-        Projektets eget Edge-fönster är separat och sparas inte här.
+        Arbetsytans eget Edge-fönster är separat och sparas inte här.
 
         Flyttar du ett fönster fritt finns zonen kvar och används nästa gång du kommer till arbetsytan. Ändrar du måtten \
         i en layout följer zonen med. Ändrar du antalet zoner i någon kolumn behöver du välja zon igen.

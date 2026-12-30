@@ -19,7 +19,7 @@ struct SavedTemplateAlertTests {
         try #require(alert.buttons.count == 2)
         let approve = alert.buttons[0]
         let cancel = alert.buttons[1]
-        #expect(approve.title == (replacing ? "Ersätt mall" : "Spara mall"))
+        #expect(approve.title == (replacing ? "Ersätt i listan" : "Spara i listan"))
         #expect(approve.keyEquivalent.isEmpty)
         #expect(approve.hasDestructiveAction == replacing)
         #expect(alert.alertStyle == (replacing ? .warning : .informational))
@@ -31,8 +31,8 @@ struct SavedTemplateAlertTests {
         #expect(alert.messageText.contains("\"Plan\""))
         #expect(text.contains("\"Studio\"") && !text.contains("Other"))
         #expect(text.contains("\"Plan\" · 26/37/37 · 2 rader"))
-        #expect(text.contains("Sparad mall  \"PLAN\" · 40/60 · 1 rad") == replacing)
-        #expect(text.contains("Bara listan med sparade mallar ändras"))
+        #expect(text.contains("Sparad layout  \"PLAN\" · 40/60 · 1 rad") == replacing)
+        #expect(text.contains("Bara listan med sparade layouter ändras"))
         #expect(text.contains("Du stannar i samma arbetsyta"))
         #expect(text.contains("Standardlayouten och skärmarnas egna layouter behålls"))
         #expect(text.contains("Inga fönster flyttas"))
