@@ -4,7 +4,7 @@ Edge is an ordinary app in Reprise. Its windows are [linked](restore-links.md), 
 
 A saved link names Edge, not a profile. With two profiles open, each window is linked where the user brings it forward, like two windows of any app.
 
-Preview versions of Edge have identifiers of their own and are separate apps. They follow the same signature and location rules. Web apps installed from Edge have their own identifiers too. They can be linked, but saving needs a signature from the Mac App Store, a Developer ID or Apple. Chromium signs such apps locally when it creates them, which that rule refuses, so their links are expected to last until Reprise quits. This has not been tested with a real web app.
+Preview versions of Edge have identifiers of their own and are separate apps. They follow the same signature and location rules. Web apps installed from Edge have their own identifiers too. Edge signs such an app ad hoc when it creates it, so its link is saved with a [local identity](restore-links.md#strict-and-local-identity), which is the bundle identifier alone. On 2026-12-30 the signature checks passed for three installed web apps, and the check of the running process for the one that was open. Linking, restarting and opening a real web app in the installed Reprise has not been tested.
 
 ## The project's own Edge window
 

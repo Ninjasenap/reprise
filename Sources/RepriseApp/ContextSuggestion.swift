@@ -172,8 +172,8 @@ extension AppDelegate {
         do {
             // Blocking disk work, possibly for seconds. Everything is checked again afterwards.
             try await ResumeSignature.run(qos: .utility) {
-                _ = try ResumeSignature.verify(approved, at: url)
-                try ResumeSignature.verifyRunning(approved, pid: pid)
+                let target = try ResumeSignature.verify(approved, at: url)
+                try ResumeSignature.verifyRunning(approved, pid: pid, at: target.url)
             }
         } catch { return }
         guard steady(), contextWindowAgrees(app, rule: rule), contextRule(for: app) == rule,

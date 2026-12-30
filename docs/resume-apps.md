@@ -10,9 +10,12 @@ To stop one app from opening in a workspace, unlink it there with Hyper + W, or 
 - After 0.6 seconds in the workspace, so that passing through it opens nothing.
 - Once per visit. An app that the user quits, or whose last window the user closes, stays that way until the next visit.
 - One at a time. The next app opens while the previous one is still showing its windows.
-- Every app that can have a saved link qualifies, Apple's included. Background apps and apps outside the application folders do not.
+- Every app that can have a [saved link](restore-links.md#what-is-saved) qualifies, except Finder. That includes Apple's apps, also Safari in its system folder, and locally signed apps such as web apps from Edge. Background apps and apps outside the application folders do not.
+- Finder is never opened and never asked for a window. It runs in every session, and a request to open it makes a new window. Its saved link only links its windows again.
 
 Reprise verifies the full signature of the only installed copy against the saved identity. It checks that the files are unchanged immediately before the request, and verifies the running process afterwards. A failure is reported once per app until Reprise restarts.
+
+For an app with a [local identity](restore-links.md#strict-and-local-identity), the saved identity is the bundle identifier alone. Reprise then opens whatever validly signed build with that identifier is the only installed copy in the application folders. The process that starts must be valid, carry the same identifier and run from the bundle that was verified.
 
 The app is opened without documents or activation. It gets no arguments. It may still restore windows, use the network or take focus by itself.
 

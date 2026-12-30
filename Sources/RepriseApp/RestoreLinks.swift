@@ -356,8 +356,8 @@ extension AppDelegate {
         guard let url = process.bundleURL else { throw ResumeFailure.location }
         let pid = process.processIdentifier
         try await ResumeSignature.run {
-            _ = try ResumeSignature.verify(app, at: url)
-            try ResumeSignature.verifyRunning(app, pid: pid)
+            let target = try ResumeSignature.verify(app, at: url)
+            try ResumeSignature.verifyRunning(app, pid: pid, at: target.url)
         }
     }
 

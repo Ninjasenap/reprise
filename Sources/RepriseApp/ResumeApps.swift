@@ -95,7 +95,8 @@ final class ResumeRunner {
         for app in apps {
             guard !Task.isCancelled, stillCurrent() else { break }
             let key = app.bundleID.lowercased()
-            guard !running(app.bundleID), wanted(app), pending.insert(key).inserted else { continue }
+            guard LinkPolicy.opens(app.bundleID), !running(app.bundleID), wanted(app), pending.insert(key).inserted
+            else { continue }
             var linking = false
             defer { if !linking { pending.remove(key) } }
             do {
@@ -162,7 +163,7 @@ final class ResumeRunner {
             guard !opened.isTerminated, opened.bundleIdentifier == app.bundleID,
                   opened.bundleURL?.path == target.url.path else { throw ResumeFailure.launch }
             try await ResumeSignature.run {
-                try ResumeSignature.verifyRunning(app, pid: pid)
+                try ResumeSignature.verifyRunning(app, pid: pid, at: target.url)
             }
             guard absent, !opened.isTerminated, opened.processIdentifier == pid,
                   ResumeBinding.isNew(launched: ProcessStart.of(opened), requested: requested, now: Date())
@@ -433,7 +434,7 @@ extension AppDelegate {
 
     /// Asks a running app for a window without activating it. False if another process would have answered.
     static func askForWindow(_ process: NSRunningApplication) async -> Bool {
-        guard let url = process.bundleURL else { return false }
+        guard LinkPolicy.opens(process.bundleIdentifier), let url = process.bundleURL else { return false }
         let options = NSWorkspace.OpenConfiguration()
         options.activates = false
         options.addsToRecentItems = false

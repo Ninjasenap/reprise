@@ -51,11 +51,27 @@ An assistant links apps by the same rules as a drag in Krans. In the active work
 - A minimized or hidden window is brought out first. If that fails, a new link is taken back and the reply says so.
 - An app that is running without any window is asked for one. If none is ready within six seconds, Reprise looks for another fifteen while the user stays in the workspace. After that a new link is taken back. Reprise shows a notice, and `reprise_status` reports it.
 - An app that does not answer, or has its windows on another Space, is never asked for a new window.
+- Finder is never asked for a window and never opened, since a request to open it makes a new window. The reply says that it has no window open. Reprise looks for fifteen seconds for one that the user opens, and then takes a new link back.
 - A closed app is saved and opened.
 
-Menu bar apps (`LSUIElement`), such as OpenClaw, are found while they have a place in the Dock or if they are already linked. Their links are saved like others. An app that cannot be saved, because it lies outside the application folders, has several installed copies or lacks an accepted signature, is linked until Reprise quits, and the reply says so. It has to be running with a window.
+Menu bar apps (`LSUIElement`), such as OpenClaw, are found while they have a place in the Dock or if they are already linked. Their links are saved like others. An app that cannot be saved, because it lies outside the application folders, has several installed copies or lacks an accepted signature, is linked until Reprise quits, and the reply says so. It has to be running with a window. Which folders and signatures are accepted is described under [what is saved](restore-links.md#what-is-saved). An ad hoc or locally signed app in an application folder, such as a web app from Edge, is saved.
 
 In a workspace that is not shown, only the link is made. Its window appears at the switch. Undoing an unlink follows the same rules.
+
+## Finding apps
+
+`reprise_find_apps` and `reprise_arrange_workspace` look in the same places:
+
+- `/Applications`, `~/Applications` and `/System/Applications`, two levels of subfolders down
+- `/System/Volumes/Preboot/Cryptexes/App/System/Applications`, where macOS keeps Safari. The link at `/Applications/Safari.app` leads there and is followed. No other link is followed, and the app is listed at its real place.
+- `/System/Library/CoreServices/Applications`, and Finder alone from `/System/Library/CoreServices`. The roughly one hundred helpers beside Finder are not listed.
+- every running app with a place in the Dock, wherever it is installed
+
+An app is chosen by its bundle identifier or by a name. The identifier is tried first and always selects one app. Then comes exactly the name that Reprise lists, then the name that macOS shows or the name of the bundle file, and last a part of any of them. At each step, a name that fits several apps is refused, and the reply names them.
+
+Two installed apps can show the same name, as two web apps from one site do. Reprise then lists each of them by the name of its bundle file, if those names differ. The name that they share still finds them, and the reply to such a request names both. If names in that reply are still the same, the bundle identifier follows each of them.
+
+`reprise_find_apps` adds "kan bara kopplas tills Reprise avslutas" to a running app outside the folders where a link can be saved. That note goes by the folder alone. An app in a folder whose signature cannot be confirmed is also linked only until Reprise quits if it is running, and is refused if it is closed. The reply to the arrangement says which.
 
 ## Windows and zones
 

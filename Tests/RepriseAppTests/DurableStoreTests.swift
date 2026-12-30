@@ -102,6 +102,22 @@ struct DurableStoreTests {
         }
     }
 
+    /// An app that is signed ad hoc has no team, and a requirement that names only its identifier.
+    @Test func aLocalIdentityIsSavedAndReadBack() throws {
+        try withRoot { root in
+            let store = DurableStore(directory: root)
+            let local = try #require(LinkApp.local("test.synthetic.local")), workspace = UUID()
+            let saved = try #require(DurableLink(app: local, workspaces: [workspace], zones: [workspace: try zone()]))
+            let plain = try link()
+            try store.save([plain, saved], replacing: [])
+            #expect(try DurableStore(directory: root).load() == [saved, plain])
+            #expect(try store.load().first?.app.isLocal == true)
+            // The same row with a team is a strict identity, and the list still loads.
+            try execute("UPDATE apps SET team = 'ABCDE12345' WHERE bundle_id = 'test.synthetic.local'", in: database(root))
+            #expect(try store.load().first?.app.isLocal == false)
+        }
+    }
+
     @Test func aStaleListNeverReplacesNewerLinks() throws {
         try withRoot { root in
             let store = DurableStore(directory: root)
@@ -153,6 +169,9 @@ struct DurableStoreTests {
         "UPDATE places SET workspace = 'unknown' WHERE bundle_id = 'test.synthetic.one'",
         "UPDATE places SET linked = 2",
         "UPDATE apps SET bundle_id = 'test.' WHERE bundle_id = 'test.synthetic.one'",
+        "UPDATE apps SET team = '' WHERE bundle_id = 'test.synthetic.one'",
+        "UPDATE apps SET team = '', requirement = 'identifier \"test.synthetic.other\"' WHERE bundle_id = 'test.synthetic.one'",
+        "UPDATE apps SET team = '', requirement = 'identifier \"test.synthetic.one\" or anchor apple' WHERE bundle_id = 'test.synthetic.one'",
         "DELETE FROM places",
         "DELETE FROM apps",
         "PRAGMA user_version = 1",

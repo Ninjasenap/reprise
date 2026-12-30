@@ -55,6 +55,8 @@ struct AutoLink {
         let existing = try store.load()
         let old = existing.first { $0.key == app.bundleID.lowercased() }
         guard !hadRule || old != nil else { throw AutoLinkFailure.forgotten }
+        // An app that was saved with its signer keeps it. A build that only shares the identifier is refused.
+        guard old.map({ app.mayReplace($0.app) }) ?? true else { throw ResumeFailure.identity }
         let excluded = (old?.excluded ?? []).union(removed).subtracting(live.workspaces).intersection(known)
         let workspaces = (old?.workspaces ?? []).union(live.workspaces).subtracting(excluded).intersection(known)
         let zones = (old?.zones ?? [:]).filter { !placed.contains($0.key) }.merging(live.zones) { saved, _ in saved }
