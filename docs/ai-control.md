@@ -21,7 +21,7 @@ It replaces the earlier rule against AI switching without a review, for this mod
 The app listens only while **Inställningar → AI → Låt AI styra Reprise** is on. It is off by default. The folder has mode 0700 and the socket 0600, and both ends check that the peer has the same user. Nothing listens on the network.
 
 - A request must arrive as one line within three seconds, and the reply must be read within three seconds. The app takes eight requests at a time and tells a further client that nothing was changed.
-- A lock file, `control.lock`, beside the socket keeps a second copy of the app from replacing a live socket.
+- A lock file, `control.lock`, beside the socket keeps a second copy of the app from replacing a live socket. The second copy tells the user that another copy already takes the requests.
 - A blank line is skipped, and an unreadable or oversize line gets an error reply. The session goes on, since a client loses every tool when the helper ends.
 - The helper offers the protocol revisions 2025-11-25, 2025-06-18 and 2024-11-05. It does not offer 2025-03-26, which requires batches.
 - `reprise_arrange_workspace`, `reprise_configure` and `reprise_undo` are marked as able to remove or replace something, so a client may ask before it calls them. `reprise_switch_workspace` is not.
@@ -30,7 +30,7 @@ The app listens only while **Inställningar → AI → Låt AI styra Reprise** i
 
 | Tool | Effect |
 | --- | --- |
-| `reprise_status` | Workspaces, linked apps, zones, screens, settings and the outcome of the latest request |
+| `reprise_status` | Workspaces, linked apps, zones, screens, settings and the outcome of the latest request. While a question is open the outcome is a fixed text, never what the question shows |
 | `reprise_windows` | The active workspace's zones and the visible windows, with real sizes and places |
 | `reprise_find_apps` | Installed or running apps that can be linked |
 | `reprise_switch_workspace` | Switches, with the same steps as the menu |
@@ -48,7 +48,42 @@ Every change states `requested_by`. With `user`, it happens at once. With `agent
 | Fråga, men gör det direkt när datorn är orörd (default) | At once after two minutes without input, unless a call or film keeps the display awake. Otherwise a question |
 | Gör det alltid direkt | At once |
 
-Removing a workspace always needs a yes in Reprise. A question expires after 90 seconds without any change. After a no, the same suggestion from an agent is refused for ten minutes. An assistant cannot change these choices.
+A question expires after 90 seconds without any change. After a no, the same suggestion from an agent is refused for ten minutes. An assistant cannot change these choices.
+
+### What always needs a yes
+
+A change that `reprise_undo` cannot bring back needs a yes in Reprise, whoever asked for it and whatever the choice above is:
+
+- removing a workspace, which deletes its settings and its learning history
+- turning learning off for a workspace, which deletes its history. An assistant can never turn learning on.
+
+Everything else is done at once when the user asked for it, because undo restores it: names, layouts, zones, saved layouts, linked web pages, icons, contrast, the drag key, the three general switches, links and unlinks of apps, created workspaces and switches. A new kind of change needs a yes only if undo cannot restore it. `AssistantEffects.losses` decides this from the catalogue before and after the change.
+
+### The question
+
+- The question lists everything that is created, changed, unlinked, cleared, replaced or switched, one thing on each line. What cannot be undone stands first, marked with a symbol and the words "Går inte att ångra". The menu repeats those lines.
+- The list scrolls inside the panel when it is long, so the buttons stay in view on any screen. A change too large to read in a question, more than 12 000 characters, is refused, and the client is told to split it.
+- What the question shows stays on this Mac. It can hold saved links, a document's place and screen identifiers. A client reads only fixed texts about a question: that it is open, and then yes, no, no answer, a locked screen or that the mode was turned off.
+- One question at a time. A request that needs a yes while another question is open is refused, and the open question stays. A request that needs no yes is carried out as usual and leaves the question open.
+- A yes applies only to what the question described. Just before the change, Reprise works out the effects again from the current state. If they differ in any way, for example because the user has changed the workspace, switched or linked something meanwhile, nothing is changed and both the user and the client are told so.
+- Nothing is changed and nothing is asked while the screen is locked or another user has the screen. The client gets that reason. If Reprise cannot tell, it refuses too. A question that is open when the screen is locked, or when assistant control is turned off, is withdrawn.
+- Names of apps come from their bundles and reach both the user and the client. They are made into one line of at most 80 characters, without control characters, direction marks or other invisible characters, where they are read. The client's name and reason are made into one line when the request is parsed. Every text is cleaned once more where the question is drawn.
+
+## Undo
+
+`reprise_undo`, and **Ångra AI:ns senaste ändring** in the menu, take back the latest change by an assistant piece by piece. A piece goes back only if it is still as the assistant left it. A later choice by the user always stands.
+
+- Settings of workspaces are compared value by value: name, layout, zones for the workspace and for each screen, saved layouts, linked web pages, the icon, contrast and the drag key. A switch of workspace, new learning history or a change to something else does not stand in the way. A workspace whose old name is taken keeps its name, and the rest goes back.
+- A created workspace is removed only if it is unchanged, without windows and links, and not active. A removed workspace comes back with its settings in its old place, if its symbol and name are free. Learning stays off and its history is gone.
+- A general switch goes back only if it still has the value that the assistant gave it.
+- An unlinked app gets its saved link and its saved zone back, and every window that is still open is linked again with its own zone. An app that was linked is unlinked, and kept from automatic linking there if it was before. A single window that was linked beside the app's other windows is unlinked alone.
+- A zone goes back only where the window or the saved link still has the zone that the assistant chose.
+- Windows are moved back only if the latest placement is the assistant's own, and neither a switch nor a move by the user has come since. The user's own latest placement is never taken back.
+- A request that changed nothing is not recorded, so the change before it can still be undone.
+
+The reply says "Ångrat" only when every piece went back. Otherwise it says "Delvis ångrat" and names what was left and why, or fails with "Inget kunde ångras". A change that stopped halfway is recorded, and the failed reply says that a part was done and can be undone. An undo is tried once: after it, the record is gone.
+
+An undo that an agent suggests is asked about like any other idea of its own. The question is bound to that change, so a yes never undoes a later one.
 
 ## Links
 
@@ -94,7 +129,9 @@ Two installed apps can show the same name, as two web apps from one site do. Rep
 - Reprise cannot verify `requested_by`. It relies on what the client states.
 - Any program that the user runs can use the socket while the mode is on.
 - An assistant sees workspace names, linked apps, zones, screen sizes, names of installed and running apps, and the place of visible windows. It sees no window titles or content, and cannot close windows or apps. The client sends what it reads to its own service.
-- One undo step, kept until Reprise quits.
+- One undo step, kept until Reprise quits. There is no redo.
+- One outcome is kept for `reprise_status`. A later request replaces it, also while a question from another client is open.
+- A question shows which apps a change links and unlinks, not how many of their windows are minimized by it.
 - Themes and keyboard shortcuts are not available to assistants yet.
 - Only clients on the same Mac, except through an OpenClaw node. ChatGPT, Claude and Gemini on the web or a phone need a remote server, which does not exist.
 
@@ -139,4 +176,4 @@ Remove `--dry-run` to publish. A dry run does not check the categories.
 
 ## Checks
 
-Unit tests cover parsing, the choice between acting and asking, the socket and the tool list, with synthetic data. They do not show that a real client calls the tools or that real windows move. Record such results separately.
+Unit tests cover parsing, the choice between acting, asking and refusing, what a question shows and what a client may read of it, the binding of a yes, the cleaning of names, the size of the panel, the undo of settings, the socket and the tool list, with synthetic data. They do not show that a real client calls the tools, that real windows move or that links and zones of real windows come back. Record such results separately.
