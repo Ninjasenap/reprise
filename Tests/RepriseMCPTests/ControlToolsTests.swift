@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import RepriseCore
+@testable import RepriseCore
 import Testing
 @testable import RepriseMCP
 
@@ -218,10 +218,10 @@ struct ControlToolsTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: folder) }
-        let server = try ControlServer(directory: folder) { $0 }
+        let server = try ControlServer(directory: folder, requestSeconds: 600) { $0 }
         defer { server.stop() }
 
-        // Silent connections hold their slots until the time limit, which is long after this test.
+        // Silent connections hold their slots until the time limit, which is set long after this test.
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(ControlSocket.path(in: folder).utf8)) }

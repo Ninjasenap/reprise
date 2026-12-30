@@ -229,16 +229,17 @@ struct ControlSocketTests {
             let limit = Duration.milliseconds(400)
             let server = try ControlServer(directory: folder, requestSeconds: 0.4) { $0 }
             defer { server.stop() }
+            // The limit runs from when the server takes the connection, which is never before this.
+            let start = ContinuousClock.now
             let fd = try connect(folder)
             defer { close(fd) }
             let lasted = try await apart {
-                let start = ContinuousClock.now
                 // Always sooner than the limit, and never a line ending. The write fails once the server has let go.
                 while ContinuousClock.now - start < .seconds(20), write(fd, "a", 1) == 1 { usleep(20_000) }
                 return ContinuousClock.now - start
             }
-            // Not at once, which would say nothing about the limit, and not much later than it.
-            #expect(lasted > limit / 2 && lasted < limit + .seconds(5))
+            // Not before the limit, which would say nothing about it, and not much later.
+            #expect(lasted >= limit && lasted < limit + .seconds(5))
             #expect(try await send(Data("a".utf8), directory: folder) == Data("a".utf8))
         }
     }
@@ -251,11 +252,11 @@ struct ControlSocketTests {
                 Data(repeating: 0x61, count: 400_000)
             }
             defer { server.stop() }
+            let start = ContinuousClock.now
             let fd = try connect(folder)
             defer { close(fd) }
             #expect(write(fd, "a\n", 2) == 2)
             let (lasted, taken) = try await apart {
-                let start = ContinuousClock.now
                 var byte: UInt8 = 0, taken = 0
                 // A further write fails once the server has let go, while reading would go on from the buffer.
                 while ContinuousClock.now - start < .seconds(20), write(fd, "a", 1) == 1 {
@@ -264,7 +265,7 @@ struct ControlSocketTests {
                 }
                 return (ContinuousClock.now - start, taken)
             }
-            #expect(taken > 0 && lasted > limit / 2 && lasted < limit + .seconds(5))
+            #expect(taken > 0 && lasted >= limit && lasted < limit + .seconds(5))
         }
     }
 
