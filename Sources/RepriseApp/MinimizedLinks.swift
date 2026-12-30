@@ -122,8 +122,8 @@ final class MinimizedLinkService {
     var interrupted = false
     /// Apps that were hidden while Reprise was acting.
     var ours: Set<pid_t> = []
-    /// What currently keeps the user away from the screen.
-    private var away: Set<String> = []
+    /// What currently keeps the user away from the screen, and since when in time awake.
+    private var away: [Absence: SuspendingClock.Instant] = [:]
     private var update: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
@@ -144,19 +144,39 @@ final class MinimizedLinkService {
         return unlinks ? .unlink : .keep
     }
 
-    private static let pairs: [Notification.Name: String] = [
-        NSWorkspace.didWakeNotification: "sleep", NSWorkspace.willSleepNotification: "sleep",
-        NSWorkspace.screensDidWakeNotification: "screens", NSWorkspace.screensDidSleepNotification: "screens",
-        NSWorkspace.sessionDidBecomeActiveNotification: "session",
-        NSWorkspace.sessionDidResignActiveNotification: "session"
+    enum Absence: CaseIterable { case sleep, screens, session, lock }
+
+    /// The system posts these two to every app. They are not in its headers, so nothing here depends on them: the
+    /// lock itself is read, and they only tell sooner that it has begun or ended.
+    static let screenLocked = Notification.Name("com.apple.screenIsLocked")
+    static let screenUnlocked = Notification.Name("com.apple.screenIsUnlocked")
+
+    private static let leaves: [Notification.Name: Absence] = [
+        NSWorkspace.willSleepNotification: .sleep, NSWorkspace.screensDidSleepNotification: .screens,
+        NSWorkspace.sessionDidResignActiveNotification: .session, screenLocked: .lock
     ]
+    private static let returns: [Notification.Name: Absence] = [
+        NSWorkspace.didWakeNotification: .sleep, NSWorkspace.screensDidWakeNotification: .screens,
+        NSWorkspace.sessionDidBecomeActiveNotification: .session, screenUnlocked: .lock
+    ]
+    /// A notice of absence stands unchecked for this long, in time awake. The system may say it before it is so.
+    static let grace = Duration.seconds(30)
+
     var isSuspended: Bool { !away.isEmpty }
 
-    func note(_ name: Notification.Name) {
-        guard let kind = Self.pairs[name] else { return }
-        let leaves = [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
-                      NSWorkspace.sessionDidResignActiveNotification].contains(name)
-        if leaves { away.insert(kind) } else { away.remove(kind) }
+    func note(_ name: Notification.Name, now: SuspendingClock.Instant = .now) {
+        if let kind = Self.leaves[name], away[kind] == nil { away[kind] = now }
+        if let kind = Self.returns[name] { away[kind] = nil }
+    }
+
+    /// The system does not always say that the user is back, and one missed notice must not hold the look for
+    /// good. A notice older than `grace` therefore stands only while `still` reads the same from the system now.
+    /// That the Mac is about to sleep cannot be read, and a Mac that has been awake that long is not about to, so
+    /// that notice ends by itself.
+    func confirmAway(now: SuspendingClock.Instant = .now, still: (Absence) -> Bool) {
+        away = away.filter { kind, since in
+            since.duration(to: now) < Self.grace || (kind != .sleep && still(kind))
+        }
     }
 
     /// Many changes at once lead to a single update.
@@ -186,13 +206,20 @@ extension AppDelegate {
         desktop.linksChanged = { [weak self] in
             self?.minimizedLinks.schedule { [weak self] in self?.followLinkedApps() }
         }
-        minimizedLinks.recheck = RestoreSchedule(state: { [weak self] in self?.viewState ?? .drop },
+        minimizedLinks.recheck = RestoreSchedule(away: { [weak self] in self?.userAway ?? false },
+                                                 state: { [weak self] in self?.viewState ?? .drop },
                                                  action: { [weak self] in self?.checkView() })
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
                      NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
                      NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             center.addObserver(self, selector: #selector(systemInterrupted(_:)), name: name, object: nil)
+        }
+        // Without immediate delivery, an app that is not in front gets these only when it comes forward.
+        for name in [MinimizedLinkService.screenLocked, MinimizedLinkService.screenUnlocked] {
+            DistributedNotificationCenter.default().addObserver(
+                self, selector: #selector(systemInterrupted(_:)), name: name, object: nil,
+                suspensionBehavior: .deliverImmediately)
         }
         center.addObserver(self, selector: #selector(appHidden(_:)),
                            name: NSWorkspace.didHideApplicationNotification, object: nil)
@@ -273,8 +300,25 @@ extension AppDelegate {
 
     private var viewState: RestoreSchedule.State {
         guard desktop != nil, ManagedWindow.trusted else { return .drop }
-        return minimizedLinksBusy || minimizedLinks.gate.isQuiet() || minimizedLinks.isSuspended
+        return minimizedLinksBusy || minimizedLinks.gate.isQuiet() || userAway
             || NSEvent.pressedMouseButtons != 0 ? .wait : .ready
+    }
+
+    /// Sleep, a lock, another user's session or a display that is off. Nothing is decided until the user is back,
+    /// and macOS answers no questions about windows while the screen is locked. What the system has said is
+    /// checked against what can be read now. The lock is also read when nothing was said about it. The others
+    /// count only after a notice, as before, since a Mac without a display of its own may read differently.
+    private var userAway: Bool {
+        let screen = ManagedWindow.screen
+        minimizedLinks.confirmAway { kind in
+            switch kind {
+            case .sleep: false
+            case .screens: screen.asleep
+            case .session: screen.elsewhere
+            case .lock: screen.locked
+            }
+        }
+        return minimizedLinks.isSuspended || screen.locked
     }
 
     /// Every window linked to the active workspace is in view, or it is not linked there. After sleep, a lock or a

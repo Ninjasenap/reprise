@@ -457,6 +457,72 @@ struct ResumeAppsTests {
         #expect(probe.offered == 1)
     }
 
+    /// Nothing can change while the user is away, so the schedule does not keep asking. It asks again when a
+    /// request comes, which is how the caller says that the user is back.
+    @Test(.timeLimit(.minutes(1))) func theScheduleDoesNotKeepAskingWhileTheUserIsAway() async {
+        let probe = Probe()
+        let schedule = RestoreSchedule(poll: .milliseconds(1), absence: .seconds(30), away: { probe.running },
+                                       state: {
+            probe.checks += 1
+            return probe.running ? .wait : .ready
+        }, action: { probe.offered += 1 })
+        probe.running = true
+        schedule.request(after: .zero)
+        await until { probe.checks == 1 }
+        try? await Task.sleep(for: .milliseconds(150))
+        // With the ordinary pause it would have asked about a hundred times by now.
+        #expect(probe.checks == 1 && probe.offered == 0)
+        // Something happens while the user is still away. One look, and the long pause again.
+        schedule.request(after: .zero)
+        await until { probe.checks == 2 }
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(probe.checks == 2 && probe.offered == 0)
+        // The user is back.
+        probe.running = false
+        schedule.request(after: .zero)
+        await schedule.waitForCurrent()
+        #expect(probe.checks == 3 && probe.offered == 1)
+    }
+
+    /// The long pause ends by itself, in case nobody says that the user is back.
+    @Test(.timeLimit(.minutes(1))) func aReturnThatNobodyToldAboutIsFoundByTheLongPause() async {
+        let probe = Probe()
+        let schedule = RestoreSchedule(poll: .milliseconds(1), absence: .milliseconds(40), away: { probe.running },
+                                       state: {
+            probe.checks += 1
+            if probe.checks == 3 { probe.running = false }
+            return probe.running ? .wait : .ready
+        }, action: { probe.offered += 1 })
+        probe.running = true
+        let start = ContinuousClock.now
+        schedule.request(after: .zero)
+        await schedule.waitForCurrent()
+        #expect(probe.checks == 3 && probe.offered == 1)
+        #expect(ContinuousClock.now - start >= .milliseconds(80))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingEndsTheLongPause() async {
+        let probe = Probe()
+        let schedule = RestoreSchedule(poll: .milliseconds(1), absence: .seconds(30), away: { true },
+                                       state: { probe.checks += 1; return .wait }, action: { probe.offered += 1 })
+        schedule.request(after: .zero)
+        await until { probe.checks == 1 }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(probe.checks == 1)
+        schedule.cancel()
+        await schedule.waitForCurrent()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(probe.checks == 1 && probe.offered == 0)
+        // It works again afterwards, and a wait that is not about the user's absence keeps the short pause.
+        let other = RestoreSchedule(poll: .milliseconds(1), absence: .seconds(30), away: { false }, state: {
+            probe.looks += 1
+            return probe.looks < 20 ? .wait : .ready
+        }, action: { probe.offered += 1 })
+        other.request(after: .zero)
+        await other.waitForCurrent()
+        #expect(probe.looks == 20 && probe.offered == 1)
+    }
+
     @Test func onlyOtherRegularAppsRequestARestore() {
         #expect(AppDelegate.launchNeedsRestore(policy: .regular, isCurrent: false))
         #expect(!AppDelegate.launchNeedsRestore(policy: .regular, isCurrent: true))

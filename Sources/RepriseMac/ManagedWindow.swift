@@ -1091,6 +1091,26 @@ extension ManagedWindow {
         (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
     }
 
+    /// What can be read about the user's absence right now. Each is false when the system gives no answer.
+    package struct Screen: Equatable, Sendable {
+        /// The lock screen is up.
+        package var locked = false
+        /// Another user has the screen.
+        package var elsewhere = false
+        /// The main display is asleep.
+        package var asleep = false
+    }
+
+    package static var screen: Screen {
+        screen(session: CGSessionCopyCurrentDictionary() as? [String: Any],
+               displayAsleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0)
+    }
+
+    nonisolated static func screen(session: [String: Any]?, displayAsleep: Bool) -> Screen {
+        Screen(locked: session?["CGSSessionScreenIsLocked"] as? Bool == true,
+               elsewhere: session?[kCGSessionOnConsoleKey as String] as? Bool == false, asleep: displayAsleep)
+    }
+
     /// Read-only. The caller must verify this exact process first. No titles are read, and the
     /// window server must agree that no other window is open on any Space. Panels, dialogs and surfaces of closed
     /// windows do not count.

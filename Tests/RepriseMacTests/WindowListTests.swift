@@ -97,6 +97,20 @@ struct WindowListTests {
         #expect(try !exact(many + [Entry(name: 0)], members: many.map(\.name)))
     }
 
+    /// What is read about the user's absence. Without an answer, nothing says that the user is away.
+    @Test func theScreenIsReadAsLockedSomebodyElsesOrAsleep() {
+        typealias Screen = ManagedWindow.Screen
+        let locked = "CGSSessionScreenIsLocked", console = "kCGSSessionOnConsoleKey"
+        #expect(ManagedWindow.screen(session: [console: true], displayAsleep: false) == Screen())
+        #expect(ManagedWindow.screen(session: [console: true, locked: true], displayAsleep: false)
+            == Screen(locked: true))
+        #expect(ManagedWindow.screen(session: [console: false], displayAsleep: false) == Screen(elsewhere: true))
+        #expect(ManagedWindow.screen(session: [console: true], displayAsleep: true) == Screen(asleep: true))
+        #expect(ManagedWindow.screen(session: nil, displayAsleep: false) == Screen())
+        #expect(ManagedWindow.screen(session: [:], displayAsleep: false) == Screen())
+        #expect(ManagedWindow.screen(session: [locked: "yes", console: 0], displayAsleep: false) == Screen())
+    }
+
     @Test func aTimeoutLeavesTheMatchUnknown() {
         let silent = Entry(name: 2, status: .cannotComplete, role: nil)
         #expect(throws: (any Error).self) { try exact([Entry(name: 1), silent], members: [1]) }

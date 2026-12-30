@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RepriseCore
 import RepriseMac
@@ -204,6 +205,60 @@ struct MinimizedLinksTests {
         count = 0
         try group.unlink(window, from: a)
         #expect(count > 0)
+    }
+
+    // MARK: While the user is away
+
+    private static let locked = Notification.Name("com.apple.screenIsLocked")
+    private static let unlocked = Notification.Name("com.apple.screenIsUnlocked")
+
+    @Test func aLockCountsLikeSleepAndAnotherUsersSession() {
+        let service = MinimizedLinkService()
+        service.note(Self.locked)
+        #expect(service.isSuspended)
+        service.note(NSWorkspace.screensDidSleepNotification)
+        service.note(NSWorkspace.screensDidWakeNotification)
+        #expect(service.isSuspended)
+        service.note(Self.unlocked)
+        #expect(!service.isSuspended)
+        service.note(Notification.Name("test.reprise.other"))
+        #expect(!service.isSuspended)
+    }
+
+    /// The system does not always say that the user is back. What it once said is then checked against what can
+    /// be read, so that the look for windows out of view is not held for good.
+    @Test func aReturnThatWasNeverToldDoesNotHoldTheLookForGood() {
+        let service = MinimizedLinkService()
+        let start = SuspendingClock.now, soon = start + .seconds(5)
+        let late = start + MinimizedLinkService.grace + .seconds(1)
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification, Self.locked] {
+            service.note(name, now: start)
+        }
+        // A fresh notice stands whatever is read. The system may say it before it is so.
+        service.confirmAway(now: soon) { _ in false }
+        #expect(service.isSuspended)
+        // Later, each one stands only while it can still be read.
+        var asked: [MinimizedLinkService.Absence] = []
+        service.confirmAway(now: late) { kind in
+            asked.append(kind)
+            return kind == .session
+        }
+        #expect(Set(asked) == [.screens, .session, .lock])
+        #expect(service.isSuspended)
+        service.confirmAway(now: late) { _ in false }
+        #expect(!service.isSuspended)
+        // A notice that the Mac will sleep cannot be read. It ends by itself, in time awake.
+        service.note(NSWorkspace.willSleepNotification, now: start)
+        service.confirmAway(now: soon) { _ in true }
+        #expect(service.isSuspended)
+        service.confirmAway(now: late) { _ in true }
+        #expect(!service.isSuspended)
+        // The first notice counts. One repeated later does not start the time over.
+        service.note(Self.locked, now: start)
+        service.note(Self.locked, now: late)
+        service.confirmAway(now: late) { _ in false }
+        #expect(!service.isSuspended)
     }
 
     @Test func theSettingIsOnUntilTurnedOffAndUpdatesAreMerged() async throws {

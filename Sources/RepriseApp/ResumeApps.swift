@@ -194,19 +194,30 @@ enum MissingWindow {
 }
 
 /// Merges requests to restore window links into one attempt after the latest requested delay.
+///
+/// While the state says wait, it is asked again after `poll`. `away` says that the wait is for the user: sleep, a
+/// lock, another user's session or a display that is off. Nothing can change until the user is back, so the
+/// schedule then rests for `absence` instead. A request ends that rest at once, and that is how the caller says
+/// that the user may be back. The rest also ends by itself, in case nobody says so.
 @MainActor
 final class RestoreSchedule {
     enum State { case ready, wait, drop }
 
     private let poll: Duration
+    private let absence: Duration
+    private let away: @MainActor () -> Bool
     private let state: @MainActor () -> State
     private let action: @MainActor () -> Void
     private var due: ContinuousClock.Instant?
     private var task: Task<Void, Never>?
+    private var rest: Task<Void, Never>?
 
-    init(poll: Duration = .milliseconds(500), state: @escaping @MainActor () -> State,
+    init(poll: Duration = .milliseconds(500), absence: Duration = .seconds(30),
+         away: @escaping @MainActor () -> Bool = { false }, state: @escaping @MainActor () -> State,
          action: @escaping @MainActor () -> Void) {
         self.poll = poll
+        self.absence = absence
+        self.away = away
         self.state = state
         self.action = action
     }
@@ -214,12 +225,15 @@ final class RestoreSchedule {
     func request(after delay: Duration) {
         let next = ContinuousClock.now + delay
         due = due.map { max($0, next) } ?? next
+        // Something has happened, perhaps the user's return.
+        rest?.cancel()
         guard task == nil else { return }
         task = Task { @MainActor [weak self] in await self?.run() }
     }
 
     func cancel() {
         task?.cancel()
+        rest?.cancel()
         task = nil
         due = nil
     }
@@ -235,7 +249,7 @@ final class RestoreSchedule {
             }
             let current = state()
             if current == .wait {
-                try? await Task.sleep(for: poll)
+                if away() { await restUntilRequested() } else { try? await Task.sleep(for: poll) }
                 continue
             }
             self.due = nil
@@ -243,6 +257,15 @@ final class RestoreSchedule {
         }
         // A cancelled run must not clear a task that replaced it.
         if !Task.isCancelled { task = nil }
+    }
+
+    /// Ends after `absence`, at a request or when the schedule is cancelled.
+    private func restUntilRequested() async {
+        // Detached, so that the end of the rest does not wait for its own turn on the main actor first.
+        let rest = Task.detached { [absence] in _ = try? await Task.sleep(for: absence) }
+        self.rest = rest
+        await rest.value
+        if self.rest == rest { self.rest = nil }
     }
 }
 
