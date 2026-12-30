@@ -20,7 +20,7 @@ No file here holds an app name or a window title.
 The normal start asks the kernel for the user's other processes with the same program name, before it creates the delegate. Nothing of the last run has been read at that point and no window has been touched.
 
 - The copy that started first keeps running. A tie goes to the lower process number. The decision is `SingleInstance.decide`, a pure function, so two copies reach the same answer whichever of them looks first.
-- The kernel lists a process from the moment it starts. There is no interval in which two copies each see nobody.
+- The kernel lists a process from the moment it starts, but under the program that started it until the new program is loaded, and with the start time it had from the beginning. This was measured with a shell that replaced itself: same process number and start time, another program name. A copy that looks during that interval does not see the other one, and the other one, which has the earlier start time, then keeps running too. Two starts within the same moment can therefore both run. The marker stops the later one only if the first has opened its list by then.
 - The offline commands `--preview-layout` and `--configuration-schema` and the diagnostic modes of a development build return before the guard. A running copy that was started with such an argument is not counted either.
 - The copy that gives way writes one line to standard error and exits with status 0. Unless it was started with `--quiet` it posts the local notification `Reprise.second-start`, and the running copy shows its dial, as it does when it is opened a second time.
 - A second line of defence: a session marker whose process is still running also stops the start.
@@ -66,7 +66,7 @@ The marker is removed when the user has answered and the reveal is done. If the 
 
 The start opens the list first and takes the quit note only when that has worked, so a failed start leaves the note for the next one. The note still expires 300 seconds after it was written.
 
-When `Desktop(directory:)` throws, `ProjectStore.startProblem()` looks at the folder again and names the first thing that is wrong. It changes nothing: it reads the content only when no journal is waiting. The dialog "Projektlistan kunde inte öppnas" then has one text for each cause.
+When `Desktop(directory:)` throws, `ProjectStore.startProblem()` looks at the folder again and names the first thing that is wrong. It changes nothing: it reads the content only when no journal is waiting. The dialog "Listan över arbetsytor kunde inte öppnas" then has one text for each cause.
 
 | Cause | Meaning | Start over offered |
 | --- | --- | --- |

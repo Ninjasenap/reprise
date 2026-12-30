@@ -299,7 +299,7 @@ extension AppDelegate {
 enum StartFailure {
     enum Choice: Equatable { case show, startOver, quit }
 
-    static let title = "Projektlistan kunde inte öppnas"
+    static let title = "Listan över arbetsytor kunde inte öppnas"
 
     static func message(_ problem: ProjectStore.StartProblem) -> String {
         let cause: String
