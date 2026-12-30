@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var menuOpen = false
     private var wasTrusted = false
     private let access = AccessRequest()
+    private let accessLoss = AccessLossWatch()
     /// A visit started by a reviewed or AI switch keeps exactly what was approved.
     private(set) var restoreBlockedVisit: UUID?
     private lazy var restoreSchedule = RestoreSchedule(state: { [weak self] in
@@ -258,15 +259,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             start: drag.start,
             stop: drag.stop
         )
-        // Also covers startup, where this is the first check.
-        if trusted, !wasTrusted {
+        switch AccessChange.of(trusted: trusted, wasTrusted: wasTrusted) {
+        case .granted:
+            // Also covers startup, where this is the first check.
             requestRestore()
             followFrontmost()
             followLinkedApps()
+        case .lost:
+            // Their observers may never report again, also after a new grant, and an app that is still watched
+            // is not asked again. Both therefore start empty at the grant.
+            automaticLinks.watch?.stop()
+            minimizedLinks.watch?.stop()
+            if item != nil { inform(Desktop.Problem.noPermission.rawValue) }
+        case nil:
+            break
         }
         wasTrusted = trusted
-        if trusted { access.stopWaiting() }
-        else if item != nil {
+        guard item != nil else { return }
+        if trusted {
+            access.stopWaiting()
+            accessLoss.waitForLoss { [weak self] in self?.checkPermission() }
+        } else {
+            accessLoss.stopWaiting()
             access.waitForGrant { [weak self] in
                 self?.checkPermission()
                 self?.inform("Fönsterstyrning är aktiv.")
@@ -787,6 +801,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        access.stopWaiting()
+        accessLoss.stopWaiting()
         restoreSchedule.cancel()
         leftoverRetry?.cancel()
         contextSuggestions.clear()
