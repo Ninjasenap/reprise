@@ -115,8 +115,20 @@ final class StatusNotice {
     /// three at the menu bar. Each character then gets 0.06 seconds, the pace of a slow reader. No notice is shorter
     /// than the fixed times this replaces, 2.5 and 4 seconds. None stays over ten, since it cannot be dismissed.
     nonisolated static func duration(for message: String, atWindow: Bool) -> TimeInterval {
+        min(longest, readingTime(for: message, atWindow: atWindow))
+    }
+
+    nonisolated static let longest: TimeInterval = 10
+
+    private nonisolated static func readingTime(for message: String, atWindow: Bool) -> TimeInterval {
         let finding: TimeInterval = atWindow ? 2 : 3
-        return min(10, max(finding + 1, finding + 0.06 * Double(message.count)))
+        return max(finding + 1, finding + 0.06 * Double(message.count))
+    }
+
+    /// Whether a notice at the menu bar stays as long as the whole text takes to read. A longer text is cut off by
+    /// the ten seconds, so a failure that long is shown in a dialog instead. The limit is 116 characters.
+    nonisolated static func holds(_ message: String) -> Bool {
+        readingTime(for: message, atWindow: false) <= longest
     }
 
     #if DEBUG

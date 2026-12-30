@@ -31,8 +31,7 @@ struct SettingsModelTests {
             app.fillMenu(menu)
             let all = titles(menu)
             for kept in ["Visa Krans", "Sök arbetsyta…", "Koppla eller lossa fönster", "Fönster här", "Placera fönster",
-                         "Projektets innehåll", "Planera fönster med AI", "Inställningar…", "Kortkommandon och hjälp…",
-                         "Avsluta Reprise"] {
+                         "Mer", "Inställningar…", "Kortkommandon och hjälp…", "Avsluta Reprise"] {
                 #expect(menu.items.contains { $0.title.hasPrefix(kept) }, "\(kept)")
             }
             for project in app.desktop.book.projects { #expect(menu.items.contains { $0.title == project.name }) }
@@ -42,8 +41,42 @@ struct SettingsModelTests {
                           "Projektets resurser…", "Arbetsytans resurser…", "utfall"] {
                 #expect(!all.contains { $0.contains(moved) }, "\(moved)")
             }
-            // Beyond the workspaces, the top level stays short.
-            #expect(menu.items.filter { !$0.isSeparatorItem }.count <= app.desktop.book.projects.count + 12)
+            // Beyond the workspaces, the top level stays short: nine rows and one that asks for window control.
+            #expect(menu.items.filter { !$0.isSeparatorItem }.count <= app.desktop.book.projects.count + 10)
+            #expect(menu.items.filter { $0.submenu != nil }.map(\.title) == ["Fönster här", "Placera fönster", "Mer"])
+        }
+    }
+
+    /// The menu was regrouped. Every command it had is still in it, at most one submenu further in.
+    @Test func noCommandLeftTheMenuWhenItWasRegrouped() throws {
+        try withModel { app, _, _ in
+            let menu = NSMenu()
+            app.fillMenu(menu)
+            let all = titles(menu)
+            for row in ["Fönster här › Dela mellan arbetsytor", "Fönster här › Flytta kopplat fönster till…",
+                        "Fönster här › Växla fönster på arbetsytan", "Placera fönster › Välj zon…",
+                        "Placera fönster › Ordna kopplade fönster", "Placera fönster › Fönsterlägen",
+                        "Placera fönster › Fönsterlägen › Spara…", "Placera fönster › Fönsterlägen › Återställ…",
+                        "Placera fönster › Fönsterlägen › Glöm…", "Placera fönster › Ångra placering",
+                        "Mer › Granska arbetsyta i Krans…", "Mer › Öppna arbetsytans eget Edge-fönster",
+                        "Mer › Återkoppla Edge-fönstret…", "Mer › Nytt Word-dokument…",
+                        "Mer › Återkoppla öppet Word-dokument…", "Mer › Planera fönster med AI",
+                        "Mer › Planera fönster med AI › Välj främsta fönstret",
+                        "Mer › Planera fönster med AI › Arbetsytor som delas",
+                        "Mer › Planera fönster med AI › Kopiera underlag",
+                        "Mer › Planera fönster med AI › Klistra in plan…",
+                        "Mer › Planera fönster med AI › Dela med lokal MCP-klient…",
+                        "Mer › Planera fönster med AI › Hämta förslag",
+                        "Mer › Planera fönster med AI › Återkalla MCP-delning",
+                        "Mer › Planera fönster med AI › Rensa valda fönster",
+                        "Mer › Visa alla dolda fönster", "Mer › Om Reprise"] {
+                #expect(all.contains { $0.hasPrefix(row) }, "\(row)")
+            }
+            // None of these is at the top level any more, and none is in the menu twice.
+            for moved in ["Om Reprise", "Planera fönster med AI", "Visa alla dolda fönster"] {
+                #expect(!menu.items.contains { $0.title.hasPrefix(moved) }, "\(moved)")
+                #expect(all.filter { $0.hasSuffix(moved) }.count == 1, "\(moved)")
+            }
         }
     }
 
@@ -72,7 +105,21 @@ struct SettingsModelTests {
             model.run(stale) { _ in ran = true }
             #expect(!ran && app.desktop.book == book)
             #expect(model.message?.contains("har ändrats") == true)
+            #expect(model.kind == .failure)
             #expect(model.pass > pass)
+        }
+    }
+
+    /// A refusal is no dialog on top of the settings. It stands at the foot of the window with the failure symbol.
+    @Test func aMessageCarriesItsKindUntilTheNextCommand() throws {
+        try withModel { _, model, _ in
+            #expect(model.message == nil && model.kind == .neutral)
+            model.report("Koppla loss arbetsytans fönster innan du tar bort den.", .failure)
+            #expect(model.message == "Koppla loss arbetsytans fönster innan du tar bort den." && model.kind == .failure)
+            model.report("Standard · Halvor", .done)
+            #expect(model.kind == .done)
+            model.run(model.token) { _ in }
+            #expect(model.message == nil && model.kind == .neutral)
         }
     }
 

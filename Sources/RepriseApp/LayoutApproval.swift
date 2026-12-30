@@ -107,12 +107,12 @@ extension AppDelegate {
         try display?.verify(generation: displayGeneration)
         try desktop.applyConfiguration(plan, verifiedDisplay: display?.id)
         if saveOnly {
-            inform("Sparad i listan · " + template.name)
+            inform("Sparad i listan · " + template.name, .done)
         } else if display != nil {
-            inform("Sparad för skärmen · " + template.name)
+            inform("Sparad för skärmen · " + template.name, .done)
         } else {
             inform(override == nil ? "Standard sparad · " + template.name
-                : "Standard sparad · Skärmen har egen layout")
+                : "Standard sparad · Skärmen har egen layout", .done)
         }
     }
 

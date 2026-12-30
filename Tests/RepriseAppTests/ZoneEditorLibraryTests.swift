@@ -24,7 +24,7 @@ struct ZoneEditorLibraryTests {
         draft.effectiveDisplayOnly = !previous
         #expect(!draft.effectiveDisplayOnly)
         #expect(draft.displayOnly == previous)
-        #expect(draft.saveAction.title == "Spara mall")
+        #expect(draft.saveAction.title == "Spara i listan")
         #expect(draft.choice == ZoneEditor.Choice(template: grid, displayOnly: false, saveOnly: true))
         draft.saveOnly = false
         #expect(draft.effectiveDisplayOnly == previous)
@@ -38,11 +38,11 @@ struct ZoneEditorLibraryTests {
                                      saved: try fullList())
         #expect(draft.saveAction.enabled)
         draft.saveOnly = true
-        #expect(draft.saveWarning == "Mallen är redan sparad.")
+        #expect(draft.saveWarning == "Layouten är redan sparad.")
         #expect(!draft.saveAction.enabled && draft.choice == nil)
         draft.rows = 1
         #expect(draft.saveWarning == nil && draft.saveAction.enabled)
-        #expect(draft.saveAction.title == "Ersätt mall")
+        #expect(draft.saveAction.title == "Ersätt i listan")
         #expect(draft.choice?.displayOnly == false)
         draft.rows = grid.rows
         #expect(draft.choice == nil)
@@ -101,7 +101,7 @@ struct ZoneEditorLibraryTests {
         }
         draft.saveOnly = true
         draft.name = "  LA\u{308}SNING  "
-        #expect(draft.saveAction.title == "Ersätt mall")
+        #expect(draft.saveAction.title == "Ersätt i listan")
         #expect(draft.saveAction.enabled)
         #expect(draft.choice?.template.name == "LÄSNING")
         #expect(draft.choice?.saveOnly == true)
@@ -135,7 +135,7 @@ struct ZoneEditorLibraryTests {
         #expect(size(draft) == baseline)
         draft.percentages = "26/37/37"
         draft.name = "Läsning"
-        #expect(draft.saveWarning == "Mallen är redan sparad.")
+        #expect(draft.saveWarning == "Layouten är redan sparad.")
         #expect(size(draft) == baseline)
         draft.percentages = "35/45"
         #expect(size(draft) == baseline)

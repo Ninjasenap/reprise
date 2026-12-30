@@ -7,7 +7,7 @@ extension AppDelegate {
     /// It never opens, raises, moves or edits the document, and reads nothing from it before consent.
     func rememberLinkedWord(_ window: ManagedWindow) throws {
         guard !modal else { return }
-        guard !opening else { inform("En arbetsyta öppnas redan."); return }
+        guard !opening else { inform("En arbetsyta öppnas redan.", .failure); return }
         guard ManagedWindow.trusted else { throw Desktop.Problem.noPermission }
 
         let project = desktop.active
@@ -67,14 +67,14 @@ extension AppDelegate {
                 case .cancelled:
                     return nil
                 case .unchanged:
-                    if valid() { self.inform("Länken till Word-dokumentet är redan sparad i arbetsytan.") }
+                    if valid() { self.inform("Länken till Word-dokumentet är redan sparad i arbetsytan.", .done) }
                     return nil
                 case .saved:
-                    if inPlace() { self.inform("Länken till Word-dokumentet är sparad i arbetsytan.") }
+                    if inPlace() { self.inform("Länken till Word-dokumentet är sparad i arbetsytan.", .done) }
                     return nil
                 case .unconfirmed:
                     self.inform("Sparandet är osäkert. Kontrollera \(ResourcesEditor.title) under Inställningar › Arbetsytor "
-                        + "innan du försöker igen.")
+                        + "innan du försöker igen.", .warning)
                     return nil
                 case .visit(let plan):
                     // Runs once the slot is free, so the switch is not blocked by this operation.
@@ -86,7 +86,7 @@ extension AppDelegate {
                 return nil
             }
         }
-        if !started { inform("En arbetsyta öppnas redan.") }
+        if !started { inform("En arbetsyta öppnas redan.", .failure) }
     }
 
     private func offerLinkedVisit(_ plan: DocumentVisit, valid: @MainActor () -> Bool) {
@@ -112,6 +112,6 @@ extension AppDelegate {
         let detail = (error as? Desktop.Problem)?.rawValue
             ?? (error as? WordDocument.Failure)?.rawValue
             ?? "Kontrollera att dokumentet är sparat lokalt och öppet i det kopplade Word-fönstret och försök igen."
-        _ = prompt(title, message: detail, button: "OK")
+        show(.titled(title, detail))
     }
 }

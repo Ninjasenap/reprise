@@ -39,8 +39,8 @@ struct ConfigurationReviewTests {
         let plan = try review(#"{"op":"create","name":"Studio","layout":"26/37/37"}"#, in: book)
         let summary = ConfigurationReview.summary(plan)
         #expect(summary.contains("Grundlayout  30 / 40 / 30"))
-        #expect(summary.contains("Rutnät för arbetsytan  \"26/37/37\", bredder 26/37/37 procent, 1 rad"))
-        #expect(summary.contains("Sparad mall 1  \"26/37/37\""))
+        #expect(summary.contains("Egen layout för arbetsytan  \"26/37/37\", bredder 26/37/37 procent, 1 rad"))
+        #expect(summary.contains("Sparad layout 1  \"26/37/37\""))
     }
 
     @Test func reportsFinalNamesAndLayoutsInCatalogOrder() throws {
@@ -191,7 +191,7 @@ struct ConfigurationReviewTests {
         let plan = try review(#"{"op":"clearZones","id":"\#(book.active)","display":"\#(display)"}"#, in: book)
         let summary = ConfigurationReview.summary(plan)
         #expect(summary.contains("Följer arbetsytan, \"Old custom\", bredder 35/65 procent, 1 rad"))
-        #expect(!summary.contains("sparad mall"))
+        #expect(!summary.contains("sparad layout"))
     }
 
     @Test func reorderedTabsAppearBothBeforeAndAfter() throws {

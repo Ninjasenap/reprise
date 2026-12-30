@@ -28,7 +28,7 @@ extension AppDelegate {
                                cancel: true, document: text) != nil
         }, copy: { text in
             try self.copyApprovedText(text)
-            self.inform("Layoutunderlaget har kopierats. Inga inställningar ändrades.")
+            self.inform("Layoutunderlaget har kopierats. Inga inställningar ändrades.", .done)
         })
     }
 }

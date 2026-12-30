@@ -33,14 +33,14 @@ extension AppDelegate {
                 guard valid(), !self.zonePicker.active else { throw Desktop.Problem.changed }
                 try self.desktop.confirmCatalogue()
                 let note = try self.desktop.place(target, zone: index, generation: self.displayGeneration, input: input)
-                self.inform("Placerat · " + destination + (note.map { "\n" + $0 } ?? ""))
+                self.inform("Placerat · " + destination + (note.map { "\n" + $0 } ?? ""), note == nil ? .done : .neutral)
             } catch let misfit as ZoneMisfit {
-                self.inform(misfit.text)
+                self.inform(misfit.text, .warning)
             } catch {
                 let reason = (error as? Desktop.Problem)?.rawValue ?? "Kontrollera fönstret."
-                self.inform("Placeringen kunde inte bekräftas · " + destination + "\n" + reason)
+                self.inform("Placeringen kunde inte bekräftas · " + destination + "\n" + reason, .failure)
             }
         }
-        if !shown { inform("Kunde inte visa zonerna. Välj en zon direkt i menyn Placera fönster.") }
+        if !shown { inform("Kunde inte visa zonerna. Välj en zon direkt i menyn Placera fönster.", .failure) }
     }
 }

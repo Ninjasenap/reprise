@@ -73,13 +73,14 @@ extension AppDelegate {
             let confirmed = owner.closeAgentBridge()
             owner.inform(confirmed
                 ? "Delningen är återkallad. Text som redan har lästs kan inte återkallas."
-                : "Delningen är avslutad i Reprise, men MCP-klienten bekräftade inte. Avsluta klienten om den fortfarande körs.")
+                : "Delningen är avslutad i Reprise, men MCP-klienten bekräftade inte. Avsluta klienten om den fortfarande körs.",
+                confirmed ? .done : .warning)
         }.isEnabled = agentBridge.active
         agent.addItem(.separator())
         add("Rensa valda fönster", to: agent) { owner in
             owner.closeAgentBridge()
             agentSession.clear()
-            owner.inform("Valen har rensats. Inga fönster har ändrats.")
+            owner.inform("Valen har rensats. Inga fönster har ändrats.", .done)
         }.isEnabled = count > 0
     }
 
@@ -167,7 +168,7 @@ extension AppDelegate {
         try desktop.requireAgentEligible(window)
         try agentSession.capture(window, label: label) { $0.same(as: $1) }
         syncAgentBridge()
-        inform("Valt för överlämning · \(agentSession.captures.count)")
+        inform("Valt för överlämning · \(agentSession.captures.count)", .done)
     }
 
     private func draftAgentHandoff(_ display: ConfigurationDisplay, scope: AgentScope.Ticket,
@@ -211,7 +212,7 @@ extension AppDelegate {
         closeAgentBridge()
         try agentScope.markIssued(scope)
         agentSession.activate(draft.handoff, revision: draft.revision, visit: draft.visit, display: display)
-        inform("Kopierat · Klistra in svaret i Reprise inom 15 minuter")
+        inform("Kopierat · Klistra in svaret i Reprise inom 15 minuter", .done)
     }
 
     private func shareAgentHandoff(_ display: ConfigurationDisplay, scope: AgentScope.Ticket) throws {
@@ -244,7 +245,7 @@ extension AppDelegate {
                 closeAgentBridge()
                 throw error
             }
-            inform("Delat · Välj Hämta förslag när din AI är klar")
+            inform("Delat · Välj Hämta förslag när din AI är klar", .done)
         }
     }
 
@@ -398,7 +399,7 @@ extension AppDelegate {
                 try self.requireCurrentLayout(approval)
             }
         } catch { throw AgentProblem.incomplete }
-        inform("Planen är klar · Kopplade fönster \(moves.count)")
+        inform("Planen är klar · Kopplade fönster \(moves.count)", .done)
     }
 
     private func requireCurrentLayout(_ approval: AgentApproval) throws {

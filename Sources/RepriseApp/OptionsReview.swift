@@ -30,14 +30,14 @@ extension ConfigurationReview {
         var lines = describeLearning(from: old, to: new)
 
         if old.custom != new.custom {
-            lines += comparison("rutnät för arbetsytan", adjective: "Nytt",
+            lines += comparison("egen layout för arbetsytan", adjective: "Ny",
                                 before: old.custom.map(describeTemplate) ?? "Följer layouten \(before.layout.label)",
                                 after: new.custom.map(describeTemplate) ?? "Följer layouten \(after.layout.label)")
         }
 
         let displays = Set(old.byDisplay.keys).union(new.byDisplay.keys).sorted()
         for display in displays where old.byDisplay[display] != new.byDisplay[display] {
-            lines += comparison("rutnät för skärm \(quotedName(display))", adjective: "Nytt",
+            lines += comparison("layout för skärm \(quotedName(display))", adjective: "Ny",
                                 before: describeDisplay(display, in: before),
                                 after: describeDisplay(display, in: after))
         }
@@ -45,10 +45,10 @@ extension ConfigurationReview {
         if old.saved != new.saved {
             lines += describeSaved(from: old.saved, to: new.saved)
             if old.custom == new.custom, before.layout == after.layout {
-                lines.append("Arbetsytans standardrutnät är oförändrat.")
+                lines.append("Arbetsytans standardlayout är oförändrad.")
             }
             if old.byDisplay == new.byDisplay {
-                lines.append("Skärmarnas egna rutnät är oförändrade.")
+                lines.append("Skärmarnas egna layouter är oförändrade.")
             }
         }
 
@@ -87,13 +87,13 @@ extension ConfigurationReview {
         ]
 
         if let custom = options.custom {
-            lines.append("Rutnät för arbetsytan  \(describeTemplate(custom))")
+            lines.append("Egen layout för arbetsytan  \(describeTemplate(custom))")
         }
         for (display, template) in options.byDisplay.sorted(by: { $0.key < $1.key }) {
-            lines.append("Rutnät för skärm \(quotedName(display))  \(describeTemplate(template))")
+            lines.append("Layout för skärm \(quotedName(display))  \(describeTemplate(template))")
         }
         for (index, template) in options.saved.enumerated() {
-            lines.append("Sparad mall \(index + 1)  \(describeTemplate(template))")
+            lines.append("Sparad layout \(index + 1)  \(describeTemplate(template))")
         }
         for (index, tab) in options.resources.tabs.enumerated() {
             lines.append("Flik \(index + 1)  \(quotedName(tab))")
@@ -110,38 +110,38 @@ extension ConfigurationReview {
     /// Static guidance for the transfer prompt. It must never contain project or device data.
     static var extraInstructions: String {
         #"""
-        Eget rutnät
+        Egen layout
 
-        {"op":"zones","id":"<id>","name":"<mallnamn>","widths":"30,40,30","rows":"1"}
+        {"op":"zones","id":"<id>","name":"<layoutnamn>","widths":"30,40,30","rows":"1"}
         {"op":"zones","id":"<id>","name":"26/37/37","widths":"26/37/37","rows":"1","display":"current"}
-        {"op":"zones","id":"<id>","name":"<mallnamn>","widths":"50,50","rows":"1","display":"<skärmens UUID>"}
+        {"op":"zones","id":"<id>","name":"<layoutnamn>","widths":"50,50","rows":"1","display":"<skärmens UUID>"}
 
         • I widths och i kortformen för layout anger du kolumnernas bredd i hela procent från vänster till höger. Använd antingen snedstreck eller kommatecken genom hela listan. Mellanslag runt avgränsarna går bra. Exempelvis ger 26/37/37 och 26, 37, 37 samma bredder. Välj 2 till 6 kolumner med minst 10 procent per kolumn och sammanlagt 100 procent.
-        • Utan display ändrar du arbetsytans standardrutnät. Skärmar med egna rutnät behåller dem.
+        • Utan display ändrar du arbetsytans standardlayout. Skärmar med egna layouter behåller dem.
         • Om jag ber om den här skärmen, använd "display":"current". Skriv current exakt så, med små bokstäver. Då behövs inget UUID för skärmen. Bara zones och clearZones tillåter display.
         • Med current väljer Reprise skärmen lokalt när jag öppnar Reprises inställningar för att granska förslaget. Jag ser vilken skärm det gäller i förhandsvisningen. Reprise kontrollerar skärmen igen innan ändringen sparas.
         • Ange skärmens UUID i display bara om jag redan har delat det. Gissa aldrig. Fråga mig om det är oklart vilken ändring jag vill göra.
-        • Rutnätet sparas också som mall och ersätter en sparad mall med samma namn, oavsett stora och små bokstäver.
-        • När layout är focus, halves eller thirds tas arbetsytans eget rutnät bort. Rutnät för enskilda skärmar finns kvar.
+        • Layouten läggs också i listan med sparade layouter och ersätter en sparad layout med samma namn, oavsett stora och små bokstäver.
+        • När fältet layout är focus, halves eller thirds tas arbetsytans egna layout bort. Egna layouter för enskilda skärmar finns kvar.
 
-        Ta bort ett eget rutnät
+        Ta bort en egen layout
 
         {"op":"clearZones","id":"<id>"}
         {"op":"clearZones","id":"<id>","display":"current"}
         {"op":"clearZones","id":"<id>","display":"<skärmens UUID>"}
 
-        • Utan display följer arbetsytan sin layout igen. Med display följer skärmen arbetsytan igen.
-        • Sparade mallar finns kvar.
+        • Utan display följer arbetsytan sin grundlayout igen. Med display följer skärmen arbetsytan igen.
+        • Sparade layouter finns kvar.
 
-        Ändra bara listan med sparade mallar
+        Ändra bara listan med sparade layouter
 
-        {"op":"saveTemplate","id":"<id>","name":"<mallnamn>","widths":"26/37/37","rows":"2"}
-        {"op":"forgetTemplate","id":"<id>","name":"<mallnamn>"}
+        {"op":"saveTemplate","id":"<id>","name":"<layoutnamn>","widths":"26/37/37","rows":"2"}
+        {"op":"forgetTemplate","id":"<id>","name":"<layoutnamn>"}
 
-        • Alla fält i respektive exempel krävs. Lägg inte till andra fält. Arbetsytans standardrutnät och skärmarnas egna rutnät påverkas inte.
-        • Projektlistan visar antalet sparade mallar men inga mallnamn. Gissa aldrig ett mallnamn. Fråga mig om jag inte har angett namnet.
-        • saveTemplate lägger till en mall eller ersätter en mall med samma namn oavsett stora och små bokstäver. Ange bredder som för zones och skriv "1" eller "2" i rows.
-        • forgetTemplate tar bort en sparad mall. Namnet måste stämma exakt, även stora och små bokstäver.
+        • Alla fält i respektive exempel krävs. Lägg inte till andra fält. Arbetsytans standardlayout och skärmarnas egna layouter påverkas inte.
+        • Listan över arbetsytor visar antalet sparade layouter men inte deras namn. Gissa aldrig ett namn. Fråga mig om jag inte har angett det.
+        • saveTemplate lägger till en sparad layout eller ersätter en med samma namn oavsett stora och små bokstäver. Ange bredder som för zones och skriv "1" eller "2" i rows.
+        • forgetTemplate tar bort en sparad layout. Namnet måste stämma exakt, även stora och små bokstäver.
 
         Inställningar
 
@@ -161,7 +161,7 @@ extension ConfigurationReview {
 
         • Adresserna ovan visar bara formatet. Använd dem aldrig i ett förslag.
         • tabs är obligatoriskt och ersätter hela listan i angiven ordning. Ange högst 8 adresser, åtskilda med \n i JSON och utan tomma rader. En tom sträng tömmer den sparade fliklistan. Öppna flikar påverkas inte.
-        • Projektlistan visar inte befintliga länkar. Om hasResources är "true" får du bara föreslå resources när jag redan har angett hela den nya fliklistan eller bett dig ta bort alla flikar. Det gäller även när bara chatten ska ändras.
+        • Listan över arbetsytor visar inte befintliga länkar. Om hasResources är "true" får du bara föreslå resources när jag redan har angett hela den nya fliklistan eller bett dig ta bort alla flikar. Det gäller även när bara chatten ska ändras.
         • Varje adress måste börja med https:// och får inte innehålla inloggningsuppgifter, frågesträng eller fragment. Sökvägen får inte ha delar som rör inloggning, till exempel login eller token.
         • chat är valfritt. Utelämna fältet för att behålla chatten. En tom sträng tar bort kopplingen.
         • resources behåller alltid länken till dokumentet. Förslaget kan inte läsa eller ändra dokumentet.
@@ -241,7 +241,7 @@ extension ConfigurationReview {
         var lines: [String] = []
 
         func change(_ action: String, before: ZoneTemplate?, after: ZoneTemplate?) -> [String] {
-            ["\(action) sparad mall",
+            ["\(action) sparad layout",
              "Före  \(before.map(describeTemplate) ?? "Ingen")",
              "Efter  \(after.map(describeTemplate) ?? "Ingen")"]
         }
@@ -262,7 +262,7 @@ extension ConfigurationReview {
         // New templates normally come first. Report any other movement explicitly.
         let expected = newKeys.filter { !oldKeys.contains($0) } + oldKeys.filter { newKeys.contains($0) }
         if newKeys != expected {
-            lines += comparison("ordning för sparade mallar", adjective: "Ny",
+            lines += comparison("ordning för sparade layouter", adjective: "Ny",
                                 before: old.map { quotedName($0.name) }.joined(separator: ", "),
                                 after: new.map { quotedName($0.name) }.joined(separator: ", "))
         }

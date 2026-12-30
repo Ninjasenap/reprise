@@ -313,7 +313,7 @@ extension AppDelegate {
             case .ignored: break
             case .unlinked(let text): inform(text)
             }
-        } catch { inform(error.localizedDescription) }
+        } catch { inform(error.localizedDescription, FailureReport.kind(of: error)) }
         return true
     }
 

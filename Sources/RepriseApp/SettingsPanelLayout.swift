@@ -51,7 +51,7 @@ struct SettingsLayoutTab: View {
                     model.run(token) {
                         try $0.setDefaultLayout(defaults[index], for: id)
                         $0.inform(own == nil ? "Standard · " + defaults[index].name
-                            : "Standard ändrad. Skärmen har en egen layout.")
+                            : "Standard ändrad. Skärmen har en egen layout.", .done)
                     }
                 })) { rows(defaults) }
             if screens.count > 1 {

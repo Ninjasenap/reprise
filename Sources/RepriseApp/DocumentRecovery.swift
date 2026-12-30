@@ -6,14 +6,13 @@ extension AppDelegate {
     /// Explicit, user-led recovery. It never opens, raises, moves or edits the document.
     func reviewOpenDocument() {
         guard !modal else { return }
-        guard !opening else { inform("En arbetsyta öppnas redan."); return }
+        guard !opening else { inform("En arbetsyta öppnas redan.", .failure); return }
         let project = desktop.active
         guard let file = project.options.resources.document, file.isFileURL else {
-            _ = prompt("Inget Word-dokument är sparat",
-                       message: "Lägg först till ett lokalt dokument i arbetsytans resurser.", button: "OK")
+            show(.titled("Inget Word-dokument är sparat", "Lägg först till ett lokalt dokument i arbetsytans resurser."))
             return
         }
-        guard ManagedWindow.trusted else { inform(Desktop.Problem.noPermission.rawValue); return }
+        guard ManagedWindow.trusted else { inform(Desktop.Problem.noPermission.rawValue, .failure); return }
         let visit = desktop.visit
         let revision = desktop.revision
         let manual = desktop.manualGeneration
@@ -29,7 +28,7 @@ extension AppDelegate {
                      message: "Reprise letar i Word efter ett redan öppet fönster för dokumentet nedan. Inget öppnas, flyttas eller ändras. Du får bekräfta innan fönstret kopplas till \(project.name).",
                      button: "Leta i Word", cancel: true, document: file.path) != nil else { return }
         guard !opening, valid() else {
-            inform("Arbetsytan har ändrats. Inget fönster har kopplats.")
+            inform("Arbetsytan har ändrats. Inget fönster har kopplats.", .failure)
             return
         }
         resourceOpening.start { [weak self] in
@@ -55,17 +54,17 @@ extension AppDelegate {
                 try desktop.confirmCatalogue()
                 try desktop.recover(window, document: file, project: project.id, pin: pinned)
                 inform(pinned ? "Word-fönstret är kopplat och fäst på alla arbetsytor"
-                    : "Word-fönstret hör nu till " + project.name)
+                    : "Word-fönstret hör nu till " + project.name, .done)
             } catch {
                 guard valid() else {
-                    inform("Kontrollen avbröts. Kopplingen kunde inte bekräftas.")
+                    inform("Kontrollen avbröts. Kopplingen kunde inte bekräftas.", .warning)
                     return
                 }
                 // Only fixed texts are shown because other errors could contain a path.
                 let detail = (error as? Desktop.Problem)?.rawValue
                     ?? (error as? WordDocument.Failure)?.rawValue
                     ?? "Kontrollera att dokumentet är öppet i ett eget Word-fönster och försök igen."
-                _ = prompt("Word-fönstret kunde inte kopplas", message: detail, button: "OK")
+                show(.titled("Word-fönstret kunde inte kopplas", detail))
             }
         }
     }

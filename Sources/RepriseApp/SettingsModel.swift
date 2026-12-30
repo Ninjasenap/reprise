@@ -18,6 +18,8 @@ final class SettingsModel {
     /// Runs when the panel has closed.
     @ObservationIgnored private(set) var followup: ((AppDelegate) throws -> Void)?
     private(set) var message: String?
+    /// What the message reports. It gives the foot of the window its symbol, as it gives a notice one.
+    private(set) var kind = StatusNotice.Kind.neutral
     private(set) var pass = 0
 
     init(owner: AppDelegate, screen: NSScreen?) {
@@ -38,14 +40,25 @@ final class SettingsModel {
 
     func refresh() { pass &+= 1 }
 
-    func report(_ text: String) { message = text }
+    func report(_ text: String, _ kind: StatusNotice.Kind = .neutral) {
+        message = text
+        self.kind = kind
+        // A refusal here was a dialog before, which VoiceOver reads. The foot of the window is silent, so say it.
+        guard kind == .failure || kind == .warning else { return }
+        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
+            .announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue
+        ])
+    }
 
     func run(_ expected: Token, _ action: (AppDelegate) throws -> Void) {
         message = nil
+        kind = .neutral
         // Always show the actual state afterwards, also when nothing was saved.
         defer { refresh() }
-        guard !owner.opening else { return report("Inget ändrades. Vänta tills öppningen är klar.") }
-        guard token == expected else { return report("Något har ändrats. Kontrollera valet och försök igen.") }
+        guard !owner.opening else { return report("Inget ändrades. Vänta tills öppningen är klar.", .failure) }
+        guard token == expected else {
+            return report("Något har ändrats. Kontrollera valet och försök igen.", .failure)
+        }
         owner.performFromSettings(action)
         owner.updateLabel()
     }

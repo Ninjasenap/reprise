@@ -309,7 +309,7 @@ extension ProjectPaletteEditorTests {
             let editor = try focus(session)
             type(example.request, into: editor)
             #expect(session.field.stringValue == example.request)
-            let scope = example.request.contains(" mall ") ? "Bara mall"
+            let scope = example.request.contains(" mall ") ? "Bara listan med sparade layouter"
                 : (example.request.contains(" här ") ? "Endast den här skärmen" : "Arbetsytans standard")
             let root = try #require(session.panel.contentView)
             #expect(labels(in: root).contains { $0.contains(scope) })

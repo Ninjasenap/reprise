@@ -80,14 +80,15 @@ Reprise only reads **Minska rörelse** and does not change the Dock. The text un
 
 ## Status menu
 
-The top level holds Krans, search, the way back, the workspaces and **Koppla eller lossa fönster**. The rest is grouped.
+The top level holds what is used every day: Krans, search, the way back, the workspaces, **Koppla eller lossa fönster**, the two submenus for windows, **Inställningar…**, **Kortkommandon och hjälp…** and **Avsluta Reprise**. Everything else is under **Mer**. With six workspaces that is 15 rows at the top level where there were 17.
 
 | Submenu | Content |
 | --- | --- |
-| **Fönster här** | The linked windows, pinning, closing, sharing, moving, **Växla fönster på arbetsytan** and hidden windows |
+| **Fönster här** | The linked windows, pinning, closing, sharing, moving and **Växla fönster på arbetsytan** |
 | **Placera fönster** | Zones, arranging, **Fönsterlägen** and undo |
-| **Projektets innehåll** | Project review in Krans, and the project's Edge window and Word documents |
-| **Planera fönster med AI** | A window plan exchanged with an assistant |
+| **Mer** | **Granska arbetsyta i Krans…**, the workspace's own Edge window, the Word documents, **Planera fönster med AI** (a window plan exchanged with an assistant), **Visa alla dolda fönster** and **Om Reprise** |
+
+The commands for Edge and Word stand directly in **Mer**, as deep as they were. **Planera fönster med AI** is one level further in than before. **Om Reprise** is also under **Allmänt** in the settings.
 
 Rows for a repair, an ongoing opening, an assistant's question or a suggestion appear only when there is something to act on. A choice that only changes a lasting setting does not belong in this menu.
 
@@ -150,7 +151,7 @@ Each column must total 100. A zone needs at least 10%, with up to 6 zones per co
 
 These areas are still being extended. Do not rely on their details as a stable contract.
 
-- **Agent review.** **Planera fönster med AI** exchanges a window plan with an assistant by copy and paste, or through **Dela med lokal MCP-klient…** with a helper started in [`--context` mode](context-mcp.md). The user selects what to share and approves the plan locally in both cases. **Hämta förslag** opens a queued plan for review and does not apply it by itself. Reprise does not contact an AI service. See the [handoff notes](agent-handoff.md).
+- **Agent review.** **Mer → Planera fönster med AI** exchanges a window plan with an assistant by copy and paste, or through **Dela med lokal MCP-klient…** with a helper started in [`--context` mode](context-mcp.md). The user selects what to share and approves the plan locally in both cases. **Hämta förslag** opens a queued plan for review and does not apply it by itself. Reprise does not contact an AI service. See the [handoff notes](agent-handoff.md).
 
 ## Local storage
 

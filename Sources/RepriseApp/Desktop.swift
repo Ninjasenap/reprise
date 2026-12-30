@@ -149,7 +149,7 @@ final class Desktop {
     private var numbers: [(window: Window, noted: HiddenWindow)] = []
     var linkedWindows: [Window] { group.linked }
     /// Receives the outcome of a save that continues after the command that started it has returned.
-    var linkNotice: (@MainActor (String) -> Void)?
+    var linkNotice: (@MainActor (String, StatusNotice.Kind) -> Void)?
     var canUndo: Bool { placements.canUndo }
     var active: ProjectBook.Project { book.projects.first { $0.id == book.active }! }
 
@@ -164,7 +164,7 @@ final class Desktop {
         case wrongOwner = "Det fönstret hör till en annan arbetsyta."
         case savedDocument = "En arbetsyta har redan sparat den sökvägen. Välj ett annat filnamn."
         case alreadyLinked = "Dokumentet är redan kopplat. Du kan välja det under Fönster här."
-        case protectedProfile = "Projektets Edge-profil hör till sin egen arbetsyta."
+        case protectedProfile = "En arbetsytas eget Edge-fönster hör bara till den arbetsytan."
         case projectBrowser = "Det är en arbetsytas eget Edge-fönster. Byt till den arbetsytan och använd Återkoppla Edge-fönstret."
         case inUse = "Koppla loss arbetsytans fönster innan du tar bort den."
         case incomplete = "Några fönster kunde inte återställas. Kontrollera Dock."
@@ -176,8 +176,8 @@ final class Desktop {
         case partialPlacement = "Alla fönsterlägen kunde inte återställas. Kontrollera fönstren. Reprise hoppar över fönster som har flyttats sedan placeringen."
         case retryPlacement = "Alla fönsterlägen kunde inte återställas. Välj Ångra placering i menyn för att försöka igen med de fönster som återstår."
         case noPermission = "Fönsterstyrning saknar åtkomst. Öppna Reprises meny för mer information."
-        case externalEdit = "Projektlistan har ändrats av en annan instans. Reprise har läst in den sparade versionen. Granska den innan du fortsätter."
-        case restart = "Projektlistan har ändrats. Visa alla minimerade projektfönster och starta om Reprise för att läsa in ändringen utan att blanda fönster."
+        case externalEdit = "Listan över arbetsytor har ändrats av en annan instans. Reprise har läst in den sparade versionen. Granska den innan du fortsätter."
+        case restart = "Listan över arbetsytor har ändrats. Välj Mer › Visa alla dolda fönster i menyn och starta om Reprise för att läsa in ändringen utan att blanda fönster."
         case clipboard = "Det gick inte att kopiera underlaget."
         case invalidProposal = "Förslaget är ogiltigt eller ändrar inget. Kontrollera namn, layout och format."
         case staleProposal = "Förslaget gäller en äldre version. Kopiera ett nytt underlag och försök igen."
@@ -1222,7 +1222,8 @@ final class Desktop {
         let notices = zip(current, order.indices).compactMap {
             keepZone($1, of: $0, template: template, display: display)
         }
-        if let notice = notices.first { linkNotice?(notice) }
+        // The text can say that the window was linked, or that it was not. Which is not known here.
+        if let notice = notices.first { linkNotice?(notice, .neutral) }
         return order.result(eligible: current.count)
     }
 
@@ -1252,7 +1253,7 @@ final class Desktop {
             try placements.undo(allowed: allowed, reachable: reachable, canWrite: { Window.trusted && input.unchanged })
             for entry in replacedZones where group.isMember(entry.window, of: entry.workspace) {
                 try? group.setZone(entry.zone, for: entry.window, in: entry.workspace)
-                if let notice = saveZone(entry.zone, of: entry.window, in: entry.workspace) { linkNotice?(notice) }
+                if let notice = saveZone(entry.zone, of: entry.window, in: entry.workspace) { linkNotice?(notice, .warning) }
             }
             replacedZones = []
         } catch Problem.incomplete { throw canUndo ? Problem.retryPlacement : Problem.partialPlacement }
@@ -1731,7 +1732,8 @@ extension Desktop {
             // Save first: optional chaining would skip the save itself without a listener.
             let notice = self.finishSavingLink(of: window, name: name, captured: captured, linked: plan,
                                                placed: placed, hadRule: hadRule, brief: brief)
-            if let notice { self.linkNotice?(notice) }
+            // An unsaved link still holds until Reprise quits, so it is a warning and not a failure.
+            if let notice { self.linkNotice?(notice.text, notice.saved ? .done : .warning) }
         }
         return brief ? "" : "Sparar kopplingen…"
     }
@@ -1739,11 +1741,11 @@ extension Desktop {
     /// No suspension from here on, so an unlink or a move comes entirely before or after the save. `linked` is
     /// what the user chose, in case the window or app has closed during the check.
     private func finishSavingLink(of window: Window, name: String, captured: LinkApp?, linked: RestoreRules.Plan,
-                                  placed: Set<UUID>, hadRule: Bool, brief: Bool) -> String? {
+                                  placed: Set<UUID>, hadRule: Bool, brief: Bool) -> (text: String, saved: Bool)? {
         let unsaved = "Kopplingen för \(name) sparades inte. "
-        guard let captured else { return unsaved + LinkRefusal.signature.text + "." }
+        guard let captured else { return (unsaved + LinkRefusal.signature.text + ".", false) }
         let state = sharing(for: window)
-        guard state?.pinned != true else { return unsaved + LinkRefusal.pinned.text + "." }
+        guard state?.pinned != true else { return (unsaved + LinkRefusal.pinned.text + ".", false) }
         let removed = Set(removedLinks.filter { $0.value.contains(captured.bundleID.lowercased()) }.keys)
         let live = state?.plan ?? linked.removing(removed)
         do {
@@ -1751,8 +1753,8 @@ extension Desktop {
             let known = Set(book.projects.map(\.id))
             try autoLink.commit(captured, live: live, placed: placed, removed: removed, hadRule: hadRule, known: known)
             guard !brief, state != nil else { return nil }
-            return "Kopplingen för \(name) är sparad på \(memberNames(of: window))."
-        } catch { return unsaved + error.localizedDescription }
+            return ("Kopplingen för \(name) är sparad på \(memberNames(of: window)).", true)
+        } catch { return (unsaved + error.localizedDescription, false) }
     }
 
     /// Any workspace counts. A second window of a linked app is never adopted.

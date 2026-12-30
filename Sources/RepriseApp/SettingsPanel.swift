@@ -131,7 +131,7 @@ struct SettingsRoot: View {
             HStack(spacing: 12) {
                 Label(
                     model.message ?? "Ändringar sparas direkt. Kortkommandon och egna teman sparar du själv.",
-                    systemImage: "info.circle"
+                    systemImage: model.message == nil ? "info.circle" : model.kind.symbol ?? "info.circle"
                 )
                 .font(.callout)
                 .foregroundStyle(model.message == nil ? .secondary : .primary)
