@@ -4,7 +4,7 @@ A user can ask a chat assistant to choose a workspace and place selected windows
 
 ## Copy and paste
 
-1. Focus a window, open **Planera fönster med AI** and choose **Välj främsta fönstret…**. Type the label to share. Repeat for up to 12 windows, or skip this step to only switch workspace. Reprise reads no window titles and does not search for other windows.
+1. Focus a window, open **Mer → Planera fönster med AI** and choose **Välj främsta fönstret…**. Type the label to share. Repeat for up to 12 windows, or skip this step to only switch workspace. Reprise reads no window titles and does not search for other windows.
 2. Check **Arbetsytor som delas**. Only the active workspace is selected by default. Add others if the assistant should be able to switch to them. At least one must remain selected.
 3. Choose **Kopiera underlag…**, review the listed workspaces, labels and exact text, and copy it. Paste it into ChatGPT, Claude or Gemini with the goal.
 4. Within 15 minutes, choose **Klistra in plan…** and paste the JSON reply. Review the workspace, screen, layout, zones and omitted windows. The preview marks a proposed layout as temporary.

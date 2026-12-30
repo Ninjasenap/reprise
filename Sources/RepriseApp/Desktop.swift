@@ -177,7 +177,7 @@ final class Desktop {
         case retryPlacement = "Alla fönsterlägen kunde inte återställas. Välj Ångra placering i menyn för att försöka igen med de fönster som återstår."
         case noPermission = "Fönsterstyrning saknar åtkomst. Öppna Reprises meny för mer information."
         case externalEdit = "Listan över arbetsytor har ändrats av en annan instans. Reprise har läst in den sparade versionen. Granska den innan du fortsätter."
-        case restart = "Listan över arbetsytor har ändrats. Välj Visa alla dolda fönster i menyn och starta om Reprise för att läsa in ändringen utan att blanda fönster."
+        case restart = "Listan över arbetsytor har ändrats. Välj Mer › Visa alla dolda fönster i menyn och starta om Reprise för att läsa in ändringen utan att blanda fönster."
         case clipboard = "Det gick inte att kopiera underlaget."
         case invalidProposal = "Förslaget är ogiltigt eller ändrar inget. Kontrollera namn, layout och format."
         case staleProposal = "Förslaget gäller en äldre version. Kopiera ett nytt underlag och försök igen."
