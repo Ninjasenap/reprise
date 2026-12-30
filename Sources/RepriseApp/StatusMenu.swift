@@ -94,6 +94,7 @@ extension AppDelegate {
         add("Visa alla dolda fönster", to: more) { owner in
             if owner.desktop.release() > 0 { throw Desktop.Problem.incomplete }
         }
+        more.addItem(.separator())
         add("Om Reprise", to: more) { $0.showAbout() }
     }
 

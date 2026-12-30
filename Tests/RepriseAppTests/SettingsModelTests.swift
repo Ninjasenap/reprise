@@ -72,7 +72,7 @@ struct SettingsModelTests {
                         "Mer › Visa alla dolda fönster", "Mer › Om Reprise"] {
                 #expect(all.contains { $0.hasPrefix(row) }, "\(row)")
             }
-            // Neither of these is at the top level any more, and nothing is in the menu twice.
+            // None of these is at the top level any more, and none is in the menu twice.
             for moved in ["Om Reprise", "Planera fönster med AI", "Visa alla dolda fönster"] {
                 #expect(!menu.items.contains { $0.title.hasPrefix(moved) }, "\(moved)")
                 #expect(all.filter { $0.hasSuffix(moved) }.count == 1, "\(moved)")
