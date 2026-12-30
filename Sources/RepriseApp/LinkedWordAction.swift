@@ -73,7 +73,8 @@ extension AppDelegate {
                     if inPlace() { self.inform("Länken till Word-dokumentet är sparad i arbetsytan.") }
                     return nil
                 case .unconfirmed:
-                    self.inform("Sparandet är osäkert. Kontrollera Projektets resurser innan du försöker igen.")
+                    self.inform("Sparandet är osäkert. Kontrollera \(ResourcesEditor.title) under Inställningar › Arbetsytor "
+                        + "innan du försöker igen.")
                     return nil
                 case .visit(let plan):
                     // Runs once the slot is free, so the switch is not blocked by this operation.

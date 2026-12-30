@@ -21,11 +21,11 @@ public final class ProjectBrowser {
         case permission = "Reprise saknar åtkomst till fönsterstyrning."
         case identity = "Reprise kunde inte verifiera Microsoft Edge i mappen Program."
         case policy = "macOS eller en Edge-policy hindrar Reprise från att välja en separat profil."
-        case profile = "Reprise kunde inte bekräfta att projektets profilmapp är privat."
-        case absent = "Projektets Edge-profil finns inte på den här datorn."
-        case locked = "Projektets Edge-profil är låst. Är fönstret redan öppet efter omstart av Reprise? Välj det i Edge och använd Återkoppla Edge-fönstret i Reprises meny."
+        case profile = "Reprise kunde inte bekräfta att arbetsytans profilmapp är privat."
+        case absent = "Arbetsytans Edge-profil finns inte på den här datorn."
+        case locked = "Arbetsytans Edge-profil är låst. Är fönstret redan öppet efter omstart av Reprise? Välj det i Edge och använd Återkoppla Edge-fönstret i Reprises meny."
         case launch = "Reprise kunde inte starta Microsoft Edge."
-        case uncertain = "Reprise kunde inte bekräfta projektets Edge-fönster. Kontrollera Dock innan du försöker igen."
+        case uncertain = "Reprise kunde inte bekräfta arbetsytans Edge-fönster. Kontrollera Dock innan du försöker igen."
 
         var errorDescription: String? { rawValue }
     }

@@ -7,7 +7,7 @@ enum AgentProblem: String, LocalizedError {
     case full = "Du har redan valt så många fönster som en överlämning kan innehålla."
     case alreadyLinked = "Ett valt fönster är redan kopplat till den aktiva arbetsytan. Överlämningen gäller bara okopplade fönster."
     case wrongOwner = "Ett valt fönster hör till en annan arbetsyta. Rensa valen och börja om."
-    case protectedBrowser = "Ett projekts eget Edge-fönster kan inte ingå. Det hör redan till sin arbetsyta."
+    case protectedBrowser = "En arbetsytas eget Edge-fönster kan inte ingå. Det hör redan till sin arbetsyta."
     case notVisible = "Varje valt fönster måste vara öppet och synligt på det aktuella skrivbordet, utan ett annat fönster från samma app på exakt samma plats."
     case missing = "Kopiera ett underlag innan du klistrar in en plan. Varje underlag kan bara användas en gång."
     case stale = "Planen hör till ett äldre underlag eller så har arbetsytorna ändrats. Kopiera ett nytt underlag."

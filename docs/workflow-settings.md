@@ -8,7 +8,7 @@ Open **Inställningar…** from the status menu. Lasting choices live here. The 
 
 | Tab | What it changes |
 | --- | --- |
-| **Arbetsytor** | Create, rename and remove workspaces. At least two must remain. With twelve, the row for creating one is turned off and says why. Unlink a workspace's windows before removing it. Files and browser profiles stay on the Mac. **Projektets resurser…** edits the links and documents of the active workspace. |
+| **Arbetsytor** | Create, rename and remove workspaces. At least two must remain. With twelve, the row for creating one is turned off and says why. Unlink a workspace's windows before removing it. Files and browser profiles stay on the Mac. **Arbetsytans resurser…** edits the links and documents of the active workspace. |
 | **Kopplingar** | Automatic linking, unlinking of minimized windows, opening of linked apps and workspace suggestions. Lists the saved window links, and reports outcomes under **Felsökning**. A list that cannot be read is explained here, see [a file that cannot be read](#a-file-that-cannot-be-read). |
 | **Layout** | Default layout, layout for one display, saved layouts, drag modifier and layout suggestions for the active workspace. No windows move. |
 | **AI** | Assistant control, and configuration through the clipboard. |

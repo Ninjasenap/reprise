@@ -20,7 +20,7 @@ enum LinkRefusalCode: String, CaseIterable {
         case .workspaceChanged: "Arbetsytan byttes"
         case .alreadyLinked: "Redan kopplat"
         case .pinned: "Fäst på alla arbetsytor"
-        case .projectBrowser: "Projektets eget Edge-fönster"
+        case .projectBrowser: "Arbetsytans eget Edge-fönster"
         case .otherDocument: "Dokumentet hör till en annan arbetsyta"
         case .dialog: "Dialogruta"
         case .interrupted: "Ett kommando i Reprise kom emellan"
@@ -64,7 +64,7 @@ extension NoteGap {
         case .outOfView: "Kom inte fram igen"
         case .otherLinks: "Ser ut som ett fönster med andra kopplingar"
         case .pinned: "Fäst på alla arbetsytor, sparas aldrig"
-        case .projectBrowser: "Projektets eget Edge-fönster, sparas aldrig"
+        case .projectBrowser: "Arbetsytans eget Edge-fönster, sparas aldrig"
         }
     }
 }

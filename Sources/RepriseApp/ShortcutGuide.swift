@@ -79,7 +79,8 @@ struct ShortcutGuide: Sendable {
             """
             Vid byte visas fönster som är kopplade till arbetsytan och fönster som är fästa. \
             Fönster som bara hör till andra arbetsytor döljs. \
-            När Koppla fönster automatiskt är på döljs också fönster som inte är kopplade.
+            När Koppla fönster automatiskt är på döljs också fönster som inte är kopplade. \
+            Okopplade fönster i Finder och andra delar av macOS ligger kvar.
             Reprise sparar vilka arbetsytor en app hör till, och det finns kvar när Reprise startas om. \
             Appar som inte kan sparas är kopplade tills Reprise avslutas. Fästa fönster sparas inte.
             """

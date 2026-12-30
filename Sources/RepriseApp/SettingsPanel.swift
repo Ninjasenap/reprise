@@ -241,7 +241,7 @@ struct SettingsShortcutTab: View {
 
             Text(
                 "Tangenterna följer den fysiska placeringen på ett amerikanskt "
-                    + "ANSI-tangentbord. Med en annan layout kan tecknet på "
+                    + "ANSI-tangentbord. Med en annan tangentbordslayout kan tecknet på "
                     + "tangenten vara ett annat. Hyper + V är reserverat "
                     + "och kan inte användas här. " + ShortcutSettings.undetectedNote
             )

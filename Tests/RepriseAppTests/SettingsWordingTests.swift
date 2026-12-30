@@ -1,5 +1,6 @@
 import Foundation
 import RepriseCore
+@testable import RepriseMac
 import Testing
 @testable import RepriseApp
 
@@ -32,5 +33,30 @@ struct SettingsWordingTests {
         #expect(SettingsProjects.maximum == 12)
         #expect(SettingsProjects.fullNote
             == "Du har 12 av 12 arbetsytor, och fler får inte plats. Ta bort en för att kunna skapa en ny.")
+    }
+
+    /// The interface says "arbetsyta". The Edge window that belongs to one workspace was the last to say "projekt".
+    @Test func theWorkspacesOwnEdgeWindowIsNotCalledAProject() {
+        var texts = LinkRefusalCode.allCases.map(\.text) + LeftoverCode.allCases.map(\.text)
+        texts += RestoreCode.allCases.map(\.text) + NoteGap.allCases.map(\.text)
+        texts += [LinkRefusal.pinned, .reserved, .unsupported, .location, .ended, .signature].map(\.text)
+        texts += [AgentProblem.protectedBrowser.rawValue]
+        let browser: [ProjectBrowser.Failure] = [.changed, .window, .permission, .identity, .policy, .profile,
+                                                 .absent, .locked, .launch, .uncertain]
+        texts += browser.map(\.rawValue)
+        texts += [BrowserDelivery.Failure.denied, .busy, .uncertain].map(\.rawValue)
+        for text in texts { #expect(!text.lowercased().contains("projekt"), "\(text)") }
+
+        #expect(LinkRefusalCode.projectBrowser.text == "Arbetsytans eget Edge-fönster")
+        #expect(NoteGap.projectBrowser.text == "Arbetsytans eget Edge-fönster, sparas aldrig")
+        #expect(LinkRefusal.reserved.text.hasPrefix("Arbetsytans eget Edge-fönster kopplas på nytt"))
+        #expect(AgentProblem.protectedBrowser.rawValue.hasPrefix("En arbetsytas eget Edge-fönster kan inte ingå."))
+        #expect(ProjectBrowser.Failure.absent.rawValue == "Arbetsytans Edge-profil finns inte på den här datorn.")
+        #expect(BrowserDelivery.Failure.busy.rawValue == "Reprise arbetar redan med arbetsytans Edge-fönster.")
+    }
+
+    /// The settings entry is called "Arbetsytans resurser…", and texts that point to it use its name.
+    @Test func theResourcesAreNamedAsInTheSettings() {
+        #expect(ResourcesEditor.title == "Arbetsytans resurser")
     }
 }

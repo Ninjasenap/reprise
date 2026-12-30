@@ -146,13 +146,16 @@ import Testing
             #expect(section == """
             Vid byte visas fönster som är kopplade till arbetsytan och fönster som är fästa. \
             Fönster som bara hör till andra arbetsytor döljs. \
-            När Koppla fönster automatiskt är på döljs också fönster som inte är kopplade.
+            När Koppla fönster automatiskt är på döljs också fönster som inte är kopplade. \
+            Okopplade fönster i Finder och andra delar av macOS ligger kvar.
             Reprise sparar vilka arbetsytor en app hör till, och det finns kvar när Reprise startas om. \
             Appar som inte kan sparas är kopplade tills Reprise avslutas. Fästa fönster sparas inte.
             """)
             // The earlier text said that every link ends with Reprise and that every linked window is hidden.
             #expect(!help.contains("Kopplingarna gäller tills Reprise avslutas"))
             #expect(!help.contains("Vid byte döljs kopplade fönster som inte är fästa"))
+            // Finder is never hidden as an app, so its unlinked windows stay in view.
+            #expect(!help.contains("döljs också fönster som inte är kopplade.\n"))
         }
     }
 }

@@ -70,7 +70,7 @@ extension ConfigurationReview {
 
         if old.resources != new.resources || old.byDisplay != new.byDisplay {
             lines.append("Integritet  Länkar, dokument och skärm-id visas bara här för lokal granskning. "
-                + "De ingår inte i projektlistan som du delar med en AI-tjänst.")
+                + "De ingår inte i listan över arbetsytor som du delar med en AI-tjänst.")
         }
         return lines
     }
