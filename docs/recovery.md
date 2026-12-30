@@ -1,6 +1,6 @@
 # Recovery | start, quit and a run that did not end in order
 
-Reprise hides other apps and minimizes their windows. This page says what happens to those windows when Reprise starts, quits or ends some other way, and what the user is asked. The code is in `Launch.swift`, `AppDelegate.swift`, `QuitNote.swift` and `Dialogs.swift` in `Sources/RepriseApp`, and in `ProjectStore.swift` and `SQLiteCatalog.swift` in `Sources/RepriseMac`.
+Reprise hides other apps and minimizes their windows. This page says what happens to those windows when Reprise starts, quits or ends some other way, and what the user is asked. The code is in `Launch.swift`, `AppDelegate.swift`, `QuitNote.swift`, `StartQuestion.swift` and `Dialogs.swift` in `Sources/RepriseApp`, and in `ProjectStore.swift` and `SQLiteCatalog.swift` in `Sources/RepriseMac`.
 
 ## Files in the data folder
 
@@ -22,7 +22,7 @@ The normal start asks the kernel for the user's other processes with the same pr
 - The copy that started first keeps running. A tie goes to the lower process number. The decision is `SingleInstance.decide`, a pure function, so two copies reach the same answer whichever of them looks first.
 - The kernel lists a process from the moment it starts, but under the program that started it until the new program is loaded, and with the start time it had from the beginning. This was measured with a shell that replaced itself: same process number and start time, another program name. A copy that looks during that interval does not see the other one, and the other one, which has the earlier start time, then keeps running too. Two starts within the same moment can therefore both run. The marker stops the later one only if the first has opened its list by then.
 - The offline commands `--preview-layout` and `--configuration-schema` and the diagnostic modes of a development build return before the guard. A running copy that was started with such an argument is not counted either.
-- The copy that gives way writes one line to standard error and exits with status 0. Unless it was started with `--quiet` it posts the local notification `Reprise.second-start`, and the running copy shows its dial, as it does when it is opened a second time. That dial closes after ten seconds if nobody uses it, like the one at launch.
+- The copy that gives way writes one line to standard error and exits with status 0. Unless it was started with `--quiet` it posts the local notification `Reprise.second-start`, and the running copy answers as when it is opened a second time: a question or a dialog that waits for an answer comes forward, and otherwise the dial is shown. That dial closes after ten seconds if nobody uses it, like the one at launch.
 - A second line of defence: a session marker whose process is still running also stops the start.
 
 Limits. A copy is recognised by the name of its program file, so a renamed program file is only caught by the marker. A release build ignores the diagnostic arguments and runs normally, but is still not counted when started with one. An older copy that hangs keeps every new copy from starting until it is ended in Activity Monitor.
@@ -37,7 +37,7 @@ At a start the dial opens by itself, for at most ten seconds when nobody uses it
 
 A login start is recognised by the event that opens the app. macOS notes there that it opens the app as a login item: the parameter `keyAEPropData` of the `kAEOpenApplication` event holds `keyAELaunchedAsLogInItem`, which `AERegistry.h` in the macOS SDK describes as "application was launched as a login item and probably shouldn't open up untitled documents". The event is at hand only while `applicationDidFinishLaunching` runs, so it is read there, once (`StartKind` in `Launch.swift`). The library LaunchAtLogin-Modern, which registers with `SMAppService.mainApp` as Reprise does, reads the same parameter in the same place. No page from Apple was found that says the note is made for an app registered with `SMAppService`, and it has not been seen in a real login here, since a test may not log out. If macOS does not set it, a login start behaves as before and the dial closes by itself after ten seconds.
 
-Opening Reprise once more, or starting a second copy, shows the dial also after a quiet start. Since nobody pressed a key for it, and macOS can send the same event by itself, that dial has the same ten seconds.
+Opening Reprise once more, or starting a second copy, shows the dial also after a quiet start. Since nobody pressed a key for it, and macOS can send the same event by itself, that dial has the same ten seconds. When a question or a dialog of Reprise's own waits for an answer, it comes forward instead ([finding a question again](#finding-a-question-of-the-start-again)).
 
 ## Quitting
 
@@ -72,7 +72,26 @@ Reprise does not record on disk which windows it has hidden during a run. It the
 
 The reveal is bounded. Showing an app is a request that returns at once. Each question to an app about its windows has a limit of 0.4 seconds, an app that does not answer or refuses is left as it is, and no question is put after 8 seconds. Without window control only hidden apps are shown, and the dialog says that minimized windows stay in the Dock. A short notice in the menu bar afterwards counts what was done.
 
-The marker is removed when the user has answered and the reveal is done. If the dialog is closed by a quit, or the reveal is cut off, the next start asks again. The dial does not open at a start that has asked a question.
+The marker is removed when the user has answered and the reveal is done. If Reprise is quit before the answer, or the reveal is cut off, the next start asks again. The dial does not open at a start that has asked a question.
+
+### Finding a question of the start again
+
+A question at start used to run as a modal alert before the menu bar item existed. If another window covered it, nothing on the screen said that Reprise was running, and opening Reprise again did nothing. Now the menu bar item is made first, and both questions of a start can be reached from it and by opening Reprise once more.
+
+The question about the last run is a window of its own (`StartQuestion`) and no modal session. The start waits for the answer and the app keeps answering meanwhile.
+
+- Until the answer Reprise has read only the marker. It opens no list, takes no quit note, registers no shortcut, hides nothing and writes nothing. `LastRunTests.theStartWaitsForTheAnswerAndChangesNothingMeanwhile` compares the data folder byte for byte before and after.
+- The menu bar item has two rows meanwhile: "Visa frågan som väntar på svar" and "Avsluta Reprise". Its help text says "Reprise väntar på svar på en fråga".
+- Opening Reprise once more, or starting a second copy, brings the question in front of other windows on the Space in view. No dial is shown.
+- The window has no close button and stays above other windows, as the alert did. Return chooses "Visa alla fönster" and Escape chooses "Låt dem vara".
+- A quit while the question waits ends Reprise at once. Nothing was hidden by this run, the marker stays, and the next start asks again.
+
+The dialog about a list that cannot be opened is still a modal alert, since its steps follow each other. The menu bar item is in place before it, with the same two rows. The first row brings the dialog forward, and so does opening Reprise once more. Two things were measured on macOS 27.4 with a scratch app, to know that this works during a modal session:
+
+- AppKit's own handler of the event that opening an app once more sends does not ask the delegate while a modal session runs: 0 of 2 events arrived, and they were not delivered afterwards either. A handler of the app's own for the same event got 2 of 2. Reprise therefore installs its own handler for that event, beside the one for the quit event. The notification from a second copy that gave way arrived during the modal session without it, 2 of 2.
+- The window of a menu bar item answers `worksWhenModal` with true, but AppKit sends the action of a menu row during a modal session only to a target that answers the same: 0 actions without it, 1 with it. The two rows have such a target (`StartMenu`).
+
+Both were measured through the programming interface and with `open`, not with a click. Whether a click on the menu bar item opens its menu while the dialog is up has to be tried by hand.
 
 ### A marker from an earlier login
 
@@ -135,8 +154,8 @@ The tests use temporary folders, invented process numbers and replaced dialogs. 
 
 - `QuitRequestTests`: quit with a dialog open, logout and signals without a question, a logout during the question.
 - `SingleInstanceTests`: the decision, the arguments that are not sessions, which processes count.
-- `StartKindTests`: the event of a login start, the quiet start, when the dial opens by itself. The events are made in the test and sent to nobody.
-- `LastRunTests`: the marker, a marker from an earlier login, the bounded reveal, the texts, the start after a crash, the marker at quit.
+- `StartKindTests`: the event of a login start, the quiet start, when the dial opens by itself, what opening Reprise once more leads to. The events are made in the test and sent to nobody.
+- `LastRunTests`: the marker, a marker from an earlier login, the bounded reveal, the texts, the start after a crash, a start that waits for its answer, a quit while it waits, the window of the question and the menu beside it, the marker at quit. The window is made and never shown.
 - `StartFailureTests`: the note survives a failed start, the dialog flow, another try, starting over, a list that reads by the time of the move, the texts.
 - `ProjectStoreTests`: each cause, starting over, a list in order that is not moved, the journal that was never synced.
 
@@ -145,7 +164,7 @@ These need the installed app and cannot be tested here:
 1. Quit from another program while the settings panel is open.
 2. Log out while a dialog is open, and while the question about remaining windows is open.
 3. `kill -TERM` while windows are hidden, and while a dialog opened from the menu is up.
-4. Force quit while windows are hidden, then start: the question, both buttons, also with `--quiet`.
+4. Force quit while windows are hidden, then start: the question, both buttons, also with `--quiet`. While the question is open: the menu bar item is there, its first row and opening Reprise once more both bring the question forward from behind another window, and no dial opens. Quit from the second row and start again: the question comes back.
 5. Start a second copy with `open -n`: it exits, the first shows its dial, and the dial closes after ten seconds when it is left alone.
-6. A file named `reprise.sqlite-wal` in a copy of the data folder: the dialog, each button.
+6. A file named `reprise.sqlite-wal` in a copy of the data folder: the dialog, each button. While the dialog is open: the menu bar item opens its menu, and its first row and opening Reprise once more bring the dialog forward.
 7. Turn on **Starta Reprise vid inloggning**, log out and log in: Reprise is in the menu bar and no dial opens. Open Reprise from Finder afterwards: the dial opens.

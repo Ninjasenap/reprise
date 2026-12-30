@@ -651,12 +651,10 @@ enum LastRun {
         return parts.joined(separator: " ")
     }
 
-    /// Asks, acts on the answer and then forgets the marker. Without an answer the marker stays, so the next
-    /// start asks again. Returns what to tell the user afterwards.
-    static func settle(_ state: SessionMarker.State, windowControl: Bool,
-                       ask: (_ title: String, _ message: String) -> Choice?,
-                       reveal: () -> Outcome, forget: () -> Void) -> String? {
-        guard let choice = ask(title(state), message(windowControl: windowControl)) else { return nil }
+    /// Acts on the answer and then forgets the marker. Without an answer the marker stays, so the next start
+    /// asks again. Returns what to tell the user afterwards.
+    static func settle(_ choice: Choice?, windowControl: Bool, reveal: () -> Outcome, forget: () -> Void) -> String? {
+        guard let choice else { return nil }
         // Forgotten only when the windows have been shown. A reveal that is cut off is offered again.
         defer { forget() }
         return choice == .reveal ? notice(reveal(), windowControl: windowControl) : nil

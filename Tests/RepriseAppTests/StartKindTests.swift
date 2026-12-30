@@ -42,4 +42,25 @@ struct StartKindTests {
         #expect(!StartRules.opensDial(askedForAccess: true, askedAtStart: false, quiet: false))
         #expect(!StartRules.opensDial(askedForAccess: false, askedAtStart: true, quiet: false))
     }
+
+    @Test func openingRepriseOnceMoreLeadsToWhateverWaitsForAnAnswer() {
+        typealias Rules = StartRules
+        for working in [false, true] {
+            for dial in [false, true] {
+                for palette in [false, true] {
+                    // A question at start comes forward, and so does a dialog. Also before the list is open.
+                    #expect(Rules.reopen(questionWaits: true, working: working, dialogOpen: false, dialOpen: dial,
+                                         paletteOpen: palette) == .question)
+                    #expect(Rules.reopen(questionWaits: false, working: working, dialogOpen: true, dialOpen: dial,
+                                         paletteOpen: palette) == .dialog)
+                }
+            }
+        }
+        // Otherwise the dial, once Reprise works and unless the dial or the search is open already.
+        #expect(Rules.reopen(questionWaits: false, working: true, dialogOpen: false, dialOpen: false, paletteOpen: false) == .dial)
+        #expect(Rules.reopen(questionWaits: false, working: true, dialogOpen: false, dialOpen: true, paletteOpen: false) == .nothing)
+        #expect(Rules.reopen(questionWaits: false, working: true, dialogOpen: false, dialOpen: false, paletteOpen: true) == .nothing)
+        // A start that has not opened its list has no dial to show.
+        #expect(Rules.reopen(questionWaits: false, working: false, dialogOpen: false, dialOpen: false, paletteOpen: false) == .nothing)
+    }
 }
