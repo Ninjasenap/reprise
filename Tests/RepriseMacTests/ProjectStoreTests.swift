@@ -801,14 +801,49 @@ struct ProjectStoreTests {
             #expect(try f.store.reload().revision == 1)
 
             // A second time within the same second gets a folder of its own. Nothing is overwritten.
+            try Data("fixture".utf8).write(to: f.folder.appendingPathComponent("reprise.sqlite-wal"))
             let second = try f.store.setAside(now: now)
             #expect(second == name + " (2)")
-            #expect(try files.contentsOfDirectory(atPath: f.folder.appendingPathComponent(second).path) == ["reprise.sqlite"])
+            #expect(try Set(files.contentsOfDirectory(atPath: f.folder.appendingPathComponent(second).path))
+                    == ["reprise.sqlite", "reprise.sqlite-wal"])
             #expect(try Set(files.contentsOfDirectory(atPath: aside.path)).count == 5)
 
             // With nothing left to move, no folder is made.
-            #expect(throws: unsafe) { _ = try f.store.setAside(now: now) }
+            #expect(throws: ProjectStore.InOrder.self) { _ = try f.store.setAside(now: now) }
             #expect(try Set(files.contentsOfDirectory(atPath: f.folder.path)) == [name, second, "shortcuts.json"])
+        }
+    }
+
+    /// The dialog can be answered long after the look that named a cause. The move looks again under its own lock.
+    @Test func aListThatReadsIsNeverMovedAside() throws {
+        try fixture { f in
+            let initial = try f.load()
+            let links = f.folder.appendingPathComponent("Durable")
+            try files.createDirectory(at: links, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try Data("links".utf8).write(to: links.appendingPathComponent("links.sqlite"))
+            let before = try contents(f)
+            // Nothing is seen to be wrong, so starting over is not offered, and the move itself refuses.
+            #expect(f.store.startProblem() == .unknown)
+            #expect(!ProjectStore.canStartOver(.unknown))
+            #expect(throws: ProjectStore.InOrder.self) { _ = try f.store.setAside(also: ["Durable"]) }
+            #expect(try contents(f) == before)
+            #expect(try Data(contentsOf: links.appendingPathComponent("links.sqlite")) == Data("links".utf8))
+
+            // A cause that goes away before the move leaves the list where it is.
+            let beside = f.folder.appendingPathComponent("reprise.sqlite-wal")
+            try Data("fixture".utf8).write(to: beside)
+            #expect(f.store.startProblem() == .sidecar)
+            try files.removeItem(at: beside)
+            #expect(throws: ProjectStore.InOrder.self) { _ = try f.store.setAside(also: ["Durable"]) }
+            #expect(try contents(f) == before)
+
+            // A list that the next start repairs with its journal stays too, with the journal.
+            try interruptWrite(f)
+            let waiting = try contents(f)
+            #expect(waiting.keys.contains("reprise.sqlite-journal"))
+            #expect(throws: ProjectStore.InOrder.self) { _ = try f.store.setAside(also: ["Durable"]) }
+            #expect(try contents(f) == waiting)
+            #expect(try f.load().book == initial.book)
         }
     }
 }

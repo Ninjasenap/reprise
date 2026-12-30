@@ -78,11 +78,13 @@ When `Desktop(directory:)` throws, `ProjectStore.startProblem()` looks at the fo
 | `content` | not SQLite, another program's database, or rows that do not hold together | yes |
 | `newer` | written by a later version | yes |
 | `legacy` | no database, and `projects.json` could not be read | yes |
-| `unknown` | nothing is seen to be wrong now | yes |
+| `unknown` | nothing is seen to be wrong now | no, another try instead |
 
 The buttons are "Visa mappen", "Börja om med ny lista" and "Avsluta". "Visa mappen" opens the folder in Finder and the dialog comes back. Reprise does not try again by itself after that. Quit, correct the files and start Reprise again.
 
-"Börja om med ny lista" asks once more. It then creates the folder `Undanlagd lista <date> <time>` inside the data folder and moves into it `projects.json`, `reprise.sqlite`, every file named `reprise.sqlite-…` and the folder `Durable` with the saved links, which point into the old list. Nothing is deleted or overwritten. The start is then tried again and creates a new list with the default workspaces. Other files in the data folder stay where they are.
+`unknown` means that the list may be whole: the start was refused, and a moment later nothing is wrong, as when another copy held the folder while it started. Moving such a list aside would replace a list that works with an empty one. The dialog therefore offers "Försök igen" there, as its first button, and not "Börja om med ny lista". "Försök igen" opens the list again, and the dialog comes back if that fails.
+
+"Börja om med ny lista" asks once more. The move then looks at the folder again under the lock that a start takes, since the dialog can have been open for a long time. If nothing is wrong any more, nothing is moved, the dialog "Listan över arbetsytor flyttades inte" says so, and the start is tried again with the list as it is. Otherwise it creates the folder `Undanlagd lista <date> <time>` inside the data folder and moves into it `projects.json`, `reprise.sqlite`, every file named `reprise.sqlite-…` and the folder `Durable` with the saved links, which point into the old list. Nothing is deleted or overwritten. The start is then tried again and creates a new list with the default workspaces. Other files in the data folder stay where they are.
 
 The order of the moves is deliberate. The earlier list goes first, since a start that found only that one would bring it back. The database goes before its journal, so a move that is cut short leaves a journal without a database, which the next start refuses, and never a database that looks whole without the journal that repairs it.
 
@@ -105,8 +107,8 @@ The tests use temporary folders, invented process numbers and replaced dialogs. 
 - `QuitRequestTests`: quit with a dialog open, logout and signals without a question, a logout during the question.
 - `SingleInstanceTests`: the decision, the arguments that are not sessions, which processes count.
 - `LastRunTests`: the marker, the bounded reveal, the texts, the start after a crash, the marker at quit.
-- `StartFailureTests`: the note survives a failed start, the dialog flow, starting over, the texts.
-- `ProjectStoreTests`: each cause, starting over, the journal that was never synced.
+- `StartFailureTests`: the note survives a failed start, the dialog flow, another try, starting over, a list that reads by the time of the move, the texts.
+- `ProjectStoreTests`: each cause, starting over, a list in order that is not moved, the journal that was never synced.
 
 These need the installed app and cannot be tested here:
 

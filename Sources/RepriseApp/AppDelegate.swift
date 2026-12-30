@@ -205,8 +205,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return QuitNote(directory: directory).takeAll()
     }
 
-    /// When the list cannot be opened the user is told why, and may look at the folder, start over with a new
-    /// list or quit. Returns false when the start must end.
+    /// When the list cannot be opened the user is told why, and may look at the folder, try again, start over
+    /// with a new list or quit. Returns false when the start must end.
     private func openCatalogue() -> Bool {
         while true {
             do {
@@ -214,13 +214,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return true
             } catch {
                 askedAtStart = true
-                guard startOver(after: ProjectStore(directory: directory).startProblem()) else { return false }
+                guard tryAgain(after: ProjectStore(directory: directory).startProblem()) else { return false }
             }
         }
     }
 
-    /// Returns true when the old list has been moved aside, so that the start can be tried again.
-    private func startOver(after problem: ProjectStore.StartProblem) -> Bool {
+    /// Returns true when the start is to be tried again: the user asked for it, or the old list has been moved
+    /// aside or was found to be in order after all.
+    private func tryAgain(after problem: ProjectStore.StartProblem) -> Bool {
         let message = StartFailure.message(problem), choices = StartFailure.choices(problem)
         while true {
             let answer = startSeams.askStart.map { $0(problem, message, choices.map(\.label)) }
@@ -229,6 +230,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             switch answer {
             case .show:
                 showFolder()
+            case .retry:
+                return true
             case .startOver:
                 // Asked once more, and never offered where it cannot help.
                 guard ProjectStore.canStartOver(problem), confirmStartOver() else { continue }
@@ -236,14 +239,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let folder = try ProjectStore(directory: directory).setAside(also: [DurableStore.folder])
                     startNotice = StartFailure.moved(to: folder)
                     return true
+                } catch is ProjectStore.InOrder {
+                    // What stopped the start went away while the question was open. The list is where it was.
+                    tell(StartFailure.keptTitle, StartFailure.keptMessage)
+                    return true
                 } catch {
-                    if let tell = startSeams.tell { tell(StartFailure.notMovedTitle, StartFailure.notMovedMessage) }
-                    else { _ = prompt(StartFailure.notMovedTitle, message: StartFailure.notMovedMessage, button: "OK") }
+                    tell(StartFailure.notMovedTitle, StartFailure.notMovedMessage)
                 }
             case .quit, nil:
                 return false
             }
         }
+    }
+
+    private func tell(_ title: String, _ message: String) {
+        if let tell = startSeams.tell { tell(title, message) } else { _ = prompt(title, message: message, button: "OK") }
     }
 
     private func confirmStartOver() -> Bool {
