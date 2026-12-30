@@ -1,6 +1,8 @@
 import Foundation
+import RepriseCore
 
-/// Neither case issued an AX write. Only known ineligibility permits a per-window fallback.
+/// Neither case issued an AX write. Only known ineligibility permits a per-window fallback. After `notAttempted`
+/// the app is in an unknown state, for example hidden by the user just now or not answering, and is left as it is.
 package enum VisibilityFailure: LocalizedError {
     case ineligible
     case notAttempted
@@ -25,7 +27,10 @@ enum VisibilityPreflight {
         verified: () throws -> Handle
     ) throws -> Handle {
         // Reveal needs only the original process. Its windows may have changed.
-        guard hiding else { return try verified() }
+        guard hiding else {
+            // The caller writes only after this returns, so a failure here proves that nothing was sent.
+            do { return try verified() } catch { throw UnissuedChange(cause: error) }
+        }
         let eligible: Bool
         do { eligible = try candidate() }
         catch { throw VisibilityFailure.notAttempted }

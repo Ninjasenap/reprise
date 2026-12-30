@@ -876,8 +876,8 @@ extension ManagedWindow {
     /// accepts being hidden right now.
     package var applicationCanBeHidden: Bool { isOrdinaryApplication }
 
-    /// False is a known reason to use individual windows. A lost identity, an
-    /// externally hidden app or an inconclusive read must stop the transaction.
+    /// False is a known reason to use individual windows. A lost identity, an externally hidden app or an
+    /// inconclusive read sends nothing and leaves the app as it is (`notAttempted`).
     private func hideCandidate(_ members: [ManagedWindow]) throws -> Bool {
         let application = try verifiedApplication()
         guard members.contains(where: { $0.same(as: self) }),

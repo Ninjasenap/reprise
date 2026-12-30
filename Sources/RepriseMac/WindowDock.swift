@@ -93,20 +93,25 @@ package final class WindowDock {
 
     /// Nil means another actor already changed the state before we could write.
     /// The caller must not claim ownership of that change.
+    ///
+    /// Throws an `UnissuedChange` when the change was refused before the write, for example for a window in full
+    /// screen or one that cannot be minimized. The window is then exactly as it was.
     package func beginMinimized(
         _ value: Bool, verifyOwner: @escaping @MainActor () throws -> Void
     ) throws -> (@MainActor () throws -> Void)? {
         let verify: @MainActor () throws -> Void = {
             try self.verify { try verifyOwner() }
         }
-        guard try needsWrite(value, verifyOwner: { try verifyOwner() }) else {
+        guard let finish = try queue.begin(
+            to: value,
+            preflight: { try needsWrite(value, verifyOwner: { try verifyOwner() }) },
+            verifyOwner: verify,
+            write: { self.write(value) },
+            read: { try self.readState(restoring: !value) })
+        else {
             policy.confirmed(minimized: value)
             return nil
         }
-        let finish = try queue.begin(
-            to: value, verifyOwner: verify,
-            write: { self.write(value) },
-            read: { try self.readState(restoring: !value) })
         active = finish
         return {
             try finish.run()

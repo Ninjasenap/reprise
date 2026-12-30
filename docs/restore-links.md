@@ -37,7 +37,7 @@ A project's own Edge window follows its project, also when it is left over from 
 
 - Full screen windows, and windows that cannot be minimized, are left alone.
 - Unlinked windows that the user minimized or hid stay that way. Linked ones are brought out where they are linked.
-- An unlinked window that cannot be hidden never stops the switch. It is left alone until it is linked. A linked window that fails still rolls the whole switch back.
+- A window that cannot be read or hidden never stops the switch, linked or not. An unlinked one is left alone until it is linked. A linked one keeps its links and is asked again at the next switch. A window in full screen is left without a notice. Only a request that was sent and not confirmed, or a failed save, rolls the whole switch back.
 - Quitting Reprise brings back everything it hid. Turning the setting off brings back every unlinked window. After a crash, look in the Dock.
 - Reviewed and assistant switches hide only linked windows and unlinked ones that an earlier switch has already hidden.
 

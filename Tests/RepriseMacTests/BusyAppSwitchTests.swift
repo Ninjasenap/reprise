@@ -62,25 +62,30 @@ struct BusyAppSwitchTests {
             }
         }
 
+        /// The same entry point as the live adapter, so that a refusal before the write is told apart.
         func begin(_ value: Bool, _ queue: DockConfirmationQueue) throws -> (@MainActor () throws -> Void)? {
             busy = false
-            guard try queue.retryingWhileBusy(busy: { busy }, {
-                try DockPreflight.needsWrite(value, policy: DockPolicy(), verify: {},
-                                             copy: { copy(DockPreflight.attributes) }, legacy: legacy,
-                                             writable: { true })
-            }) else { return nil }
-            let finish = try queue.begin(to: value, verifyOwner: {}, write: {
+            guard let finish = try queue.begin(to: value, preflight: {
+                try queue.retryingWhileBusy(busy: { busy }, {
+                    try DockPreflight.needsWrite(value, policy: DockPolicy(), verify: {},
+                                                 copy: { copy(DockPreflight.attributes) }, legacy: legacy,
+                                                 writable: { true })
+                })
+            }, verifyOwner: {}, write: {
                 writes += 1
                 minimized = value
                 app.freeAt = clock.now + BusyAppSwitchTests.animation
                 return .success
             }, read: { try DockReadback.read(restoring: !value, copy: self.copy, legacy: self.legacy) })
+            else { return nil }
             return { try finish.run() }
         }
     }
 
+    /// Returns the windows that the switch left as they were.
+    @discardableResult
     private func leave(_ windows: [Window], _ clock: Clock, home: UUID, away: UUID,
-                       elsewhere: Set<ObjectIdentifier> = []) throws {
+                       elsewhere: Set<ObjectIdentifier> = []) throws -> [Window] {
         let group = WindowGroup<Window>()
         for window in windows.reversed() {
             group.bind(window, to: elsewhere.contains(ObjectIdentifier(window)) ? UUID() : home)
@@ -89,6 +94,7 @@ struct BusyAppSwitchTests {
         try group.transitionBatched(
             to: away, read: { try $0.read(queue) }, begin: { try $0.begin($1, queue) },
             write: { window, value in try window.begin(value, queue)?() }, commit: {})
+        return group.skipped
     }
 
     /// The observed case. One window of the app belongs here and another to a third workspace.
@@ -111,18 +117,18 @@ struct BusyAppSwitchTests {
         #expect(windows.allSatisfy { $0.minimized && $0.writes == 1 })
     }
 
-    @Test func anAppThatNeverAnswersStillFailsWithoutAWrite() {
+    /// It used to stop the whole switch and bring the healthy window back.
+    @Test func anAppThatNeverAnswersIsLeftWithoutAWrite() throws {
         let clock = Clock()
         let healthy = App(clock), hung = App(clock)
         hung.answers = false
         let window = Window(healthy, clock), stuck = Window(hung, clock)
         let start = clock.now
-        #expect(throws: DockConfirmation.Failure.self) {
-            try leave([window, stuck], clock, home: UUID(), away: UUID())
-        }
-        #expect(stuck.writes == 0)
-        // The healthy window is brought back.
-        #expect(!window.minimized)
+        let left = try leave([window, stuck], clock, home: UUID(), away: UUID())
+        #expect(stuck.writes == 0 && !stuck.minimized)
+        #expect(left.count == 1 && left.first === stuck)
+        // The healthy window is put away all the same.
+        #expect(window.minimized && window.writes == 1)
         #expect(clock.now - start < .seconds(4))
     }
 

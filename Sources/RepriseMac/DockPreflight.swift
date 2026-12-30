@@ -51,10 +51,14 @@ enum DockPreflight {
         let minimized = try boolean(slot(1))
         if minimized == target { return false }
 
+        // Asked before anything else about the write, so that the caller can tell a window in a Space of its
+        // own from one that failed. Such a window need not say that it can be minimized.
+        let fullScreen = try boolean(slot(3))
+        guard !fullScreen else { throw DockConfirmation.Failure.fullScreen }
+
         guard try request(writable) else { throw DockConfirmation.Failure.invalidValue }
 
         let subrole = try string(slot(2))
-        let fullScreen = try boolean(slot(3))
         // The last read is always fresh, refusing a window that changed meanwhile.
         guard policy.permits(minimizing: target, isMinimized: minimized,
                              subrole: subrole, fullScreen: fullScreen),

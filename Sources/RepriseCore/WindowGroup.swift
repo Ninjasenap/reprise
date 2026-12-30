@@ -1,5 +1,23 @@
 import Foundation
 
+/// Thrown by a `begin` closure that has asked nothing of its window, so the window is exactly as it was. A
+/// transition leaves such a window where it is and goes on. Any other error from `begin` may follow a request
+/// whose outcome is unknown. For a linked window that stops the transition.
+package struct UnissuedChange: LocalizedError {
+    package let cause: any Error
+    /// The window does not cover the desktop as it is, for example in a full screen Space of its own. Leaving
+    /// it there when it should have been hidden is not a failure to report.
+    package let outOfTheWay: Bool
+
+    package init(cause: any Error, outOfTheWay: Bool = false) {
+        self.cause = cause
+        self.outOfTheWay = outOfTheWay
+    }
+
+    /// The reason keeps its own wording wherever it is shown.
+    package var errorDescription: String? { cause.localizedDescription }
+}
+
 /// Tracks canonical handles by reference identity. The caller owns handle
 /// validation. The read and write closures use true for a minimized window.
 @MainActor
@@ -80,8 +98,18 @@ public final class WindowGroup<Handle: AnyObject> {
     /// Only ever grows, so compare it before and after an attempt.
     package private(set) var failedRollbacks = 0
 
-    /// Unlinked windows that the latest transition could not hide or show.
+    /// Windows that the latest transition could not hide or show, linked or not. Each is as it was before the
+    /// transition, with its links and with whatever Reprise still has to bring back.
     package private(set) var skipped: [Handle] = []
+
+    /// Adds windows that the caller itself left as they were in the transition that has just ended, for example
+    /// together with an app that did not answer.
+    package func noteSkipped(_ handles: [Handle]) {
+        guard !switching else { return }
+        for handle in handles where isTracked(handle) && !skipped.contains(where: { $0 === handle }) {
+            skipped.append(handle)
+        }
+    }
 
     public init() {}
 
@@ -495,6 +523,10 @@ public final class WindowGroup<Handle: AnyObject> {
     /// closure starts one action and returns a completion that waits for it. Each
     /// completion runs at most once, and always before any rollback write.
     ///
+    /// A window that cannot be read, or whose `begin` throws an `UnissuedChange`, was asked nothing. It is left
+    /// as it is and listed in `skipped`, linked or not, and the transition goes on. A linked window stops the
+    /// transition and rolls it back only after a request whose outcome is unknown, as does a failed commit.
+    ///
     /// Excluded handles are neither read nor changed. The caller handles their
     /// visibility. Excluding a handle with an outstanding minimization throws
     /// before anything changes.
@@ -535,25 +567,38 @@ public final class WindowGroup<Handle: AnyObject> {
             // Restore the most recently used incoming window last.
             for entry in outgoing + incoming.reversed() {
                 let hide = !entry.isMember(of: id)
+                let before: Bool
+                do { before = try read(entry.handle) } catch {
+                    // Nothing has been asked of the window, so it is as it was and keeps what Reprise owes it.
+                    leave(entry, hide: hide)
+                    continue
+                }
+                if !before { entry.state = .unowned }
+                guard hide != before else { continue }
+                let prior = entry.state
+                // A throwing setter may already have changed the window.
+                let change = Change(entry, hide: hide)
+                changes.append(change)
+                entry.state = .uncertain
+                var begun = false
                 do {
-                    let before = try read(entry.handle)
-                    if !before { entry.state = .unowned }
-                    guard hide != before else { continue }
-                    // A throwing setter may already have changed the window.
-                    let change = Change(entry, hide: hide)
-                    changes.append(change)
-                    entry.state = .uncertain
                     guard let finish = try begin(entry.handle, hide) else {
                         // A manual change won the race between our read and the setter.
                         changes.removeLast()
                         entry.state = .unowned
                         continue
                     }
+                    begun = true
                     change.finish = finish
                     if !batched { try confirm(change, read: read) }
+                } catch let refusal as UnissuedChange where !begun {
+                    // No request was issued, so there is nothing to confirm and nothing to take back.
+                    changes.removeLast()
+                    entry.state = prior
+                    if !(refusal.outOfTheWay && hide) { leave(entry, hide: hide) }
                 } catch {
                     guard entry.workspace == nil else { throw error }
-                    let change = changes.last?.entry === entry ? changes.removeLast() : nil
+                    changes.removeLast()
                     skip(entry, change, hide: hide, read: read, write: write)
                 }
             }
@@ -580,15 +625,19 @@ public final class WindowGroup<Handle: AnyObject> {
         }
     }
 
-    /// An unlinked window never stops a switch. Leave it as it was and report it.
-    private func skip(_ entry: Entry, _ change: Change?, hide: Bool, read: (Handle) throws -> Bool,
+    /// An unlinked window never stops a switch, even after a request. Take the request back and report it.
+    private func skip(_ entry: Entry, _ change: Change, hide: Bool, read: (Handle) throws -> Bool,
                       write: (Handle, Bool) throws -> Void) {
-        if let change {
-            try? settle(change)
-            recover(entry, to: !hide, pendingHide: change.mayHideLater, read: read, write: write)
-        }
-        // Trying again at every switch would delay them all.
-        entry.stuck = hide
+        try? settle(change)
+        recover(entry, to: !hide, pendingHide: change.mayHideLater, read: read, write: write)
+        leave(entry, hide: hide)
+    }
+
+    /// Reports a window that stays as it is. It keeps its links and its state: one that Reprise put in the Dock
+    /// is still brought back by a later visit or at quit, and one that was in view is still nobody's to restore.
+    private func leave(_ entry: Entry, hide: Bool) {
+        // Asking an unlinked window again at every switch would delay them all. A linked one is asked again.
+        if entry.workspace == nil { entry.stuck = hide }
         skipped.append(entry.handle)
     }
 
