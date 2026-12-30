@@ -41,14 +41,14 @@ package struct PlacementInput {
 
     @MainActor package static func capture() -> Self {
         let now = Self.now
-        let event = NSApp?.currentEvent.flatMap { StartingClick.Event($0) }
-        let input = capture(press: pressCount, leftDown: leftDown, event: event, now: now)
+        let input = capture(press: pressCount, leftDown: leftDown, event: ClickStart.newest(NSApp?.currentEvent),
+                            now: now)
         input.start?.settle(from: now)
         return input
     }
 
-    /// `event` is the app's current event, if that is a left press or release. A command from a menu, the dial
-    /// or a dialog runs while the click that chose it is still the current event.
+    /// `event` is the latest left press or release that Reprise itself received. A command from a menu, the dial
+    /// or a dialog is captured within moments of the click that chose it.
     @MainActor package static func capture(press: UInt32, leftDown: Bool, event: StartingClick.Event?,
                                            now: TimeInterval) -> Self {
         guard let event, let start = ClickStart.find(event, press: press, leftDown: leftDown, now: now)
@@ -83,6 +83,13 @@ package struct StartingClick: Equatable, Sendable {
         @MainActor init?(_ event: NSEvent) {
             guard event.type == .leftMouseDown || event.type == .leftMouseUp else { return nil }
             self.init(isPress: event.type == .leftMouseDown, number: event.eventNumber, time: event.timestamp)
+        }
+
+        /// The later of the two. Either may be an older click.
+        package static func later(_ one: Event?, _ other: Event?) -> Event? {
+            guard let one else { return other }
+            guard let other else { return one }
+            return other.time > one.time ? other : one
         }
     }
 
@@ -136,6 +143,21 @@ package struct StartingClick: Equatable, Sendable {
 @MainActor
 private final class ClickStart {
     private static var latest: ClickStart?
+    /// The latest left press or release in one of Reprise's own windows.
+    private static var received: StartingClick.Event?
+    /// macOS 27 sends a button's action apart from its click, and the click is then no longer the current event.
+    /// The clicks are therefore also read as they arrive, from the first capture on. A click inside an open menu
+    /// never arrives this way.
+    private static let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { event in
+        received = StartingClick.Event(event) ?? received
+        return event
+    }
+
+    /// The app's current event or the latest click in one of its windows, whichever is later.
+    static func newest(_ current: NSEvent?) -> StartingClick.Event? {
+        _ = monitor
+        return .later(current.flatMap { StartingClick.Event($0) }, received)
+    }
 
     private let event: StartingClick.Event
     private(set) var click: StartingClick
@@ -148,7 +170,7 @@ private final class ClickStart {
 
     static func find(_ event: StartingClick.Event, press: UInt32, leftDown: Bool, now: TimeInterval) -> ClickStart? {
         if let latest, latest.event == event {
-            // The same event can stay the current one for hours. After the limit a capture is judged by itself,
+            // The same event can stay the latest one for hours. After the limit a capture is judged by itself,
             // also with the button down, since nobody has watched whether it was let go in between.
             guard now < latest.click.counted else { return nil }
             _ = latest.uninterrupted(leftDown: leftDown, current: press, now: now)

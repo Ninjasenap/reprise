@@ -80,6 +80,18 @@ struct PlacementInputTests {
         #expect(try started(by: click).counted == DragPress.counterDelay)
     }
 
+    @Test func theLaterOfTwoClicksIsTheStartingOne() {
+        let early = release(at: 0.1)
+        let late = press(at: 0.2)
+        #expect(Event.later(nil, nil) == nil)
+        #expect(Event.later(early, nil) == early)
+        #expect(Event.later(nil, early) == early)
+        #expect(Event.later(early, late) == late)
+        #expect(Event.later(late, early) == late)
+        // The same click from both sources.
+        #expect(Event.later(early, early) == early)
+    }
+
     @Test func theStartingButtonMayBeLetGoOnce() throws {
         let click = try started(by: press(), leftDown: true)
         #expect(click.uninterrupted(leftDown: true, current: 7, now: 0.05))
