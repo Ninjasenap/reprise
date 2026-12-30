@@ -588,4 +588,227 @@ struct ProjectStoreTests {
             #expect(!files.fileExists(atPath: f.journal.path))
         }
     }
+
+    /// Changes a fixture the way another program could, with the system library alone.
+    private func alter(_ fixture: Fixture, _ sql: String) throws {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        try #require(sqlite3_open_v2(fixture.database.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK)
+        try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+    }
+
+    /// Every file in the folder with its bytes, to show that looking changes nothing.
+    private func contents(_ fixture: Fixture) throws -> [String: Data] {
+        var found: [String: Data] = [:]
+        for name in try files.contentsOfDirectory(atPath: fixture.folder.path) {
+            found[name] = try? Data(contentsOf: fixture.folder.appendingPathComponent(name))
+        }
+        return found
+    }
+
+    /// The start fails, and the store says why without changing a file.
+    private func diagnose(_ fixture: Fixture, _ expected: ProjectStore.StartProblem) throws {
+        let before = try? contents(fixture)
+        // The earlier list reports its own kind of failure.
+        #expect(throws: (any Error).self) { _ = try fixture.load() }
+        #expect(fixture.store.startProblem() == expected)
+        let after = try? contents(fixture)
+        #expect(before == after)
+    }
+
+    @Test func aStartThatWorksHasNoProblemToName() throws {
+        try fixture { f in
+            _ = try f.load()
+            #expect(f.store.startProblem() == .unknown)
+            #expect(try f.load().revision == 1)
+        }
+    }
+
+    @Test func theFolderIsNamedWhenItIsMissingOrNotPrivate() throws {
+        try fixture { f in
+            #expect(f.store.startProblem() == .folder)
+            _ = try f.load()
+            try #require(chmod(f.folder.path, 0o755) == 0)
+            try diagnose(f, .folder)
+            try #require(chmod(f.folder.path, 0o700) == 0)
+            #expect(try f.load().revision == 1)
+            #expect(!ProjectStore.canStartOver(.folder))
+        }
+    }
+
+    @Test func anotherProcessHoldingTheFolderIsNamed() throws {
+        try fixture { f in
+            _ = try f.load()
+            let held = open(f.folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            try #require(held >= 0)
+            defer { close(held) }
+            try #require(flock(held, LOCK_EX | LOCK_NB) == 0)
+            try diagnose(f, .busy)
+            #expect(throws: unsafe) { _ = try f.store.setAside() }
+            #expect(try files.contentsOfDirectory(atPath: f.folder.path) == ["reprise.sqlite"])
+            try #require(flock(held, LOCK_UN) == 0)
+            #expect(f.store.startProblem() == .unknown)
+            #expect(!ProjectStore.canStartOver(.busy))
+        }
+    }
+
+    @Test(arguments: ["reprise.sqlite-wal", "reprise.sqlite-shm", "reprise.sqlite-backup", "Reprise.SQLite-copy"])
+    func filesBesideTheDatabaseAreNamed(name: String) throws {
+        try fixture { f in
+            _ = try f.load()
+            try Data("fixture".utf8).write(to: f.folder.appendingPathComponent(name))
+            try diagnose(f, .sidecar)
+            #expect(ProjectStore.canStartOver(.sidecar))
+        }
+    }
+
+    @Test func aJournalThatCannotBeUsedIsNamed() throws {
+        try fixture { f in
+            let initial = try f.load()
+            try Data("fixture".utf8).write(to: f.journal)
+            try #require(chmod(f.journal.path, 0o600) == 0)
+            try diagnose(f, .journal)
+            try files.removeItem(at: f.journal)
+
+            // A journal that a start can use is no problem, and looking leaves it for the start.
+            try interruptWrite(f)
+            let journal = try Data(contentsOf: f.journal), dirty = try Data(contentsOf: f.database)
+            #expect(f.store.startProblem() == .unknown)
+            let untouched = try Data(contentsOf: f.journal) == journal && Data(contentsOf: f.database) == dirty
+            #expect(untouched)
+            // Readable by others, it may not be used.
+            try #require(chmod(f.journal.path, 0o644) == 0)
+            try diagnose(f, .journal)
+            try #require(chmod(f.journal.path, 0o600) == 0)
+            #expect(try f.load().book == initial.book)
+
+            // Alone, without the database it belongs to.
+            try interruptWrite(f)
+            try files.moveItem(at: f.database, to: f.folder.appendingPathComponent("parked"))
+            try diagnose(f, .journal)
+        }
+    }
+
+    @Test func aDatabaseThatIsNotAnOrdinaryPrivateFileIsNamed() throws {
+        try fixture { f in
+            _ = try f.load()
+            let committed = try Data(contentsOf: f.database)
+            try #require(chmod(f.database.path, 0o644) == 0)
+            try diagnose(f, .database)
+            try #require(chmod(f.database.path, 0o600) == 0)
+
+            let other = f.folder.appendingPathComponent("other")
+            try files.linkItem(at: f.database, to: other)
+            try diagnose(f, .database)
+            try files.removeItem(at: other)
+
+            try Data().write(to: f.database)
+            try #require(chmod(f.database.path, 0o600) == 0)
+            try diagnose(f, .database)
+            try Data(count: 1_048_577).write(to: f.database)
+            try #require(chmod(f.database.path, 0o600) == 0)
+            try diagnose(f, .database)
+
+            try committed.write(to: f.database)
+            try #require(chmod(f.database.path, 0o600) == 0)
+            #expect(try f.load().revision == 1)
+        }
+    }
+
+    @Test func contentThatIsNotAListOfReprisesOwnIsNamed() throws {
+        try fixture { f in
+            _ = try f.load()
+            let committed = try Data(contentsOf: f.database)
+            func restore() throws {
+                try committed.write(to: f.database)
+                try #require(chmod(f.database.path, 0o600) == 0)
+            }
+            // Not a database at all.
+            try Data(repeating: 0x41, count: committed.count).write(to: f.database)
+            try #require(chmod(f.database.path, 0o600) == 0)
+            try diagnose(f, .content)
+            // Another program's database.
+            try restore()
+            try alter(f, "PRAGMA application_id = 7")
+            try diagnose(f, .content)
+            // The header is right, the rows are not.
+            try restore()
+            try alter(f, "PRAGMA foreign_keys = OFF; DELETE FROM state")
+            try diagnose(f, .content)
+            // The other journal mode, named before SQLite would create its files.
+            try restore()
+            var bytes = committed
+            bytes[18] = 2
+            bytes[19] = 2
+            try bytes.write(to: f.database)
+            try #require(chmod(f.database.path, 0o600) == 0)
+            #expect(f.store.startProblem() == .content)
+            #expect(try files.contentsOfDirectory(atPath: f.folder.path) == ["reprise.sqlite"])
+
+            try restore()
+            try alter(f, "PRAGMA user_version = 3")
+            try diagnose(f, .newer)
+            #expect(ProjectStore.canStartOver(.content) && ProjectStore.canStartOver(.newer))
+        }
+    }
+
+    @Test func anEarlierListThatCannotBeReadIsNamed() throws {
+        try fixture { f in
+            try files.createDirectory(at: f.folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try Data("not a list".utf8).write(to: f.legacy)
+            try diagnose(f, .legacy)
+            #expect(!files.fileExists(atPath: f.database.path))
+        }
+    }
+
+    @Test func startingOverMovesEverythingAsideAndDeletesNothing() throws {
+        try fixture { f in
+            let initial = try f.load()
+            try alter(f, "PRAGMA user_version = 3")
+            try Data("earlier".utf8).write(to: f.legacy)
+            try Data("fixture".utf8).write(to: f.journal)
+            try Data("other".utf8).write(to: f.folder.appendingPathComponent("reprise.sqlite-backup"))
+            try Data("kept".utf8).write(to: f.folder.appendingPathComponent("shortcuts.json"))
+            let links = f.folder.appendingPathComponent("Durable")
+            try files.createDirectory(at: links, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try Data("links".utf8).write(to: links.appendingPathComponent("links.sqlite"))
+            let before = try contents(f)
+            #expect(throws: unsafe) { _ = try f.load() }
+
+            #expect(throws: unsafe) { _ = try f.store.setAside(also: ["../Durable"]) }
+            #expect(throws: unsafe) { _ = try f.store.setAside(also: [".."]) }
+            #expect(try contents(f) == before)
+
+            let now = Date()
+            let name = try f.store.setAside(also: ["Durable", "absent"], now: now)
+            #expect(name.wholeMatch(of: /Undanlagd lista \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}/) != nil)
+            let aside = f.folder.appendingPathComponent(name)
+            #expect(try mode(aside) == 0o700)
+            #expect(try Set(files.contentsOfDirectory(atPath: f.folder.path)) == [name, "shortcuts.json"])
+            #expect(try Set(files.contentsOfDirectory(atPath: aside.path))
+                    == ["projects.json", "reprise.sqlite", "reprise.sqlite-journal", "reprise.sqlite-backup", "Durable"])
+            // Byte for byte what was there, the folder of links with its content.
+            for (item, bytes) in before where item != "shortcuts.json" && item != "Durable" {
+                #expect(try Data(contentsOf: aside.appendingPathComponent(item)) == bytes)
+            }
+            #expect(try Data(contentsOf: aside.appendingPathComponent("Durable/links.sqlite")) == Data("links".utf8))
+            #expect(try Data(contentsOf: f.folder.appendingPathComponent("shortcuts.json")) == Data("kept".utf8))
+
+            // The next start makes a new list and leaves the old one alone.
+            let fresh = try f.load()
+            #expect(fresh.revision == 1 && fresh.book.projects.map(\.name) == ["Morning", "Evening"])
+            #expect(fresh.book.projects.map(\.id) != initial.book.projects.map(\.id))
+            #expect(try f.store.reload().revision == 1)
+
+            // A second time within the same second gets a folder of its own. Nothing is overwritten.
+            let second = try f.store.setAside(now: now)
+            #expect(second == name + " (2)")
+            #expect(try files.contentsOfDirectory(atPath: f.folder.appendingPathComponent(second).path) == ["reprise.sqlite"])
+            #expect(try Set(files.contentsOfDirectory(atPath: aside.path)).count == 5)
+
+            // With nothing left to move, no folder is made.
+            #expect(throws: unsafe) { _ = try f.store.setAside(now: now) }
+            #expect(try Set(files.contentsOfDirectory(atPath: f.folder.path)) == [name, second, "shortcuts.json"])
+        }
+    }
 }

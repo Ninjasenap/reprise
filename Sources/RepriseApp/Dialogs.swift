@@ -294,3 +294,61 @@ extension AppDelegate {
         }
     }
 }
+
+/// What the start says when the list of workspaces cannot be opened, one text for each cause.
+enum StartFailure {
+    enum Choice: Equatable { case show, startOver, quit }
+
+    static let title = "Projektlistan kunde inte öppnas"
+
+    static func message(_ problem: ProjectStore.StartProblem) -> String {
+        let cause: String
+        switch problem {
+        case .busy:
+            cause = "Ett annat program använder mappen just nu, troligen en annan kopia av Reprise. Stäng den och starta Reprise igen."
+        case .folder:
+            cause = "Mappen Reprise i Bibliotek/Application Support, eller en mapp ovanför den, är inte privat för ditt konto. "
+                + "Den kan saknas, ha en annan ägare, vara skrivbar för andra eller vara en länk. Rätta mappen och starta Reprise igen."
+        case .sidecar:
+            cause = "Bredvid listan ligger filer som Reprise inte har skapat. Deras namn börjar med reprise.sqlite följt av ett "
+                + "bindestreck. Reprise öppnar inte listan så länge de ligger kvar."
+        case .journal:
+            cause = "En sparning avbröts, och journalfilen som ska återställa listan går inte att använda. Utan den kan listan "
+                + "vara halvskriven, så Reprise öppnar den inte. Behåll reprise.sqlite och reprise.sqlite-journal tillsammans."
+        case .database:
+            cause = "Filen reprise.sqlite är inte en vanlig privat fil. Den kan vara tom, för stor, en länk eller läsbar för andra."
+        case .content:
+            cause = "Filen reprise.sqlite går inte att läsa som Reprises lista. Den kan vara skadad eller komma från ett annat program."
+        case .newer:
+            cause = "Listan är sparad av en nyare version av Reprise, och den här versionen kan inte läsa den. Starta den nyare "
+                + "versionen, eller lägg tillbaka den lista som hör till den här."
+        case .legacy:
+            cause = "Den äldre listan projects.json kunde inte läsas, så Reprise har inte kunnat föra över den."
+        case .unknown:
+            cause = "Reprise hittar inget fel på filerna nu, så hindret kan ha varit tillfälligt. Starta Reprise igen. Om det "
+                + "händer igen, behåll hela mappen Reprise i Bibliotek/Application Support, också journalfiler."
+        }
+        let offer = ProjectStore.canStartOver(problem)
+            ? " Börja om med ny lista flyttar den gamla listan till en egen mapp och raderar inget."
+            : ""
+        return cause + " Ingen annan lista har lästs in i stället." + offer
+    }
+
+    /// Starting over is offered only where moving the list aside can help.
+    static func choices(_ problem: ProjectStore.StartProblem) -> [(label: String, choice: Choice)] {
+        let all: [(label: String, choice: Choice)] = [("Visa mappen", .show), ("Börja om med ny lista", .startOver), ("Avsluta", .quit)]
+        return all.filter { $0.choice != .startOver || ProjectStore.canStartOver(problem) }
+    }
+
+    static let confirmTitle = "Börja om med en ny lista?"
+    static let confirmMessage = "Den gamla listan och dess sparade kopplingar flyttas till en egen mapp i mappen Reprise, med "
+        + "dagens datum och klockslag i namnet. Inget raderas. Reprise startar sedan med en ny lista med förvalda arbetsytor. "
+        + "Övriga filer i mappen lämnas orörda. Du kan lägga tillbaka filerna för hand när Reprise är avslutat."
+    static let confirmButton = "Börja om"
+
+    static func moved(to folder: String) -> String { "Ny lista skapad. Den gamla ligger i mappen \(folder)." }
+
+    static let notMovedTitle = "Den gamla listan kunde inte flyttas"
+    static let notMovedMessage = "Inget har raderats. Titta i mappen Reprise innan du försöker igen. Det som redan har "
+        + "flyttats ligger i en mapp vars namn börjar med Undanlagd lista."
+}

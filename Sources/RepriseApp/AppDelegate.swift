@@ -109,12 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let working = settleLastRun() {
             SingleInstance.giveWay(to: working, quiet: CommandLine.arguments.contains("--quiet"))
         }
-        let note = QuitNote(directory: directory).takeAll()
-        do { desktop = try Desktop(directory: directory) }
-        catch {
-            _ = prompt("Det gick inte att öppna projektlistan.",
-                       message: "Stäng andra kopior av Reprise och försök igen. Om felet kvarstår, behåll hela mappen Reprise i Bibliotek/Application Support, inklusive eventuella journalfiler. Ingen reservlista har lästs in.",
-                       button: "Avsluta")
+        guard let note = beginSession() else {
             NSApp.terminate(nil)
             return
         }
@@ -158,6 +153,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let startNotice { inform(startNotice) }
         if !asked, !askedAtStart, !CommandLine.arguments.contains("--quiet") {
             showDial(held: false, limit: DialController.launchLimit)
+        }
+    }
+
+    /// Opens the list and only then takes what the last run noted. A start that fails must leave the note, which
+    /// is the only record of the windows that the last run hid. Nothing is returned when the start must end.
+    func beginSession() -> (windows: [HiddenWindow], links: [NotedLink], missed: [NoteGap: Int])? {
+        guard openCatalogue() else { return nil }
+        return QuitNote(directory: directory).takeAll()
+    }
+
+    /// When the list cannot be opened the user is told why, and may look at the folder, start over with a new
+    /// list or quit. Returns false when the start must end.
+    private func openCatalogue() -> Bool {
+        while true {
+            do {
+                desktop = try startSeams.open?(directory) ?? Desktop(directory: directory)
+                return true
+            } catch {
+                askedAtStart = true
+                guard startOver(after: ProjectStore(directory: directory).startProblem()) else { return false }
+            }
+        }
+    }
+
+    /// Returns true when the old list has been moved aside, so that the start can be tried again.
+    private func startOver(after problem: ProjectStore.StartProblem) -> Bool {
+        let message = StartFailure.message(problem), choices = StartFailure.choices(problem)
+        while true {
+            let answer = startSeams.askStart.map { $0(problem, message, choices.map(\.label)) }
+                ?? choose(StartFailure.title, message: message, buttons: choices.map(\.label), escape: choices.count - 1)
+                    .map { choices[$0].choice }
+            switch answer {
+            case .show:
+                showFolder()
+            case .startOver:
+                // Asked once more, and never offered where it cannot help.
+                guard ProjectStore.canStartOver(problem), confirmStartOver() else { continue }
+                do {
+                    let folder = try ProjectStore(directory: directory).setAside(also: [DurableStore.folder])
+                    startNotice = StartFailure.moved(to: folder)
+                    return true
+                } catch {
+                    if let tell = startSeams.tell { tell(StartFailure.notMovedTitle, StartFailure.notMovedMessage) }
+                    else { _ = prompt(StartFailure.notMovedTitle, message: StartFailure.notMovedMessage, button: "OK") }
+                }
+            case .quit, nil:
+                return false
+            }
+        }
+    }
+
+    private func confirmStartOver() -> Bool {
+        if let confirm = startSeams.confirmStartOver { return confirm() }
+        return prompt(StartFailure.confirmTitle, message: StartFailure.confirmMessage,
+                      button: StartFailure.confirmButton, cancel: true, destructive: true) != nil
+    }
+
+    private func showFolder() {
+        if let show = startSeams.showFolder { return show(directory) }
+        var folder: ObjCBool = false
+        if FileManager.default.fileExists(atPath: directory.path, isDirectory: &folder), folder.boolValue {
+            NSWorkspace.shared.open(directory)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([directory.deletingLastPathComponent()])
         }
     }
 
@@ -790,4 +849,10 @@ struct StartSeams {
     var askLastRun: ((_ title: String, _ message: String) -> LastRun.Choice?)?
     var reveal: (() -> LastRun.Outcome)?
     var windowControl: (() -> Bool)?
+    var open: ((URL) throws -> Desktop)?
+    /// The answer to why the list could not be opened, with the text and the buttons that would be shown.
+    var askStart: ((_ problem: ProjectStore.StartProblem, _ message: String, _ buttons: [String]) -> StartFailure.Choice?)?
+    var confirmStartOver: (() -> Bool)?
+    var showFolder: ((URL) -> Void)?
+    var tell: ((_ title: String, _ message: String) -> Void)?
 }
