@@ -94,6 +94,15 @@ struct RestoreLinksTests {
         }
     }
 
+    /// Finder, the system's apps and locally signed apps are saved too. See `LinkPolicy` and `LinkApp`.
+    @Test func helpNamesEveryKindOfAppThatIsSaved() {
+        let text = AppDelegate.restoreLimits
+        for part in ["giltig signatur", "Finder", "systemets egna appar", "signerade lokalt"] {
+            #expect(text.contains(part))
+        }
+        #expect(!text.contains("Det gäller signerade appar i mapparna för program, också"))
+    }
+
     // MARK: Service
 
     private func withRoot(_ body: @MainActor (URL) async throws -> Void) async throws {

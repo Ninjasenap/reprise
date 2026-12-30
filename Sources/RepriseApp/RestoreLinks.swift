@@ -459,8 +459,9 @@ extension AppDelegate {
     static var restoreLimits: String {
         """
         Reprise sparar vilka arbetsytor en app hör till, och en zon för varje arbetsyta. Det sparas direkt när ett \
-        fönster kopplas, flyttas eller placeras i en zon. Det gäller signerade appar i mapparna för program, också \
-        Apples. Fästa fönster sparas inte.
+        fönster kopplas, flyttas eller placeras i en zon. Det gäller appar med giltig signatur i mapparna för program. \
+        Dit räknas också Finder, systemets egna appar och appar som är signerade lokalt, som webbappar och egna byggen. \
+        Fästa fönster sparas inte.
 
         Edge fungerar som andra appar. Reprise skiljer inte på profiler, och när Edge öppnas väljer Edge själv profil. \
         Projektets eget Edge-fönster är separat och sparas inte här.
