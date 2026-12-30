@@ -1,6 +1,6 @@
 # The guide for a new user
 
-This page describes behaviour in the current source. The decisions and the layout are covered by synthetic tests. Nothing here has been tried in an installed app: see [what a person should try](#what-a-person-should-try).
+This page describes behaviour in the current source. The decisions and the layout are covered by synthetic tests. The installed guide in `c8bf92f` opened from General and appeared above ordinary windows while another app was active. The automatic first launch and permission flow still need a clean account. See [what a person should try](#what-a-person-should-try).
 
 ## When it opens
 

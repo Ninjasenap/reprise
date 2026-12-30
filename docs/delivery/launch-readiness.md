@@ -1,6 +1,6 @@
 # Reprise | Vad som återstår före lansering
 
-Läge den 30 december 2026, läst mot revision `e0febe1`. Hinder 5 och funktion 3 är uppdaterade efter leveransen av revision `bf0fe2f` senare samma natt, och hinder 6 samt funktion 1, 2 och 10 efter `de9e7f9`. Dokumentet säger vad som skiljer appen i dag från en version som en annan person kan installera. [Granskningen inför release](release-review.md) och [arbetsplanen](context-plan.md) gäller fortfarande.
+Läge den 30 december 2026, läst mot revision `e0febe1`. Hinder 5 och funktion 3 är uppdaterade efter leveransen av revision `bf0fe2f` senare samma natt, och hinder 6 samt funktion 1, 2 och 10 efter `de9e7f9`. Kvällens [verifiering](context-plan.md#evening-verification-30-december-2026) gäller till och med `f6eec21`. Dokumentet säger vad som skiljer appen i dag från en version som en annan person kan installera. [Granskningen inför release](release-review.md) och [arbetsplanen](context-plan.md) gäller fortfarande.
 
 ## Slutsats
 
@@ -35,13 +35,13 @@ Fyra ord håller isär påståendena. **Kontrollerat**: jag läste eller körde 
    - Åtgärd: låt det lokala bytesskriptet installera releasebygget, och behåll debugbygget bara för `--check`-lägena.
 
 5. **Återställning vid start och zoner efter skärmbyte. Levererat, prov i vardagsbruk återstår.**
-   - Kontrollerat: revision `bf0fe2f` är installerad. Fönster får sina kopplingar tillbaka från en egen anteckning, fönster som bara hör till andra arbetsytor läggs undan vid start och kopplade fönster läggs tillbaka i sina zoner efter skärmbyte och vila.
+   - Kontrollerat: ändringen från `bf0fe2f` ingår i `f6eec21`. Fönster får sina kopplingar tillbaka från en egen anteckning, fönster som bara hör till andra arbetsytor läggs undan vid start och kopplade fönster läggs tillbaka i sina zoner efter skärmbyte och vila.
    - Kontrollerat: testsviten går utan varningar, och de synliga fönstren var desamma före och efter installationen.
-   - Inte provat: urkoppling av skärm, vila, låsning och omstart med riktiga fönster. 1 timme av ägaren.
+   - Inte provat: urkoppling av skärm, vila, låsning och omstart av datorn med riktiga fönster. 1 timme av ägaren.
 
 6. **Första start för en ny användare. Levererat, prov på rent konto återstår.**
    - Kontrollerat: revision `de9e7f9` har en [guide vid första start](../first-run.md). Den förklarar behörigheten före systemets fråga, låter användaren namnge arbetsytorna, välja modifierare för alla kortkommandon och pröva koppling, byte och drag med Shift. Den öppnas av sig själv bara när datamappen är tom, och senare från **Inställningar → Allmänt**.
-   - Inte provat: guiden har bara körts med påhittade data och avritats utanför skärmen. Den har inte visats i den körande appen. Det ingår i provet på rent konto (hinder 8).
+   - I den installerade versionen `c8bf92f` öppnades guiden från Allmänt och hamnade överst. Automatisk första start och behörighetsfrågan återstår på rent konto (hinder 8).
 
 7. **Apple Events till projektets eget Edge-fönster. 3 till 6 timmar, eller 1 till 2 för att dölja funktionen.**
    - Kontrollerat: `BrowserDelivery.swift` skickar Apple Events med flaggan som förbjuder systemets fråga, och `docs/delivery/native.md` säger att tillståndet måste finnas i förväg. `Info.plist` saknar `NSAppleEventsUsageDescription`, och verifieraren godkänner inga entitlements.
@@ -90,10 +90,10 @@ Fyra ord håller isär påståendena. **Kontrollerat**: jag läste eller körde 
 | --- | --- | --- | --- |
 | 1 | Första start med guide (hinder 6) | Levererat | Provet på rent konto återstår. |
 | 2 | Byt modifierare för alla kortkommandon på en gång | Levererat | Finns i guiden och i fliken Kortkommandon. Standardvärdena är oförändrade. |
-| 3 | Kopplingar tillbaka vid start och zoner efter skärmbyte (hinder 5) | Levererat | Provet med riktiga skärmbyten, vila och omstart återstår. |
+| 3 | Kopplingar tillbaka vid start och zoner efter skärmbyte (hinder 5) | Levererat | Prov med skärmbyte, vila och omstart av datorn återstår. |
 | 4 | Menyvalen Sök efter ny version och Rapportera problem, som öppnar en webbsida | 1 till 2 h | Appen förblir utan nätverkskod. Användaren jämför versionen själv. |
 | 5 | Felsökningsunderlag: begränsad lokal logg utan namn, och Kopiera felsökningsrapport | 6 till 10 h | Kontrollerat: appen loggar ingenting. Fel hos andra kan då inte utredas. |
-| 6 | Koppla alla synliga fönster i en app när anteckning saknas, till exempel efter omstart av datorn | 6 till 10 h | Föreslagen i planen den 29 december, inte byggd. Alla fönster får appens samtliga arbetsytor. |
+| 6 | Koppla alla synliga fönster i en app när anteckning saknas, till exempel efter omstart av datorn | Delvis levererat | `RestoreLinks.linksEveryWindow` omfattar synliga vanliga fönster när appen har en enda sparad arbetsyta. Flera arbetsytor kräver fortfarande en entydig koppling. |
 | 7 | Anslut en assistent från inställningarna, med kommandot färdigt att kopiera per klient | 3 till 5 h | Kontrollerat: appen visar ingen sökväg till hjälparen. [Assistentstyrningen](../ai-control.md) kräver en absolut sökväg. |
 | 8 | Kvitto på att ett kortkommando når appen | 2 till 3 h | macOS rapporterar ingen krock med en annan app (uppmätt enligt planen). |
 | 9 | En tidsgräns per kommando | 6 till 10 h | Vid ett byte läses kopplade fönster i en app som inte svarar fortfarande ett i taget. |
@@ -108,7 +108,7 @@ Fyra ord håller isär påståendena. **Kontrollerat**: jag läste eller körde 
 - En arbetsytas egen session av en app är utredd men inte byggd utöver Edge (funktion 13).
 - Edge-profiler önskas bara om de kopplas automatiskt eller visas med sina riktiga namn. Inget är byggt.
 - Färdigheten för OpenClaw är skriven men inte publicerad i registret. Publicering når andra människor och kräver ägarens ord.
-- ChatGPT och Gemini som klienter är inte provade enligt planen. Texten i `SettingsPanelAssistant.swift` nämner ändå båda.
+- Codex har genomfört arbetsytebyten via MCP. ChatGPT och Gemini återstår att prova som klienter. Texten i `AssistantControl.swift` nämner fortfarande bara Claude som provad.
 - Av produktmålen saknas byte per skärm (WS-04, jag hittade ingen kod för det) och filtrering av Command + Tab, som dokumenten anger som en gräns i macOS.
 - Tre svar väntar på ägaren: om koppling beter sig lika på alla arbetsytor, om raden med öppna appar fungerar, och om ett fönster som bara kommer fram ska skriva om den sparade kopplingen.
 

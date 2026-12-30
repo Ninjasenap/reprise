@@ -1,9 +1,17 @@
 # Reprise context workflows
 
-Working checklist, 28 December 2026. Start with this file on every resumption.
-Baseline: `5238df8` on `feat/automatic-window-links`. The installed app at planning time was `7f9f0f4`. Work on `feat/context-workflows`. Keep version and build numbers unchanged.
+## Resume here
 
-**Resume here:** A night pass for launch readiness began at 01:15 CET on 30 December. Read the newest entries of that date first. `de9e7f9` is installed and running. `c8bf92f` is on `main`, passed the gate and is built as a candidate, but is not installed because the screen was locked: run `bash .local/swap-c8bf92f.sh install`, then check that a window shared between two workspaces moves to its zone at a switch. Henrik confirmed at 20:08 CET that terminals work in zones. Still waiting for his word: whether linking behaves the same on every workspace, and the row of open apps. Assistant control is on, turned on by Henrik. PR 2 is merged to main as `c8bded8`. The open rows of P7 remain. See [Claude Code handoff](../../CLAUDE.md) for the working rules. Its installed-app details describe the previous build. P1 through P5 have source changes and synthetic coverage. P7 live acceptance remains open. Read the first unchecked item and its dependencies. Check Git status and the installed signature before assuming any previous result still applies. Track implementation, synthetic evidence and live acceptance separately. A checked implementation never implies a live pass.
+Start from current `main` on a new branch. Check Git and the installed signature before relying on the last verified build. Keep the version and build unchanged. P5 and P7 remain open. See the [handoff](../../CLAUDE.md), [launch review](launch-readiness.md) and the open checks below. Older branch, installation and rollback instructions in the dated log are historical.
+
+## Evening verification, 30 December 2026
+
+- At 21:16 CET the deferred installation of `c8bf92f` succeeded. At 21:21 CET `f6eec21` superseded it. The latter passed `Scripts/check-commit.sh` with 2,292 tests and local package checks. The installed bundle matched the signed debug candidate. Accessibility and a single running instance were confirmed. Distribution remains unverified.
+- Three round trips on the first build and one on the second used Codex through the local Reprise MCP tools. All eight switches confirmed focus. The shared window reached the expected zone on each switch. The saved rules stayed unchanged. Every return restored the original linked window count and application mix. Window references changed, so individual window identity remains unproven. One window exceeded its zone height by four points.
+- Preserve saved links when apps quit. Reopening was temporarily disabled during the switches and restored afterwards. The once-per-visit reopening test passed with synthetic inputs. These live switches did not relaunch a closed app.
+- On `c8bf92f` the guide opened from General above other windows while another app was active. A clean first launch and the permission flow remain open.
+- In `f6eec21` a floating failure keeps its reading time. An AppKit fixture confirmed that a second failure waited and explicit dismissal cleared pending feedback. VoiceOver and the installed failure sequence remain untested.
+- Next check delayed Shift during a drag, Finder pinning, a switch interrupted by a click, a minimized window, wake and display changes. Review modifier conflicts and closing the guide before the access step. Keep the remaining P7 checks open. The local verification record and recovery command are in `.local/live-2026-12-30.md`. The local session inventory is in `.local/reprise-inventering-2026-12-30.md`.
 
 ## Delivery order
 
