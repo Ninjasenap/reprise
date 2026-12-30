@@ -192,7 +192,7 @@ extension AppDelegate {
         }
         let relink = add("Återkoppla öppet Word-dokument…", to: section) { $0.reviewOpenDocument() }
         relink.isEnabled = !opening && ManagedWindow.trusted && desktop.active.options.resources.document != nil
-        relink.toolTip = "Välj först ett dokument under Projektets resurser i Inställningar › Arbetsytor. Word och dokumentet måste vara öppna."
+        relink.toolTip = "Välj först ett dokument under \(ResourcesEditor.title) i Inställningar › Arbetsytor. Word och dokumentet måste vara öppna."
     }
 
     func addLaunchers(to menu: NSMenu, shortcuts: ShortcutGuide) {

@@ -6,8 +6,9 @@ import Darwin
 ///
 /// The kernel is the source. It knows the start of every process from its first moment and never changes it.
 /// `NSRunningApplication.launchDate` is missing for every process that LaunchServices did not start, such as Finder
-/// and an app run from a shell, and it is some milliseconds later than the kernel's time. It stands in only where the
-/// kernel refuses to say, as for another user's process. Compare a start only with another value from here.
+/// and an app run from a shell, and where it exists it is taken a few milliseconds, at most a quarter of a second
+/// as measured, before the kernel's time. It stands in only where the kernel refuses to say, as for another user's
+/// process. Compare a start only with another value from here.
 ///
 /// Reads the process table and changes nothing. Keeps nothing either: one question to the kernel takes less than a
 /// microsecond, which is less than the launch date took.
