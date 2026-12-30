@@ -173,13 +173,13 @@ struct ControlTools {
             + ". Use heights instead of rows for uneven splits, and display \"current\" for the screen in use."
     }
 
-    /// Returns nil for an unknown tool name.
+    /// Returns nil for an unknown tool name. The app's own words are passed on as they are, also when it refuses
+    /// because it has too many requests. A cause is named here only when no answer could be read.
     func call(name: String, arguments: [String: Any], client: String) -> [String: Any]? {
         guard let tool = ControlRequest.Tool(rawValue: name) else { return nil }
+        let answer: Data
         do {
-            let request = try ControlRequest.envelope(client: client, tool: tool, arguments: arguments)
-            let reply = try JSONDecoder().decode(ControlReply.self, from: send(request))
-            return OfflineTools.result(reply.text, isError: !reply.ok)
+            answer = try send(ControlRequest.envelope(client: client, tool: tool, arguments: arguments))
         } catch ControlSocketError.unreachable {
             return OfflineTools.result(
                 "Reprise svarar inte. Appen är inte igång, eller så är AI-styrning avstängd under "
@@ -191,5 +191,12 @@ struct ControlTools {
         } catch {
             return OfflineTools.result("Begäran kunde inte skickas till Reprise. Inget har ändrats.", isError: true)
         }
+        // The request has been sent, so from here on nothing may say that nothing was changed.
+        guard let reply = try? JSONDecoder().decode(ControlReply.self, from: answer) else {
+            return OfflineTools.result(
+                "Reprise svarade, men svaret gick inte att läsa. Ändringen kan ha gjorts. Kontrollera med "
+                    + "reprise_status innan du försöker igen.", isError: true)
+        }
+        return OfflineTools.result(reply.text, isError: !reply.ok)
     }
 }

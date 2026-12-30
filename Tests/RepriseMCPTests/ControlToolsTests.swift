@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import RepriseCore
 import Testing
@@ -197,5 +198,49 @@ struct ControlToolsTests {
         peer.failure = .noReply
         #expect(try !call().0.contains("Inget har ändrats") && call().1)
         #expect(tools.call(name: "reprise_close", arguments: [:], client: "x") == nil)
+    }
+
+    /// An answer that cannot be read came after the request was sent, so the same holds for it.
+    @Test func anUnreadableAnswerIsNotCalledUnsent() throws {
+        for answer in ["", "synthetic", #"{"ok":"yes"}"#] {
+            let tools = ControlTools { _ in Data(answer.utf8) }
+            let result = try #require(tools.call(name: "reprise_undo", arguments: ["requested_by": "user"], client: "x"))
+            let text = try #require((result["content"] as? [[String: String]])?.first?["text"])
+            #expect(result["isError"] as? Bool == true)
+            #expect(!text.contains("Inget har ändrats") && text.contains("reprise_status"))
+        }
+    }
+
+    /// Over a socket of the test's own. With every slot taken, the app's words reach the assistant as they are,
+    /// where the helper used to guess that Reprise was closed or late.
+    @Test func saysWhenRepriseHasTooManyRequests() throws {
+        let folder = URL(fileURLWithPath: "/private/tmp/rm-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let server = try ControlServer(directory: folder) { $0 }
+        defer { server.stop() }
+
+        // Silent connections hold their slots until the time limit, which is long after this test.
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(ControlSocket.path(in: folder).utf8)) }
+        let silent = (0..<ControlServer.maximumPending).map { _ in
+            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            let connected = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                }
+            }
+            #expect(connected == 0)
+            return fd
+        }
+        defer { silent.forEach { close($0) } }
+
+        let tools = ControlTools { try ControlSocket.send($0, directory: folder) }
+        let result = try #require(tools.call(name: "reprise_status", arguments: [:], client: "synthetic"))
+        #expect((result["content"] as? [[String: String]])?.first?["text"] == ControlSocket.busyText)
+        #expect(ControlSocket.busyText == "Reprise har för många samtidiga förfrågningar. Inget har ändrats.")
+        #expect(result["isError"] as? Bool == true)
     }
 }

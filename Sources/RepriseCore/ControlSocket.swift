@@ -21,7 +21,12 @@ package enum ControlSocket {
     package static let replyLimit = 512 * 1024
     /// Checking an app's signature can take several seconds.
     package static let replySeconds = 45
-    fileprivate static let requestSeconds = 3
+    /// For a whole request line, and for writing a whole reply. Each is at most half a megabyte, written in one go
+    /// by a process on this Mac, which takes milliseconds. A peer that needs seconds is stuck or holds a slot on
+    /// purpose, and three seconds still leave room for a Mac under load.
+    package static let requestSeconds = 3
+    /// What a client is told when every slot is taken.
+    package static let busyText = "Reprise har för många samtidiga förfrågningar. Inget har ändrats."
 
     package static var defaultDirectory: URL {
         URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
@@ -38,9 +43,17 @@ package enum ControlSocket {
         let fd = try connect(path(in: directory))
         defer { close(fd) }
         guard isSameUser(fd) else { throw ControlSocketError.unsafe }
-        limit(fd, receive: replySeconds, send: requestSeconds)
-        guard write(request + [0x0A], to: fd) else { throw ControlSocketError.unreachable }
-        guard let reply = readLine(fd, limit: replyLimit) else { throw ControlSocketError.noReply }
+        guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw ControlSocketError.unreachable }
+        guard write(request + [0x0A], to: fd, by: Deadline(seconds: Double(requestSeconds))) else {
+            // A server with every slot taken answers and closes without reading the request, so the answer can
+            // be waiting even though the request could not be written.
+            if let reply = readLine(fd, limit: replyLimit, by: Deadline(seconds: Double(requestSeconds))) {
+                return reply
+            }
+            throw ControlSocketError.unreachable
+        }
+        guard let reply = readLine(fd, limit: replyLimit, by: Deadline(seconds: Double(replySeconds)))
+        else { throw ControlSocketError.noReply }
         return reply
     }
 
@@ -89,10 +102,26 @@ package enum ControlSocket {
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
     }
 
-    fileprivate static func limit(_ fd: Int32, receive: Int, send: Int) {
-        for (option, seconds) in [(SO_RCVTIMEO, receive), (SO_SNDTIMEO, send)] {
-            var time = timeval(tv_sec: seconds, tv_usec: 0)
-            _ = setsockopt(fd, SOL_SOCKET, option, &time, socklen_t(MemoryLayout<timeval>.size))
+    /// The time by which a whole line must have been read or written, however slowly the peer goes. A time limit
+    /// on each read or write would start again at every byte.
+    fileprivate struct Deadline {
+        private let end: UInt64
+
+        init(seconds: Double) { end = DispatchTime.now().uptimeNanoseconds + UInt64(seconds * 1_000_000_000) }
+
+        /// True when the descriptor can be read or written, or has failed, which the next call then reports.
+        /// False when the time is up.
+        func wait(_ fd: Int32, for events: Int32) -> Bool {
+            while true {
+                let now = DispatchTime.now().uptimeNanoseconds
+                guard now < end else { return false }
+                // Rounded up, so that the last part of a millisecond is not spent in a busy loop.
+                let milliseconds = Int32(min((end - now + 999_999) / 1_000_000, UInt64(Int32.max)))
+                var state = pollfd(fd: fd, events: Int16(events), revents: 0)
+                let ready = poll(&state, 1, milliseconds)
+                if ready > 0 { return true }
+                if ready < 0, errno != EINTR { return false }
+            }
         }
     }
 
@@ -101,13 +130,13 @@ package enum ControlSocket {
         return getpeereid(fd, &user, &group) == 0 && user == geteuid()
     }
 
-    /// Nil if the line is too long, incomplete or late.
-    fileprivate static func readLine(_ fd: Int32, limit: Int) -> Data? {
+    /// Nil if the line is too long, incomplete or late. The descriptor must not block.
+    fileprivate static func readLine(_ fd: Int32, limit: Int, by deadline: Deadline) -> Data? {
         var line = Data()
         var chunk = [UInt8](repeating: 0, count: 4096)
-        while true {
+        while deadline.wait(fd, for: POLLIN) {
             let count = read(fd, &chunk, chunk.count)
-            if count < 0, errno == EINTR { continue }
+            if count < 0, errno == EINTR || errno == EAGAIN { continue }
             guard count > 0 else { return nil }
             if let end = chunk[..<count].firstIndex(of: 0x0A) {
                 line.append(contentsOf: chunk[..<end])
@@ -116,27 +145,45 @@ package enum ControlSocket {
             line.append(contentsOf: chunk[..<count])
             guard line.count <= limit else { return nil }
         }
+        return nil
     }
 
-    fileprivate static func write(_ data: Data, to fd: Int32) -> Bool {
+    /// False if the peer is gone or does not take it all in time. The descriptor must not block.
+    fileprivate static func write(_ data: Data, to fd: Int32, by deadline: Deadline) -> Bool {
         data.withUnsafeBytes { buffer in
             guard let base = buffer.baseAddress else { return false }
             var offset = 0
             while offset < buffer.count {
                 let count = Darwin.write(fd, base + offset, buffer.count - offset)
-                if count > 0 { offset += count } else if count == 0 || errno != EINTR { return false }
+                if count > 0 {
+                    offset += count
+                } else if count < 0, errno == EAGAIN {
+                    guard deadline.wait(fd, for: POLLOUT) else { return false }
+                } else if count == 0 || errno != EINTR {
+                    return false
+                }
             }
             return true
         }
+    }
+
+    /// For a client that finds every slot taken. Short enough for the buffer of a new connection, so one call
+    /// that never waits is enough, and the queue that takes new connections is not held up.
+    fileprivate static func refuse(_ fd: Int32) {
+        guard let reply = try? JSONEncoder().encode(ControlReply(ok: false, text: busyText)) else { return }
+        _ = (reply + [0x0A]).withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
     }
 }
 
 /// The app's end. Accepts nothing until `init` has returned, and nothing after `stop`.
 package final class ControlServer: @unchecked Sendable {
     /// Requests that wait at the same time. More than this is a client gone wrong.
-    private static let maximumPending = 8
+    package static let maximumPending = 8
+
+    private enum Admission { case admitted, busy, stopped }
 
     private let descriptor: Int32
+    private let requestSeconds: Double
     private let path: String
     private let inode: ino_t
     private let source: any DispatchSourceRead
@@ -145,8 +192,14 @@ package final class ControlServer: @unchecked Sendable {
     private var pending = 0
     private var stopped = false
 
-    package init(directory: URL = ControlSocket.defaultDirectory,
-                 handle: @escaping @Sendable (Data) async -> Data) throws {
+    package convenience init(directory: URL = ControlSocket.defaultDirectory,
+                             handle: @escaping @Sendable (Data) async -> Data) throws {
+        try self.init(directory: directory, requestSeconds: Double(ControlSocket.requestSeconds), handle: handle)
+    }
+
+    /// For tests, which cannot wait for the real time limit.
+    init(directory: URL, requestSeconds: Double, handle: @escaping @Sendable (Data) async -> Data) throws {
+        self.requestSeconds = requestSeconds
         let folder = directory.appendingPathComponent(ControlSocket.folder, isDirectory: true).path
         path = ControlSocket.path(in: directory)
         guard mkdir(folder, 0o700) == 0 || errno == EEXIST else { throw ControlSocketError.unsafe }
@@ -197,21 +250,28 @@ package final class ControlServer: @unchecked Sendable {
         while true {
             let fd = Darwin.accept(descriptor, nil, nil)
             guard fd >= 0 else { return }
-            let admitted = lock.withLock {
-                guard !stopped, pending < Self.maximumPending else { return false }
-                pending += 1
-                return true
-            }
-            guard admitted, ControlSocket.isSameUser(fd), fcntl(fd, F_SETFL, 0) == 0 else {
-                close(fd)
-                if admitted { finish() }
-                continue
-            }
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
             ControlSocket.prepare(fd)
-            ControlSocket.limit(fd, receive: ControlSocket.requestSeconds, send: ControlSocket.requestSeconds)
+            // Nothing on this queue may wait for a peer, since it takes every new connection.
+            guard ControlSocket.isSameUser(fd), fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
+                close(fd)
+                continue
+            }
+            let admission: Admission = lock.withLock {
+                if stopped { return .stopped }
+                guard pending < Self.maximumPending else { return .busy }
+                pending += 1
+                return .admitted
+            }
+            guard admission == .admitted else {
+                if admission == .busy { ControlSocket.refuse(fd) }
+                close(fd)
+                continue
+            }
+            // Counted from here, so that waiting for a thread is no way to stretch it.
+            let deadline = ControlSocket.Deadline(seconds: requestSeconds)
             work.async { [self] in
-                guard let request = ControlSocket.readLine(fd, limit: ControlSocket.requestLimit) else {
+                guard let request = ControlSocket.readLine(fd, limit: ControlSocket.requestLimit, by: deadline) else {
                     close(fd)
                     finish()
                     return
@@ -219,7 +279,9 @@ package final class ControlServer: @unchecked Sendable {
                 Task {
                     let reply = await handle(request)
                     self.work.async {
-                        _ = ControlSocket.write(reply + [0x0A], to: fd)
+                        // A peer that takes its answer a byte at a time holds the slot no longer than a slow sender.
+                        let deadline = ControlSocket.Deadline(seconds: self.requestSeconds)
+                        _ = ControlSocket.write(reply + [0x0A], to: fd, by: deadline)
                         close(fd)
                         self.finish()
                     }
