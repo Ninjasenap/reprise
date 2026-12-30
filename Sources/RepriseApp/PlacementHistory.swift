@@ -22,6 +22,8 @@ final class PlacementHistory<Window: PlacementWindow> {
     }
 
     private var history: [Change] = []
+    /// Counts the placements that replaced the history, so that a caller can tell whether the one to undo is its own.
+    private(set) var recorded = 0
 
     var canUndo: Bool { !history.isEmpty }
 
@@ -82,6 +84,7 @@ final class PlacementHistory<Window: PlacementWindow> {
             let rollback = restore(changes, allowed: allowed, reachable: reachable, canWrite: canWrite)
             guard rollback.complete, !ambiguous else {
                 history = rollback.retry
+                recorded += 1
                 throw Desktop.Problem.incomplete
             }
             throw error
@@ -90,6 +93,7 @@ final class PlacementHistory<Window: PlacementWindow> {
         history = changes.map {
             Change(window: $0.window, before: dragStart ?? $0.before, after: $0.after)
         }
+        recorded += 1
         return changes.map(\.after)
     }
 

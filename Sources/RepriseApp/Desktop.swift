@@ -2169,11 +2169,12 @@ extension Desktop {
     }
 
     /// Ends an app's links to one workspace. In the active one its windows are minimized, as when the user unlinks
-    /// them. `excluding` also keeps the app from being linked there automatically.
-    func unlinkAssistantApp(_ bundleID: String, from project: UUID, excluding: Bool) throws {
-        let id = bundleID.lowercased()
+    /// them. `excluding` also keeps the app from being linked there automatically. With `only`, just those windows.
+    func unlinkAssistantApp(_ bundleID: String, from project: UUID, excluding: Bool, only: [Window]? = nil) throws {
+        let id = bundleID.lowercased(), only = only?.map(canonical)
         manualGeneration &+= 1
-        for window in group.members(in: project) where !group.isPinned(window) && linkedID(of: window)?.lowercased() == id {
+        for window in group.members(in: project) where !group.isPinned(window) && linkedID(of: window)?.lowercased() == id
+            && only?.contains(where: { $0 === window }) != false {
             if project == book.active { guard try group.unlink(window, from: project) else { continue } }
             else { try Self.unlinkAway(window, from: project, group: group) }
             placements.remove { $0.same(as: window) }
@@ -2184,9 +2185,29 @@ extension Desktop {
                 try? group.putAway(window, read: { try $0.minimized() }, write: { try $0.setMinimized($1) })
             }
         }
+        // Single windows leave the app's saved link as it is.
+        guard only == nil else { return }
         if excluding { removedLinks[project, default: []].insert(id) }
         try autoLink.remove(bundleID, from: project, excluding: excluding)
     }
+
+    /// The app's linked windows in one workspace, each with its zone. Pinned windows are left out, as when unlinking.
+    func assistantLinkedWindows(of bundleID: String, in project: UUID) -> [(window: Window, zone: SharedZone?)] {
+        group.members(in: project)
+            .filter { !group.isPinned($0) && linkedID(of: $0)?.lowercased() == bundleID.lowercased() }
+            .map { ($0, group.zone(of: $0, in: project)) }
+    }
+
+    func assistantIsMember(_ window: Window, of project: UUID) -> Bool { group.isMember(canonical(window), of: project) }
+
+    /// Changes only the zone that is saved for the app, not the zones of its open windows.
+    func setAssistantSavedZone(_ zone: SharedZone?, of bundleID: String, in project: UUID) throws {
+        _ = try autoLink.setZone(zone, for: bundleID, in: project)
+    }
+
+    /// Changes when a placement replaces what Ångra placering would take back. An assistant's undo moves windows
+    /// back only while this has the value that its own change left, so that it never takes back the user's placement.
+    var assistantPlacementMark: Int { placements.recorded }
 
     func setAssistantZone(_ zone: SharedZone?, of bundleID: String, in project: UUID) throws {
         for window in group.members(in: project) where linkedID(of: window)?.lowercased() == bundleID.lowercased() {
