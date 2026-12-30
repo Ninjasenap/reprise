@@ -87,6 +87,18 @@ struct RecallReview {
         self.ready = complete
     }
 
+    /// The workspace that a request from search switches to at once, or nil when it is reviewed first. A review has
+    /// something to show only for a layout that would arrange windows or for saved resources that could be opened.
+    /// More than one reading is settled first, and the workspace in view is reviewed, since there is nothing to
+    /// switch to and the review is where its windows can be arranged. Saved resources are reviewed also without
+    /// window control, so that the review can say that they will not be opened.
+    static func direct(_ requests: [LocalRecall], projects: [ProjectBook.Project], active: UUID?) -> UUID? {
+        guard requests.count == 1, let plan = requests.first, plan.template == nil, plan.target != active,
+              let project = projects.first(where: { $0.id == plan.target }),
+              !project.options.resources.hasContent else { return nil }
+        return plan.target
+    }
+
     /// Returns the approved scope, or nil for cancel and any response that was not offered.
     /// Arrangement is a separate choice and still applies when resources are skipped.
     func selection(_ response: NSApplication.ModalResponse) throws

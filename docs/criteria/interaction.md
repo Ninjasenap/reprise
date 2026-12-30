@@ -42,6 +42,8 @@ For long project names with the same beginning and ending, keep the distinguishi
 
 For the keyboard switch dial, select a sector and press plain R, as the hub suggests, to review that exact project through the same resource and layout review as search. Return keeps its direct switch meaning. Also offer a clearly labelled review dial in the menu, including for the current project. Test active and overflow choices, nested Return, a workspace name that looks like a layout request, changed visit, stale revision, display change and cancellation. Held, busy and move dials must never route R to a review. No switch, launch or placement is allowed before explicit approval.
 
+In search, Return switches at once when a review would have nothing to show: the request has one reading, names another workspace than the one in view, asks for no layout, and that workspace has no saved resources. This is an ordinary switch, the same as Return in the dial. Every other request is reviewed first, and Return stays disarmed in the review: more than one reading, a layout, saved resources (also without window control, so that the review can say that they are not opened) and the workspace in view, whose review is where its windows are arranged. The footer says which of the two Return does for the selected row or the typed request, and it asks the same rule as the switch. A click on a row does what Return does. R in the dial and the review dial always review. Test a plain name, the fixed phrase, a workspace with resources, a layout request, two readings, the workspace in view and a catalogue changed after search opened.
+
 ## Window zones
 
 **ZONE-01** During a window drag, an exact modifier match reveals numbered zones on the pointer's display. Outline exactly one destination and preview its frame, even on a shared boundary. Crossing displays replaces the preview. Dropping on a valid target with the modifier held places only the dragged window, once.
@@ -114,7 +116,7 @@ Cancel on key window loss, a new left click or a screen or Space change. Invalid
 
 ## Proposed defaults and manual checks
 
-Try Hyper + D for hold and point, Hyper + K or Control + Command + K for keyboard mode. Hyper + E and Hyper + F should focus search immediately, filter as the user types, preview on Return and close on Escape without applying anything. Reject duplicate assignments. Preserve Alfred's Hyper + V. Try Shift alone for dragging and Hyper plus 1, 2, 3, 4 or 6 for centred focus, halves, 30/40/30, four columns or a three-column grid with two rows.
+Try Hyper + D for hold and point, Hyper + K or Control + Command + K for keyboard mode. Hyper + E and Hyper + F should focus search immediately, filter as the user types and close on Escape without applying anything. Return switches at once when there is nothing to open or arrange, as the footer then says, and otherwise previews. Reject duplicate assignments. Preserve Alfred's Hyper + V. Try Shift alone for dragging and Hyper plus 1, 2, 3, 4 or 6 for centred focus, halves, 30/40/30, four columns or a three-column grid with two rows.
 
 Hyper combines Control, Option, Shift and Command. On an external keyboard and the built-in keyboard, drag with Hyper + 3. Release all keys before mouse-up. Expect one overlay, one drop and one undo. Test cancellation, Alfred and manual priority over AI-05 placement. Record focus and frames on the 5120 × 1440 ultrawide and laptop alone.
 

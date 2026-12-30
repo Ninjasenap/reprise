@@ -30,6 +30,7 @@ extension AppDelegate {
         let generation = displayGeneration
         palette.show(items: desktop.items(display: screen.repriseKey, refresh: false),
                      screen: screen, initial: initial, temporary: oneTimeLayout(on: screen),
+                     direct: { [weak self] in self?.directRecall($0) != nil },
                      layout: { [weak self] request in
             Task { @MainActor [weak self] in
                 guard let self, !self.palette.visible, !self.dial.visible, !self.modal else { return }
@@ -78,7 +79,20 @@ extension AppDelegate {
         }
     }
 
+    /// The workspace that this request from search switches to without a review, by the catalogue as it is now.
+    /// The footer in search and the switch itself both ask here, so that Return does what the footer says.
+    func directRecall(_ request: String) -> UUID? {
+        RecallReview.direct(LocalRecall.candidates(request, in: desktop.book), projects: desktop.book.projects,
+                            active: desktop.active.id)
+    }
+
     private func previewRecall(_ request: String, screen: NSScreen, expected: Int64) throws {
+        // Nothing to open or arrange leaves nothing to review. Search then switches as Return in the dial does.
+        if let target = directRecall(request) {
+            guard desktop.revision == expected, !opening else { throw Desktop.Problem.changed }
+            try switchTo(target)
+            return
+        }
         try reviewRecall(LocalRecall.candidates(request, in: desktop.book), screen: screen, expected: expected)
     }
 

@@ -82,6 +82,8 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     private var onSelect: ((String) -> Void)?
     private var onTemporary: ((ZoneTemplate) -> Void)?
     private var onLayout: ((LayoutCommand.Request) -> Void)?
+    /// Whether Return on this request switches at once. Nil if every request is reviewed first.
+    private var isDirect: ((String) -> Bool)?
     private var editingTemporary = false
     private var editingLayout = false
     private var focusTask: Task<Void, Never>?
@@ -94,7 +96,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     }
 
     func show(items: [DialItem], screen: NSScreen, initial: String = "",
-              temporary: ((ZoneTemplate) -> Void)? = nil,
+              temporary: ((ZoneTemplate) -> Void)? = nil, direct: ((String) -> Bool)? = nil,
               layout: ((LayoutCommand.Request) -> Void)? = nil, selected: @escaping (String) -> Void) {
         if visible { cancel(); return }
         finish(nil)
@@ -106,7 +108,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         panel.setFrame(NSRect(x: area.midX - width / 2, y: y, width: width, height: height), display: false)
         panel.contentView?.layoutSubtreeIfNeeded()
         table.sizeLastColumnToFit()
-        begin(items: items, initial: initial, temporary: temporary, layout: layout, selected: selected)
+        begin(items: items, initial: initial, temporary: temporary, direct: direct, layout: layout, selected: selected)
         panel.makeKeyAndOrderFront(nil)
         _ = focusField(initial: initial)
         panel.invalidateShadow()
@@ -123,11 +125,13 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     func cancel() { finish(nil) }
 
     private func begin(items: [DialItem], initial: String, temporary: ((ZoneTemplate) -> Void)? = nil,
+                       direct: ((String) -> Bool)? = nil,
                        layout: ((LayoutCommand.Request) -> Void)?, selected: @escaping (String) -> Void) {
         self.items = items
         onSelect = selected
         onTemporary = temporary
         onLayout = layout
+        isDirect = direct
         field.stringValue = initial
         filter()
     }
@@ -135,11 +139,12 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     #if DEBUG
     /// Exercise AppKit editing without ordering a panel over the user's applications.
     func prepareForTesting(items: [DialItem], initial: String = "", temporary: ((ZoneTemplate) -> Void)? = nil,
+                           direct: ((String) -> Bool)? = nil,
                            layout: ((LayoutCommand.Request) -> Void)? = nil,
                            selected: @escaping (String) -> Void)
         -> (field: NSTextField, table: NSTableView, panel: NSPanel) {
         finish(nil)
-        begin(items: items, initial: initial, temporary: temporary, layout: layout, selected: selected)
+        begin(items: items, initial: initial, temporary: temporary, direct: direct, layout: layout, selected: selected)
         return (field, table, panel)
     }
     #endif
@@ -343,8 +348,20 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
             footer.stringValue = "Engångslayout · \(count) zoner i \(rows) · Retur förhandsvisar · Pil ned väljer arbetsyta"
             return
         }
-        let action = command && table.selectedRow < 0 ? "Retur förhandsvisar begäran" : "Retur förhandsvisar arbetsytan"
+        let action = request.map { isDirect?($0) == true } == true ? Self.switches
+            : command && table.selectedRow < 0 ? Self.previewsRequest : Self.previewsWorkspace
         footer.stringValue = action + "  ·  Pil upp och ned väljer  ·  Esc stänger"
+    }
+
+    /// What Return does, as the footer says it. A switch with nothing to open or arrange is not reviewed first.
+    nonisolated static let switches = "Retur byter arbetsyta"
+    nonisolated static let previewsWorkspace = "Retur förhandsvisar arbetsytan"
+    nonisolated static let previewsRequest = "Retur förhandsvisar begäran"
+
+    /// What Return would send on: the selected workspace by its name, or the whole typed request.
+    private var request: String? {
+        if rows.indices.contains(table.selectedRow) { return rows[table.selectedRow].project.name }
+        return command && !editingLayout && !editingTemporary ? text : nil
     }
 
     private func move(_ delta: Int) {
@@ -363,8 +380,8 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
     }
 
     private func submit() {
-        if rows.indices.contains(table.selectedRow) {
-            finish(rows[table.selectedRow].project.name)
+        if rows.indices.contains(table.selectedRow), let request {
+            finish(request)
         } else if editingLayout {
             // A malformed layout must never fall back to opening a matching project.
             guard let request = LayoutCommand.request(field.stringValue), let preview = onLayout else {
@@ -381,7 +398,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
             }
             finish(nil)
             preview(template)
-        } else if command { finish(text) } else { NSSound.beep() }
+        } else if let request { finish(request) } else { NSSound.beep() }
     }
 
     @objc private func clicked() {
@@ -394,6 +411,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         onSelect = nil
         onTemporary = nil
         onLayout = nil
+        isDirect = nil
         editingTemporary = false
         editingLayout = false
         focusTask?.cancel()
