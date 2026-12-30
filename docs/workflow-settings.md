@@ -8,12 +8,12 @@ Open **Inställningar…** from the status menu. Lasting choices live here. The 
 
 | Tab | What it changes |
 | --- | --- |
-| **Arbetsytor** | Create, rename and remove workspaces. At least two must remain. Unlink a workspace's windows before removing it. Files and browser profiles stay on the Mac. **Projektets resurser…** edits the links and documents of the active workspace. |
+| **Arbetsytor** | Create, rename and remove workspaces. At least two must remain. With twelve, the row for creating one is turned off and says why. Unlink a workspace's windows before removing it. Files and browser profiles stay on the Mac. **Projektets resurser…** edits the links and documents of the active workspace. |
 | **Kopplingar** | Automatic linking, unlinking of minimized windows, opening of linked apps and workspace suggestions. Lists the saved window links, and reports outcomes under **Felsökning**. A list that cannot be read is explained here, see [a file that cannot be read](#a-file-that-cannot-be-read). |
 | **Layout** | Default layout, layout for one display, saved layouts, drag modifier and layout suggestions for the active workspace. No windows move. |
 | **AI** | Assistant control, and configuration through the clipboard. |
 | **Kortkommandon** | Key and modifiers for each global shortcut. One line says that Hyper is Control, Option, Shift and Command held together, since fifteen of the sixteen defaults use it. An alternate shortcut is listed directly below the shortcut it repeats. The saved order is unchanged. Changes apply after **Spara kortkommandon**. Duplicates and Hyper + V are rejected. If macOS refuses a new shortcut, Reprise tries to restore the previous set. macOS reports no error when another app already holds the same keys, so the tab says that this cannot be seen here and asks the user to try the shortcut after saving. A shortcut file that cannot be read is explained here, see [a file that cannot be read](#a-file-that-cannot-be-read). |
-| **Utseende** | Theme for Krans, and high contrast for the active workspace. |
+| **Utseende** | Theme for Krans, and high contrast for the active workspace. **Förhandsvisa hög kontrast** above the preview changes only that picture. |
 | **Animationer** | One macOS window animation setting, plus links to System Settings. |
 
 Changes take effect at once, except shortcuts and custom themes, which are saved with their own buttons. If the active workspace or its settings change while the panel is open, a choice made for the earlier state is refused with a message. **Ångra inställningsändring…** appears at the bottom of the panel when the latest change to the project catalogue can be undone.
@@ -52,7 +52,7 @@ The presets are Reprise, Forest, Darcula, macOS Dark, macOS Light, Nord, Dracula
 
 Reprise asks before each change, saves the previous value and reads the result back. It refuses managed or unexpected values. Quitting Reprise does not restore the setting. Turn it back on in the same tab.
 
-Reprise only reads **Minska rörelse** and does not change the Dock. The button opens **Hjälpmedel → Rörelse** on macOS 26 and later, and **Hjälpmedel → Bildskärm** on earlier versions. This setting does not remove Dock, Mission Control or Space animations.
+Reprise only reads **Minska rörelse** and does not change the Dock. The text under the status follows it: with the setting on, it says that macOS already reduces some animations, and it asks for the setting to be turned on only when it is off. The button opens **Hjälpmedel → Rörelse** on macOS 26 and later, and **Hjälpmedel → Bildskärm** on earlier versions. This setting does not remove Dock, Mission Control or Space animations.
 
 ## Status menu
 
