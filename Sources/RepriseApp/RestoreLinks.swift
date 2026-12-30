@@ -314,10 +314,13 @@ extension AppDelegate {
                 }
             }
             if self.startsUp, await self.waitUntilIdle(current) { self.restoreAfterQuit() }
-            // Every saved link has been looked at once. From here on a switch treats an unlinked window as before,
-            // and nothing more is added to what the start puts away.
-            self.sawSavedLinks = true
-            self.closeLeftovers()
+            // Every saved link has been looked at. From here on a switch treats an unlinked window as before, and
+            // nothing more is added to what the start puts away. An attempt that was disturbed is made again
+            // first, by the pass that the disturbance asks for.
+            if !unfinished {
+                self.sawSavedLinks = true
+                self.closeLeftovers()
+            }
             let texts = [Self.restoreSummary(result, automatic: self.desktop.linksAutomatically),
                          self.takePutAwayNotice()].compactMap { $0 }
             if current(), !texts.isEmpty { self.inform(texts.joined(separator: " ")) }

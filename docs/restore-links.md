@@ -166,6 +166,7 @@ Such a window is hidden the way a switch hides it, so a switch to one of its wor
 - a window that is linked to the active workspace, or pinned
 - a window that cannot be told from another window of its app, see [limits](#limits). It stays in view until the first switch.
 - anything at all when **Koppla fönster automatiskt** is off, when the user has switched workspace, while Reprise shows its dial, a menu or a dialog, while a mouse button is down, or later than five minutes after the start
+- a window that is linked after the start is over. The start is over when a pass has gone through every saved link without an attempt that was disturbed, and at the latest when the attempts under [windows that quitting brought back](#windows-that-quitting-brought-back) have run out.
 
 One notice names the apps: "Lade undan Anteckningar och Kartor, som inte hör till Kod. Fönstren visas igen på sin arbetsyta eller när du tar fram dem från Dock." It is not shown for windows that Reprise had hidden when it quit less than five minutes earlier, since they were out of view then too.
 
@@ -182,7 +183,7 @@ A switch hides every unlinked window. Before the saved links have been looked at
 
 Windows of other apps are hidden as unlinked, as before. Reprise knows the windows that it has hidden by their handles, so the pass after the switch links them while they are out of view: the app's only window gets all its saved workspaces, and with a saved link of one workspace every hidden window of the app gets that workspace. If the active workspace is among them, the window is shown again. An app's only window is taken to be the only one when Accessibility lists no other ordinary window and the window server shows none of the app's on any Space.
 
-This holds until a pass has gone through every saved link once. After that a switch treats an unlinked window as it always has. A reviewed or assistant switch is not changed by any of this.
+This holds until a pass has gone through every saved link without an attempt that was disturbed, for example by a drag or a locked screen. After that a switch treats an unlinked window as it always has. A reviewed or assistant switch is not changed by any of this.
 
 Restoring waits while the dial, a menu or a dialog is open, and assistants are told that Reprise is busy. The dial that opens by itself at launch therefore closes after ten seconds if nobody uses it. Moving the pointer over it starts the ten seconds again. A key, a click or scrolling in it keeps it open until it is closed, as does opening it yourself. Restoring then starts within about half a second of closing.
 
