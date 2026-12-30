@@ -61,11 +61,114 @@ struct StatusNoticeTests {
         #expect(StatusNotice.duration(for: text(117), atWindow: false) == 10)
     }
 
+    /// The owner is colour-blind: a failure must differ from a confirmation by its outline, not by a colour.
+    @Test func everyKindThatClaimsSomethingHasASymbolWithItsOwnOutline() {
+        #expect(StatusNotice.Kind.neutral.symbol == nil)
+        let symbols = StatusNotice.Kind.allCases.compactMap(\.symbol)
+        #expect(symbols.count == 3 && Set(symbols).count == 3)
+        // A bare check, a filled triangle and a filled octagon. At the size of the text a check in a filled circle
+        // and a cross in a filled octagon are the same dark dot, so only one of the two may be enclosed.
+        #expect(StatusNotice.Kind.done.symbol == "checkmark")
+        #expect(StatusNotice.Kind.warning.symbol == "exclamationmark.triangle.fill")
+        #expect(StatusNotice.Kind.failure.symbol == "xmark.octagon.fill")
+        for name in symbols { #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil, "\(name)") }
+    }
+
+    @Test func theSymbolStandsInFrontOfTheFirstLine() throws {
+        let text = NSSize(width: 200, height: 48)
+        let plain = StatusNotice.Layout(text: text, hasSymbol: false)
+        // Without a kind a notice is what it was: the text inside its padding and nothing else.
+        #expect(plain.symbol == nil && plain.size == NSSize(width: 228, height: 68))
+        #expect(plain.text == NSRect(x: 14, y: 10, width: 200, height: 48))
+        let marked = StatusNotice.Layout(text: text, hasSymbol: true)
+        let symbol = try #require(marked.symbol)
+        // The text keeps its width, so it wraps where it did. The notice is wider by the symbol and its gap.
+        #expect(marked.text.size == text && marked.size == NSSize(width: 252, height: 68))
+        #expect(symbol.minX == 14 && symbol.maxX + StatusNotice.Layout.gap == marked.text.minX)
+        // At the top, beside the first line.
+        #expect(symbol.maxY == marked.text.maxY && symbol.maxY == marked.size.height - 10)
+        #expect(marked.text.maxX == marked.size.width - 14)
+        // A line lower than the symbol keeps the symbol inside the notice.
+        let low = StatusNotice.Layout(text: NSSize(width: 60, height: 12), hasSymbol: true)
+        let lowSymbol = try #require(low.symbol)
+        #expect(lowSymbol.minY >= 10 && lowSymbol.maxY <= low.size.height - 10)
+        #expect(low.text.minY >= 10 && low.text.maxY <= low.size.height - 10)
+    }
+
     #if DEBUG
     /// It appears at title bars, so it must let every click and drag through and never take focus.
     @MainActor @Test func theNoticeNeverTakesAClickOrFocus() {
         _ = NSApplication.shared
         #expect(StatusNotice().staysOutOfTheWay)
+    }
+
+    /// Every caller written before the kinds existed passes none, and its notice must look as it did.
+    @MainActor @Test func aNoticeWithoutAKindIsPlainTextAsBefore() {
+        _ = NSApplication.shared
+        let notice = StatusNotice()
+        let plain = notice.arrangeForTesting("Fixturen kopplades till Alfa.")
+        #expect(plain.symbol == nil && plain.layout.symbol == nil && plain.text == "Fixturen kopplades till Alfa.")
+        #expect(plain.layout.text.origin == NSPoint(x: 14, y: 10))
+        #expect(plain.layout.size.width == plain.layout.text.width + 28)
+        #expect(plain.layout.size.height == plain.layout.text.height + 20)
+        // Laying a notice out for a test shows nothing on the screen.
+        #expect(!plain.isVisible)
+    }
+
+    @MainActor @Test func aNoticeWithAKindShowsItsSymbolAndTheSameWords() throws {
+        _ = NSApplication.shared
+        let notice = StatusNotice()
+        let words = "Fixturen kopplades inte. Appen svarade inte."
+        let plain = notice.arrangeForTesting(words)
+        for kind in [StatusNotice.Kind.done, .warning, .failure] {
+            let shown = notice.arrangeForTesting(words, kind: kind)
+            #expect(shown.kind == kind && shown.symbol != nil && shown.text == words)
+            let symbol = try #require(shown.layout.symbol)
+            #expect(shown.layout.text.size == plain.layout.text.size)
+            #expect(symbol.maxX < shown.layout.text.minX && shown.layout.size.width > plain.layout.size.width)
+            #expect(NSRect(origin: .zero, size: shown.layout.size).contains(symbol))
+        }
+        // The next notice without a kind has no symbol left from the one before.
+        #expect(notice.arrangeForTesting(words).symbol == nil)
+    }
+
+    /// A long notice wraps at the same width with a symbol, and a narrow screen holds the whole notice.
+    @MainActor @Test func aLongNoticeWithASymbolStaysInsideItsLimits() throws {
+        _ = NSApplication.shared
+        let notice = StatusNotice()
+        let words = String(repeating: "Fixturen kopplades inte till arbetsytan. ", count: 6)
+        let plain = notice.arrangeForTesting(words)
+        let failed = notice.arrangeForTesting(words, kind: .failure)
+        #expect(plain.layout.text.width <= 320 && failed.layout.text.width <= 320)
+        #expect(failed.layout.text.height == plain.layout.text.height && failed.layout.text.height > 40)
+        let narrow = notice.arrangeForTesting(words, kind: .failure, limit: NSSize(width: 240, height: 700))
+        #expect(narrow.layout.size.width <= 240 && narrow.layout.text.height > failed.layout.text.height)
+        let symbol = try #require(narrow.layout.symbol)
+        #expect(symbol.maxY == narrow.layout.text.maxY)
+    }
+
+    /// `inform` has no kind of its own, so a caller that knows the kind marks the notice while that call runs.
+    @MainActor @Test func aKindCanBeGivenForTheNoticesOfOneCall() {
+        _ = NSApplication.shared
+        let notice = StatusNotice()
+        var ran = 0
+        notice.marking(.failure) {
+            let failed = notice.arrangeForTesting("Inget ändrades.")
+            #expect(failed.kind == .failure && failed.symbol != nil)
+            // A kind passed with the notice itself wins.
+            let plain = notice.arrangeForTesting("Klart.", kind: .neutral)
+            #expect(plain.kind == .neutral && plain.symbol == nil)
+            notice.marking(.done) { #expect(notice.arrangeForTesting("Klart.").kind == .done) }
+            // The inner call has ended and the outer kind holds again.
+            #expect(notice.arrangeForTesting("Inget ändrades.").kind == .failure)
+            ran += 1
+        }
+        #expect(ran == 1)
+        // Nothing is left when the call has ended, also when it showed no notice at all.
+        let after = notice.arrangeForTesting("Fixturen kopplades till Alfa.")
+        #expect(after.kind == .neutral && after.symbol == nil)
+        notice.marking(.warning) {}
+        #expect(notice.arrangeForTesting("Fixturen kopplades till Alfa.").kind == .neutral)
     }
     #endif
 }

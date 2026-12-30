@@ -4,6 +4,53 @@ import AppKit
 /// It stays longer the more there is to read.
 @MainActor
 final class StatusNotice {
+    /// What a notice reports. Each kind has a symbol with an outline of its own in front of the text, so that a
+    /// failure is told from a confirmation by its shape and never by a colour: a bare check, a filled triangle
+    /// and a filled octagon. Only one of the check and the cross is enclosed, because at the size of the text
+    /// two enclosed symbols are the same dark dot.
+    enum Kind: Equatable, CaseIterable, Sendable {
+        /// Says something without a claim that anything went well or badly. No symbol, as every notice was before.
+        case neutral
+        /// What was asked for has happened.
+        case done
+        /// It happened, but only in part, or it leaves something for the user to check.
+        case warning
+        /// It did not happen.
+        case failure
+
+        var symbol: String? {
+            switch self {
+            case .neutral: nil
+            case .done: "checkmark"
+            case .warning: "exclamationmark.triangle.fill"
+            case .failure: "xmark.octagon.fill"
+            }
+        }
+    }
+
+    /// Where the symbol and the text stand in a notice of a given size. The origin is the lower left corner.
+    struct Layout: Equatable {
+        static let padding = NSSize(width: 14, height: 10)
+        static let symbolSize = NSSize(width: 18, height: 16)
+        static let gap: CGFloat = 6
+
+        let size: NSSize
+        let symbol: NSRect?
+        let text: NSRect
+
+        /// The symbol stands in front of the first line. The text keeps the width it has without a symbol, so a
+        /// notice with a kind is wider and wraps where it did before.
+        init(text: NSSize, hasSymbol: Bool) {
+            let lead = hasSymbol ? Self.symbolSize.width + Self.gap : 0
+            let height = max(text.height, hasSymbol ? Self.symbolSize.height : 0)
+            size = NSSize(width: lead + text.width + 2 * Self.padding.width, height: height + 2 * Self.padding.height)
+            self.text = NSRect(x: Self.padding.width + lead, y: Self.padding.height + height - text.height,
+                               width: text.width, height: text.height)
+            symbol = hasSymbol ? NSRect(x: Self.padding.width, y: Self.padding.height + height - Self.symbolSize.height,
+                                        width: Self.symbolSize.width, height: Self.symbolSize.height) : nil
+        }
+    }
+
     private final class KeylessPanel: NSPanel {
         override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
@@ -13,7 +60,10 @@ final class StatusNotice {
                                      backing: .buffered, defer: true)
     private let box = NSBox()
     private let label = NSTextField(wrappingLabelWithString: "")
+    private let symbol = NSImageView()
     private var timer: Timer?
+    /// The kind for notices shown while `marking` runs.
+    private var marked: Kind?
 
     init() {
         panel.isReleasedWhenClosed = false
@@ -36,8 +86,41 @@ final class StatusNotice {
         label.font = .systemFont(ofSize: 13)
         label.textColor = .labelColor
         label.cell?.truncatesLastVisibleLine = true
+        symbol.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        symbol.contentTintColor = .labelColor
+        symbol.imageScaling = .scaleNone
+        // The words say what happened. The symbol only repeats it for the eye.
+        symbol.setAccessibilityElement(false)
         panel.contentView?.addSubview(box)
         panel.contentView?.addSubview(label)
+        panel.contentView?.addSubview(symbol)
+    }
+
+    /// Gives a kind to the notices that `body` shows without one. A caller that knows the kind but can only reach
+    /// the notice through a function without that parameter uses this. Nothing is kept afterwards, so a message
+    /// that `body` sends elsewhere leaves no kind behind for the next notice.
+    func marking(_ kind: Kind, _ body: () -> Void) {
+        let before = marked
+        marked = kind
+        defer { marked = before }
+        body()
+    }
+
+    /// Sets the text and the symbol and returns where they stand. Shows nothing.
+    private func arrange(_ message: String, kind: Kind, limit: NSSize) -> Layout {
+        label.stringValue = message
+        symbol.image = kind.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        symbol.isHidden = symbol.image == nil
+        let lead = symbol.isHidden ? 0 : Layout.symbolSize.width + Layout.gap
+        let room = NSSize(width: min(320, limit.width - 2 * Layout.padding.width - lead),
+                          height: limit.height - 2 * Layout.padding.height)
+        let fit = label.sizeThatFits(NSSize(width: room.width, height: .greatestFiniteMagnitude))
+        let layout = Layout(text: NSSize(width: min(ceil(fit.width), room.width), height: min(ceil(fit.height), room.height)),
+                            hasSymbol: !symbol.isHidden)
+        box.frame = NSRect(origin: .zero, size: layout.size)
+        label.frame = layout.text
+        symbol.frame = layout.symbol ?? .zero
+        return layout
     }
 
     /// How long a notice stays, by how much there is to read. Finding it takes two seconds at the window in use and
@@ -51,6 +134,16 @@ final class StatusNotice {
     #if DEBUG
     /// True while the panel lets every click through and cannot take focus.
     var staysOutOfTheWay: Bool { panel.ignoresMouseEvents && !panel.canBecomeKey && !panel.canBecomeMain }
+
+    /// Lays a notice out without showing it. `explicit` is the kind a caller passed, as in `show`.
+    func arrangeForTesting(_ message: String, kind explicit: Kind? = nil,
+                           limit: NSSize = NSSize(width: 1200, height: 700))
+        -> (kind: Kind, layout: Layout, symbol: NSImage?, text: String, view: NSView?, isVisible: Bool) {
+        let kind = explicit ?? marked ?? .neutral
+        let layout = arrange(message, kind: kind, limit: limit)
+        panel.setContentSize(layout.size)
+        return (kind, layout, symbol.isHidden ? nil : symbol.image, label.stringValue, panel.contentView, panel.isVisible)
+    }
     #endif
 
     /// At the window's title bar, above its content, so that it covers nothing being typed.
@@ -63,7 +156,9 @@ final class StatusNotice {
     }
 
     /// `window` is where the user is looking. Without it, or if it is off screen, the menu bar item is used.
-    func show(_ message: String, from button: NSStatusBarButton, near window: NSRect? = nil) {
+    /// Without a kind the notice is neutral, unless it is shown inside `marking`.
+    func show(_ message: String, kind explicit: Kind? = nil, from button: NSStatusBarButton, near window: NSRect? = nil) {
+        let kind = explicit ?? marked ?? .neutral
         hide()
         guard !message.isEmpty else { return }
         NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
@@ -74,12 +169,7 @@ final class StatusNotice {
         }
         guard let screen = near?.1 ?? button.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let area = screen.visibleFrame.insetBy(dx: 8, dy: 6)
-        let padding = NSSize(width: 14, height: 10)
-        label.stringValue = message
-        let limit = NSSize(width: min(320, area.width - 2 * padding.width), height: area.height - 2 * padding.height)
-        let fit = label.sizeThatFits(NSSize(width: limit.width, height: .greatestFiniteMagnitude))
-        let text = NSSize(width: min(ceil(fit.width), limit.width), height: min(ceil(fit.height), limit.height))
-        let size = NSSize(width: text.width + 2 * padding.width, height: text.height + 2 * padding.height)
+        let size = arrange(message, kind: kind, limit: area.size).size
         let anchor = button.window?.convertToScreen(button.convert(button.bounds, to: nil))
             ?? NSRect(x: area.maxX, y: area.maxY, width: 0, height: 0)
         let menu = NSPoint(
@@ -87,8 +177,6 @@ final class StatusNotice {
             y: max(area.minY, min(anchor.minY - 6, area.maxY) - size.height))
         let origin = near.map { Self.origin(for: size, at: $0.0, in: area) } ?? menu
         panel.setFrame(NSRect(origin: origin, size: size), display: false)
-        box.frame = NSRect(origin: .zero, size: size)
-        label.frame = NSRect(origin: NSPoint(x: padding.width, y: padding.height), size: text)
         panel.display()
         panel.invalidateShadow()
         panel.orderFrontRegardless()
@@ -106,5 +194,15 @@ final class StatusNotice {
         timer = nil
         panel.orderOut(nil)
         label.stringValue = ""
+        symbol.image = nil
+    }
+}
+
+extension AppDelegate {
+    /// A notice whose kind is known where it is written. `inform(_:)` has no kind of its own yet, so the notice
+    /// holds this one while that call runs. A message that goes to the settings window or to the open dial instead
+    /// is shown there as before.
+    func inform(_ message: String, _ kind: StatusNotice.Kind) {
+        notice.marking(kind) { inform(message) }
     }
 }

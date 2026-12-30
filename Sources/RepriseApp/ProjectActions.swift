@@ -15,11 +15,11 @@ extension AppDelegate {
         zonePicker.cancel()
         if palette.visible { palette.cancel(); return }
         guard !modal else { return }
-        guard !opening else { inform("En arbetsyta öppnas redan."); return }
+        guard !opening else { inform("En arbetsyta öppnas redan.", .failure); return }
         // An unresponsive foreground app must not hold up the first keystroke.
         guard let screen = requestedScreen ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
                 ?? NSScreen.main, NSScreen.screens.contains(screen) else {
-            inform("Skärmen har ändrats. Öppna sökningen igen.")
+            inform("Skärmen har ändrats. Öppna sökningen igen.", .failure)
             return
         }
         drag.cancel()
@@ -199,9 +199,10 @@ extension AppDelegate {
                 let result = try approval.arrange(in: placementContext(), delayed: false) { input in
                     try desktop.arrange(on: screen, template: layout, input: input)
                 }
-                inform(result.map { placement.summary + ". " + $0 } ?? skipped)
+                // What the arrangement says about itself is not known here, so only the skipped one has a kind.
+                if let result { inform(placement.summary + ". " + result) } else { inform(skipped, .warning) }
             } else if layout != nil || decision.missingWindows {
-                inform("Inga kopplade fönster att ordna. Koppla fönster från Reprise-menyn.")
+                inform("Inga kopplade fönster att ordna. Koppla fönster från Reprise-menyn.", .warning)
             }
             return
         }
@@ -224,14 +225,15 @@ extension AppDelegate {
                         let result = try approval.arrange(in: placementContext(), delayed: true) { input in
                             try desktop.arrange(on: screen, template: layout, input: input)
                         }
-                        inform((result.map { placement.summary + ". " + $0 } ?? skipped) + " " + status)
+                        if let result { inform(placement.summary + ". " + result + " " + status) }
+                        else { inform(skipped + " " + status, .warning) }
                     } catch {
                         _ = prompt("Kontrollera fönstrens placering",
                                    message: placement.failure(after: status, error: error), button: "OK")
                     }
                 } else { inform(status) }
             } catch {
-                guard valid() else { inform("Öppningen avbröts. Kontrollera redan öppnade fönster."); return }
+                guard valid() else { inform("Öppningen avbröts. Kontrollera redan öppnade fönster.", .warning); return }
                 let detail = (error as? LocalizedError)?.errorDescription ?? "Kontrollera aktuella fönster."
                 _ = prompt(ResourceTexts.check, message: detail, button: "OK")
             }
@@ -266,20 +268,20 @@ extension AppDelegate {
             do {
                 let window = try await desktop.browser.open(project: id, stillCurrent: valid)
                 guard valid() else {
-                    inform("Arbetsytan ändrades. Kontrollera Edge.")
+                    inform("Arbetsytan ändrades. Kontrollera Edge.", .warning)
                     return
                 }
                 try desktop.bindProjectWindow(window, to: id)
-                inform("Edge · " + desktop.active.name)
+                inform("Edge · " + desktop.active.name, .done)
             } catch {
-                if !valid() { inform("Öppningen avbröts. Kontrollera Edge i Dock.") }
+                if !valid() { inform("Öppningen avbröts. Kontrollera Edge i Dock.", .warning) }
                 else { _ = prompt("Kontrollera Edge", message: error.localizedDescription, button: "OK") }
             }
         }
     }
 
     func newDocument() throws {
-        guard !opening else { inform("Vänta tills öppningen är klar."); return }
+        guard !opening else { inform("Vänta tills öppningen är klar.", .failure); return }
         guard ManagedWindow.trusted else { throw Desktop.Problem.noPermission }
         let project = desktop.active
         let visit = desktop.visit
@@ -340,13 +342,13 @@ extension AppDelegate {
             })
             switch result {
             case .unconfirmed:
-                inform("Dokumentet har skapats. Kopplingen till Word kunde inte bekräftas.")
+                inform("Dokumentet har skapats. Kopplingen till Word kunde inte bekräftas.", .warning)
             case .bound:
-                inform("Word-fönstret hör nu till " + project.name)
+                inform("Word-fönstret hör nu till " + project.name, .done)
             case .referenceUnconfirmed:
-                inform(ResourceTexts.unconfirmedPath)
+                inform(ResourceTexts.unconfirmedPath, .warning)
             case .remembered:
-                inform("Word-fönstret är kopplat och sökvägen sparad i " + project.name)
+                inform("Word-fönstret är kopplat och sökvägen sparad i " + project.name, .done)
             }
         }
     }
@@ -366,7 +368,7 @@ extension AppDelegate {
         case .save(let project, let resources):
             guard desktop.revision == revision, desktop.visit == visit else { throw Desktop.Problem.changed }
             try desktop.configure(project) { $0.resources = resources }
-            inform("Sparat lokalt · Öppna via Sök arbetsyta i Reprise-menyn")
+            inform("Sparat lokalt · Öppna via Sök arbetsyta i Reprise-menyn", .done)
         case nil: break
         }
     }
