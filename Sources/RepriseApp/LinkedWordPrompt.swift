@@ -26,7 +26,7 @@ enum LinkedWordPrompt {
         if let preview {
             preview.frame.size.height = replacing ? 160 : 112
             alert.accessoryView = preview
-            alert.informativeText = "Reprise sparar bara sökvägen i den lokala SQLite-databasen. "
+            alert.informativeText = "Reprise sparar bara sökvägen, och den stannar på den här datorn. "
                 + "Filer, flikar, chatt och öppna fönster lämnas oförändrade."
         } else {
             alert.alertStyle = .warning

@@ -55,6 +55,20 @@ struct SettingsWordingTests {
         #expect(BrowserDelivery.Failure.busy.rawValue == "Reprise arbetar redan med arbetsytans Edge-fönster.")
     }
 
+    /// The rule for a layout's name is told without the stored size. That size stops only a name of composed emoji.
+    @Test func theRuleForALayoutNameIsInPlainWords() throws {
+        let rule = ZoneEditor.Draft.nameRule
+        #expect(rule == "Ange ett synligt namn på högst 32 tecken. Ett namn med många emojier kan behöva vara kortare.")
+        for word in ["byte", "UTF"] { #expect(!rule.contains(word)) }
+
+        func accepted(_ name: String) -> Bool { (try? ZoneTemplate(name: name, widths: [50, 50], rows: 1)) != nil }
+        #expect(accepted(String(repeating: "å", count: 32)))
+        #expect(accepted(String(repeating: "🙂", count: 32)))
+        #expect(!accepted(String(repeating: "å", count: 33)))
+        let composed = String(repeating: "👨‍👩‍👧‍👦", count: 32)
+        #expect(composed.count == 32 && !accepted(composed))
+    }
+
     /// The settings entry is called "Arbetsytans resurser…", and texts that point to it use its name.
     @Test func theResourcesAreNamedAsInTheSettings() {
         #expect(ResourcesEditor.title == "Arbetsytans resurser")

@@ -45,6 +45,9 @@ enum ZoneEditor {
     @MainActor
     final class Draft: ObservableObject {
         static let maximumPercentagesLength = 64
+        /// Shown when the name is refused. The limit in stored size is reached only by a name full of emoji.
+        static let nameRule = "Ange ett synligt namn på högst \(ZoneTemplate.maximumNameLength) tecken. "
+            + "Ett namn med många emojier kan behöva vara kortare."
 
         struct SaveAction: Equatable {
             let title: String
@@ -423,7 +426,7 @@ enum ZoneEditor {
                 } else if let message = draft.heightWarning {
                     warning(message)
                 } else if draft.template == nil {
-                    warning("Ange ett synligt namn på högst 32 tecken och 128 byte i UTF-8.")
+                    warning(Draft.nameRule)
                 } else if let message = draft.saveWarning {
                     warning(message)
                 } else {
