@@ -65,7 +65,7 @@ The marker is removed when the user has answered and the reveal is done. If the 
 
 The start opens the list first and takes the quit note only when that has worked, so a failed start leaves the note for the next one. The note still expires 300 seconds after it was written.
 
-When `Desktop(directory:)` throws, `ProjectStore.startProblem()` looks at the folder again and names the first thing that is wrong. It changes nothing: it reads the content only when no journal is waiting. The dialog "Projektlistan kunde inte öppnas" then has one text for each cause.
+When `Desktop(directory:)` throws, `ProjectStore.startProblem()` looks at the folder again and names the first thing that is wrong. It changes nothing: it reads the content only when no journal is waiting. The dialog "Listan över arbetsytor kunde inte öppnas" then has one text for each cause.
 
 | Cause | Meaning | Start over offered |
 | --- | --- | --- |

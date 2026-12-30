@@ -180,6 +180,11 @@ struct StartFailureTests {
         #expect(StartFailure.message(.busy).contains("annan kopia av Reprise"))
         #expect(StartFailure.message(.newer).contains("nyare version"))
         #expect(StartFailure.confirmMessage.contains("Inget raderas."))
+        // The interface says workspace, never project. The file name of the earlier list is not a word of ours.
+        let shown = texts + [StartFailure.title, StartFailure.confirmTitle, StartFailure.confirmMessage,
+                             StartFailure.notMovedTitle, StartFailure.notMovedMessage, StartFailure.moved(to: "X")]
+        for text in shown { #expect(!text.lowercased().contains("projekt"), "\(text)") }
+        #expect(StartFailure.title.contains("arbetsytor"))
     }
 }
 #endif
