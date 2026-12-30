@@ -43,7 +43,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Set while the settings panel is open, which then shows messages itself.
     private var settingsReport: ((String) -> Void)?
     var reviewingDialogs = false
-    private let directory = URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
+    /// The folder that holds everything Reprise saves.
+    let directory: URL
+    /// What quitting asks of the desktop, the user and AppKit. Tests replace these and never show a dialog.
+    var quitSeams = QuitSeams()
+    /// Logout, restart, shutdown or a signal has asked Reprise to quit. Nobody waits for an answer then.
+    var quitSignalled = false
+    /// When macOS last said that the session is ending.
+    private var poweringOffSince: ContinuousClock.Instant?
+    /// The question about windows that could not be shown is open.
+    private var askingToQuit = false
     private(set) lazy var drag = ShiftDrag(modifier: { [weak self] in
         self?.desktop?.active.options.dragModifier ?? .disabled
     }, layout: { [weak self] screen in
@@ -65,15 +74,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catch { self.inform("Kunde inte spara den manuella justeringen") }
     })
 
+    static var dataFolder: URL {
+        URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
+    }
+
+    init(directory: URL) {
+        self.directory = directory
+        super.init()
+    }
+
+    /// Only the application itself is created this way.
+    override convenience init() { self.init(directory: Self.dataFolder) }
+
     #if DEBUG
-    // Exercise menu commands against an isolated catalogue without launching the application.
-    convenience init(testing desktop: Desktop) {
-        self.init()
+    /// Exercise menu commands against an isolated catalogue without launching the application.
+    /// Without a folder of its own the delegate gets one that does not exist, never the user's.
+    convenience init(testing desktop: Desktop, directory: URL? = nil) {
+        self.init(directory: directory ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("Reprise-test-" + UUID().uuidString, isDirectory: true))
         self.desktop = desktop
     }
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        followQuitRequests()
         let note = QuitNote(directory: directory).takeAll()
         do { desktop = try Desktop(directory: directory) }
         catch {
@@ -553,24 +577,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// AppKit's own handler refuses a quit event while a dialog is open, without asking the delegate. Logout,
+    /// restart and a quit from another program then fail. This handler asks the delegate every time.
+    private func followQuitRequests() {
+        NSAppleEventManager.shared().setEventHandler(
+            self, andSelector: #selector(quitEvent(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEQuitApplication))
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(poweringOff(_:)),
+            name: NSWorkspace.willPowerOffNotification, object: nil)
+    }
+
+    @objc private func poweringOff(_ notification: Notification) { poweringOffSince = .now }
+
+    @objc private func quitEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        let reason = event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))?.enumCodeValue
+        guard requestQuit(unattended: QuitRules.system(reason: reason)) else { return }
+        // Still running. The sender, such as the logout window, is told that the quit was declined.
+        reply.setParam(NSAppleEventDescriptor(int32: Int32(userCanceledErr)), forKeyword: AEKeyword(keyErrorNumber))
+    }
+
+    /// Every request to quit from outside ends here: the system, another program or a signal.
+    /// Returns true when Reprise keeps running.
+    @discardableResult
+    func requestQuit(unattended: Bool) -> Bool {
+        if unattended { quitSignalled = true }
+        guard !askingToQuit else {
+            // The question about the remaining windows is open. Only a request that nobody can answer ends it.
+            // The quit that asked then finishes on its own.
+            guard unattended else { return true }
+            (quitSeams.abort ?? { NSApp.abortModal() })()
+            return false
+        }
+        (quitSeams.terminate ?? { NSApp.terminate(nil) })()
+        // Reached only when the user chose to stay.
+        return true
+    }
+
+    var quitUnattended: Bool {
+        QuitRules.unattended(signalled: quitSignalled, sincePowerOff: poweringOffSince.map { $0.duration(to: .now) })
+    }
+
+    /// Shows the windows once and lets go. A dialog of Reprise's own that is open is abandoned as if it had been
+    /// cancelled: Reprise quits from inside it, so nothing after it runs and nothing in it is approved.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let desktop else { return .terminateNow }
-        guard !modal else { return .terminateCancel }
+        let abandoned = modal
+        // Only where a dialog is really on screen. The windows of other apps are about to come back.
+        if abandoned, NSApp.modalWindow != nil { for window in NSApp.windows where window.isVisible { window.orderOut(nil) } }
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
         minimizedLinks.pause()
         let note = QuitNote(directory: directory)
-        let (remaining, revealed, linked, missed) = desktop.releaseForQuit()
+        let (remaining, revealed, linked, missed) = quitSeams.release?() ?? desktop.releaseForQuit()
         // A quit soon after a start hands on what that start had not finished.
         let windows = Array(Set(revealed + (leftovers?.windows ?? [])))
         let links = linked + (notedLinks?.links ?? []).filter { left in !linked.contains { $0.window == left.window } }
-        guard remaining > 0 else {
-            note.write(windows, links: links, missed: missed)
-            return .terminateNow
+        if QuitRules.step(remaining: remaining, dialogOpen: abandoned, unattended: quitUnattended) == .ask {
+            askingToQuit = true
+            let quit = quitSeams.ask?() ?? (prompt("Alla fönster kunde inte visas",
+                              message: "Vissa appar kan vara dolda eller ha fönster i Dock. Avbryt för att försöka igen innan kopplingarna avslutas.",
+                              button: "Avsluta ändå", cancel: true, destructive: true) != nil)
+            askingToQuit = false
+            // Logout or a signal may have ended the question. Then nobody answers, and Reprise lets go.
+            guard quit || quitUnattended else { return .terminateCancel }
         }
-        let quit = prompt("Alla fönster kunde inte visas",
-                          message: "Vissa appar kan vara dolda eller ha fönster i Dock. Avbryt för att försöka igen innan kopplingarna avslutas.",
-                          button: "Avsluta ändå", cancel: true, destructive: true)
-        guard quit != nil else { return .terminateCancel }
         note.write(windows, links: links, missed: missed)
         return .terminateNow
     }
@@ -605,5 +674,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             : "Alla genvägar är inte aktiva. Försök aktivera dem igen i menyraden."
         _ = prompt("Kortkommandon och hjälp", message: hint, button: "OK",
                    document: guide.help(gesture: gesture))
+    }
+}
+
+/// The parts of quitting that reach outside the delegate.
+@MainActor
+struct QuitSeams {
+    var release: (() -> (remaining: Int, revealed: [HiddenWindow], links: [NotedLink], missed: [NoteGap]))?
+    /// Whether the user chose to quit with windows still hidden.
+    var ask: (() -> Bool)?
+    var terminate: (() -> Void)?
+    /// Ends the open question without an answer.
+    var abort: (() -> Void)?
+}
+
+/// What a request to quit leads to once the windows have been shown.
+enum QuitRules {
+    enum Step: Equatable { case ask, leave }
+
+    /// How long a notice that the session is ending counts. A logout that someone cancelled must not silence
+    /// the question for good.
+    static let poweringOff: Duration = .seconds(300)
+
+    /// A question is put only to someone who can answer it. At logout, restart, shutdown and after a signal
+    /// nobody waits for an answer, and a dialog that was open when the request came is abandoned as it is.
+    static func step(remaining: Int, dialogOpen: Bool, unattended: Bool) -> Step {
+        remaining > 0 && !dialogOpen && !unattended ? .ask : .leave
+    }
+
+    /// The reasons macOS gives in the quit event when it ends the session, whether it has asked the user or not.
+    static func system(reason: OSType?) -> Bool {
+        guard let reason else { return false }
+        return [kAELogOut, kAEReallyLogOut, kAEShowRestartDialog, kAERestart, kAEShowShutdownDialog, kAEShutDown]
+            .contains { OSType($0) == reason }
+    }
+
+    static func unattended(signalled: Bool, sincePowerOff: Duration?) -> Bool {
+        signalled || sincePowerOff.map { $0 >= .zero && $0 <= poweringOff } == true
     }
 }
