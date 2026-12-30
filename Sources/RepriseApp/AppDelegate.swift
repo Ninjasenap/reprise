@@ -669,7 +669,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Unsafe storage leaves every shortcut unregistered and the stored file untouched.
+    /// A saved file that cannot be read is left untouched, and the default shortcuts are registered meanwhile.
     private func loadShortcuts() {
         do {
             let loaded = try ShortcutStore(directory: directory).load()
