@@ -5,10 +5,13 @@ import UniformTypeIdentifiers
 
 @MainActor
 enum ResourcesEditor {
+    static let title = "Arbetsytans resurser"
+    static let documentPrompt = "Välj ett Word-dokument att länka till arbetsytan."
+
     static func run(initial: ProjectResources) -> ProjectResources? {
         let draft = Draft(initial: initial)
         let alert = NSAlert()
-        alert.messageText = "Projektets resurser"
+        alert.messageText = title
         alert.informativeText = "Allt är valfritt. ⌘O väljer dokument, ⌘↩ sparar och Esc avbryter."
         let save = alert.addButton(withTitle: "Spara")
         // Plain Return must stay available for new lines in the address list.
@@ -179,7 +182,7 @@ enum ResourcesEditor {
         private func chooseDocument() {
             let editor = NSApp.modalWindow
             let panel = NSOpenPanel()
-            panel.message = "Välj ett Word-dokument att länka till projektet."
+            panel.message = ResourcesEditor.documentPrompt
             panel.prompt = "Länka"
             panel.allowedContentTypes = [UTType(filenameExtension: "docx")].compactMap { $0 }
             panel.allowsMultipleSelection = false

@@ -95,6 +95,19 @@ struct DialRowView: View {
     }
 
     private func mark(_ symbol: String, _ size: CGFloat, fill: ThemeColor, sign: ThemeColor) -> some View {
+        DialMark(symbol: symbol, size: size, fill: fill, sign: sign)
+    }
+}
+
+/// A round mark on or beside an icon: a heavy symbol on a disc with an outline. It reads by its shape, and the two
+/// colours only have to differ in lightness.
+struct DialMark: View {
+    let symbol: String
+    let size: CGFloat
+    let fill: ThemeColor
+    let sign: ThemeColor
+
+    var body: some View {
         Image(systemName: symbol).font(.system(size: size * 0.6, weight: .heavy)).foregroundStyle(sign.color)
             .frame(width: size, height: size).background(fill.color, in: Circle())
             .overlay(Circle().strokeBorder(sign.color, lineWidth: 1))

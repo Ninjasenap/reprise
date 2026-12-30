@@ -42,7 +42,7 @@ struct ShortcutGuide: Sendable {
             "Växla mellan fönster" + suffix(16),
             "Koppla eller lossa fönster" + suffix(7),
             "Fönster här → Fäst på alla arbetsytor" + suffix(12),
-            "Placera aktivt fönster → Välj zon…" + suffix(14),
+            "Placera fönster → Välj zon…" + suffix(14),
             "Ångra placering" + suffix(6)
         ]
 
@@ -75,7 +75,14 @@ struct ShortcutGuide: Sendable {
             Spara mall 26/37/37 som Skrivrum · Använd senare
             """,
             [gesture, "Ändra gesten i Layout."].filter { !$0.isEmpty }.joined(separator: " "),
-            "Vid byte döljs kopplade fönster som inte är fästa. Kopplingarna gäller tills Reprise avslutas."
+            // A window can belong to several workspaces, and links are saved for each app.
+            """
+            Vid byte visas fönster som är kopplade till arbetsytan och fönster som är fästa. \
+            Fönster som bara hör till andra arbetsytor döljs. \
+            När Koppla fönster automatiskt är på döljs också fönster som inte är kopplade.
+            Reprise sparar vilka arbetsytor en app hör till, och det finns kvar när Reprise startas om. \
+            Appar som inte kan sparas är kopplade tills Reprise avslutas. Fästa fönster sparas inte.
+            """
         ]
         let inactive = unavailable
         if !inactive.isEmpty { sections.append("Ej aktiva\n" + inactive.joined(separator: ", ")) }

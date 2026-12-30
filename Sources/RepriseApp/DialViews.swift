@@ -1,3 +1,4 @@
+import AppKit
 import RepriseCore
 import SwiftUI
 
@@ -19,9 +20,9 @@ enum DialMode: Equatable {
 
     var actionName: String {
         switch self {
-        case .switchProject: "Byt projekt"
+        case .switchProject: "Byt arbetsyta"
         case .moveWindow: "Flytta fönster"
-        case .recallProject: "Granska projekt"
+        case .recallProject: "Granska arbetsyta"
         }
     }
 
@@ -34,27 +35,27 @@ enum DialMode: Equatable {
     }
 
     func hubDetail(isActive: Bool, countLabel: String) -> String {
-        self == .moveWindow && isActive ? "Välj målprojekt" : countLabel
+        self == .moveWindow && isActive ? "Välj arbetsyta" : countLabel
     }
 
     func sectorLabel(name: String, isActive: Bool) -> String {
         switch self {
         case .switchProject: isActive ? name : "Byt till \(name)"
         case .moveWindow: isActive ? name : "Flytta fönstret till \(name)"
-        case .recallProject: "Granska projektet \(name)"
+        case .recallProject: "Granska arbetsytan \(name)"
         }
     }
 
     func sectorValue(isActive: Bool, isHot: Bool, countLabel: String) -> String {
         if isActive {
-            return self == .moveWindow ? "Aktivt projekt, kan inte väljas" : "Aktivt projekt"
+            return self == .moveWindow ? "Aktiv arbetsyta, kan inte väljas" : "Aktiv arbetsyta"
         }
         return isHot ? "Markerad" : countLabel
     }
 
     func announcement(name: String, isActive: Bool, countLabel: String) -> String {
         let label = sectorLabel(name: name, isActive: isActive)
-        return isActive ? "\(label), aktivt projekt, \(countLabel)" : "\(label), \(countLabel)"
+        return isActive ? "\(label), aktiv arbetsyta, \(countLabel)" : "\(label), \(countLabel)"
     }
 }
 
@@ -107,15 +108,20 @@ struct DialItem: Identifiable {
 }
 
 private struct Slice: Shape {
+    /// The radii as shares of the diameter, and the angle left open at each side.
+    static let outer: CGFloat = 0.486
+    static let inner: CGFloat = 0.217
+    static let gap: CGFloat = 0.007
+
     let centre: Double
     let spread: Double
     func path(in rect: CGRect) -> Path {
         let c = CGPoint(x: rect.midX, y: rect.midY)
-        let start = Angle.radians(centre - spread / 2 + 0.007)
-        let end = Angle.radians(centre + spread / 2 - 0.007)
+        let start = Angle.radians(centre - spread / 2 + Self.gap)
+        let end = Angle.radians(centre + spread / 2 - Self.gap)
         var path = Path()
-        path.addArc(center: c, radius: rect.width * 0.486, startAngle: start, endAngle: end, clockwise: false)
-        path.addArc(center: c, radius: rect.width * 0.217, startAngle: end, endAngle: start, clockwise: true)
+        path.addArc(center: c, radius: rect.width * Self.outer, startAngle: start, endAngle: end, clockwise: false)
+        path.addArc(center: c, radius: rect.width * Self.inner, startAngle: end, endAngle: start, clockwise: true)
         path.closeSubpath()
         return path
     }
@@ -156,8 +162,15 @@ struct KransView: View {
     }
 
     var recallHint: String? {
-        mode == .switchProject && allowsRecall && state.candidate != nil && window == nil ? "R · Granska projekt" : nil
+        guard mode == .switchProject, allowsRecall, state.candidate != nil, window == nil else { return nil }
+        return "R · Granska arbetsyta"
     }
+
+    /// What VoiceOver reads for the hint.
+    static let recallHintSpoken = "Tryck R för att granska arbetsytan"
+
+    /// How wide the texts in the middle may be, as a share of the diameter.
+    static let hubWidth: CGFloat = 0.335
 
     private func hubLabel(_ target: DialItem) -> String {
         guard window == nil else { return target.project.name }
@@ -189,7 +202,8 @@ struct KransView: View {
                             .foregroundStyle(ink.accent.color)
                             .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
                         let name = window?.value.name ?? target.project.name
-                        let title = DialText.fit(name, widths: [d * 0.335, d * 0.335], size: 25, least: 13)
+                        let room = d * Self.hubWidth
+                        let title = DialText.fit(name, widths: [room, room], size: 25, least: 13)
                         if title.whole {
                             DialLabelText(label: title).accessibilityElement().accessibilityLabel(name)
                         } else {
@@ -205,7 +219,7 @@ struct KransView: View {
                             Text(recallHint).font(.system(size: 12, weight: .medium, design: DialText.design))
                                 .foregroundStyle(ink.quiet.color)
                                 .lineLimit(1).minimumScaleFactor(0.8)
-                                .accessibilityLabel("Tryck R för att granska projektet")
+                                .accessibilityLabel(Self.recallHintSpoken)
                         }
                         if state.hasOverflow {
                             Button(action: changePage) {
@@ -216,7 +230,7 @@ struct KransView: View {
                             }.buttonStyle(.plain).accessibilityLabel("Visa nästa grupp")
                         }
                     }
-                    .frame(width: d * 0.335).frame(width: d * 0.405, height: d * 0.405)
+                    .frame(width: d * Self.hubWidth).frame(width: d * 0.405, height: d * 0.405)
                     .background(LinearGradient(colors: [ink.panel.color, ink.base.color],
                                                startPoint: .top, endPoint: .bottom), in: Circle())
                     .overlay(Circle().stroke(ink.stroke.color, lineWidth: 1))
@@ -267,6 +281,60 @@ struct KransView: View {
         return best
     }
 
+    /// The check that marks the active workspace. It is a shape, so that the workspace is never told from the others
+    /// by its colour alone.
+    struct Mark: Equatable {
+        /// The disc's diameter.
+        let size: CGFloat
+        /// True to the right of the icon, false to the left.
+        let trailing: Bool
+        /// The disc's centre, from the ring's centre with y down.
+        let centre: CGPoint
+        /// From the disc to the nearest edge of its sector.
+        let clearance: CGFloat
+    }
+
+    /// Between the icon and the mark.
+    private static let markGap: CGFloat = 2
+    private static var widths: [String: CGFloat] = [:]
+
+    /// 18 points on a full ring and never under 14, the least for the marks on the row of apps.
+    static func markSize(diameter: CGFloat) -> CGFloat { max(14, (18 * min(1, diameter / 400)).rounded()) }
+
+    /// How wide a workspace's icon is drawn.
+    static func iconWidth(_ symbol: String, size: CGFloat) -> CGFloat {
+        let key = "\(symbol) \(size)"
+        if let width = widths[key] { return width }
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: .medium))
+        let width = image?.size.width ?? size * 1.4
+        widths[key] = width
+        return width
+    }
+
+    /// Where the active workspace's mark is drawn: beside the icon and level with its middle, which is above the
+    /// name whatever its length. `icon` is the icon's width. The side with more room to the sector's edges is used,
+    /// and the right one when they are alike.
+    static func mark(sector: Int, sectors: Int, diameter: CGFloat, icon: CGFloat, label: DialLabel,
+                     shift: CGFloat) -> Mark {
+        let scale = min(1, diameter / 400), size = markSize(diameter: diameter)
+        let spread = 2 * CGFloat.pi / CGFloat(max(1, sectors)), angle = CGFloat(sector) * spread - .pi / 2
+        let content = iconHeight * scale + iconGap + CGFloat(label.lines.count) * DialText.lineHeight(label.size)
+        let middle = labelRadius * diameter * cos(angle) + shift
+        let y = labelRadius * diameter * sin(angle) - content / 2 + iconHeight * scale / 2
+        func place(_ trailing: Bool) -> Mark {
+            let centre = CGPoint(x: middle + (trailing ? 1 : -1) * (icon / 2 + markGap + size / 2), y: y)
+            let radius = hypot(centre.x, centre.y)
+            let turn = abs(remainder(atan2(centre.y, centre.x) - angle, 2 * .pi))
+            // The distance to a straight side. A single sector has none.
+            let side = sectors > 1 ? radius * sin(spread / 2 - Slice.gap - turn) : .infinity
+            let edge = min(radius - Slice.inner * diameter, Slice.outer * diameter - radius, side)
+            return Mark(size: size, trailing: trailing, centre: centre, clearance: edge - size / 2)
+        }
+        let right = place(true), left = place(false)
+        return left.clearance > right.clearance + 0.5 ? left : right
+    }
+
     private func sector(_ index: Int, label: String, angle: Double, spread: Double, diameter d: CGFloat,
                         ink: DialPalette) -> some View {
         let item = items[index]
@@ -278,6 +346,7 @@ struct KransView: View {
         let compact = state.indices.count > 6
         let fill = active ? ink.activeFill : (hot ? ink.candidateFill : ink.sectorFill)
         let foreground = active ? ink.onActive : (hot ? ink.onCandidate : ink.paper)
+        let iconSize = (compact ? 22 : 26) * min(1, d / 400)
         return Button { select(index) } label: {
             ZStack {
                 slice.fill(LinearGradient(colors: fill.map(\.color),
@@ -285,10 +354,21 @@ struct KransView: View {
                 slice.stroke(hot ? ink.paper.color : ink.stroke.color, lineWidth: hot ? 2.8 : 0.75)
                 let name = Self.label(item.project.name, short: label, sector: index - state.indices.lowerBound,
                                       sectors: state.indices.count, diameter: d)
+                let mark = active ? Self.mark(sector: index - state.indices.lowerBound, sectors: state.indices.count,
+                                              diameter: d, icon: Self.iconWidth(item.project.icon, size: iconSize),
+                                              label: name.label, shift: name.shift) : nil
                 VStack(spacing: Self.iconGap) {
                     Image(systemName: item.project.icon)
-                        .font(.system(size: (compact ? 22 : 26) * min(1, d / 400), weight: .medium))
+                        .font(.system(size: iconSize, weight: .medium))
                         .frame(height: Self.iconHeight * min(1, d / 400))
+                        // An overlay, so that the icon and the name stay where they are without it.
+                        .overlay(alignment: mark?.trailing == false ? .leading : .trailing) {
+                            if let mark {
+                                DialMark(symbol: "checkmark", size: mark.size, fill: ink.onActive, sign: ink.activeCheck)
+                                    .offset(x: (mark.trailing ? 1 : -1) * (mark.size + Self.markGap))
+                                    .accessibilityHidden(true)
+                            }
+                        }
                     DialLabelText(label: name.label)
                 }
                 .foregroundStyle(foreground.color)

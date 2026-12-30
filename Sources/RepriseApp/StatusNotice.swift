@@ -1,6 +1,7 @@
 import AppKit
 
 /// Transient feedback beneath the menu bar item, or at the top edge of the window it concerns. It never takes focus or receives clicks.
+/// It stays longer the more there is to read.
 @MainActor
 final class StatusNotice {
     private final class KeylessPanel: NSPanel {
@@ -38,6 +39,19 @@ final class StatusNotice {
         panel.contentView?.addSubview(box)
         panel.contentView?.addSubview(label)
     }
+
+    /// How long a notice stays, by how much there is to read. Finding it takes two seconds at the window in use and
+    /// three at the menu bar. Each character then gets 0.06 seconds, the pace of a slow reader. No notice is shorter
+    /// than the fixed times this replaces, 2.5 and 4 seconds. None stays over ten, since it cannot be dismissed.
+    nonisolated static func duration(for message: String, atWindow: Bool) -> TimeInterval {
+        let finding: TimeInterval = atWindow ? 2 : 3
+        return min(10, max(finding + 1, finding + 0.06 * Double(message.count)))
+    }
+
+    #if DEBUG
+    /// True while the panel lets every click through and cannot take focus.
+    var staysOutOfTheWay: Bool { panel.ignoresMouseEvents && !panel.canBecomeKey && !panel.canBecomeMain }
+    #endif
 
     /// At the window's title bar, above its content, so that it covers nothing being typed.
     static func origin(for size: NSSize, at window: NSRect, in area: NSRect) -> NSPoint {
@@ -79,7 +93,8 @@ final class StatusNotice {
         panel.invalidateShadow()
         panel.orderFrontRegardless()
         // A common-mode timer also fires while a menu or modal alert blocks the main queue.
-        let timer = Timer(timeInterval: near == nil ? 4 : 2.5, repeats: false) { [weak self] _ in
+        let time = Self.duration(for: message, atWindow: near != nil)
+        let timer = Timer(timeInterval: time, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.hide() }
         }
         RunLoop.main.add(timer, forMode: .common)

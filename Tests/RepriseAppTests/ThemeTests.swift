@@ -33,6 +33,7 @@ struct ThemeModelTests {
             #expect(palette.stroke.contrast(with: palette.base) >= 3, "\(theme.name)")
             for fill in palette.activeFill { #expect(palette.onActive.contrast(with: fill) >= 4.5, "\(theme.name)") }
             for fill in palette.candidateFill { #expect(palette.onCandidate.contrast(with: fill) >= 4.5, "\(theme.name)") }
+            #expect(palette.activeCheck.contrast(with: palette.onActive) >= 4.5, "\(theme.name)")
             for (fill, ink) in zip(palette.zones, palette.zoneInks) {
                 #expect(ink.contrast(with: fill) >= 4.5, "\(theme.name)")
             }

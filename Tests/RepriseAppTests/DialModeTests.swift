@@ -34,7 +34,7 @@ struct DialModeTests {
         #expect(move.hubLabel(isActive: true) == "FLYTTA FÖNSTER")
         #expect(move.sectorLabel(name: "Alfa", isActive: false) == "Flytta fönstret till Alfa")
         #expect(move.sectorValue(isActive: true, isHot: false, countLabel: "2 fönster")
-            == "Aktivt projekt, kan inte väljas")
+            == "Aktiv arbetsyta, kan inte väljas")
         #expect(move.announcement(name: "Alfa", isActive: false, countLabel: "2 fönster") == "Flytta fönstret till Alfa, 2 fönster")
         #expect(DialMode.switchProject.hubLabel(isActive: false) == "BYT TILL")
         #expect(DialMode.switchProject.announcement(name: "Alfa", isActive: false, countLabel: "2 fönster") == "Byt till Alfa, 2 fönster")

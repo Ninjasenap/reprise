@@ -73,7 +73,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
                                      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let field = NSTextField()
     private let table = PaletteTable()
-    private let empty = paletteLabel("Ingen träff än. Skriv hela namnet på arbetsytan.", size: 14)
+    private let empty = paletteLabel(ProjectPalette.noMatch, size: 14)
     private let footer = paletteLabel("", size: 12)
     private var items: [DialItem] = []
     private var rows: [DialItem] = []
@@ -143,6 +143,11 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
         return (field, table, panel)
     }
     #endif
+
+    /// Shown when nothing matches. It follows `rank`: a part of the name is enough, and only a longer request needs
+    /// the whole name.
+    nonisolated static let noMatch
+        = "Ingen träff. Skriv en del av arbetsytans namn, eller hela namnet i en längre begäran."
 
     /// Lower ranks come first. Rank 3 means the query is a longer request naming the project.
     nonisolated static func rank(name: String, query: String) -> Int? {
@@ -283,7 +288,7 @@ final class ProjectPalette: NSObject, NSTextFieldDelegate, NSTableViewDataSource
                 empty.stringValue = "26/37/37   ·   26/37/37 i två rader"
             }
         } else {
-            empty.stringValue = "Ingen träff än. Skriv hela namnet på arbetsytan."
+            empty.stringValue = Self.noMatch
         }
         empty.isHidden = !rows.isEmpty
         table.reloadData()
