@@ -16,7 +16,8 @@ final class FirstRunWindow: NSObject, NSWindowDelegate {
     /// The app whose start opened the guide by itself. Its menu offers the guide until Reprise quits.
     private weak var guided: AppDelegate?
 
-    func offers(_ owner: AppDelegate) -> Bool { guided === owner }
+    /// Also while the guide is open, so that the menu leads back to a window that others cover.
+    func offers(_ owner: AppDelegate) -> Bool { guided === owner || window != nil }
 
     /// Notes that this start is the first one, without showing anything.
     func offer(to owner: AppDelegate) { guided = owner }
@@ -25,8 +26,7 @@ final class FirstRunWindow: NSObject, NSWindowDelegate {
     @discardableResult
     func bringForward() -> Bool {
         guard let window else { return false }
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        Self.front(window)
         return true
     }
 
@@ -46,8 +46,15 @@ final class FirstRunWindow: NSObject, NSWindowDelegate {
         self.window = window
         window.center()
         home = window.frame.origin
+        Self.front(window)
+    }
+
+    /// Asked for from the settings, the guide opens just as Reprise gives the keyboard back to the app that was in
+    /// front, and macOS can then refuse the activation. The window comes in front of the others all the same.
+    private static func front(_ window: NSWindow) {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
     }
 
     /// The last step is above other windows, and stands aside unless the user has put the guide somewhere.
