@@ -1016,7 +1016,9 @@ final class Desktop {
     /// belong here are left alone, and quitting brings the others back again.
     func hideAgain(_ captured: [Window]) {
         prune()
-        let windows = captured.map(canonical).filter { !group.isMember($0, of: active.id) && !group.isPinned($0) }
+        let windows = Self.putAwayAgain(captured.map(canonical), active: active.id, group: group) {
+            $0.applicationCanBeHidden
+        }
         for window in windows { Self.remember(window, session: browserProject(of: window), group: group) }
         // One app that refuses must not keep the others in view.
         for app in Self.byApplication(windows) {
@@ -1027,6 +1029,14 @@ final class Desktop {
             }
         }
         manualGeneration &+= 1
+    }
+
+    /// What may be put away outside a switch. Never a window that belongs here, and, as in a switch, never an
+    /// unlinked window of an app that is not hidden as a whole. See `takenAlong`.
+    static func putAwayAgain<Handle: AnyObject>(_ windows: [Handle], active: UUID, group: WindowGroup<Handle>,
+                                                hideable: (Handle) -> Bool) -> [Handle] {
+        takenAlong(windows.filter { !group.isMember($0, of: active) && !group.isPinned($0) }, group: group,
+                   hideable: hideable)
     }
 
     static func byApplication<Handle: WorkspaceAppWindow>(_ windows: [Handle]) -> [[Handle]] {

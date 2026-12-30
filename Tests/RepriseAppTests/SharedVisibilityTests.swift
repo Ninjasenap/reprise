@@ -375,6 +375,33 @@ struct SharedVisibilityTests {
         #expect(!finder.minimized && !linked.minimized)
     }
 
+    /// A quick restart puts the noted windows away again. An unlinked Finder window would go to the Dock by itself,
+    /// and no workspace would bring it back, so it stays in view as it does in a switch.
+    @Test func aQuickRestartLeavesUnlinkedWindowsOfAnAppThatIsNeverHidden() throws {
+        let finder = SyntheticWindow(SyntheticApp()), away = SyntheticWindow(SyntheticApp())
+        let here = SyntheticWindow(SyntheticApp()), other = SyntheticWindow(SyntheticApp())
+        let placed = SyntheticWindow(SyntheticApp())
+        for window in [finder, away, here, other, placed] { window.app.refusal = VisibilityFailure.ineligible }
+        group.bind(away, to: b)
+        group.bind(here, to: a)
+        // An unlinked window that already has a workspace in this run returns with it.
+        group.remember(placed, in: [b])
+        let found = Desktop.putAwayAgain([finder, away, here, other, placed], active: a, group: group) { $0 === other }
+        #expect(found.count == 3 && found[0] === away && found[1] === other && found[2] === placed)
+        for window in found { Desktop.remember(window, session: nil, group: group) }
+        Desktop.hide(found, in: a, group: group, visibility: visibility) { only, excluded in
+            try group.transitionBatched(to: a, excluding: excluded, only: only, read: { $0.minimized },
+                                        begin: { window, hide in
+                window.minimized = hide
+                return {}
+            }, write: { $0.minimized = $1 }, commit: {})
+        }
+        #expect(!finder.minimized && !here.minimized && away.minimized && other.minimized && placed.minimized)
+        #expect(!group.isTracked(finder))
+        try go(from: a, to: b)
+        #expect(!finder.minimized && !away.minimized && !placed.minimized && other.minimized)
+    }
+
     /// A window that could not be hidden is in front when the workspace becomes active.
     @Test func typingInAWindowThatWasAlreadyThereLinksNothing() {
         let x = SyntheticWindow(SyntheticApp()), other = SyntheticWindow(SyntheticApp())

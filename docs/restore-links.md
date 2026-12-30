@@ -165,6 +165,7 @@ The list comes from a small note, `hidden-windows.json`, that Reprise writes whe
 - all windows of an app that the user has turned to since the start, with a click or key press. macOS also moves focus by itself when Reprise quits, and that does not count.
 - windows in a process that has been restarted
 - windows that cannot be told apart, see [limits](#limits)
+- unlinked windows of Finder and other apps that are never hidden as a whole, as in a [switch](#switching). They would go to the Dock one by one, and no workspace would bring them back.
 
 **Inställningar → Kopplingar → Automatisk koppling, utfall…** also counts how many windows were put away and why others were not. It holds reasons only, never names.
 
