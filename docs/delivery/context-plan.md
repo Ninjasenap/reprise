@@ -167,7 +167,7 @@ References: [workspaces](../criteria/workspaces.md), [intelligence](../criteria/
   - Not tried with real windows: a display change, sleep, a lock, a restart after more than five minutes, loss of access, the putting away of another workspace's window at a start.
   - Known and left as built: after a wake or display change a linked window that was not dragged by hand goes back to its zone, also one tiled by macOS or by the keyboard. A start puts away other windows of the focused app that belong elsewhere.
   - `docs/delivery/launch-readiness.md` says what remains before a launch.
-  - Way back: `.local/swap-bf0fe2f.sh rollback`. It does not remove `linked-windows.json`, which an older build ignores.
+  - Way back: `.local/swap-bf0fe2f.sh rollback`. It also sets `linked-windows.json` aside, so that no stale record is left behind.
 - 30 December 2026, 04:21 CET: Stability corrections delivered. Revision 1c3efd7 passed `Scripts/check-commit.sh` with no warnings, is on `main` and is installed, CDHash 21eeacd3d50b0836cd7cfef64c74dba89718a2e8. A key press that waited while Reprise was blocked is dropped, a silent app is asked once in a look for linked windows, the look waits out sleep and a locked screen without polling, a window the user had put away is not brought back after an interruption, a signature check that runs out of time is tried again, and an app may have 256 windows.
   - The age of a key press reads the event stamp in nanoseconds or clock ticks. It is not confirmed with a real key press. If a shortcut does nothing the first times after a start, this is the first thing to check.
   - Installed app: access available, one instance, no crash report.
