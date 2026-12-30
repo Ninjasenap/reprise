@@ -22,7 +22,10 @@ struct LastRunTests {
             let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
             #expect(mode == 0o600)
             let content = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-            #expect(Set(content.keys) == ["version", "pid", "started", "state"])
+            #expect(Set(content.keys) == ["version", "pid", "started", "state", "session"])
+            // Which start of the Mac and which login: two identifiers, no name.
+            let session = try #require(content["session"] as? [String: Any])
+            #expect(Set(session.keys) == ["boot", "login"])
             #expect(marker.remove())
             #expect(!FileManager.default.fileExists(atPath: file.path))
             #expect(marker.remove())
@@ -43,6 +46,51 @@ struct LastRunTests {
             // This run's own marker says nothing about the last one.
             #expect(marker.last(me: 4242, started: { _ in 100 }) == .nothing)
         }
+    }
+
+    /// A logout, a restart or a shutdown can leave the marker. At the next login every app has been started anew,
+    /// so nothing that the run hid is still hidden by it.
+    @Test func aMarkerFromAnEarlierLoginSaysNothingAboutTheWindowsNow() throws {
+        try folder { marker, _ in
+            let then = LoginSession(boot: "start-a", login: 100_015)
+            for state in [SessionMarker.State.running, .unfinished] {
+                #expect(marker.write(state, pid: 4242, started: 100, session: then))
+                // The same login: the run did not end in order, and its windows may still be hidden.
+                #expect(marker.last(me: 7, started: { _ in nil }, here: then) == .ended(state))
+                // Logged out and in again, and the Mac started again. The login numbers begin anew at each start.
+                #expect(marker.last(me: 7, started: { _ in nil }, here: LoginSession(boot: "start-a", login: 100_200)) == .earlier)
+                #expect(marker.last(me: 7, started: { _ in nil }, here: LoginSession(boot: "start-b", login: 100_015)) == .earlier)
+                // A login that cannot be told is taken to be the same one, so the start asks.
+                #expect(marker.last(me: 7, started: { _ in nil }, here: nil) == .ended(state))
+            }
+            // A copy that is still running stops the start whichever login it belongs to.
+            #expect(marker.last(me: 7, started: { $0 == 4242 ? 100 : nil }, here: LoginSession(boot: "start-b", login: 1))
+                    == .working(4242))
+        }
+    }
+
+    @Test func aMarkerThatDoesNotSayWhichLoginStillAsks() throws {
+        try folder { marker, file in
+            let now = LoginSession(boot: "start-b", login: 100_200)
+            // As an earlier build wrote it.
+            try Data(#"{"version":1,"pid":4242,"started":100,"state":"unfinished"}"#.utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            #expect(marker.last(me: 7, started: { _ in nil }, here: now) == .ended(.unfinished))
+            // Written by a run that could not read its own login.
+            #expect(marker.write(.running, pid: 4242, started: 100, session: nil))
+            #expect(marker.last(me: 7, started: { _ in nil }, here: now) == .ended(.running))
+            // One that cannot be read at all.
+            try Data("{}".utf8).write(to: file)
+            #expect(marker.last(me: 7, started: { _ in nil }, here: now) == .ended(.running))
+        }
+    }
+
+    @Test func theLoginOfThisProcessCanBeRead() throws {
+        let here = try #require(LoginSession.current)
+        // The kernel's identifier of this start of the Mac, and the audit session that the login created.
+        #expect(UUID(uuidString: here.boot) != nil)
+        #expect(here.login > 0)
+        #expect(LoginSession.current == here)
     }
 
     @Test func aMarkerThatCannotBeReadStillCounts() throws {
@@ -199,6 +247,20 @@ struct LastRunTests {
             #expect(app.settleLastRun() == nil)
             #expect(!app.askedAtStart && app.startNotice == nil)
             #expect(marker.last() == .nothing)
+        }
+    }
+
+    @Test func aMarkerFromAnEarlierLoginIsForgottenWithoutAQuestion() throws {
+        try delegate { app, marker in
+            marker.write(.unfinished, pid: 4242, started: 100, session: LoginSession(boot: "an earlier start", login: 100_015))
+            app.startSeams.askLastRun = { _, _ in
+                Issue.record("Every app has been started anew since that login")
+                return .reveal
+            }
+            #expect(app.settleLastRun() == nil)
+            #expect(!app.askedAtStart && app.startNotice == nil)
+            let file = app.directory.appendingPathComponent(SessionMarker.name)
+            #expect(!FileManager.default.fileExists(atPath: file.path))
         }
     }
 

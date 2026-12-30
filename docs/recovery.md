@@ -8,7 +8,7 @@ The data folder is `Reprise` in the user's Application Support folder.
 
 | File | Written | Removed | Holds |
 | --- | --- | --- | --- |
-| `session.json` | when a run has opened its list | when the run has shown every window again | process number, kernel start time, one word |
+| `session.json` | when a run has opened its list | when the run has shown every window again, or by a start in a later login | process number, kernel start time, one word, and the identifiers of the start of the Mac and of the login |
 | `hidden-windows.json` | at quit, see [saved links](restore-links.md) | by the next start, once the list is open | process numbers, window numbers, workspace and zone identifiers |
 | `linked-windows.json` | two seconds after a switch or a changed link, and at quit, see [the record of linked windows](restore-links.md#the-same-windows-after-a-restart) | when no window is linked, when it cannot be written, or at a start that finds a newer `hidden-windows.json` | process numbers, start times, window numbers, workspace identifiers and zones with the name of their layout |
 | `Undanlagd lista <date> <time>` | when the user starts over with a new list | never by Reprise | the old list and what belongs to it |
@@ -50,7 +50,7 @@ The signals are received on a background queue and handed to the main run loop i
 
 A run writes `session.json` when it has opened its list, and removes it when it quits with every window shown, or when the user chose "Avsluta ändå". A quit that leaves windows hidden with nobody to ask rewrites the marker with the word `unfinished`.
 
-At the next start a marker from a process that is gone means that the last run did not end in order. The start then asks, before it opens the list and also when started with `--quiet`:
+At the next start a marker from a process that is gone means that the last run did not end in order. If the marker was written in the same login, the start then asks, before it opens the list and also when started with `--quiet`:
 
 - Title "Reprise avslutades oväntat", or "Reprise avslutades innan alla fönster hade visats" for an `unfinished` marker.
 - "Visa alla fönster" shows every hidden ordinary app and takes every minimized window of those apps out of the Dock.
@@ -61,6 +61,23 @@ Reprise does not record on disk which windows it has hidden during a run. It the
 The reveal is bounded. Showing an app is a request that returns at once. Each question to an app about its windows has a limit of 0.4 seconds, an app that does not answer or refuses is left as it is, and no question is put after 8 seconds. Without window control only hidden apps are shown, and the dialog says that minimized windows stay in the Dock. A short notice in the menu bar afterwards counts what was done.
 
 The marker is removed when the user has answered and the reveal is done. If the dialog is closed by a quit, or the reveal is cut off, the next start asks again. The dial does not open at a start that has asked a question.
+
+### A marker from an earlier login
+
+A logout, a restart or a shutdown can leave the marker without anything having gone wrong for the user: the apps end at the same time, so a window may not come back before its app is gone, and macOS ends a process that takes too long. At the next login every app has been started anew. Nothing that the old run hid is still hidden by it, and "Visa alla fönster" would only take out of the Dock what macOS itself restored there. A start that finds a marker from an earlier login therefore removes it and asks nothing.
+
+The marker says which login it was written in, with two identifiers that macOS makes:
+
+- `kern.bootsessionuuid`, which the kernel makes anew every time the Mac starts.
+- The number of the audit session, read with `getaudit_addr`. launchd creates an audit session when the user logs in at the screen and identifies the login by it (`launchctl(1)`, under `login/<asid>`). The numbers begin anew when the Mac starts, so the first identifier is needed too.
+
+Neither is a time, so a clock that is set while Reprise runs changes nothing. A start time compared with `kern.boottime` was not chosen for that reason: the kernel moves the boot time by the same amount when the clock is set (`clock_set_calendar_microtime` in XNU), and a run that started before a correction forwards would then look older than the start of the Mac.
+
+Measured on macOS 27.4 with a small program: `getaudit_addr` and `SessionGetInfo` gave the same number as `launchctl print gui/<uid>` shows for the login. All 84 running app programs of the user had that number, among them Finder, the Dock, Terminal with its shells and the installed Reprise. The processes with another number were 168 XPC services, 2 app extensions and the 49 processes of the user's background domain. Not measured: that a logout followed by a login without a restart gives a new number. That rests on `launchctl(1)`, since a test here may not log out.
+
+Only a marker that is known to come from another login is treated this way. One that cannot be read, one from an earlier build that does not say which login it was written in, and one read by a start that cannot tell its own login all lead to the question, as before. A marker whose process is still running stops the start whichever login it belongs to.
+
+Limit. A copy whose program file is run directly from a remote shell has the audit session of that shell. If it ends out of order, a start from the screen takes its marker to be from an earlier login and does not ask. An app that is opened in the ordinary way always runs in the login's session.
 
 ## When the list cannot be opened
 
@@ -106,7 +123,7 @@ The tests use temporary folders, invented process numbers and replaced dialogs. 
 
 - `QuitRequestTests`: quit with a dialog open, logout and signals without a question, a logout during the question.
 - `SingleInstanceTests`: the decision, the arguments that are not sessions, which processes count.
-- `LastRunTests`: the marker, the bounded reveal, the texts, the start after a crash, the marker at quit.
+- `LastRunTests`: the marker, a marker from an earlier login, the bounded reveal, the texts, the start after a crash, the marker at quit.
 - `StartFailureTests`: the note survives a failed start, the dialog flow, another try, starting over, a list that reads by the time of the move, the texts.
 - `ProjectStoreTests`: each cause, starting over, a list in order that is not moved, the journal that was never synced.
 

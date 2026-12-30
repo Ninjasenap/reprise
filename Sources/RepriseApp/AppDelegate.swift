@@ -279,6 +279,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch marker.last() {
         case .nothing: return nil
         case .working(let pid): return pid
+        case .earlier:
+            // Left by a logout, a restart or a shutdown. Every app has been started anew since then, so there
+            // is nothing to ask about, and showing every window would only undo what macOS restored.
+            marker.remove()
+            return nil
         case .ended(let state):
             askedAtStart = true
             let control = startSeams.windowControl?() ?? ManagedWindow.trusted
