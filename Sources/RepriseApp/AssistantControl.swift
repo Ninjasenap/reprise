@@ -1246,12 +1246,18 @@ extension AppDelegate {
 // MARK: - Menu
 
 extension AppDelegate {
+    /// Under the switch. Names the one client that has been tried, since the others are only described.
+    static let assistantSummary = "En AI på den här datorn kan byta arbetsyta, koppla appar och ändra inställningar. "
+        + "Hittills är det bara provat med Claude."
+
     static let assistantLimits = """
-        En AI på den här datorn, till exempel Claude, ChatGPT eller Gemini, kan byta arbetsyta, skapa och ändra \
-        arbetsytor, koppla appar, placera fönster i zoner och ändra inställningar.
+        En AI på den här datorn kan byta arbetsyta, skapa och ändra arbetsytor, koppla appar, placera fönster i zoner \
+        och ändra inställningar. Hittills är det bara provat med Claude. ChatGPT och Gemini är inte provade.
 
         Ber du om något gör Reprise det direkt. Kommer AI:n själv på det gäller ditt val här. Reprise kan inte \
-        kontrollera att du verkligen har bett om det, utan litar på vad AI:n uppger. Den senaste ändringen går att ångra.
+        kontrollera att du verkligen har bett om det, utan litar på vad AI:n uppger. Den senaste ändringen går att \
+        ångra. Har AI:n slagit på eller av Koppla fönster automatiskt, Koppla loss fönster som minimeras eller Öppna \
+        kopplade appar vid byte går reglaget tillbaka, men inte det som hann hända medan det var ändrat.
 
         Det som inte går att ångra kräver alltid ditt ja, vem som än ber om det: att ta bort en arbetsyta och att \
         stänga av inlärning, som raderar dess historik. Frågan visar allt som ändras och gäller bara det. När skärmen \

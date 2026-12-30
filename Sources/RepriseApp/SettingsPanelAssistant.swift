@@ -20,7 +20,7 @@ struct SettingsAssistantTab: View {
                 Toggle(isOn: Binding(get: { enabled },
                                      set: { value in model.run(token) { $0.setAssistantControl(value) } })) {
                     Text("Låt AI styra Reprise")
-                    Text("Claude, ChatGPT eller Gemini på den här datorn kan byta arbetsyta, koppla appar och ändra inställningar.")
+                    Text(AppDelegate.assistantSummary)
                 }
                 Picker("När AI:n själv tar initiativ", selection: Binding(
                     get: { model.owner.assistant.autonomy },
