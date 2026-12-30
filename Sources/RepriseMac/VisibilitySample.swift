@@ -11,7 +11,13 @@ struct VisibilitySample: Equatable, Sendable {
         kAXRoleAttribute, kAXSubroleAttribute, "AXFullScreen", kAXMinimizedAttribute
     ]
 
-    private enum Failure: Error { case invalidSample }
+    enum Failure: Error {
+        /// The element answered, and it is something else than a window. Finder lists its desktop among its windows
+        /// and can name it as the focused one, as a scroll area without a subrole.
+        case notWindow
+        /// No usable answer. It may still be a window.
+        case invalidSample
+    }
 
     /// A fallback decision requires four valid slots, even for a nonstandard window.
     @MainActor static func decode(status: AXError, values: CFArray?) throws -> VisibilitySample {
@@ -20,6 +26,8 @@ struct VisibilitySample: Equatable, Sendable {
         else { throw Failure.invalidSample }
 
         let slots = values as NSArray
+        // What it is stands on its own. The desktop has no more to say that could be used.
+        guard !isOtherThanWindow(slots[0]) else { throw Failure.notWindow }
         let role = try string(from: slots[0])
         let subrole = try string(from: slots[1])
         let fullScreen = try boolean(from: slots[2])
@@ -34,6 +42,12 @@ struct VisibilitySample: Equatable, Sendable {
             fullScreen: fullScreen,
             minimized: minimized
         )
+    }
+
+    /// True only for an answer that names another role. One that names none says nothing.
+    static func isOtherThanWindow(_ role: Any) -> Bool {
+        guard CFGetTypeID(role as AnyObject) == CFStringGetTypeID(), let name = role as? String else { return false }
+        return name != kAXWindowRole
     }
 
     private static func string(from slot: Any) throws -> String {

@@ -91,6 +91,66 @@ struct DragFocusTests {
         }
     }
 
+    /// With only the desktop in front, Finder can name the desktop as its focused window. It answers that it is a
+    /// scroll area. That is told apart from a window that is not available and from one that does not support the
+    /// action, and nothing more is asked of it.
+    @Test(arguments: [false, true]) func theDesktopIsToldApartFromAWindow(fallback: Bool) throws {
+        var missing = AXError.noValue
+        let empty = try #require(AXValueCreate(.axError, &missing))
+        var asked: [String] = []
+        #expect(throws: DragFocus.Rejection.notWindow) {
+            try DragFocus.requireVisible(
+                verify: {},
+                copy: {
+                    fallback ? (.notImplemented, nil)
+                        : (.success, [kAXScrollAreaRole, empty, empty, false] as CFArray)
+                },
+                legacy: { key in
+                    asked.append(key)
+                    guard key == kAXRoleAttribute else { throw CancellationError() }
+                    return kAXScrollAreaRole as CFString
+                },
+                observe: { _ in Issue.record("The desktop has no Dock state") }
+            )
+        }
+        #expect(asked == (fallback ? [kAXRoleAttribute] : []))
+    }
+
+    /// An element that does not say what it is may be a window, and so may one whose owner has changed.
+    @Test(arguments: [false, true]) func doubtAboutWhatIsInFrontIsNotAnAnswer(fallback: Bool) throws {
+        var missing = AXError.noValue
+        let empty = try #require(AXValueCreate(.axError, &missing))
+        func look(owner: @escaping () throws -> Void, role: Any?) throws {
+            try DragFocus.requireVisible(
+                verify: owner,
+                copy: {
+                    fallback ? (.notImplemented, nil)
+                        : (.success, [role ?? empty, empty, empty, false] as CFArray)
+                },
+                legacy: { _ in
+                    guard let role else { throw CancellationError() }
+                    return role as AnyObject
+                },
+                observe: { _ in Issue.record("Nothing here has a Dock state") }
+            )
+        }
+        var checks = 0
+        let attempts: [() throws -> Void] = [
+            { try look(owner: {}, role: nil) },
+            { try look(owner: {}, role: 7) },
+            // The owner is checked again after the read, before its answer counts.
+            { try look(owner: { checks += 1; if checks == 2 { throw CancellationError() } }, role: kAXScrollAreaRole) },
+        ]
+        for attempt in attempts {
+            #expect {
+                try attempt()
+            } throws: { error in
+                if case DragFocus.Rejection.notWindow = error { return false }
+                return true
+            }
+        }
+    }
+
     @Test func onlyBufferlessNotImplementedFallsBack() {
         let cases: [(AXError, [Any]?)] = [(.notImplemented, []), (.cannotComplete, nil),
                                           (.noValue, nil), (.success, nil), (.success, [])]

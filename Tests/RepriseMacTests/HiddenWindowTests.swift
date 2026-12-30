@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import RepriseMac
 
@@ -51,6 +52,49 @@ struct HiddenWindowTests {
             [(1, left), (1, right), (2, left), (3, left), (4, nil), (4, right)], among: surfaces)
         #expect(found == [.failure(.init(gap: .alike)), .success([3]), .failure(.init(gap: .noSurface)), .success([4]),
                           .failure(.init(gap: .noAnswer)), .failure(.init(gap: .sibling))])
+    }
+
+    /// The build before this one noted the launch date, which LaunchServices sets some milliseconds after the kernel
+    /// has started the process. A note is read by the build that follows the one that wrote it.
+    @Test func aNotedProcessIsKnownByTheKernelsTimeOrItsLaunchDate() {
+        let kernel = Date(timeIntervalSinceReferenceDate: 820_000_000.123456)
+        let launched = kernel.addingTimeInterval(0.009)
+        func noted(_ date: Date) -> HiddenWindow {
+            HiddenWindow(pid: 7, started: date.timeIntervalSinceReferenceDate, number: 1)
+        }
+        #expect(noted(kernel).names(start: kernel, launched: { launched }))
+        #expect(noted(launched).names(start: kernel, launched: { launched }))
+        // Finder has no launch date at all.
+        #expect(noted(kernel).names(start: kernel, launched: { nil }))
+        // The kernel's time settles it without a question to LaunchServices.
+        #expect(noted(kernel).names(start: kernel, launched: { Issue.record("Asked needlessly"); return nil }))
+    }
+
+    /// macOS gives the number of a process that has ended to a new one.
+    @Test func aNotedProcessNumberThatHasGoneToAnotherProcessIsRefused() {
+        let kernel = Date(timeIntervalSinceReferenceDate: 820_000_000.123456)
+        let launched = kernel.addingTimeInterval(0.009)
+        let later = kernel.addingTimeInterval(60)
+        for started in [kernel, launched] {
+            let noted = HiddenWindow(pid: 7, started: started.timeIntervalSinceReferenceDate, number: 1)
+            #expect(!noted.names(start: later, launched: { later.addingTimeInterval(0.009) }))
+            #expect(!noted.names(start: later, launched: { nil }))
+            #expect(!noted.names(start: nil, launched: { nil }))
+            // One microsecond apart is another process.
+            #expect(!noted.names(start: started.addingTimeInterval(0.000_001), launched: { nil }))
+        }
+        #expect(!HiddenWindow(pid: 7, started: 0, number: 1).names(start: nil, launched: { nil }))
+    }
+
+    /// Only this test process is looked up.
+    @Test func aNotedProcessIsLookedUpByItsNumber() throws {
+        let pid = getpid()
+        let start = try #require(ProcessStart.of(pid: pid)).timeIntervalSinceReferenceDate
+        #expect(HiddenWindow(pid: pid, started: start, number: 1).processLives)
+        #expect(!HiddenWindow(pid: pid, started: start.nextUp, number: 1).processLives)
+        #expect(!HiddenWindow(pid: pid, started: start + 60, number: 1).processLives)
+        #expect(!HiddenWindow(pid: .max, started: start, number: 1).processLives)
+        #expect(!HiddenWindow(pid: 0, started: start, number: 1).processLives)
     }
 
     /// A window that is slow to answer once, or still on its way out of the Dock, used to lose its place in the note.

@@ -62,6 +62,27 @@ struct BrowserLaunchMarkTests {
         }
     }
 
+    /// A browser that an earlier build opened is marked with its launch date. The same process is still running
+    /// when the next build looks, which knows it by the kernel's time.
+    @Test func aMarkWithTheLaunchDateOfTheSameProcessStillCounts() throws {
+        try fixture { root, project in
+            let kernel = Date().addingTimeInterval(-2), launchDate = kernel.addingTimeInterval(0.009)
+            let profile = try Profile(root: root, project: project)
+            try link(profile)
+            try profile.recordLaunch(pid: pid, launched: launchDate)
+            #expect(!profile.matchesLaunch(pid: pid, launched: kernel))
+            #expect(profile.matchesLaunch(pid: pid, launched: kernel, earlier: launchDate))
+            #expect(!profile.matchesLaunch(pid: pid, launched: kernel, earlier: nil))
+            #expect(!profile.matchesLaunch(pid: pid, launched: kernel, earlier: kernel))
+            #expect(!profile.matchesLaunch(pid: pid, launched: kernel, earlier: launchDate.addingTimeInterval(1)))
+            #expect(!profile.matchesLaunch(pid: pid + 1, launched: kernel, earlier: launchDate))
+            // A mark from this build holds the kernel's time.
+            try profile.recordLaunch(pid: pid, launched: kernel)
+            #expect(profile.matchesLaunch(pid: pid, launched: kernel, earlier: launchDate))
+            #expect(profile.matchesLaunch(pid: pid, launched: kernel, earlier: nil))
+        }
+    }
+
     @Test func replacedLockWithSameTargetIsRejected() throws {
         try fixture { root, project in
             let launched = Date().addingTimeInterval(-1)

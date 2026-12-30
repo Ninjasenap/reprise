@@ -29,6 +29,18 @@ struct QuitNoteTests {
         }
     }
 
+    /// The start is compared for equality at the next start, so the note must not round it.
+    @Test func aStartFromTheKernelSurvivesTheNoteExactly() throws {
+        let start = try #require(ProcessStart.of(pid: getpid())).timeIntervalSinceReferenceDate
+        let own = HiddenWindow(pid: getpid(), started: start, number: 77)
+        try folder { note, _ in
+            note.write([own])
+            let read = try #require(note.take().first)
+            #expect(read.started.bitPattern == start.bitPattern)
+            #expect(read == own && read.processLives)
+        }
+    }
+
     @Test func aLaterQuitReplacesTheNote() throws {
         try folder { note, file in
             note.write([window])

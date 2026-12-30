@@ -128,20 +128,7 @@ final class RestorePace {
     /// True only if the app is hidden or every window is confirmed minimized. Reads no titles and
     /// changes nothing. A failed read or an app without windows is not proof.
     static func concealed(_ app: NSRunningApplication) -> Bool {
-        if ManagedWindow.conceals(app) { return true }
-        let application = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(application, 0.3)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value) == .success,
-              let windows = value as? [AnyObject], !windows.isEmpty else { return false }
-        return windows.allSatisfy { window in
-            guard CFGetTypeID(window) == AXUIElementGetTypeID() else { return false }
-            let element = window as! AXUIElement
-            AXUIElementSetMessagingTimeout(element, 0.3)
-            var minimized: CFTypeRef?
-            return AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &minimized) == .success
-                && (minimized as? Bool) == true
-        }
+        ManagedWindow.conceals(app) || ManagedWindow.everyWindowMinimized(in: app)
     }
 }
 
@@ -172,11 +159,11 @@ final class RestoreService {
 
     func isSettled(_ rule: DurableLink, _ process: NSRunningApplication) -> Bool {
         guard let entry = settled[rule.key] else { return false }
-        return entry.app.isEqual(process) && entry.launched == process.launchDate
+        return entry.app.isEqual(process) && entry.launched == ProcessStart.of(process)
     }
 
     func settle(_ rule: DurableLink, _ process: NSRunningApplication) {
-        settled[rule.key] = (process, process.launchDate)
+        settled[rule.key] = (process, ProcessStart.of(process))
     }
 
     /// The only window of each app that was put away at the start, before its link was restored.
@@ -184,14 +171,14 @@ final class RestoreService {
 
     func putAway(_ window: ManagedWindow, of app: NSRunningApplication) {
         away.removeAll { $0.app.isEqual(app) || $0.app.isTerminated }
-        away.append((app, app.launchDate, window))
+        away.append((app, ProcessStart.of(app), window))
     }
 
     /// At most once. Whatever happens then, the ordinary rules apply afterwards.
     func takeAway(in app: NSRunningApplication) -> ManagedWindow? {
         guard let index = away.firstIndex(where: { $0.app.isEqual(app) }) else { return nil }
         let entry = away.remove(at: index)
-        return entry.launched == app.launchDate && !entry.window.closed ? entry.window : nil
+        return entry.launched == ProcessStart.of(app) && !entry.window.closed ? entry.window : nil
     }
 
     // Ambiguity never settles a rule, so the hint needs its own memory to avoid repeating at every switch.
@@ -200,8 +187,9 @@ final class RestoreService {
     /// True once per rule and process.
     func shouldHint(_ rule: DurableLink, _ process: NSRunningApplication) -> Bool {
         let key = rule.key
-        if let entry = hinted[key], entry.app.isEqual(process), entry.launched == process.launchDate { return false }
-        hinted[key] = (process, process.launchDate)
+        let launched = ProcessStart.of(process)
+        if let entry = hinted[key], entry.app.isEqual(process), entry.launched == launched { return false }
+        hinted[key] = (process, launched)
         return true
     }
 }
@@ -290,7 +278,7 @@ extension AppDelegate {
             }
             let ordered = RestorePace.ordered(first) { rule in
                 LinkedCopies.running(rule.app.bundleID)
-                    .contains { RestorePace.launching($0.launchDate) }
+                    .contains { RestorePace.launching(ProcessStart.of($0)) }
             }
             for (index, rule) in ordered.enumerated() {
                 guard current() else { return }
@@ -342,7 +330,7 @@ extension AppDelegate {
         guard LinkPolicy.allows(bundleID),
               let app = Self.soleCopy(LinkedCopies.running(bundleID), url: \.bundleURL,
                                       installed: onlyInstalled ? { ResumeRunner.location(of: bundleID) } : nil),
-              app.bundleIdentifier == bundleID, !app.isTerminated, app.launchDate != nil,
+              app.bundleIdentifier == bundleID, !app.isTerminated, ProcessStart.of(app) != nil,
               app.activationPolicy == .regular else { return nil }
         return app
     }
@@ -410,7 +398,7 @@ extension AppDelegate {
         guard let window = await ResumeBinding.settle(
             valid: valid, look: {
                 pace.check(ManagedWindow.soleWindow(in: process),
-                           launching: RestorePace.launching(process.launchDate),
+                           launching: RestorePace.launching(ProcessStart.of(process)),
                            concealed: { RestorePace.concealed(process) })
             },
             same: { $0.same(as: $1) }, pause: { try await Task.sleep(for: ResumeBinding.interval) }

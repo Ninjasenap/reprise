@@ -16,7 +16,7 @@ extension ProjectBrowser.Profile {
     /// Processes that certainly hold a project's profile, also those from before a restart of Reprise. A lock that
     /// cannot be read says nothing. One older than its process was left by an earlier process with the same number.
     static func holders(projects: [UUID], root: URL, launched: (pid_t) -> Date? = {
-        NSRunningApplication(processIdentifier: $0)?.launchDate
+        ProcessStart.of(pid: $0)
     }) -> [pid_t: UUID] {
         var found: [pid_t: UUID] = [:]
         for project in projects {

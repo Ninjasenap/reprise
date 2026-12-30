@@ -116,6 +116,44 @@ struct VisibilitySampleTests {
         }
     }
 
+    /// Finder lists the desktop among its windows and can name it as the focused one. It is a scroll area without
+    /// a subrole. What answers that it is something else than a window is never sampled as one, and that answer is
+    /// told apart from a sample that cannot be used, whatever else comes with it.
+    @Test func theDesktopIsNoWindow() throws {
+        let missing = try axError(.noValue)
+        let samples: [[AnyObject]] = [
+            [kAXScrollAreaRole as NSString, missing, missing, bool(false)],
+            [kAXScrollAreaRole as NSString, kAXStandardWindowSubrole as NSString, bool(false), bool(false)],
+            [kAXSheetRole as NSString, kCFNull, NSNumber(value: 1), NSArray()],
+            ["" as NSString] + fixture().dropFirst(),
+            ["axwindow" as NSString] + fixture().dropFirst(),
+        ]
+        for values in samples {
+            #expect(throws: VisibilitySample.Failure.notWindow) {
+                _ = try VisibilitySample.decode(status: .success, values: values as CFArray)
+            }
+        }
+    }
+
+    /// Doubt is no answer. A window that gives no usable sample may still be a window, and so may an element that
+    /// does not say what it is or whose app did not answer.
+    @Test func doubtIsNeverTakenForSomethingElseThanAWindow() throws {
+        let missing = try axError(.noValue)
+        var unreadable = fixture(), window = fixture()
+        unreadable[0] = missing
+        window[1] = missing
+        let desktop: [AnyObject] = [kAXScrollAreaRole as NSString, missing, missing, bool(false)]
+        let doubtful: [(AXError, [AnyObject]?)] = [
+            (.success, unreadable), (.success, window), (.success, Array(desktop.dropLast())),
+            (.success, desktop + [bool(false)]), (.cannotComplete, desktop), (.noValue, desktop), (.success, nil),
+        ]
+        for (status, values) in doubtful {
+            #expect(throws: VisibilitySample.Failure.invalidSample) {
+                _ = try VisibilitySample.decode(status: status, values: values.map { $0 as CFArray })
+            }
+        }
+    }
+
     @Test func rejectsWrongRoleAndMalformedSubrole() {
         for role in ["", kAXSheetRole, kAXApplicationRole, "axwindow"] {
             var values = fixture()
