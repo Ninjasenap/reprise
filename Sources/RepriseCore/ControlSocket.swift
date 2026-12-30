@@ -17,6 +17,8 @@ package enum ControlSocketError: Error, Equatable {
 package enum ControlSocket {
     package static let folder = "Control"
     package static let name = "control.sock"
+    /// Locked by the copy of the app that listens, in the same folder as the socket.
+    package static let lockName = "control.lock"
     package static let requestLimit = 64 * 1024
     package static let replyLimit = 512 * 1024
     /// Checking an app's signature can take several seconds.
@@ -183,6 +185,8 @@ package final class ControlServer: @unchecked Sendable {
     private enum Admission { case admitted, busy, stopped }
 
     private let descriptor: Int32
+    /// Holds the lock for as long as this copy may own the socket.
+    private let lockDescriptor: Int32
     private let requestSeconds: Double
     private let path: String
     private let inode: ino_t
@@ -197,8 +201,10 @@ package final class ControlServer: @unchecked Sendable {
         try self.init(directory: directory, requestSeconds: Double(ControlSocket.requestSeconds), handle: handle)
     }
 
-    /// For tests, which cannot wait for the real time limit.
-    init(directory: URL, requestSeconds: Double, handle: @escaping @Sendable (Data) async -> Data) throws {
+    /// For tests, which cannot wait for the real time limit. `pause` runs between finding an old socket dead and
+    /// removing it, which is where a second copy starting at the same time could get in.
+    init(directory: URL, requestSeconds: Double, beforeReplacing pause: () -> Void = {},
+         handle: @escaping @Sendable (Data) async -> Data) throws {
         self.requestSeconds = requestSeconds
         let folder = directory.appendingPathComponent(ControlSocket.folder, isDirectory: true).path
         path = ControlSocket.path(in: directory)
@@ -206,25 +212,37 @@ package final class ControlServer: @unchecked Sendable {
         var info = stat()
         guard lstat(folder, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == geteuid(),
               info.st_mode & 0o7777 == 0o700 else { throw ControlSocketError.unsafe }
-        if lstat(path, &info) == 0 {
-            guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == geteuid() else { throw ControlSocketError.unsafe }
-            if let other = try? ControlSocket.connect(path) {
-                close(other)
-                throw ControlSocketError.inUse
-            }
-            // Left behind by a crash.
-            guard unlink(path) == 0 else { throw ControlSocketError.unsafe }
-        }
-        descriptor = try ControlSocket.open()
-        let socketPath = path, fd = descriptor
+        // Taken before the look at an old socket and held until `stop`. Two copies that start at once would
+        // otherwise both find the old socket dead, and the slower one would remove the faster one's new socket.
+        let held = try Self.takeLock(folder + "/" + ControlSocket.lockName)
+        let socketPath = path, fd: Int32
         do {
-            guard try ControlSocket.withAddress(socketPath, { bind(fd, $0, $1) }) == 0,
-                  chmod(socketPath, 0o600) == 0, lstat(socketPath, &info) == 0, listen(fd, 8) == 0,
-                  fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw ControlSocketError.unsafe }
+            if lstat(socketPath, &info) == 0 {
+                guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == geteuid() else { throw ControlSocketError.unsafe }
+                // A copy from before the lock existed can still be listening.
+                if let other = try? ControlSocket.connect(socketPath) {
+                    close(other)
+                    throw ControlSocketError.inUse
+                }
+                // Left behind by a crash.
+                pause()
+                guard unlink(socketPath) == 0 else { throw ControlSocketError.unsafe }
+            }
+            fd = try ControlSocket.open()
+            do {
+                guard try ControlSocket.withAddress(socketPath, { bind(fd, $0, $1) }) == 0,
+                      chmod(socketPath, 0o600) == 0, lstat(socketPath, &info) == 0, listen(fd, 8) == 0,
+                      fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw ControlSocketError.unsafe }
+            } catch {
+                close(fd)
+                throw error
+            }
         } catch {
-            close(fd)
+            close(held)
             throw error
         }
+        lockDescriptor = held
+        descriptor = fd
         inode = info.st_ino
         source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: DispatchQueue(label: "se.ninjasenap.Reprise.control.accept"))
         source.setEventHandler { [weak self] in self?.accept(handle) }
@@ -233,6 +251,25 @@ package final class ControlServer: @unchecked Sendable {
     }
 
     deinit { stop() }
+
+    /// Throws `inUse` while another copy holds the lock. The system releases it if this copy ends in any way. The
+    /// file is never removed, since two copies could then each lock a file of their own under the same name.
+    private static func takeLock(_ path: String) throws -> Int32 {
+        let fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw ControlSocketError.unsafe }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(),
+              fchmod(fd, 0o600) == 0 else {
+            close(fd)
+            throw ControlSocketError.unsafe
+        }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            let taken = errno == EWOULDBLOCK
+            close(fd)
+            throw taken ? ControlSocketError.inUse : ControlSocketError.unsafe
+        }
+        return fd
+    }
 
     package func stop() {
         let first = lock.withLock {
@@ -244,6 +281,8 @@ package final class ControlServer: @unchecked Sendable {
         // Never remove a socket that another copy has created meanwhile.
         var info = stat()
         if lstat(path, &info) == 0, info.st_ino == inode { unlink(path) }
+        // Last, so that the next copy finds no socket of this one.
+        close(lockDescriptor)
     }
 
     private func accept(_ handle: @escaping @Sendable (Data) async -> Data) {

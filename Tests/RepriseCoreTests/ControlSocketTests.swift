@@ -111,24 +111,101 @@ struct ControlSocketTests {
         }
     }
 
+    /// A socket that nothing listens on, as a crash leaves it.
+    private func leaveSocket(in folder: URL) throws {
+        let path = ControlSocket.path(in: folder)
+        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
+                                                withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        close(fd)
+        try #require(bound == 0)
+    }
+
+    private func inode(_ path: String) -> ino_t {
+        var info = stat()
+        return lstat(path, &info) == 0 ? info.st_ino : 0
+    }
+
     @Test func replacesASocketLeftByACrash() async throws {
         try await withFolder { folder in
-            let path = ControlSocket.path(in: folder)
-            try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
-                                                    withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o700])
-            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-            var address = sockaddr_un()
-            address.sun_family = sa_family_t(AF_UNIX)
-            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
-            let bound = withUnsafePointer(to: &address) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
-            }
-            close(fd)
-            #expect(bound == 0)
+            try leaveSocket(in: folder)
             let server = try ControlServer(directory: folder) { $0 }
             defer { server.stop() }
             #expect(try await send(Data("a".utf8), directory: folder) == Data("a".utf8))
+        }
+    }
+
+    /// Both copies find the old socket dead. The second then removes it, binds its own and listens, all before the
+    /// first goes on. Without a lock, the first would remove the second's live socket and bind another, and each
+    /// would believe that it was the one listening.
+    @Test func twoCopiesStartingAtOnceNeverRemoveEachOthersSocket() async throws {
+        try await withFolder { folder in
+            try leaveSocket(in: folder)
+            var second: Result<ControlServer, any Error>?
+            let first = try ControlServer(directory: folder, requestSeconds: 3, beforeReplacing: {
+                second = Result { try ControlServer(directory: folder) { _ in Data("second".utf8) } }
+            }) { _ in Data("first".utf8) }
+            defer {
+                first.stop()
+                (try? second?.get())?.stop()
+            }
+            #expect(throws: ControlSocketError.inUse) { _ = try #require(second).get() }
+            #expect(try await send(Data("a".utf8), directory: folder) == Data("first".utf8))
+        }
+    }
+
+    /// The lock is what tells a live copy from a socket that a crash left behind, at every moment of its life.
+    @Test func holdsTheLockFromStartToStop() async throws {
+        try await withFolder { folder in
+            let socket = ControlSocket.path(in: folder)
+            let lock = ((socket as NSString).deletingLastPathComponent as NSString).appendingPathComponent("control.lock")
+            #expect(ControlSocket.lockName == "control.lock")
+            let first = try ControlServer(directory: folder) { _ in Data("first".utf8) }
+            #expect(mode(lock) == 0o600)
+            let fd = open(lock, O_RDWR)
+            defer { close(fd) }
+            #expect(flock(fd, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK)
+            first.stop()
+            #expect(flock(fd, LOCK_EX | LOCK_NB) == 0)
+
+            // Held by someone else, the lock stops a new copy before it touches a socket that looks dead.
+            try FileManager.default.removeItem(atPath: (socket as NSString).deletingLastPathComponent)
+            try leaveSocket(in: folder)
+            let other = open(lock, O_RDWR | O_CREAT, 0o600)
+            defer { close(other) }
+            #expect(flock(other, LOCK_EX | LOCK_NB) == 0)
+            let left = inode(socket)
+            #expect(throws: ControlSocketError.inUse) { try ControlServer(directory: folder) { $0 } }
+            #expect(left != 0 && inode(socket) == left)
+
+            #expect(flock(other, LOCK_UN) == 0)
+            let next = try ControlServer(directory: folder) { _ in Data("next".utf8) }
+            defer { next.stop() }
+            #expect(try await send(Data("a".utf8), directory: folder) == Data("next".utf8))
+        }
+    }
+
+    @Test func refusesALockThatIsNotAPlainFile() async throws {
+        try await withFolder { folder in
+            let inner = (ControlSocket.path(in: folder) as NSString).deletingLastPathComponent
+            let lock = (inner as NSString).appendingPathComponent(ControlSocket.lockName)
+            let target = folder.appendingPathComponent("elsewhere").path
+            try FileManager.default.createDirectory(atPath: inner, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            try Data("keep".utf8).write(to: URL(fileURLWithPath: target))
+            #expect(symlink(target, lock) == 0)
+            #expect(throws: ControlSocketError.unsafe) { try ControlServer(directory: folder) { $0 } }
+            #expect(unlink(lock) == 0 && mkdir(lock, 0o700) == 0)
+            #expect(throws: ControlSocketError.unsafe) { try ControlServer(directory: folder) { $0 } }
+            #expect(try Data(contentsOf: URL(fileURLWithPath: target)) == Data("keep".utf8))
+            #expect(mode(ControlSocket.path(in: folder)) == 0)
         }
     }
 
