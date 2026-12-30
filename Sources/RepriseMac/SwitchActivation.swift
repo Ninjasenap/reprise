@@ -3,6 +3,16 @@ import Foundation
 
 package enum SwitchAttempt: Equatable { case minimized, activated }
 
+/// What an app answers about focus after it has been sent an activation.
+package enum SwitchReading: Equatable, Sendable {
+    /// The app is frontmost and the retained window is its focused one.
+    case confirmed
+    /// The app answered, but it is not frontmost yet or has another focused window. A later read can differ.
+    case pending
+    /// No complete answer. The read can have taken as long as the app's timeout, so it is not repeated.
+    case unavailable
+}
+
 /// Stateless sequencing and confirmation of focus for a retained window.
 @MainActor
 enum SwitchActivation {
@@ -79,16 +89,27 @@ enum SwitchActivation {
         values: CFArray?,
         isWindow: (CFTypeRef) -> Bool
     ) -> Bool {
+        reading(status: status, values: values, isWindow: isWindow) == .confirmed
+    }
+
+    /// The same read in three parts. Only a complete batch whose first field is a boolean counts as an answer.
+    /// An activation is a request that the app acts on later, so an answered "not frontmost" or another focused
+    /// window is `pending` and may be read again. Anything else is `unavailable`.
+    static func reading(
+        status: AXError,
+        values: CFArray?,
+        isWindow: (CFTypeRef) -> Bool
+    ) -> SwitchReading {
         guard status == .success, let values,
               CFArrayGetCount(values) == attributes.count,
               CFArrayGetValueAtIndex(values, 0) != nil,
               CFArrayGetValueAtIndex(values, 1) != nil
-        else { return false }
+        else { return .unavailable }
         let fields = values as NSArray
         let frontmost = fields[0] as AnyObject
         let window = fields[1] as AnyObject
-        guard CFGetTypeID(frontmost) == CFBooleanGetTypeID(), (frontmost as? Bool) == true,
-              CFGetTypeID(window) != CFNullGetTypeID() else { return false }
-        return isWindow(window)
+        guard CFGetTypeID(frontmost) == CFBooleanGetTypeID() else { return .unavailable }
+        guard (frontmost as? Bool) == true, CFGetTypeID(window) != CFNullGetTypeID() else { return .pending }
+        return isWindow(window) ? .confirmed : .pending
     }
 }

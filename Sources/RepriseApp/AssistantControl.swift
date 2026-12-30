@@ -131,6 +131,8 @@ final class AssistantControl {
     var windows = AssistantNumbers<ManagedWindow>()
     /// One change at a time.
     var working = false
+    /// What the switch inside the action in progress did about focus and zones. Nil if it made none.
+    var switchReport: AssistantSwitchReport?
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
@@ -363,6 +365,7 @@ extension AppDelegate {
         assistant.working = true
         assistant.outcome = .init(id: id, client: request.client, state: .working, text: "Pågår.")
         defer { assistant.working = false }
+        assistant.switchReport = nil
         let earlier = assistant.change?.id
         let confirm: Confirm = { [self] found in
             try AssistantEffects.confirm(expected) { try assistantEffects(request, found) }
@@ -387,8 +390,10 @@ extension AppDelegate {
             return .init(ok: false, text: text)
         }
         assistant.settle(id, .done, text)
-        inform("\(request.client): \(text)")
-        return .init(ok: true, text: text)
+        // The notice replaces the one that the switch itself showed, so it carries the same warning and symbol.
+        let report = assistant.switchReport
+        inform("\(request.client): \(text)", report?.kind ?? .neutral)
+        return .init(ok: true, text: text + (report?.suffix ?? ""))
     }
 
     /// The user may be in a menu, a dialog or a drag. Waits a moment rather than getting in the way.
@@ -628,7 +633,10 @@ extension AppDelegate {
         try switchTo(project.id)
         let text = "Bytte från \(previous.name) till \(project.name)."
         assistant.change = .init(summary: text, previous: previous.id, visit: desktop.visit)
-        return text
+        // Says what could not be confirmed, and which branch the switch took.
+        let report = AssistantSwitchReport(summary: text, outcome: desktop.switchOutcome, left: desktop.skippedWindows)
+        assistant.switchReport = report
+        return report.text
     }
 
     struct AssistantPlan {
@@ -782,6 +790,8 @@ extension AppDelegate {
             if project != previous {
                 try switchTo(project)
                 change.previous = previous
+                // The windows are placed again below, and those lines say how that went.
+                assistant.switchReport = AssistantSwitchReport(trace: desktop.switchOutcome)
             }
             change.visit = desktop.visit
             notes += showForAssistant(linked, in: project, switched: project != previous, added: change.added,

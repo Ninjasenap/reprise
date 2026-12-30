@@ -313,7 +313,11 @@ public final class ManagedWindow {
 
     /// The activation return value alone cannot identify which window accepted focus.
     /// Ask only the original app, without enumerating other windows or reading titles.
-    package func switchFocusConfirmed() -> Bool {
+    package func switchFocusConfirmed() -> Bool { switchFocusReading() == .confirmed }
+
+    /// One read. `pending` means that the app answered but is not frontmost with this window yet, which is the
+    /// ordinary state just after an activation has been sent. The caller decides whether to read again.
+    package func switchFocusReading() -> SwitchReading {
         do {
             try verifyWindowOwner()
             let application = try verifiedApplication()
@@ -322,10 +326,10 @@ public final class ManagedWindow {
                 application, SwitchActivation.attributes as CFArray,
                 AXCopyMultipleAttributeOptions(rawValue: 0), &fields)
             try verifyWindowOwner()
-            return SwitchActivation.matches(status: status, values: fields) { focused in
+            return SwitchActivation.reading(status: status, values: fields) { focused in
                 CFGetTypeID(focused) == AXUIElementGetTypeID() && CFEqual(focused, element)
             }
-        } catch { return false }
+        } catch { return .unavailable }
     }
 
     /// Effect only. The caller must validate the window immediately before.

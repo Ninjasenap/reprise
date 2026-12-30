@@ -33,7 +33,7 @@ The app listens only while **Inställningar → AI → Låt AI styra Reprise** i
 | `reprise_status` | Workspaces, linked apps, zones, screens, settings and the outcome of the latest request. While a question is open the outcome is a fixed text, never what the question shows |
 | `reprise_windows` | The active workspace's zones and the visible windows, with real sizes and places |
 | `reprise_find_apps` | Installed or running apps that can be linked |
-| `reprise_switch_workspace` | Switches, with the same steps as the menu |
+| `reprise_switch_workspace` | Switches, with the same steps as the menu. The reply says what could not be confirmed, see [what a switch reports](#what-a-switch-reports) |
 | `reprise_arrange_workspace` | Creates or changes a workspace: layout, apps, zones, a certain window, apps to unlink. The reply says where the windows ended up |
 | `reprise_configure` | The operations in the [settings schema](workflow-settings.md) and three general switches |
 | `reprise_undo` | Takes back the latest change by an assistant, except what the user has changed since |
@@ -121,6 +121,21 @@ An app is chosen by its bundle identifier or by a name. The identifier is tried 
 Two installed apps can show the same name, as two web apps from one site do. Reprise then lists each of them by the name of its bundle file, if those names differ. The name that they share still finds them, and the reply to such a request names both. If names in that reply are still the same, the bundle identifier follows each of them.
 
 `reprise_find_apps` adds "kan bara kopplas tills Reprise avslutas" to a running app outside the folders where a link can be saved. That note goes by the folder alone. An app in a folder whose signature cannot be confirmed is also linked only until Reprise quits if it is running, and is refused if it is closed. The reply to the arrangement says which.
+
+## What a switch reports
+
+A switch is done once the workspace is saved as active. Focus and zones come after it and can each fall short without undoing it. The reply and the notice say so in Swedish, and never more than Reprise read back:
+
+- "Fokus kunde inte bekräftas." The window was sent an activation, but its app did not answer as frontmost with that window within a fifth of a second, or the window could not be activated at all. The window may still have come forward.
+- "N fönster kunde inte placeras i sin zon." The frame could not be read, the app refused the zone or the choice changed meanwhile.
+- "N fönster är minimerat eller dolt och väntar på sin zon." Nothing was written to it. It is said without a warning symbol, since the user may have minimized it.
+- "N fönster har en zon på en skärm eller i en layout som inte finns nu." The display is not connected, or the layout has another structure than when the zone was chosen.
+- "Ny inmatning avbröt ..." The user pressed the mouse button during the switch, which stops focus and placement.
+- "N fönster kunde inte döljas eller visas." The switch left them as they were, for example because their app did not answer.
+
+The notice of the assistant's request replaces the one that the switch itself showed, since there is one notice. It therefore repeats these sentences after "client: text" and has the warning symbol whenever one of them is a fault. The outcome under `latest_request` in `reprise_status` has the same text.
+
+Only the reply ends with **Förlopp**, which names the branch that the switch took, in counts and without names: how many reads it took to confirm focus, or why it was not confirmed, and how many windows were moved, already in place, refused, waiting, or without a display or layout. `reprise_arrange_workspace` with `show` places the windows itself and says where they ended up, so it only adds **Förlopp vid bytet**.
 
 ## Windows and zones
 
