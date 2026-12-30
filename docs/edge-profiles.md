@@ -8,6 +8,8 @@ Preview versions of Edge have identifiers of their own and are separate apps. Th
 
 ## The project's own Edge window
 
+Whether other apps can get a session of their own in the same way is answered in [a workspace's own session of an app](app-sessions.md).
+
 **Öppna projektets Edge-fönster** is a separate feature. It starts a second Edge process with a private profile in Reprise's folder. This is the only exception:
 
 - Its windows belong to their project. They cannot be linked elsewhere, shared, pinned, saved or included in an assistant plan.
