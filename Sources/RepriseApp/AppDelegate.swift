@@ -625,11 +625,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         perform { try action(self) }
     }
 
-    func inform(_ message: String) {
+    func inform(_ message: String) { inform(message, .neutral) }
+
+    /// The kind gives the notice beneath the menu bar its symbol. The settings window and the open dial show the
+    /// words alone.
+    func inform(_ message: String, _ kind: StatusNotice.Kind) {
         if let settingsReport { return settingsReport(message) }
         // The dial covers the menu bar's notice, and shows what is linked now.
         guard !dial.showsLinks else { return dial.report(message) }
-        if let button = item?.button { notice.show(message, from: button) }
+        if let button = item?.button { notice.show(message, kind: kind, from: button) }
     }
 
     func inform(_ message: String, near window: ManagedWindow) { inform(message, at: try? window.frame()) }

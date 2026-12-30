@@ -117,28 +117,64 @@ struct DialMark: View {
 /// The app under the pointer during a drag, with what letting go would do.
 struct DialGhostView: View {
     static let size = CGSize(width: 330, height: 58)
+    static let textSize: CGFloat = 13
+    private static let icon: CGFloat = 44
+    private static let symbolWidth: CGFloat = 16
+    private static let gap: (icon: CGFloat, symbol: CGFloat) = (8, 6)
+    private static let padding: (edge: CGFloat, label: CGSize) = (4, CGSize(width: 10, height: 6))
+    /// How wide the words may be: what the panel has left beside the icon and the symbol.
+    static let room = size.width - 2 * padding.edge - icon - gap.icon - 2 * padding.label.width - symbolWidth - gap.symbol
+
     let icon: NSImage?
     let text: String
     let symbol: String
     let ink: DialPalette
 
+    /// The words on one line, or on two when one cannot hold them. A hint is never cut in its middle, since the
+    /// middle is where it names the workspace or the reason. Lines are divided between words in the full size, then
+    /// slightly smaller. Only a single word that is too long for a line is divided or shortened, as in the dial.
+    @MainActor
+    static func label(_ text: String) -> DialLabel {
+        let least = textSize - DialText.near
+        for size in stride(from: textSize, through: least, by: -0.5) {
+            let font = DialText.font(size)
+            if DialText.width(text, font) <= room { return DialLabel(lines: [text], size: size, whole: true) }
+            let halves = DialText.breaks(text, hyphens: false).filter { !$0.0.hasSuffix("-") }
+                .map { (lines: [$0.0, $0.1], width: max(DialText.width($0.0, font), DialText.width($0.1, font))) }
+            // The lines should be about as long.
+            if let best = halves.filter({ $0.width <= room }).min(by: { $0.width < $1.width }) {
+                return DialLabel(lines: best.lines, size: size, whole: true)
+            }
+        }
+        return DialText.fit(text, widths: [room, room], size: textSize, least: least)
+    }
+
     var body: some View {
-        HStack(spacing: 8) {
+        let label = Self.label(text)
+        let shape = RoundedRectangle(cornerRadius: DialText.lineHeight(Self.textSize) / 2 + Self.padding.label.height)
+        HStack(spacing: Self.gap.icon) {
             Group {
                 if let icon { Image(nsImage: icon).resizable().interpolation(.high) }
                 else { Image(systemName: "macwindow").resizable().scaledToFit().foregroundStyle(ink.paper.color) }
             }
-            .frame(width: 44, height: 44)
-            Label { Text(verbatim: text).lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.8) }
-                icon: { Image(systemName: symbol) }
-                .font(.system(size: 13, weight: .semibold, design: DialText.design))
-                .foregroundStyle(ink.paper.color)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(ink.base.color, in: Capsule())
-                .overlay(Capsule().strokeBorder(ink.paper.color, lineWidth: 1.5))
+            .frame(width: Self.icon, height: Self.icon)
+            HStack(spacing: Self.gap.symbol) {
+                Image(systemName: symbol).font(.system(size: Self.textSize, weight: .semibold))
+                    .frame(width: Self.symbolWidth)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(label.lines.indices, id: \.self) { index in
+                        Text(verbatim: label.lines[index]).fixedSize().frame(height: DialText.lineHeight(label.size))
+                    }
+                }
+                .font(.system(size: label.size, weight: .semibold, design: DialText.design))
+            }
+            .foregroundStyle(ink.paper.color)
+            .padding(.horizontal, Self.padding.label.width).padding(.vertical, Self.padding.label.height)
+            .background(ink.base.color, in: shape)
+            .overlay(shape.strokeBorder(ink.paper.color, lineWidth: 1.5))
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, Self.padding.edge)
         .frame(width: Self.size.width, height: Self.size.height, alignment: .leading)
         .accessibilityHidden(true)
     }

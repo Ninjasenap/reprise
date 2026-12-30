@@ -9,7 +9,7 @@ enum DialRefusal: Equatable {
     var text: String {
         switch self {
         case .pinned: "Fäst på alla arbetsytor. Lossa fästet först."
-        case .project: "Projektets eget Edge-fönster kan inte flyttas."
+        case .project: "Arbetsytans eget Edge-fönster kan inte flyttas."
         }
     }
 

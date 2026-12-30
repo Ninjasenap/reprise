@@ -84,6 +84,66 @@ struct DialRowTests {
         #expect(rig.log.opened == ["A"] && rig.log.workspaces.isEmpty)
     }
 
+    /// The hint names a gesture that works from the same view: the app is dragged from the row to the empty
+    /// workspace, and is linked there.
+    @Test func anEmptyWorkspaceSaysHowItGetsItsFirstAppAndTheGestureWorks() throws {
+        let rig = try rig()
+        // Alfa is in view and has apps.
+        #expect(rig.dial.hubForTesting?.hints.isEmpty == true)
+        rig.move(gamma)
+        #expect(rig.dial.stateForTesting?.candidate == 2)
+        let empty = try #require(rig.dial.hubForTesting)
+        #expect(empty.name == "Gamma" && empty.detail == "Inga fönster")
+        #expect(empty.hints == ["Dra en app till arbetsytan", "Dra hit en app"])
+        // During the drag the middle names the target and the pointer says what letting go would do.
+        #expect(rig.press(try #require(rig.dial.rowPointForTesting(0))))
+        rig.move(220, 0)
+        rig.move(gamma)
+        #expect(rig.dial.gripForTesting?.drop == .link(2))
+        let dragging = try #require(rig.dial.hubForTesting)
+        #expect(dragging.caption == "KOPPLA TILL" && dragging.hints.isEmpty)
+        #expect(rig.dial.lift() && rig.log.changes == ["A+Gamma"])
+        // Linked, so the hint has done its work.
+        let linked = try #require(rig.dial.hubForTesting)
+        #expect(linked.name == "Gamma" && linked.detail == "1 fönster" && linked.hints.isEmpty)
+    }
+
+    @Test func theHintForAnEmptyWorkspaceNeedsTheRowToDragFrom() throws {
+        var book = try ProjectBook(names: ["Alfa", "Beta", "Gamma"])
+        var options = ProjectOptions.empty
+        options.resources = try ProjectResources(tabs: ["https://example.test/one"], chat: nil, document: nil)
+        try book.setOptions(options, for: book.projects[2].id)
+        let items = book.projects.enumerated().map { index, project in
+            DialItem(project: project, windows: index == 0 ? [DialWindow(app: "Editor")] : [], snapshot: true)
+        }
+        func view(_ steps: Int, mode: DialMode = .switchProject, row: Bool = true, linking: Bool = false,
+                  recall: Bool = true) -> KransView {
+            var state = Krans(ids: items.map(\.id), active: book.active, diameter: 440, opening: .zero, windows: [1, 0, 0])
+            for _ in 0..<steps { state.step(backwards: false) }
+            return KransView(items: items, active: book.active, state: state, mode: mode, allowsRecall: recall,
+                             isLinking: linking, canLinkApps: row, select: { _ in }, changePage: {}, cancel: {})
+        }
+        // Beta is empty: the hint for its first app comes before the hint for R.
+        let beta = view(2)
+        try #require(beta.state.candidate == 1)
+        #expect(beta.linkHint == "Dra en app till arbetsytan" && beta.recallHint == "R · Granska arbetsyta")
+        #expect(beta.hubHint?.texts == KransView.linkHints && beta.hubHint?.spoken == KransView.linkHintSpoken)
+        #expect(beta.hub?.detail == "Inga kopplingar" && beta.hub?.hints == KransView.linkHints)
+        // Without the row there is nothing to drag, and the hint would name something that does not work.
+        #expect(view(2, row: false).linkHint == nil && view(2, row: false).hubHint?.texts == KransView.recallHints)
+        #expect(view(2, linking: true).linkHint == nil)
+        #expect(view(2, mode: .moveWindow).linkHint == nil && view(2, mode: .recallProject).linkHint == nil)
+        // A workspace with a link or with saved resources is not empty.
+        #expect(view(1).linkHint == nil && view(3).linkHint == nil)
+        #expect(view(3).hubHint?.texts == KransView.recallHints)
+        for text in KransView.linkHints + [KransView.linkHintSpoken] { #expect(!text.lowercased().contains("projekt")) }
+        // The whole hint on a full ring and the short one on the smallest. Neither is ever cut.
+        let content = try #require(beta.hub)
+        #expect(DialHub.fit(content, diameter: RingGeometry.preferred).line(.hint)?.text == "Dra en app till arbetsytan")
+        let small = try #require(DialHub.fit(content, diameter: RingGeometry.smallest).line(.hint))
+        #expect(small.text == "Dra hit en app" && small.whole)
+    }
+
     @Test func severalAppsCanBeDroppedInARow() throws {
         let rig = try rig(held: true)
         for index in [0, 1] {
@@ -273,6 +333,42 @@ struct DialRowTests {
         let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
         #expect(DialGhost.origin(at: CGPoint(x: 990, y: 400), in: screen).x == 670)
         #expect(DialGhost.origin(at: CGPoint(x: 400, y: 400), in: screen) == CGPoint(x: 374, y: 371))
+    }
+
+    /// The reported fault: the hint was one line cut in its middle, so that a long workspace name lost its middle
+    /// and a refusal lost the word that says which window it is about.
+    @Test func theHintAtThePointerKeepsEveryWord() {
+        #expect(DialGhostView.room == 228)
+        let names = ["Alfa", "Studio", "Kvartalsrapport och budgetuppföljning Q4", "Kund Norra regionen 2026 uppföljning",
+                     "Systemadministration och drift – nätverk", "Å ä ö é 12 34 56 78 90 ab cd ef gh ij kl"]
+        var texts = [DialRefusal.pinned, .project].map { DialGrip.hint(.nothing, refusal: $0, linked: false, workspace: nil).text }
+        texts += [DialGrip.hint(.nothing, refusal: nil, linked: false, workspace: nil).text,
+                  DialGrip.hint(.unlink(0), refusal: nil, linked: false, workspace: nil).text]
+        for name in names {
+            #expect(name.count <= ProjectBook.maximumNameLength)
+            texts += [false, true].map { DialGrip.hint(.link(0), refusal: nil, linked: $0, workspace: name).text }
+        }
+        for text in texts {
+            let label = DialGhostView.label(text)
+            #expect(label.whole && label.lines.joined(separator: " ") == text, "\(label.lines)")
+            #expect(label.lines.count <= 2 && label.size >= DialGhostView.textSize - DialText.near, "\(label.lines)")
+            for line in label.lines {
+                #expect(DialText.width(line, DialText.font(label.size)) <= DialGhostView.room, "\(line)")
+                #expect(!line.contains("…") && !line.hasSuffix("-"), "\(line)")
+            }
+            // Two lines and the space around them stand inside the panel that follows the pointer.
+            #expect(CGFloat(label.lines.count) * DialText.lineHeight(label.size) + 12 <= DialGhostView.size.height)
+        }
+        #expect(DialGhostView.label("Koppla loss") == DialLabel(lines: ["Koppla loss"], size: 13, whole: true))
+        // The word that the old hint lost is whole on one of the lines.
+        #expect(DialGhostView.label(DialRefusal.project.text).lines.contains { $0.contains("Edge-fönster") })
+        #expect(DialGhostView.label(DialRefusal.pinned.text).lines == ["Fäst på alla arbetsytor.", "Lossa fästet först."])
+        #expect(DialGhostView.label("Koppla till Kvartalsrapport och budgetuppföljning Q4").lines
+            == ["Koppla till Kvartalsrapport", "och budgetuppföljning Q4"])
+        // One word that no line holds is divided or shortened, never drawn outside the panel.
+        let word = DialGhostView.label("Koppla till " + String(repeating: "Kvartalsrapport", count: 3).prefix(40))
+        #expect(word.lines.count == 2)
+        for line in word.lines { #expect(DialText.width(line, DialText.font(word.size)) <= DialGhostView.room) }
     }
 
     // MARK: Links
