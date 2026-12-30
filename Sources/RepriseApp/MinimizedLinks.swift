@@ -65,6 +65,32 @@ struct MinimizedZones<Handle> {
     mutating func prune(where ended: (Handle) -> Bool) { entries.removeAll { ended($0.window) } }
 }
 
+/// Linked windows that a look found out of view and left there. With unlinking off, a window that the user
+/// minimizes or hides stays linked, and it must not come back by itself after sleep, a lock or a change of displays.
+/// The list belongs to one visit to a workspace, since a switch brings every linked window out.
+struct KeptWindows<Handle> {
+    private let same: (Handle, Handle) -> Bool
+    private var visit: UUID?
+    private var windows: [Handle] = []
+
+    init(same: @escaping (Handle, Handle) -> Bool) { self.same = same }
+
+    /// True if an earlier look in this visit left the window out of view.
+    func contains(_ window: Handle, in visit: UUID) -> Bool {
+        self.visit == visit && windows.contains { same($0, window) }
+    }
+
+    /// Call after every look. `kept` are the windows that it left out of view. One from an earlier look stays only
+    /// if this look could not read it. Any other has been seen in view, or is no longer linked here.
+    mutating func update(_ kept: [Handle], in visit: UUID, unread: (Handle) -> Bool) {
+        let earlier = self.visit == visit ? windows.filter(unread) : []
+        self.visit = visit
+        windows = (kept + earlier).reduce(into: []) { found, window in
+            if !found.contains(where: { same($0, window) }) { found.append(window) }
+        }
+    }
+}
+
 extension Desktop {
     enum MinimizedOutcome: Equatable {
         case unlinked(String)
@@ -122,6 +148,8 @@ final class MinimizedLinkService {
     var interrupted = false
     /// Apps that were hidden while Reprise was acting.
     var ours: Set<pid_t> = []
+    /// What the user had put out of view before the latest look.
+    var kept = KeptWindows<ManagedWindow>(same: { $0.same(as: $1) })
     /// What currently keeps the user away from the screen, and since when in time awake.
     private var away: [Absence: SuspendingClock.Instant] = [:]
     private var update: Task<Void, Never>?
@@ -137,10 +165,12 @@ final class MinimizedLinkService {
 
     enum Fate: Equatable { case later, show, unlink, keep }
 
-    /// What happens to a linked window that is out of view.
-    static func fate(arriving: Bool, protected: Bool, unlinks: Bool) -> Fate {
+    /// What happens to a linked window that is out of view. `protected` means that sleep, a lock, a change of
+    /// displays or Reprise itself may have put it there. Such a window is brought out, unless an earlier look had
+    /// already left it out of view: then it was the user's doing, and it is `kept` where it is.
+    static func fate(arriving: Bool, protected: Bool, unlinks: Bool, kept: Bool = false) -> Fate {
         if arriving { return .later }
-        if protected { return .show }
+        if protected { return kept ? .keep : .show }
         return unlinks ? .unlink : .keep
     }
 
@@ -251,7 +281,8 @@ extension AppDelegate {
     func followLinkedApps() {
         // The dial shows these icons and must open without reading them.
         if minimizedLinks.watch != nil { loadDialIcons() }
-        minimizedLinks.watch?.follow(unlinksMinimized ? desktop.linkedApplications : [])
+        // Also with unlinking off: the look that follows a minimized window then notes that the user put it away.
+        minimizedLinks.watch?.follow(desktop.linkedApplications)
     }
 
     private func loadDialIcons() {
@@ -263,8 +294,7 @@ extension AppDelegate {
 
     /// Unlike a focus change, this names the exact window. Which app is in front does not matter.
     private func windowMinimized(_ matches: @escaping @MainActor (ManagedWindow) -> Bool) {
-        guard unlinksMinimized else { return }
-        if minimizedLinks.gate.accepts(.current()), !minimizedLinksBusy {
+        if unlinksMinimized, minimizedLinks.gate.accepts(.current()), !minimizedLinksBusy {
             // macOS now moves focus to another window, which nobody has chosen.
             automaticLinks.pause()
             automaticLinks.putAway()
@@ -330,23 +360,30 @@ extension AppDelegate {
         service.ours = []
         let unlinks = unlinksMinimized
         var notes: [String] = [], later = false, shown = false
-        for window in desktop.linkedOutOfView() {
+        let pass = ManagedWindow.pass(), visit = desktop.visit
+        var kept: [ManagedWindow] = []
+        for window in desktop.linkedOutOfView(pass) {
             let app = window.application
+            // Only what was in view before is brought out. What the user had put away stays there.
+            let wasKept = service.kept.contains(window, in: visit)
             switch MinimizedLinkService.fate(arriving: isArriving(app), protected: interrupted
-                                                || ours.contains(app.processIdentifier), unlinks: unlinks) {
+                                                || ours.contains(app.processIdentifier), unlinks: unlinks,
+                                             kept: wasKept) {
             case .later:
                 later = true
                 if ours.contains(app.processIdentifier) { service.ours.insert(app.processIdentifier) }
                 if interrupted { service.interrupted = true }
+                if wasKept { kept.append(window) }
             case .show:
                 if !shown { quietFocus() }
                 shown = true
                 try? desktop.bringOut(window)
             case .unlink:
                 do { notes.append(try desktop.unlinkAway(window)) } catch { notes.append(error.localizedDescription) }
-            case .keep: break
+            case .keep: kept.append(window)
             }
         }
+        service.kept.update(kept, in: visit, unread: pass.isSilent)
         if shown { quietFocus() }
         if !notes.isEmpty { automaticLinks.putAway() }
         if let first = notes.first {
