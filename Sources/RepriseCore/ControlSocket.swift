@@ -181,6 +181,10 @@ package enum ControlSocket {
 package final class ControlServer: @unchecked Sendable {
     /// Requests that wait at the same time. More than this is a client gone wrong.
     package static let maximumPending = 8
+    /// Connections that may wait to be taken, the most the system allows. It refuses the next one, and that
+    /// client learns only that nothing answered. Taking a connection never waits for a peer, so this is room for
+    /// a burst. The limit on requests is `maximumPending`, and a client beyond it is told why.
+    private static let backlog = SOMAXCONN
 
     private enum Admission { case admitted, busy, stopped }
 
@@ -231,7 +235,7 @@ package final class ControlServer: @unchecked Sendable {
             fd = try ControlSocket.open()
             do {
                 guard try ControlSocket.withAddress(socketPath, { bind(fd, $0, $1) }) == 0,
-                      chmod(socketPath, 0o600) == 0, lstat(socketPath, &info) == 0, listen(fd, 8) == 0,
+                      chmod(socketPath, 0o600) == 0, lstat(socketPath, &info) == 0, listen(fd, Self.backlog) == 0,
                       fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw ControlSocketError.unsafe }
             } catch {
                 close(fd)

@@ -292,6 +292,47 @@ struct ControlSocketTests {
         }
     }
 
+    /// The system itself refuses a connection when as many as the listener asked room for wait to be taken. The
+    /// client then learns nothing, and the helper can only guess that Reprise is closed. With room for a burst,
+    /// every connection is taken, and the ones beyond the slots are told why.
+    @Test func aBurstIsAnsweredAndNeverRefused() async throws {
+        try await withFolder { folder in
+            // The slots are held by silent connections until the time limit, which is set long after this test.
+            let server = try ControlServer(directory: folder, requestSeconds: 600) { $0 }
+            defer { server.stop() }
+            // Fewer than the 128 that the system lets wait, and many more than the eight that used to.
+            let total = 100
+            var clients: [Int32] = []
+            defer { clients.forEach { close($0) } }
+            // As fast as one thread can, so that many wait at the same time.
+            for _ in 0..<total { if let fd = try? connect(folder) { clients.append(fd) } }
+            #expect(clients.count == total)
+
+            let fds = clients
+            let answers = try await apart {
+                var answers = [Data](repeating: Data(), count: fds.count)
+                let start = ContinuousClock.now
+                var chunk = [UInt8](repeating: 0, count: 512)
+                // Until all but the ones that got a slot have a whole line, or far longer than that can take.
+                while answers.count(where: { $0.last == 0x0A }) < fds.count - ControlServer.maximumPending,
+                      ContinuousClock.now - start < .seconds(20) {
+                    var states = fds.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
+                    guard poll(&states, nfds_t(states.count), 100) > 0 else { continue }
+                    for (index, state) in states.enumerated() where state.revents != 0 && answers[index].last != 0x0A {
+                        let count = recv(fds[index], &chunk, chunk.count, MSG_DONTWAIT)
+                        if count > 0 { answers[index].append(contentsOf: chunk[..<count]) }
+                    }
+                }
+                return answers
+            }
+            // Compared as values, since the order of the members of the line is not fixed.
+            let busy = ControlReply(ok: false, text: ControlSocket.busyText)
+            let told = answers.count { $0.last == 0x0A && (try? JSONDecoder().decode(ControlReply.self, from: $0.dropLast())) == busy }
+            #expect(told == clients.count - ControlServer.maximumPending)
+            #expect(answers.count(where: \.isEmpty) == ControlServer.maximumPending)
+        }
+    }
+
     @Test func refusesTooLongRequests() async throws {
         try await withFolder { folder in
             let long = Data(repeating: 0x61, count: ControlSocket.requestLimit)
