@@ -53,6 +53,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var poweringOffSince: ContinuousClock.Instant?
     /// The question about windows that could not be shown is open.
     private var askingToQuit = false
+    private var signalSources: [DispatchSourceSignal] = []
+    /// What starting asks of the user and of other apps. Tests replace these.
+    var startSeams = StartSeams()
+    /// A question was put at start, so the dial does not open on top of the answer.
+    private(set) var askedAtStart = false
+    /// Told once the menu bar item exists.
+    private(set) var startNotice: String?
     private(set) lazy var drag = ShiftDrag(modifier: { [weak self] in
         self?.desktop?.active.options.dragModifier ?? .disabled
     }, layout: { [weak self] screen in
@@ -98,6 +105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         followQuitRequests()
+        // Asked also at a quiet start, and before this run reads or hides anything.
+        if let working = settleLastRun() {
+            SingleInstance.giveWay(to: working, quiet: CommandLine.arguments.contains("--quiet"))
+        }
         let note = QuitNote(directory: directory).takeAll()
         do { desktop = try Desktop(directory: directory) }
         catch {
@@ -107,6 +118,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.terminate(nil)
             return
         }
+        // From here on this run may hide windows.
+        SessionMarker(directory: directory).write(.running, started: ProcessFacts.started(getpid()) ?? 0)
         startLeftovers(note.windows)
         automaticLinks.count(missed: note.missed)
         if !note.links.isEmpty { notedLinks = NotedLinks(note.links) }
@@ -142,7 +155,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
         // The dial would cover or take focus from the system's own dialog.
         let asked = access.requestAtLaunch()
-        if !asked, !CommandLine.arguments.contains("--quiet") { showDial(held: false, limit: DialController.launchLimit) }
+        if let startNotice { inform(startNotice) }
+        if !asked, !askedAtStart, !CommandLine.arguments.contains("--quiet") {
+            showDial(held: false, limit: DialController.launchLimit)
+        }
+    }
+
+    /// Looks at what the last run left. When it did not end in order, offers to bring every window back.
+    /// Returns the copy that is still at work, if the marker belongs to one.
+    func settleLastRun() -> pid_t? {
+        let marker = SessionMarker(directory: directory)
+        switch marker.last() {
+        case .nothing: return nil
+        case .working(let pid): return pid
+        case .ended(let state):
+            askedAtStart = true
+            let control = startSeams.windowControl?() ?? ManagedWindow.trusted
+            startNotice = LastRun.settle(state, windowControl: control, ask: { title, message in
+                if let ask = startSeams.askLastRun { return ask(title, message) }
+                return choose(title, message: message, buttons: LastRun.buttons, escape: 1).map { $0 == 0 ? .reveal : .leave }
+            }, reveal: {
+                startSeams.reveal?() ?? LastRun.Reveal.live.run(limit: LastRun.Reveal.limit, windowControl: control)
+            }, forget: { marker.remove() })
+            return nil
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -587,6 +623,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSWorkspace.willPowerOffNotification, object: nil)
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(secondStart(_:)),
             name: SingleInstance.handover, object: nil, suspensionBehavior: .deliverImmediately)
+        for number in [SIGTERM, SIGINT, SIGHUP] {
+            // The default action ends the process at once, with windows still hidden.
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .global(qos: .userInitiated))
+            source.setEventHandler { [weak self] in
+                // The main dispatch queue is not served while a dialog that a menu command opened is up.
+                // The main run loop is, in every mode a dialog or a menu uses.
+                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+                    MainActor.assumeIsolated { _ = self?.requestQuit(unattended: true) }
+                }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
+            source.resume()
+            signalSources.append(source)
+        }
     }
 
     /// Another copy was started and gave way. Answer as when Reprise is opened a second time.
@@ -638,16 +689,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // A quit soon after a start hands on what that start had not finished.
         let windows = Array(Set(revealed + (leftovers?.windows ?? [])))
         let links = linked + (notedLinks?.links ?? []).filter { left in !linked.contains { $0.window == left.window } }
+        var accepted = false
         if QuitRules.step(remaining: remaining, dialogOpen: abandoned, unattended: quitUnattended) == .ask {
             askingToQuit = true
-            let quit = quitSeams.ask?() ?? (prompt("Alla fönster kunde inte visas",
+            accepted = quitSeams.ask?() ?? (prompt("Alla fönster kunde inte visas",
                               message: "Vissa appar kan vara dolda eller ha fönster i Dock. Avbryt för att försöka igen innan kopplingarna avslutas.",
                               button: "Avsluta ändå", cancel: true, destructive: true) != nil)
             askingToQuit = false
             // Logout or a signal may have ended the question. Then nobody answers, and Reprise lets go.
-            guard quit || quitUnattended else { return .terminateCancel }
+            guard accepted || quitUnattended else { return .terminateCancel }
         }
         note.write(windows, links: links, missed: missed)
+        // The marker goes only when every window is back, or when the user chose to quit without them.
+        let marker = SessionMarker(directory: directory)
+        if QuitRules.unfinished(remaining: remaining, accepted: accepted) {
+            marker.write(.unfinished, started: ProcessFacts.started(getpid()) ?? 0)
+        } else {
+            marker.remove()
+        }
         return .terminateNow
     }
 
@@ -719,4 +778,16 @@ enum QuitRules {
     static func unattended(signalled: Bool, sincePowerOff: Duration?) -> Bool {
         signalled || sincePowerOff.map { $0 >= .zero && $0 <= poweringOff } == true
     }
+
+    /// Windows were left hidden without the user having said so. The next start then offers to show them.
+    static func unfinished(remaining: Int, accepted: Bool) -> Bool { remaining > 0 && !accepted }
+}
+
+/// The parts of starting that reach the screen or other apps.
+@MainActor
+struct StartSeams {
+    /// The answer about the last run, or nothing when no answer was given.
+    var askLastRun: ((_ title: String, _ message: String) -> LastRun.Choice?)?
+    var reveal: (() -> LastRun.Outcome)?
+    var windowControl: (() -> Bool)?
 }

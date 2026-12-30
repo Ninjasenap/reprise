@@ -329,3 +329,237 @@ extension AppDelegate {
         }
     }
 }
+
+/// Says that a run is working with the user's windows. Written when the run has opened its list and removed when it
+/// has shown every window again. A marker that is still there at the next start means that the run ended some other
+/// way: a crash, a forced quit, a power loss, or a quit where a window could not be shown and nobody could be asked.
+/// Holds a process number, its start time and one word. Never a name or a title.
+struct SessionMarker {
+    static let name = "session.json"
+    private static let limit = 1024
+
+    enum State: String, Codable {
+        /// The run was at work when it ended.
+        case running
+        /// The run quit in order, but could not show every window and had nobody to ask.
+        case unfinished
+    }
+
+    struct Content: Codable, Equatable {
+        var version = 1
+        let pid: Int32
+        /// Kernel start time in microseconds, which tells the process from a later one with the same number.
+        let started: Int64
+        let state: State
+    }
+
+    /// What the last run left behind.
+    enum Last: Equatable {
+        case nothing
+        /// The process that wrote the marker is still running.
+        case working(pid_t)
+        case ended(State)
+    }
+
+    let directory: URL
+    private var path: String { directory.appendingPathComponent(Self.name).path }
+
+    /// Replaces any earlier marker. The folder must exist.
+    @discardableResult
+    func write(_ state: State, pid: pid_t = getpid(), started: Int64) -> Bool {
+        guard remove(), let data = try? JSONEncoder().encode(Content(pid: pid, started: started, state: state))
+        else { return false }
+        let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        let written = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+        guard written == data.count else {
+            _ = remove()
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    func remove() -> Bool { unlink(path) == 0 || errno == ENOENT }
+
+    /// Reads without changing anything.
+    func last(me: pid_t = getpid(), started: (pid_t) -> Int64? = ProcessFacts.started) -> Last {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return Self.judge(exists: errno != ENOENT, content: nil, me: me, started: started) }
+        return Self.judge(exists: true, content: read(), me: me, started: started)
+    }
+
+    /// A marker that cannot be read still says that a run began and did not end in order.
+    static func judge(exists: Bool, content: Content?, me: pid_t, started: (pid_t) -> Int64?) -> Last {
+        guard exists else { return .nothing }
+        guard let content, content.version == 1 else { return .ended(.running) }
+        guard started(content.pid) == content.started else { return .ended(content.state) }
+        return content.pid == me ? .nothing : .working(content.pid)
+    }
+
+    private func read() -> Content? {
+        let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+              info.st_mode & 0o077 == 0, info.st_size > 0, info.st_size <= Self.limit else { return nil }
+        var data = Data(count: Int(info.st_size))
+        let count = data.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+        return count == data.count ? try? JSONDecoder().decode(Content.self, from: data) : nil
+    }
+}
+
+/// Shows hidden apps and takes minimized windows out of the Dock after a run that did not end in order. Reprise no
+/// longer knows which of them it put away itself, so this covers every one, also those the user put away.
+/// Bounded: nothing is asked once the time is used up, and an app that does not answer is left as it is.
+struct RevealAll<App, Window> {
+    struct Outcome: Equatable {
+        /// Hidden apps that were asked to show themselves.
+        var apps = 0
+        /// Minimized windows taken out of the Dock.
+        var windows = 0
+        /// Apps that did not answer or refused.
+        var silent = 0
+        /// False when the time ran out before every app had been asked.
+        var complete = true
+    }
+
+    let apps: () -> [App]
+    let hidden: (App) -> Bool
+    /// Returns at once. The app shows itself afterwards.
+    let unhide: (App) -> Bool
+    /// The windows of an app, or nothing when it did not answer in time.
+    let windows: (App) -> [Window]?
+    /// Nothing when the app did not answer in time.
+    let minimized: (Window) -> Bool?
+    let restore: (Window) -> Bool
+    let now: () -> ContinuousClock.Instant
+
+    /// Each question has a time limit of its own, so the whole takes at most `limit` and one such question.
+    /// Without window control only hidden apps can be shown.
+    func run(limit: Duration, windowControl: Bool) -> Outcome {
+        let deadline = now() + limit
+        var outcome = Outcome()
+        let all = apps()
+        var silent = Set<Int>()
+        for (index, app) in all.enumerated() where hidden(app) {
+            if unhide(app) { outcome.apps += 1 } else { silent.insert(index) }
+        }
+        guard windowControl else {
+            outcome.silent = silent.count
+            return outcome
+        }
+        each: for (index, app) in all.enumerated() {
+            guard now() < deadline else { outcome.complete = false; break }
+            guard let found = windows(app) else { silent.insert(index); continue }
+            for window in found {
+                guard now() < deadline else { outcome.complete = false; break each }
+                // An app that stops answering is not asked again.
+                guard let away = minimized(window) else { silent.insert(index); break }
+                guard away else { continue }
+                guard now() < deadline else { outcome.complete = false; break each }
+                if restore(window) { outcome.windows += 1 } else { silent.insert(index); break }
+            }
+        }
+        outcome.silent = silent.count
+        return outcome
+    }
+}
+
+extension RevealAll where App == NSRunningApplication, Window == AXUIElement {
+    /// Long enough for the whole desktop, short enough to wait for.
+    static var limit: Duration { .seconds(8) }
+    private static var patience: Float { 0.4 }
+
+    @MainActor static var live: RevealAll {
+        RevealAll(apps: {
+            NSWorkspace.shared.runningApplications.filter {
+                $0.activationPolicy == .regular && $0 != .current && !$0.isTerminated
+            }
+        }, hidden: { $0.isHidden }, unhide: { $0.unhide() }, windows: { app in
+            let application = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(application, patience)
+            var value: CFTypeRef?
+            switch AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value) {
+            case .success:
+                return (value as? [AnyObject] ?? []).compactMap { item -> AXUIElement? in
+                    guard CFGetTypeID(item) == AXUIElementGetTypeID() else { return nil }
+                    let window = item as! AXUIElement
+                    AXUIElementSetMessagingTimeout(window, patience)
+                    return window
+                }
+            // An app without windows says so in one of these ways.
+            case .noValue, .attributeUnsupported: return []
+            default: return nil
+            }
+        }, minimized: { window in
+            var value: CFTypeRef?
+            switch AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &value) {
+            case .success: return value as? Bool ?? false
+            // The app has stopped answering.
+            case .cannotComplete: return nil
+            // A window that cannot be minimized, or one that closed meanwhile.
+            default: return false
+            }
+        }, restore: {
+            AXUIElementSetAttributeValue($0, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success
+        }, now: { .now })
+    }
+}
+
+/// What the start says and does about a run that did not end in order.
+enum LastRun {
+    enum Choice: Equatable { case reveal, leave }
+    typealias Reveal = RevealAll<NSRunningApplication, AXUIElement>
+    typealias Outcome = Reveal.Outcome
+
+    static let buttons = ["Visa alla fönster", "Låt dem vara"]
+
+    static func title(_ state: SessionMarker.State) -> String {
+        switch state {
+        case .running: "Reprise avslutades oväntat"
+        case .unfinished: "Reprise avslutades innan alla fönster hade visats"
+        }
+    }
+
+    /// Says what the first button does, and that it also covers what the user put away.
+    static func message(windowControl: Bool) -> String {
+        let state = "Appar kan fortfarande vara dolda och fönster kan ligga kvar i Dock. Reprise vet inte längre vilka "
+            + "det själv lade undan och vilka du har dolt eller minimerat."
+        let action = windowControl
+            ? "Visa alla fönster visar därför alla dolda appar och tar fram alla minimerade fönster, även dem du själv "
+                + "har lagt undan. Det tar högst tio sekunder. En app som inte svarar hoppas över. Inget stängs."
+            : "Visa alla fönster visar därför alla dolda appar, även dem du själv har dolt. Minimerade fönster ligger "
+                + "kvar i Dock, eftersom Reprise saknar behörighet för fönsterstyrning. Inget stängs."
+        return state + "\n\n" + action
+    }
+
+    static func notice(_ outcome: Outcome, windowControl: Bool) -> String {
+        let apps = outcome.apps == 1 ? "1 dold app" : "\(outcome.apps) dolda appar"
+        var parts: [String]
+        if !windowControl {
+            parts = [outcome.apps == 0 ? "Inga dolda appar hittades." : "Visade \(apps).",
+                     "Minimerade fönster ligger kvar i Dock."]
+        } else if outcome.apps == 0, outcome.windows == 0 {
+            parts = ["Inga dolda appar eller minimerade fönster hittades."]
+        } else {
+            parts = ["Visade \(apps) och tog fram \(outcome.windows) fönster ur Dock."]
+        }
+        if outcome.silent > 0 { parts.append(outcome.silent == 1 ? "1 app svarade inte." : "\(outcome.silent) appar svarade inte.") }
+        if !outcome.complete { parts.append("Tiden tog slut. Titta i Dock efter resten.") }
+        return parts.joined(separator: " ")
+    }
+
+    /// Asks, acts on the answer and then forgets the marker. Without an answer the marker stays, so the next
+    /// start asks again. Returns what to tell the user afterwards.
+    static func settle(_ state: SessionMarker.State, windowControl: Bool,
+                       ask: (_ title: String, _ message: String) -> Choice?,
+                       reveal: () -> Outcome, forget: () -> Void) -> String? {
+        guard let choice = ask(title(state), message(windowControl: windowControl)) else { return nil }
+        // Forgotten only when the windows have been shown. A reveal that is cut off is offered again.
+        defer { forget() }
+        return choice == .reveal ? notice(reveal(), windowControl: windowControl) : nil
+    }
+}

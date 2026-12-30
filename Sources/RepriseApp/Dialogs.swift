@@ -220,6 +220,24 @@ extension AppDelegate {
         return container
     }
 
+    /// A question with several answers. The first is the default, and Escape gives the one at `escape`. Returns
+    /// the position of the answer, or nothing when none was given: another dialog was open, or this one was
+    /// ended from outside.
+    func choose(_ title: String, message: String, buttons: [String], escape: Int? = nil) -> Int? {
+        guard !modal, !buttons.isEmpty else { return nil }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        for (index, label) in buttons.enumerated() {
+            let button = alert.addButton(withTitle: label)
+            if index == escape { button.keyEquivalent = "\u{1b}" }
+        }
+        return withDialog {
+            let answer = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            return buttons.indices.contains(answer) ? answer : nil
+        }
+    }
+
     func prompt(_ title: String, message: String, initial: String? = nil, button: String,
                         cancel: Bool = false, document: String? = nil, editable: Bool = false,
                         destructive: Bool = false, option: NSButton? = nil, diagram: LayoutDiagram? = nil) -> String? {
