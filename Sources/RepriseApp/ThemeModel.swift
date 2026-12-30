@@ -72,7 +72,7 @@ enum ThemeRole: Int, CaseIterable, Identifiable, Sendable {
         case .text: "Text"
         case .secondary: "Dämpad text"
         case .outline: "Konturer"
-        case .active: "Aktivt projekt"
+        case .active: "Aktiv arbetsyta"
         case .candidate: "Markerat val"
         }
     }
@@ -114,9 +114,9 @@ enum ThemeIssue: Equatable, Sendable {
         case .textContrast: "Texten behöver minst 4,5:1 i kontrast mot bakgrund och sektorer."
         case .secondaryContrast: "Den dämpade texten behöver minst 4,5:1 mot bakgrund och sektorer."
         case .outlineContrast: "Konturerna behöver minst 3:1 mot bakgrunden."
-        case .activeSurface: "Aktivt projekt behöver skilja sig tydligare i ljushet från sektorerna."
+        case .activeSurface: "Aktiv arbetsyta behöver skilja sig tydligare i ljushet från sektorerna."
         case .candidateSurface: "Markerat val behöver skilja sig tydligare i ljushet från sektorerna."
-        case .activeCandidate: "Aktivt projekt och markerat val behöver skilja sig tydligare i ljushet."
+        case .activeCandidate: "Aktiv arbetsyta och markerat val behöver skilja sig tydligare i ljushet."
         }
     }
 }

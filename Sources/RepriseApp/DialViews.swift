@@ -20,9 +20,9 @@ enum DialMode: Equatable {
 
     var actionName: String {
         switch self {
-        case .switchProject: "Byt projekt"
+        case .switchProject: "Byt arbetsyta"
         case .moveWindow: "Flytta fönster"
-        case .recallProject: "Granska projekt"
+        case .recallProject: "Granska arbetsyta"
         }
     }
 
@@ -35,27 +35,27 @@ enum DialMode: Equatable {
     }
 
     func hubDetail(isActive: Bool, countLabel: String) -> String {
-        self == .moveWindow && isActive ? "Välj målprojekt" : countLabel
+        self == .moveWindow && isActive ? "Välj arbetsyta" : countLabel
     }
 
     func sectorLabel(name: String, isActive: Bool) -> String {
         switch self {
         case .switchProject: isActive ? name : "Byt till \(name)"
         case .moveWindow: isActive ? name : "Flytta fönstret till \(name)"
-        case .recallProject: "Granska projektet \(name)"
+        case .recallProject: "Granska arbetsytan \(name)"
         }
     }
 
     func sectorValue(isActive: Bool, isHot: Bool, countLabel: String) -> String {
         if isActive {
-            return self == .moveWindow ? "Aktivt projekt, kan inte väljas" : "Aktivt projekt"
+            return self == .moveWindow ? "Aktiv arbetsyta, kan inte väljas" : "Aktiv arbetsyta"
         }
         return isHot ? "Markerad" : countLabel
     }
 
     func announcement(name: String, isActive: Bool, countLabel: String) -> String {
         let label = sectorLabel(name: name, isActive: isActive)
-        return isActive ? "\(label), aktivt projekt, \(countLabel)" : "\(label), \(countLabel)"
+        return isActive ? "\(label), aktiv arbetsyta, \(countLabel)" : "\(label), \(countLabel)"
     }
 }
 
@@ -162,8 +162,15 @@ struct KransView: View {
     }
 
     var recallHint: String? {
-        mode == .switchProject && allowsRecall && state.candidate != nil && window == nil ? "R · Granska projekt" : nil
+        guard mode == .switchProject, allowsRecall, state.candidate != nil, window == nil else { return nil }
+        return "R · Granska arbetsyta"
     }
+
+    /// What VoiceOver reads for the hint.
+    static let recallHintSpoken = "Tryck R för att granska arbetsytan"
+
+    /// How wide the texts in the middle may be, as a share of the diameter.
+    static let hubWidth: CGFloat = 0.335
 
     private func hubLabel(_ target: DialItem) -> String {
         guard window == nil else { return target.project.name }
@@ -195,7 +202,8 @@ struct KransView: View {
                             .foregroundStyle(ink.accent.color)
                             .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
                         let name = window?.value.name ?? target.project.name
-                        let title = DialText.fit(name, widths: [d * 0.335, d * 0.335], size: 25, least: 13)
+                        let room = d * Self.hubWidth
+                        let title = DialText.fit(name, widths: [room, room], size: 25, least: 13)
                         if title.whole {
                             DialLabelText(label: title).accessibilityElement().accessibilityLabel(name)
                         } else {
@@ -211,7 +219,7 @@ struct KransView: View {
                             Text(recallHint).font(.system(size: 12, weight: .medium, design: DialText.design))
                                 .foregroundStyle(ink.quiet.color)
                                 .lineLimit(1).minimumScaleFactor(0.8)
-                                .accessibilityLabel("Tryck R för att granska projektet")
+                                .accessibilityLabel(Self.recallHintSpoken)
                         }
                         if state.hasOverflow {
                             Button(action: changePage) {
@@ -222,7 +230,7 @@ struct KransView: View {
                             }.buttonStyle(.plain).accessibilityLabel("Visa nästa grupp")
                         }
                     }
-                    .frame(width: d * 0.335).frame(width: d * 0.405, height: d * 0.405)
+                    .frame(width: d * Self.hubWidth).frame(width: d * 0.405, height: d * 0.405)
                     .background(LinearGradient(colors: [ink.panel.color, ink.base.color],
                                                startPoint: .top, endPoint: .bottom), in: Circle())
                     .overlay(Circle().stroke(ink.stroke.color, lineWidth: 1))

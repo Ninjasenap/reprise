@@ -261,6 +261,11 @@ struct SettingsWorkspaceTab: View {
         }
     }
 
+    /// Opens the editor that is titled `ResourcesEditor.title`.
+    static let resourcesButton = ResourcesEditor.title + "…"
+    static let unconfirmedCatalogue = "Den sparade listan över arbetsytor kunde inte bekräftas. "
+        + "Starta om Reprise och försök igen."
+
     /// The editor can lead to another workspace, so it opens once the settings are closed.
     private func resourcesRow(_ snapshot: WorkspaceSnapshot) -> some View {
         let name = snapshot.projects.first { $0.id == snapshot.active }?.name ?? ""
@@ -269,7 +274,7 @@ struct SettingsWorkspaceTab: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button("Projektets resurser…") { model.leave { try $0.editResources() } }
+            Button(Self.resourcesButton) { model.leave { try $0.editResources() } }
                 .help("Stänger inställningarna och öppnar listan.")
         }
     }
@@ -409,8 +414,7 @@ struct SettingsWorkspaceTab: View {
                problem == .changed,
                captured.matches(desktop) {
                 // Memory is unchanged, so the saved catalogue could not be confirmed.
-                report("Den sparade projektlistan kunde inte bekräftas. "
-                    + "Starta om Reprise och försök igen.")
+                report(Self.unconfirmedCatalogue)
             } else {
                 report(message(for: error))
             }

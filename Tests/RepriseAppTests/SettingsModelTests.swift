@@ -39,7 +39,7 @@ struct SettingsModelTests {
             for moved in ["automatiskt", "minimeras", "Öppna kopplade appar", "Sparade fönsterkopplingar", "Låt AI styra",
                           "Föreslå arbetsyta", "Byt namn", "Ta bort", "Ny arbetsyta", "Standard för", "Endast på",
                           "Anpassa zoner", "Zoner vid dragning ·", "Hög kontrast", "Lär av", "Konfigurera med AI",
-                          "Projektets resurser…", "utfall"] {
+                          "Projektets resurser…", "Arbetsytans resurser…", "utfall"] {
                 #expect(!all.contains { $0.contains(moved) }, "\(moved)")
             }
             // Beyond the workspaces, the top level stays short.

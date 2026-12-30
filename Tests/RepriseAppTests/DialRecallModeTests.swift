@@ -67,16 +67,16 @@ struct DialRecallModeTests {
 
     @Test func recallLabelsPromiseReview() {
         let mode = DialMode.recallProject
-        #expect(mode.actionName == "Granska projekt")
+        #expect(mode.actionName == "Granska arbetsyta")
         #expect(mode.hubLabel(isActive: true) == "GRANSKA")
         #expect(mode.hubLabel(isActive: false) == "GRANSKA")
         #expect(mode.hubDetail(isActive: true, countLabel: "2 fönster") == "2 fönster")
-        #expect(mode.sectorLabel(name: "Alfa", isActive: true) == "Granska projektet Alfa")
-        #expect(mode.sectorValue(isActive: true, isHot: false, countLabel: "2 fönster") == "Aktivt projekt")
+        #expect(mode.sectorLabel(name: "Alfa", isActive: true) == "Granska arbetsytan Alfa")
+        #expect(mode.sectorValue(isActive: true, isHot: false, countLabel: "2 fönster") == "Aktiv arbetsyta")
         #expect(mode.announcement(name: "Alfa", isActive: false, countLabel: "2 fönster")
-            == "Granska projektet Alfa, 2 fönster")
+            == "Granska arbetsytan Alfa, 2 fönster")
         #expect(mode.announcement(name: "Alfa", isActive: true, countLabel: "2 fönster")
-            == "Granska projektet Alfa, aktivt projekt, 2 fönster")
+            == "Granska arbetsytan Alfa, aktiv arbetsyta, 2 fönster")
     }
 
     @MainActor
@@ -91,7 +91,7 @@ struct DialRecallModeTests {
                              select: { _ in }, changePage: {}, cancel: {}).recallHint
         }
         let step: (inout Krans) -> Void = { $0.step(backwards: false) }
-        #expect(hint(.switchProject, allows: true, prepare: step) == "R · Granska projekt")
+        #expect(hint(.switchProject, allows: true, prepare: step) == "R · Granska arbetsyta")
         #expect(hint(.switchProject, allows: true) { _ in } == nil)
         #expect(hint(.switchProject, allows: true) { $0.enterFan() } == nil)
         #expect(hint(.switchProject, allows: false, prepare: step) == nil)
@@ -113,14 +113,14 @@ struct DialRecallModeTests {
         let move = DialMode.moveWindow
         #expect(move.actionName == "Flytta fönster")
         #expect(move.hubLabel(isActive: false) == "FLYTTA TILL")
-        #expect(move.hubDetail(isActive: true, countLabel: "2 fönster") == "Välj målprojekt")
+        #expect(move.hubDetail(isActive: true, countLabel: "2 fönster") == "Välj arbetsyta")
         #expect(move.sectorLabel(name: "Alfa", isActive: true) == "Alfa")
         #expect(move.sectorLabel(name: "Alfa", isActive: false) == "Flytta fönstret till Alfa")
 
         let change = DialMode.switchProject
-        #expect(change.actionName == "Byt projekt")
+        #expect(change.actionName == "Byt arbetsyta")
         #expect(change.hubLabel(isActive: false) == "BYT TILL")
-        #expect(change.hubLabel(isActive: true) == "BYT PROJEKT")
+        #expect(change.hubLabel(isActive: true) == "BYT ARBETSYTA")
         #expect(change.sectorLabel(name: "Alfa", isActive: true) == "Alfa")
         #expect(change.sectorLabel(name: "Alfa", isActive: false) == "Byt till Alfa")
     }
