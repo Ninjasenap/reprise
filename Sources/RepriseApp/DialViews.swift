@@ -53,6 +53,11 @@ enum DialMode: Equatable {
         return isHot ? "Markerad" : countLabel
     }
 
+    /// What VoiceOver reads when the dial opens.
+    func opening(active name: String, offersReview: Bool) -> String {
+        "\(actionName). Aktiv arbetsyta, \(name)." + (offersReview ? " Tryck R för att granska markerad arbetsyta." : "")
+    }
+
     func announcement(name: String, isActive: Bool, countLabel: String) -> String {
         let label = sectorLabel(name: name, isActive: isActive)
         return isActive ? "\(label), aktiv arbetsyta, \(countLabel)" : "\(label), \(countLabel)"

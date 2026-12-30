@@ -31,7 +31,16 @@ struct WorkspaceWordingTests {
                              select: { _ in }, changePage: {}, cancel: {}).recallHint
         texts.append(try #require(hint))
         texts.append(KransView.recallHintSpoken)
+        // What VoiceOver reads when the dial opens, and why an app cannot be dragged.
+        for mode in modes {
+            texts += [mode.opening(active: "Alfa", offersReview: false), mode.opening(active: "Alfa", offersReview: true)]
+        }
+        texts += [DialRefusal.pinned.text, DialRefusal.project.text]
         for text in texts { #expect(!text.lowercased().contains("projekt"), "\(text)") }
+        #expect(DialMode.switchProject.opening(active: "Alfa", offersReview: true)
+            == "Byt arbetsyta. Aktiv arbetsyta, Alfa. Tryck R för att granska markerad arbetsyta.")
+        #expect(DialMode.moveWindow.opening(active: "Alfa", offersReview: false) == "Flytta fönster. Aktiv arbetsyta, Alfa.")
+        #expect(DialRefusal.project.text == "Arbetsytans eget Edge-fönster kan inte flyttas.")
         #expect(texts.contains("Byt arbetsyta") && texts.contains("Granska arbetsyta"))
         #expect(texts.contains("Välj arbetsyta") && texts.contains("Aktiv arbetsyta, kan inte väljas"))
         #expect(KransView.recallHintSpoken == "Tryck R för att granska arbetsytan")
@@ -57,6 +66,24 @@ struct WorkspaceWordingTests {
         #expect(width("R · Granska arbetsyta", size: 12, weight: .medium) <= room)
     }
 
+    /// The files behind the dial, search, the review and the notice hold no text with "projekt" for the user to read.
+    /// Comments and names in the code may say it.
+    @Test func theDialSearchAndReviewHoldNoProjectText() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/RepriseApp")
+        let literal = try NSRegularExpression(pattern: #""[^"]*projekt[^"]*""#, options: .caseInsensitive)
+        for name in ["DialViews", "DialRowView", "DialApps", "DialController", "ProjectPalette", "ProjectActions",
+                     "RecallReview", "StatusNotice"] {
+            let text = try String(contentsOf: sources.appendingPathComponent(name + ".swift"), encoding: .utf8)
+            for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                let code = String(line).trimmingCharacters(in: .whitespaces)
+                guard !code.hasPrefix("//") else { continue }
+                let found = literal.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil
+                #expect(!found, "\(name).swift:\(number + 1) \(code)")
+            }
+        }
+    }
+
     @Test func theThemeEditorNamesTheActiveWorkspace() {
         #expect(ThemeRole.active.label == "Aktiv arbetsyta")
         #expect(ThemeIssue.activeSurface.message
@@ -72,6 +99,9 @@ struct WorkspaceWordingTests {
 
     @Test func theResourcesBelongToTheWorkspace() {
         #expect(ResourcesEditor.title == "Arbetsytans resurser")
+        #expect(ResourceTexts.check == "Kontrollera arbetsytans resurser")
+        #expect(ResourceTexts.unconfirmedPath
+            == "Word-fönstret kopplades. Kontrollera sökvägen under Arbetsytans resurser i inställningarna.")
         #expect(ResourcesEditor.documentPrompt == "Välj ett Word-dokument att länka till arbetsytan.")
         #expect(SettingsWorkspaceTab.resourcesButton == "Arbetsytans resurser…")
         #expect(SettingsWorkspaceTab.unconfirmedCatalogue

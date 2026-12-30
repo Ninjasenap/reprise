@@ -2,6 +2,14 @@ import AppKit
 import RepriseCore
 import RepriseMac
 
+/// Texts that name the workspace's resources. The settings entry they point to gives its own name.
+@MainActor
+enum ResourceTexts {
+    static let check = "Kontrollera arbetsytans resurser"
+    static let unconfirmedPath
+        = "Word-fönstret kopplades. Kontrollera sökvägen under \(ResourcesEditor.title) i inställningarna."
+}
+
 extension AppDelegate {
     func recall(initial: String = "", on requestedScreen: NSScreen? = nil) {
         zonePicker.cancel()
@@ -211,7 +219,7 @@ extension AppDelegate {
             } catch {
                 guard valid() else { inform("Öppningen avbröts. Kontrollera redan öppnade fönster."); return }
                 let detail = (error as? LocalizedError)?.errorDescription ?? "Kontrollera aktuella fönster."
-                _ = prompt("Kontrollera projektets resurser", message: detail, button: "OK")
+                _ = prompt(ResourceTexts.check, message: detail, button: "OK")
             }
         }
     }
@@ -322,7 +330,7 @@ extension AppDelegate {
             case .bound:
                 inform("Word-fönstret hör nu till " + project.name)
             case .referenceUnconfirmed:
-                inform("Word-fönstret kopplades. Kontrollera sökvägen under Projektets resurser i inställningarna.")
+                inform(ResourceTexts.unconfirmedPath)
             case .remembered:
                 inform("Word-fönstret är kopplat och sökvägen sparad i " + project.name)
             }

@@ -175,9 +175,8 @@ final class DialController {
         close(after: limit)
         refresh()
         ring.makeKeyAndOrderFront(nil)
-        let hint = mode == .switchProject && !held && onRecall != nil && !isBusy()
-            ? " Tryck R för att granska markerat projekt." : ""
-        announce("\(mode.actionName). Aktivt projekt, \(source.project.name)." + hint)
+        announce(mode.opening(active: source.project.name,
+                              offersReview: mode == .switchProject && !held && onRecall != nil && !isBusy()))
         timer = Task { [weak self] in
             while !Task.isCancelled {
                 guard self?.visible == true else { return }
