@@ -41,18 +41,18 @@ struct ConfigurationSplitReviewTests {
         let plan = try preview(
             #"{"op":"zones","id":"\#(id)","name":"Split","widths":"26/37/37","rows":"2"}"#, in: book)
         let summary = ConfigurationReview.summary(plan)
-        #expect(summary.contains("Tidigare höjder för arbetsytans egna layout  \(label)"))
+        #expect(summary.contains("Tidigare höjder för arbetsytans egen layout  \(label)"))
         #expect(!summary.contains("Nya höjder"))
         let undo = ConfigurationReview.summary(from: plan.after, to: book)
-        #expect(undo.contains("Nya höjder för arbetsytans egna layout  \(label)"))
+        #expect(undo.contains("Nya höjder för arbetsytans egen layout  \(label)"))
     }
 
     @Test func removalAndRestorationShowHeights() throws {
         let book = try splitBook()
         let plan = try preview(#"{"op":"remove","id":"\#(book.projects[1].id)"}"#, in: book)
-        #expect(ConfigurationReview.summary(plan).contains("Tidigare höjder för arbetsytans egna layout  \(label)"))
+        #expect(ConfigurationReview.summary(plan).contains("Tidigare höjder för arbetsytans egen layout  \(label)"))
         #expect(ConfigurationReview.summary(from: plan.after, to: book)
-            .contains("Nya höjder för arbetsytans egna layout  \(label)"))
+            .contains("Nya höjder för arbetsytans egen layout  \(label)"))
     }
 
     @Test func equalRowsNeedNoHeightLine() throws {

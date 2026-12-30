@@ -174,7 +174,7 @@ enum ConfigurationReview {
 
         let before = old?.options, after = new?.options
         if before?.custom != after?.custom {
-            add("arbetsytans egna layout", before?.custom, after?.custom)
+            add("arbetsytans egen layout", before?.custom, after?.custom)
         }
         let displays = Set((before?.byDisplay ?? [:]).keys).union((after?.byDisplay ?? [:]).keys).sorted()
         for display in displays where before?.byDisplay[display] != after?.byDisplay[display] {
