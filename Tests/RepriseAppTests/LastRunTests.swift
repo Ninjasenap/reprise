@@ -87,9 +87,10 @@ struct LastRunTests {
 
     @Test func theLoginOfThisProcessCanBeRead() throws {
         let here = try #require(LoginSession.current)
-        // The kernel's identifier of this start of the Mac, and the audit session that the login created.
+        // The kernel's identifier of this start of the Mac, and the number of the audit session that this
+        // process runs in. The number depends on how the tests were started, so only its being the same at
+        // every look is checked.
         #expect(UUID(uuidString: here.boot) != nil)
-        #expect(here.login > 0)
         #expect(LoginSession.current == here)
     }
 
