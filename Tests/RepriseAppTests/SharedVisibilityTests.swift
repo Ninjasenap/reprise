@@ -358,6 +358,23 @@ struct SharedVisibilityTests {
         #expect(visible.minimized && !silent.minimized && docked.minimized)
     }
 
+    /// Finder is never hidden as an app. Its unlinked windows stay in view instead of going to the Dock one by one.
+    @Test func aSwitchLeavesUnlinkedWindowsOfAnAppThatIsNeverHidden() throws {
+        let finder = SyntheticWindow(SyntheticApp()), linked = SyntheticWindow(SyntheticApp())
+        let other = SyntheticWindow(SyntheticApp())
+        for window in [finder, linked, other] { window.app.refusal = VisibilityFailure.ineligible }
+        group.bind(linked, to: a)
+        group.remember(finder, in: [])
+        let found = Desktop.takenAlong([finder, linked, other], group: group) { $0 === other }
+        #expect(found.count == 2 && found.first === linked && found.last === other)
+        Desktop.leaveAlone(allBut: found, group: group) { _ in false }
+        for window in found { Desktop.remember(window, session: nil, group: group) }
+        try go(from: a, to: b)
+        #expect(!finder.minimized && linked.minimized && other.minimized)
+        try go(from: b, to: a)
+        #expect(!finder.minimized && !linked.minimized)
+    }
+
     /// A window that could not be hidden is in front when the workspace becomes active.
     @Test func typingInAWindowThatWasAlreadyThereLinksNothing() {
         let x = SyntheticWindow(SyntheticApp()), other = SyntheticWindow(SyntheticApp())

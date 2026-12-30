@@ -35,11 +35,10 @@ public final class ManagedWindow {
     }
 
     /// The app named something as its focused window that says it is no window, like Finder with only its desktop in
-    /// front. A type of its own, so that the app can tell the user to pick a window. Until it does, the user reads
-    /// what they read for a window that is not available.
+    /// front. A type of its own, so that the user is told to pick a window.
     package struct NotAWindow: LocalizedError {
         package init() {}
-        package var errorDescription: String? { Failure.unavailable.rawValue }
+        package var errorDescription: String? { "Klicka i ett fönster först. Skrivbordet går inte att koppla." }
     }
 
     private init(app: NSRunningApplication, pid: pid_t, launched: Date?, element: AXUIElement, fixture: Process?) {

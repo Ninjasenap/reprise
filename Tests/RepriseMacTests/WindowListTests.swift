@@ -91,8 +91,8 @@ struct WindowListTests {
         #expect(throws: (any Error).self) { try exact([Entry(name: 1), silent], members: [1]) }
     }
 
-    /// With the desktop in front there is something to tell the user: pick a window. The app can tell that case from
-    /// a window that is not available. Until it says more, the user reads what they read before.
+    /// With the desktop in front there is something to tell the user: pick a window. That case reads differently from
+    /// a window that is not available.
     @Test func whatIsInFrontButNoWindowHasAFailureOfItsOwn() {
         let unavailable = ManagedWindow.refusal(DragFocus.Rejection.unavailable)
         #expect(ManagedWindow.refusal(DragFocus.Rejection.notWindow) is ManagedWindow.NotAWindow)
@@ -101,7 +101,7 @@ struct WindowListTests {
             VisibilitySample.Failure.invalidSample, VisibilitySample.Failure.notWindow,
         ]
         for other in others { #expect(!(ManagedWindow.refusal(other) is ManagedWindow.NotAWindow)) }
-        #expect(ManagedWindow.NotAWindow().localizedDescription == unavailable.localizedDescription)
+        #expect(ManagedWindow.NotAWindow().localizedDescription != unavailable.localizedDescription)
         #expect(ManagedWindow.refusal(DragFocus.Rejection.unsupported).localizedDescription
             != unavailable.localizedDescription)
         #expect(ManagedWindow.refusal(CancellationError()).localizedDescription == unavailable.localizedDescription)

@@ -31,6 +31,8 @@ Closing a Reprise dialog returns focus to the app behind it, and that does not l
 
 When the user switches workspace with the setting on, every ordinary window on the current Space that does not belong to the destination is hidden, linked or not. Pinned windows stay. Only linked and pinned windows are shown with a workspace. An unlinked window stays hidden until the user brings it forward, for example from the Dock, or until Reprise quits. A window that was merely in view in a workspace never becomes part of it.
 
+Finder and other parts of macOS itself are never hidden as a whole app, since a hidden Finder shows all its windows again when the desktop is clicked. Their linked windows are minimized and brought back one by one. An unlinked window of theirs stays in view, because nothing would bring it back from the Dock.
+
 A project's own Edge window follows its project, also when it is left over from an earlier Reprise run. See [Microsoft Edge](edge-profiles.md#the-projects-own-edge-window).
 
 - Full screen windows, and windows that cannot be minimized, are left alone.

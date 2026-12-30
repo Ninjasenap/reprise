@@ -634,7 +634,8 @@ final class Desktop {
     private func rememberOpenWindows() {
         let open = Window.openWindows()
         // Windows of an app that Reprise is opening are linked, and if needed hidden, by that request.
-        let found = open.found.filter { !isArriving(process(of: $0)?.bundleIdentifier) }.map(canonical)
+        let arrived = open.found.filter { !isArriving(process(of: $0)?.bundleIdentifier) }.map(canonical)
+        let found = Self.takenAlong(arrived, group: group) { $0.applicationCanBeHidden }
         Self.leaveAlone(allBut: found, group: group) { window in open.silent.contains { window.belongs(to: $0) } }
         silentApps = open.silent.count + (open.complete ? 0 : 1)
         for window in found {
@@ -647,6 +648,13 @@ final class Desktop {
     static func leaveAlone<Handle: AnyObject>(allBut found: [Handle], group: WindowGroup<Handle>,
                                               silent: (Handle) -> Bool) {
         group.setAside { window in silent(window) || !found.contains { $0 === window } }
+    }
+
+    /// Finder is never hidden as an app, so an unlinked Finder window would go to the Dock by itself, and no
+    /// workspace would bring it back. A switch leaves such a window in view until it has a place.
+    static func takenAlong<Handle: AnyObject>(_ found: [Handle], group: WindowGroup<Handle>,
+                                              hideable: (Handle) -> Bool) -> [Handle] {
+        found.filter { group.hasPlace($0) || hideable($0) }
     }
 
     /// An unlinked window has no workspace, unless it is a project's own Edge window or has been given one.
