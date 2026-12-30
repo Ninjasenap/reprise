@@ -1,6 +1,6 @@
 # Reprise | Vad som återstår före lansering
 
-Läge den 30 december 2026, läst mot revision `e0febe1`. Hinder 5 och funktion 3 är uppdaterade efter leveransen av revision `bf0fe2f` senare samma natt. Dokumentet säger vad som skiljer appen i dag från en version som en annan person kan installera. [Granskningen inför release](release-review.md) och [arbetsplanen](context-plan.md) gäller fortfarande.
+Läge den 30 december 2026, läst mot revision `e0febe1`. Hinder 5 och funktion 3 är uppdaterade efter leveransen av revision `bf0fe2f` senare samma natt, och hinder 6 samt funktion 1, 2 och 10 efter `de9e7f9`. Dokumentet säger vad som skiljer appen i dag från en version som en annan person kan installera. [Granskningen inför release](release-review.md) och [arbetsplanen](context-plan.md) gäller fortfarande.
 
 ## Slutsats
 
@@ -39,10 +39,9 @@ Fyra ord håller isär påståendena. **Kontrollerat**: jag läste eller körde 
    - Kontrollerat: testsviten går utan varningar, och de synliga fönstren var desamma före och efter installationen.
    - Inte provat: urkoppling av skärm, vila, låsning och omstart med riktiga fönster. 1 timme av ägaren.
 
-6. **Första start för en ny användare. 10 till 14 timmar.**
-   - Kontrollerat: det finns ingen guide vid första start. `Desktop.swift` skapar sex arbetsytor med påhittade namn.
-   - Kontrollerat: 15 av 16 standardkommandon i `HotKeys.swift` kräver Hyper, alltså fyra modifierartangenter samtidigt. Fliken Kortkommandon erbjuder fem modifierare per rad men ingen åtgärd som byter alla rader.
-   - Åtgärd: en guide som förklarar behörigheten före systemets fråga, låter användaren namnge två eller tre arbetsytor, välja modifierare för alla kommandon och pröva en koppling, ett byte och ett drag med Shift.
+6. **Första start för en ny användare. Levererat, prov på rent konto återstår.**
+   - Kontrollerat: revision `de9e7f9` har en [guide vid första start](../first-run.md). Den förklarar behörigheten före systemets fråga, låter användaren namnge arbetsytorna, välja modifierare för alla kortkommandon och pröva koppling, byte och drag med Shift. Den öppnas av sig själv bara när datamappen är tom, och senare från **Inställningar → Allmänt**.
+   - Inte provat: guiden har bara körts med påhittade data och avritats utanför skärmen. Den har inte visats i den körande appen. Det ingår i provet på rent konto (hinder 8).
 
 7. **Apple Events till projektets eget Edge-fönster. 3 till 6 timmar, eller 1 till 2 för att dölja funktionen.**
    - Kontrollerat: `BrowserDelivery.swift` skickar Apple Events med flaggan som förbjuder systemets fråga, och `docs/delivery/native.md` säger att tillståndet måste finnas i förväg. `Info.plist` saknar `NSAppleEventsUsageDescription`, och verifieraren godkänner inga entitlements.
@@ -89,8 +88,8 @@ Fyra ord håller isär påståendena. **Kontrollerat**: jag läste eller körde 
 
 | Rang | Funktion | Storlek | Underlag och svagaste punkt |
 | --- | --- | --- | --- |
-| 1 | Första start med guide (hinder 6) | 10 till 14 h | Utan den får en ny användare sex påhittade arbetsytor och kommandon som är svåra att trycka. |
-| 2 | Byt modifierare för alla kortkommandon på en gång | 2 till 3 h | Kontrollerat: saknas i fliken Kortkommandon. Kan ingå i guiden. |
+| 1 | Första start med guide (hinder 6) | Levererat | Provet på rent konto återstår. |
+| 2 | Byt modifierare för alla kortkommandon på en gång | Levererat | Finns i guiden och i fliken Kortkommandon. Standardvärdena är oförändrade. |
 | 3 | Kopplingar tillbaka vid start och zoner efter skärmbyte (hinder 5) | Levererat | Provet med riktiga skärmbyten, vila och omstart återstår. |
 | 4 | Menyvalen Sök efter ny version och Rapportera problem, som öppnar en webbsida | 1 till 2 h | Appen förblir utan nätverkskod. Användaren jämför versionen själv. |
 | 5 | Felsökningsunderlag: begränsad lokal logg utan namn, och Kopiera felsökningsrapport | 6 till 10 h | Kontrollerat: appen loggar ingenting. Fel hos andra kan då inte utredas. |
@@ -98,7 +97,7 @@ Fyra ord håller isär påståendena. **Kontrollerat**: jag läste eller körde 
 | 7 | Anslut en assistent från inställningarna, med kommandot färdigt att kopiera per klient | 3 till 5 h | Kontrollerat: appen visar ingen sökväg till hjälparen. [Assistentstyrningen](../ai-control.md) kräver en absolut sökväg. |
 | 8 | Kvitto på att ett kortkommando når appen | 2 till 3 h | macOS rapporterar ingen krock med en annan app (uppmätt enligt planen). |
 | 9 | En tidsgräns per kommando | 6 till 10 h | Vid ett byte läses kopplade fönster i en app som inte svarar fortfarande ett i taget. |
-| 10 | Symbol på alla notiser och ordet arbetsyta överallt | 3 till 5 h | Enligt planen saknar de flesta notiser symbol. Elva texter i `Sources/RepriseApp` säger projekt, några av dem med avsikt. |
+| 10 | Symbol på alla notiser och ordet arbetsyta överallt | Levererat, utom notiser som skapas i fönsterlogiken | Enligt planen saknar de fortfarande symbol. |
 | 11 | Återställ och avinstallera från appen | 3 till 4 h | Visa dolda fönster, återställ animationsvärdet, ta bort inloggningsobjektet och visa datamappen. |
 | 12 | Engelsk översättning | 20 till 30 h | Kontrollerat: texterna står som fasta svenska strängar i källkoden, och ingen lokalisering finns. |
 | 13 | Egen session per app genom recept, först Visual Studio Code | 20 till 30 h | Utredningen anger 1 100 till 1 500 rader källkod. På utvecklingsdatorn gäller den två appar. |
@@ -154,4 +153,4 @@ Fyra ord håller isär påståendena. **Kontrollerat**: jag läste eller körde 
 
 ## Ändrat och nästa steg
 
-Ändrat: den här filen är ny, och ingenting annat är rört. Nästa steg är ägarens beslut om anslutning och identitet (hinder 1 och 2). Under tiden kan hinder 4, 6 och 7 åtgärdas, eftersom inget av dem kräver certifikatet.
+Ändrat: hinder 5 och 6 och funktion 1, 2, 3 och 10 har levererats sedan dokumentet skrevs. Nästa steg är ägarens beslut om anslutning och identitet (hinder 1 och 2). Under tiden kan hinder 4 och 7 åtgärdas, eftersom inget av dem kräver certifikatet.
