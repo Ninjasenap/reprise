@@ -230,6 +230,8 @@ struct SettingsShortcutTab: View {
                     + "Ändringarna börjar gälla när du sparar."
             )
 
+            Text(ShortcutSettings.hyperExplanation)
+
             Text(
                 "Tangenterna följer den fysiska placeringen på ett amerikanskt "
                     + "ANSI-tangentbord. Med en annan layout kan tecknet på "
@@ -263,15 +265,18 @@ struct SettingsShortcutTab: View {
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private var rowIndices: Range<Int> {
-        0..<min(draft.choices.count, ShortcutSettings.actions.count)
+    /// Positions in the draft, in the order of the rows: an alternate sits directly below its shortcut.
+    private var rowIndices: [Int] {
+        let known = 0..<min(draft.choices.count, ShortcutSettings.actions.count)
+        return ShortcutSettings.rowOrder.filter(known.contains)
     }
 
     private var shortcutList: some View {
-        ScrollView {
+        let rows = rowIndices
+        return ScrollView {
             VStack(spacing: 0) {
-                ForEach(rowIndices, id: \.self) { index in
-                    if index > 0 { Divider().padding(.leading, 12) }
+                ForEach(rows, id: \.self) { index in
+                    if index != rows.first { Divider().padding(.leading, 12) }
                     // Disable rows, not the scroll view, so the list still scrolls.
                     row(index).disabled(loadFailed)
                 }

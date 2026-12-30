@@ -38,6 +38,49 @@ struct SettingsPanelShortcutTests {
         #expect(try defaults.bindings() == HotKeys.bindings)
     }
 
+    // MARK: Rows
+
+    @Test func everyAlternateSitsDirectlyBelowItsShortcut() throws {
+        let ids = HotKeys.bindings.map(\.id)
+        let order = ShortcutSettings.rowOrder
+        // Every shortcut has exactly one row, and the saved order is the registry's own.
+        #expect(order.sorted() == Array(ids.indices))
+        #expect(ShortcutSettings.defaults.choices.count == order.count)
+        #expect(order.map { ids[$0] } == [1, 2, 9, 3, 4, 5, 6, 7, 8, 13, 10, 11, 12, 14, 15, 16])
+
+        for (alternate, primary) in ShortcutSettings.alternates {
+            let row = try #require(order.firstIndex(of: try Self.index(of: alternate)))
+            #expect(order[row - 1] == (try Self.index(of: primary)))
+            // The texts say the same as the table.
+            let name = ShortcutSettings.actions[try Self.index(of: primary)]
+            #expect(ShortcutSettings.actions[try Self.index(of: alternate)] == name + " (alternativ)")
+        }
+        let marked = ids.filter { ShortcutSettings.actions[ids.firstIndex(of: $0)!].hasSuffix("(alternativ)") }
+        #expect(Set(marked) == Set(ShortcutSettings.alternates.keys))
+    }
+
+    @Test func rowsSurviveAnUnknownRegistry() {
+        // Without the shortcut it repeats, an alternate keeps its own place.
+        #expect(ShortcutSettings.rowOrder(of: [1, 9, 3]) == [0, 1, 2])
+        #expect(ShortcutSettings.rowOrder(of: [13, 9, 8, 2]) == [2, 0, 3, 1])
+        #expect(ShortcutSettings.rowOrder(of: []) == [])
+    }
+
+    @Test func noDefaultChangedAndHyperIsExplained() {
+        let hyper = HotKeys.bindings.filter { $0.modifiers == HotKeys.hyper }
+        #expect(hyper.count == 15)
+        #expect(HotKeys.bindings.map(\.name) == [
+            "Hyper + D", "Hyper + K", "Hyper + 1", "Hyper + 2", "Hyper + 3", "Hyper + Z", "Hyper + W", "Hyper + E",
+            "Control + Command + K", "Hyper + 4", "Hyper + 6", "Hyper + P", "Hyper + F", "Hyper + G", "Hyper + B",
+            "Hyper + Tab"
+        ])
+        let text = ShortcutSettings.hyperExplanation
+        for word in ["Hyper", "Control", "Option", "Shift", "Command", "⌃⌥⇧⌘", "samtidigt"] {
+            #expect(text.contains(word))
+        }
+        #expect(!text.contains("\n"))
+    }
+
     @Test func slotSixteenIsHyperTab() throws {
         let index = try Self.index(of: 16)
         let choice = ShortcutSettings.defaults.choices[index]

@@ -76,6 +76,27 @@ nonisolated struct ShortcutSettings: Codable, Equatable, Sendable {
     /// Descriptions aligned with `HotKeys.bindings`.
     static let actions: [String] = HotKeys.bindings.map { action(for: $0.id) }
 
+    /// What Hyper stands for, since nearly every default uses it.
+    static let hyperExplanation = "Hyper är Control, Option, Shift och Command (⌃⌥⇧⌘) nedtryckta samtidigt."
+
+    /// A second shortcut for an action that already has one, by the stable id of its binding, with the id of the
+    /// shortcut it repeats.
+    static let alternates: [UInt32: UInt32] = [9: 2, 13: 8]
+
+    /// The rows of the settings as positions in `choices`: the registry's order, with each alternate directly below
+    /// the shortcut it repeats. Only the order on screen differs. Saved choices keep the registry's order.
+    static let rowOrder: [Int] = rowOrder(of: HotKeys.bindings.map(\.id))
+
+    static func rowOrder(of ids: [UInt32]) -> [Int] {
+        var order: [Int] = []
+        // An alternate whose shortcut is missing keeps its own place, so no row is ever lost.
+        for (index, id) in ids.enumerated() where alternates[id].map(ids.contains) != true {
+            order.append(index)
+            order += ids.indices.filter { alternates[ids[$0]] == id }
+        }
+        return order
+    }
+
     static var defaults: ShortcutSettings {
         ShortcutSettings(choices: HotKeys.bindings.map { binding in
             guard let key = keys.first(where: { keyCodes[$0] == binding.keyCode }),
