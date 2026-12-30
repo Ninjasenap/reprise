@@ -294,7 +294,7 @@ extension AppDelegate {
         let service = automaticLinks
         guard let desktop, desktop.linksAutomatically, ManagedWindow.trusted,
               let app = NSWorkspace.shared.frontmostApplication, app != .current,
-              app.activationPolicy == .regular, app.launchDate != nil else { return }
+              app.activationPolicy == .regular, ProcessStart.of(app) != nil else { return }
         let pid = app.processIdentifier, visit = desktop.visit
         // Windows that Reprise opens are linked by the command that opens them.
         guard !ResumeService.shared.isOpening(app.bundleIdentifier), !service.reopened.holds(pid), !opening else {
@@ -310,7 +310,7 @@ extension AppDelegate {
     private func linkCheck(for app: NSRunningApplication, visit: UUID) -> LinkCheck<ManagedWindow> {
         LinkCheck(judge: { [weak self] in
             guard let service = self?.automaticLinks else { return .refuse(.interrupted) }
-            let launching = app.launchDate.map { -$0.timeIntervalSinceNow < AutomaticLinkGate.launching } ?? false
+            let launching = ProcessStart.of(app).map { -$0.timeIntervalSinceNow < AutomaticLinkGate.launching } ?? false
             return service.gate.verdict(event: service.event, launching: launching, broughtBack: service.broughtBack,
                                         input: .current())
         }, place: { [weak self] in

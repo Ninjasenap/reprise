@@ -4,7 +4,11 @@ import Foundation
 /// Read a fresh visibility sample for each lookup and each later focus check.
 @MainActor
 enum DragFocus {
-    enum Rejection: Error { case unsupported, unavailable }
+    enum Rejection: Error {
+        case unsupported, unavailable
+        /// The element answered, and it is something else than a window, like Finder's desktop.
+        case notWindow
+    }
 
     /// One guarded batch, or the ordered scalar fallback. Requires a standard,
     /// visible window. Only observe Dock state for an eligible role and mode.
@@ -25,16 +29,27 @@ enum DragFocus {
                     guard CFGetTypeID(role) == CFStringGetTypeID(),
                           role as? String == kAXWindowRole else { throw Rejection.unavailable }
                 }
-                slots.append(try guarded(verify) { try legacy(key) })
+                let slot = try guarded(verify) { try legacy(key) }
+                // What is no window is asked nothing more. The desktop would fail the next question.
+                if key == kAXRoleAttribute, VisibilitySample.isOtherThanWindow(slot) { throw Rejection.notWindow }
+                slots.append(slot)
             }
-            sample = try VisibilitySample.decode(status: .success, values: slots as CFArray)
+            sample = try decode(.success, slots as CFArray)
         } else {
-            sample = try VisibilitySample.decode(status: status, values: values)
+            sample = try decode(status, values)
         }
 
         guard sample.standard, !sample.fullScreen else { throw Rejection.unsupported }
         observe(sample.minimized)
         guard !sample.minimized else { throw Rejection.unsupported }
+    }
+
+    private static func decode(_ status: AXError, _ values: CFArray?) throws -> VisibilitySample {
+        do {
+            return try VisibilitySample.decode(status: status, values: values)
+        } catch VisibilitySample.Failure.notWindow {
+            throw Rejection.notWindow
+        }
     }
 
     static func check(

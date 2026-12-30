@@ -38,7 +38,7 @@ enum WorkspaceCycle {
 
     static func eligible(_ app: NSRunningApplication) -> Bool {
         eligible(policy: app.activationPolicy, hidden: ManagedWindow.conceals(app), terminated: app.isTerminated,
-                 launched: app.launchDate != nil, own: app.processIdentifier == getpid())
+                 launched: ProcessStart.of(app) != nil, own: app.processIdentifier == getpid())
     }
 
     /// Application names only. Window titles are never read.
@@ -67,17 +67,16 @@ extension Desktop {
         let application: NSRunningApplication?
     }
 
-    /// Linked windows first, then apps in launch order. Cycling never changes the
+    /// Linked windows first, then apps in the order they started. Cycling never changes the
     /// recorded focus order, which keeps the sequence stable between key presses.
     func cycleSlots() -> [CycleSlot] {
         let linked = menuSnapshot(display: nil, refresh: true).windows.map { CycleSlot.linked($0.handle) }
+        // Each start is read once, so the order cannot change while it is being made.
         let apps = NSWorkspace.shared.runningApplications
             .filter { WorkspaceCycle.eligible($0) && cycleAllows($0) }
-            .sorted {
-                ($0.launchDate ?? .distantPast, $0.processIdentifier)
-                    < ($1.launchDate ?? .distantPast, $1.processIdentifier)
-            }
-        return linked + apps.map { .application($0) }
+            .map { (app: $0, started: ProcessStart.of($0) ?? .distantPast) }
+            .sorted { ($0.started, $0.app.processIdentifier) < ($1.started, $1.app.processIdentifier) }
+        return linked + apps.map { .application($0.app) }
     }
 
     /// Reads only the app's own focused window. Other windows are never enumerated.

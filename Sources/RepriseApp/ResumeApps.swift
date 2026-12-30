@@ -13,7 +13,8 @@ enum ResumeBinding {
     /// Consecutive looks at the same window, since an app may restore a second one shortly after.
     static let required = 3
 
-    /// A launch date outside the request proves nothing about who started the process.
+    /// A start outside the request proves nothing about who started the process. `launched` is the kernel's time,
+    /// which is when the process came to be, some milliseconds before LaunchServices dates its launch.
     nonisolated static func isNew(launched: Date?, requested: Date, now: Date) -> Bool {
         guard let launched else { return false }
         return launched >= requested && launched <= now
@@ -164,7 +165,7 @@ final class ResumeRunner {
                 try ResumeSignature.verifyRunning(app, pid: pid)
             }
             guard absent, !opened.isTerminated, opened.processIdentifier == pid,
-                  ResumeBinding.isNew(launched: opened.launchDate, requested: requested, now: Date())
+                  ResumeBinding.isNew(launched: ProcessStart.of(opened), requested: requested, now: Date())
             else { return nil }
             return opened
         })

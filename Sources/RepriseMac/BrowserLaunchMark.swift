@@ -23,6 +23,14 @@ extension ProjectBrowser.Profile {
         return launchDigest(pid: pid, launched: launched) == digest && readLaunchMark() == digest
     }
 
+    /// A browser that a build before this one opened is marked with its launch date, which was the proof of a
+    /// process lifetime then. `earlier` is the launch date of the same, already verified process.
+    func matchesLaunch(pid: pid_t, launched: Date, earlier: Date?) -> Bool {
+        if matchesLaunch(pid: pid, launched: launched) { return true }
+        guard let earlier, earlier != launched else { return false }
+        return matchesLaunch(pid: pid, launched: earlier)
+    }
+
     private func readLaunchMark() -> [UInt8]? {
         // An oversized mark returns an extra byte or ERANGE.
         var bytes = [UInt8](repeating: 0, count: SHA256.Digest.byteCount + 1)

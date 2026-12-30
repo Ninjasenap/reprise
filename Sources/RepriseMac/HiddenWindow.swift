@@ -4,7 +4,8 @@ import AppKit
 /// as long as the window exists.
 package struct HiddenWindow: Codable, Hashable, Sendable {
     package let pid: Int32
-    /// Seconds since the reference date. Tells a reused process number apart.
+    /// Seconds since the reference date. Tells a reused process number apart. The process's start as `ProcessStart`
+    /// gives it. A build before that noted the launch date here.
     package let started: Double
     package let number: UInt32
 
@@ -15,13 +16,33 @@ package struct HiddenWindow: Codable, Hashable, Sendable {
     }
 }
 
+extension HiddenWindow {
+    /// True if the process that has this number now is the very one that was noted. Never for a number that the
+    /// kernel says no process has, whatever LaunchServices still remembers.
+    package var processLives: Bool {
+        let answer = ProcessStart.ask(pid)
+        guard answer != .gone else { return false }
+        let launched = { NSRunningApplication(processIdentifier: pid)?.launchDate }
+        return names(start: ProcessStart.choose(answer, launched: launched), launched: launched)
+    }
+
+    /// `start` is the process's start as `ProcessStart` gives it now. A note from a build that took the launch date
+    /// as its proof holds that date, which is some milliseconds later for the same process, so either one counts.
+    /// The launch date is asked for only when the start differs.
+    func names(start: Date?, launched: () -> Date?) -> Bool {
+        start?.timeIntervalSinceReferenceDate == started || launched()?.timeIntervalSinceReferenceDate == started
+    }
+}
+
 /// Why a linked window was left out when Reprise quit. Fixed codes and counts only.
 package enum NoteGap: String, Codable, CaseIterable, Sendable {
     /// The window's app did not say where it is.
     case noAnswer
     /// Another window of the app did not say where it is, and could be the one in view.
     case sibling
-    case noSurface, alike, noLaunchDate
+    case noSurface, alike
+    /// The start of the window's process is not known. The name is part of the note.
+    case noLaunchDate
     /// Still out of view after the quit had shown everything it could.
     case outOfView
     /// Looks like another window that has other links.
@@ -153,9 +174,7 @@ extension ManagedWindow {
 
     /// The noted windows that are open in the very same processes, each with the entries that can be it.
     package static func find(_ noted: [HiddenWindow]) -> [(window: ManagedWindow, noted: [HiddenWindow])] {
-        let live = Set(noted).filter {
-            NSRunningApplication(processIdentifier: $0.pid)?.launchDate?.timeIntervalSinceReferenceDate == $0.started
-        }
+        let live = Set(noted).filter(\.processLives)
         guard !live.isEmpty else { return [] }
         let open = openWindows(only: Set(live.map(\.pid)))
         // A partial list could hide a second window with the same frame.

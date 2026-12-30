@@ -117,7 +117,7 @@ extension BrowserDelivery.Transport {
                     // Recheck identity after the dispatch hop, immediately before sending.
                     try ProjectBrowser.verifyRunning(pid)
                     guard let current = NSRunningApplication(processIdentifier: pid), !current.isTerminated,
-                          current.launchDate == launched else { throw BrowserDelivery.Failure.uncertain }
+                          ProcessStart.of(pid: pid) == launched else { throw BrowserDelivery.Failure.uncertain }
                     var reply = AppleEvent()
                     // AESendMessage takes a timeout in ticks (60 per second).
                     let status = withExtendedLifetime(request) {

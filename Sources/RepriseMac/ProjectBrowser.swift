@@ -170,7 +170,7 @@ public final class ProjectBrowser {
                 guard !app.isTerminated, app.processIdentifier > 0,
                       !existing.contains(where: { $0.isEqual(app) || $0.processIdentifier == app.processIdentifier }),
                       app.bundleIdentifier == Self.bundleID, app.bundleURL?.path == Self.bundle.path,
-                      app.executableURL?.path == Self.executable.path, let launched = app.launchDate,
+                      app.executableURL?.path == Self.executable.path, let launched = ProcessStart.of(app),
                       launched >= started.addingTimeInterval(-1) else { throw Failure.uncertain }
                 return Session(app: app, launched: launched, profile: profile,
                                delivery: BrowserDelivery(transport: .live(launched: launched)))
@@ -253,7 +253,7 @@ public final class ProjectBrowser {
             },
             poll: { () throws -> ManagedWindow? in
                 guard ManagedWindow.trusted else { throw Failure.permission }
-                guard !app.isTerminated, app.processIdentifier == pid, app.launchDate == session.launched,
+                guard !app.isTerminated, app.processIdentifier == pid, ProcessStart.of(app) == session.launched,
                       NSRunningApplication(processIdentifier: pid)?.isEqual(app) == true
                 else { throw Failure.uncertain }
                 try session.profile.validate()
@@ -263,7 +263,8 @@ public final class ProjectBrowser {
                     try session.profile.validate()
                     guard session.profile.ownsLock(pid: pid) else { throw Failure.uncertain }
                     if session.delivery.isRecovered {
-                        guard session.profile.matchesLaunch(pid: pid, launched: session.launched) else {
+                        guard session.profile.matchesLaunch(pid: pid, launched: session.launched,
+                                                            earlier: app.launchDate) else {
                             throw Failure.uncertain
                         }
                     }
@@ -307,7 +308,7 @@ public final class ProjectBrowser {
         guard let session = sessions[project], session.delivery === delivery else { throw Failure.uncertain }
         let app = session.app
         guard pid > 0, !app.isTerminated, app.isFinishedLaunching,
-              app.processIdentifier == pid, app.launchDate == session.launched,
+              app.processIdentifier == pid, ProcessStart.of(app) == session.launched,
               app.bundleIdentifier == Self.bundleID, app.bundleURL?.path == Self.bundle.path,
               app.executableURL?.path == Self.executable.path,
               NSRunningApplication(processIdentifier: pid)?.isEqual(app) == true,
@@ -548,7 +549,7 @@ extension ProjectBrowser {
         guard ManagedWindow.trusted else { throw Failure.permission }
         let matches = NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID)
             .filter { candidate.belongs(to: $0) }
-        guard matches.count == 1, let app = matches.first, let launched = app.launchDate
+        guard matches.count == 1, let app = matches.first, let launched = ProcessStart.of(app)
         else { throw Failure.uncertain }
         let review = Review(owner: self, project: project, app: app, launched: launched, window: candidate)
         try requireProcess(review)
@@ -570,7 +571,7 @@ extension ProjectBrowser {
         let app = review.app
         let pid = app.processIdentifier
         guard pid > 0, !app.isTerminated, app.isFinishedLaunching, !app.isHidden,
-              app.launchDate == review.launched,
+              ProcessStart.of(app) == review.launched,
               app.bundleIdentifier == Self.bundleID, app.bundleURL?.path == Self.bundle.path,
               app.executableURL?.path == Self.executable.path,
               NSRunningApplication(processIdentifier: pid)?.isEqual(app) == true,
@@ -581,7 +582,7 @@ extension ProjectBrowser {
         guard let profile = review.profile else { throw Failure.changed }
         let pid = review.app.processIdentifier
         // A mark match includes a fresh check of the directory chain and exact lock owner.
-        guard profile.matchesLaunch(pid: pid, launched: review.launched)
+        guard profile.matchesLaunch(pid: pid, launched: review.launched, earlier: review.app.launchDate)
         else { throw Failure.uncertain }
     }
 

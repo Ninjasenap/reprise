@@ -226,7 +226,7 @@ package enum WordDocument {
     }
 
     private static func processState(of app: NSRunningApplication) -> ProcessState {
-        ProcessState(pid: app.processIdentifier, launched: app.launchDate, bundleID: app.bundleIdentifier,
+        ProcessState(pid: app.processIdentifier, launched: ProcessStart.of(app), bundleID: app.bundleIdentifier,
                      bundlePath: app.bundleURL?.path, binaryPath: app.executableURL?.path,
                      isReady: app.isFinishedLaunching && !app.isTerminated && !app.isHidden)
     }
@@ -296,12 +296,12 @@ package enum WordDocument {
         }
         try checkScope()
         let pid = app.processIdentifier
-        guard pid > 0, let launched = app.launchDate else { throw Failure.identity }
+        guard pid > 0, let launched = ProcessStart.of(app) else { throw Failure.identity }
         try await Task.detached(priority: .userInitiated) { try verifyRunning(pid) }.value
 
         func validate() throws {
             try checkScope()
-            guard !app.isTerminated, app.processIdentifier == pid, app.launchDate == launched,
+            guard !app.isTerminated, app.processIdentifier == pid, ProcessStart.of(app) == launched,
                   app.bundleIdentifier == bundleID, app.bundleURL?.path == bundle.path,
                   app.executableURL?.path == binary.path, try soleApplication()?.isEqual(app) == true
             else { throw Failure.identity }
@@ -329,7 +329,7 @@ package enum WordDocument {
                 opened = try await NSWorkspace.shared.open([document], withApplicationAt: bundle,
                                                           configuration: configuration())
             } catch { throw Failure.launch }
-            guard opened.isEqual(app), opened.processIdentifier == pid, opened.launchDate == launched
+            guard opened.isEqual(app), opened.processIdentifier == pid, ProcessStart.of(opened) == launched
             else { throw Failure.uncertain }
         })
     }

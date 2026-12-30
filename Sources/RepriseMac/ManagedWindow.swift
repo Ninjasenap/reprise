@@ -34,6 +34,14 @@ public final class ManagedWindow {
         var errorDescription: String? { rawValue }
     }
 
+    /// The app named something as its focused window that says it is no window, like Finder with only its desktop in
+    /// front. A type of its own, so that the app can tell the user to pick a window. Until it does, the user reads
+    /// what they read for a window that is not available.
+    package struct NotAWindow: LocalizedError {
+        package init() {}
+        package var errorDescription: String? { Failure.unavailable.rawValue }
+    }
+
     private init(app: NSRunningApplication, pid: pid_t, launched: Date?, element: AXUIElement, fixture: Process?) {
         self.fixture = fixture
         self.app = app
@@ -57,14 +65,18 @@ public final class ManagedWindow {
         try focused(in: app, fixture: nil)
     }
 
-    /// The test child is spawned directly, so LaunchServices may not know its launch date.
-    /// Its original Process and the matching live NSRunningApplication must both survive.
+    /// The test child also carries its own proof of being alive. Its original Process and the matching live
+    /// NSRunningApplication must both survive.
+    ///
+    /// With only its desktop in front, Finder names the desktop as its focused window or names nothing. The desktop
+    /// is a scroll area, which the sample below refuses, and the capture then fails with `NotAWindow`. An app that
+    /// names nothing fails as before, since nothing tells its desktop from an app without a window.
     package static func focused(in app: NSRunningApplication, fixture: Process?) throws -> ManagedWindow {
         guard trusted else { throw Failure.permission }
         let pid = app.processIdentifier
         guard !Task.isCancelled, pid > 0, pid != ProcessInfo.processInfo.processIdentifier,
               !app.isTerminated else { throw Failure.unavailable }
-        let launched = app.launchDate
+        let launched = ProcessStart.of(app)
         if let fixture {
             guard fixture.processIdentifier == pid, fixture.isRunning else { throw Failure.unavailable }
         } else if launched == nil { throw Failure.unavailable }
@@ -78,24 +90,58 @@ public final class ManagedWindow {
                 legacy: { try Self.read($0, from: window.element) },
                 observe: { window.dock.observe(minimized: $0) }
             )
-        } catch let failure as Failure {
-            throw failure
-        } catch DragFocus.Rejection.unsupported {
-            throw Failure.unsupported
         } catch {
-            throw Failure.unavailable
+            throw Self.refusal(error)
         }
         return window
     }
 
-    // Enumerate only an explicitly verified application. Revalidate each PID and ignore titles.
-    private static func elements(in app: NSRunningApplication) throws -> [AXUIElement] {
+    /// What a refused look at the element in front means to the caller.
+    nonisolated static func refusal(_ error: any Error) -> any Error {
+        switch error {
+        case let failure as Failure: failure
+        case DragFocus.Rejection.unsupported: Failure.unsupported
+        case DragFocus.Rejection.notWindow: NotAWindow()
+        default: Failure.unavailable
+        }
+    }
+
+    /// The app's windows. Titles are never read. `patience` is how long the app may take to list them.
+    private static func elements(in app: NSRunningApplication, patience: Float = 0.4) throws -> [AXUIElement] {
+        try windowsOnly(listed(in: app, patience: patience), role: role(of:))
+    }
+
+    /// An app's window list can hold what is no window. Finder lists the desktop there, as a scroll area without a
+    /// subrole that covers every display. Leaves out each entry that says it is something else than a window. One
+    /// that does not say stays, so that the caller's own reads decide about it as before. An app that stops answering
+    /// ends the look at once, since every further question would cost another timeout.
+    nonisolated static func windowsOnly<Entry>(
+        _ listed: [Entry], role: (Entry) -> (status: AXError, value: CFTypeRef?)
+    ) throws -> [Entry] {
+        try listed.filter { entry in
+            let (status, value) = role(entry)
+            guard status != .cannotComplete else { throw Failure.unavailable }
+            guard status == .success, let value, CFGetTypeID(value) == CFStringGetTypeID(),
+                  let name = value as? String else { return true }
+            return name == kAXWindowRole
+        }
+    }
+
+    private nonisolated static func role(of element: AXUIElement) -> (status: AXError, value: CFTypeRef?) {
+        var value: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &value)
+        return (status, value)
+    }
+
+    /// Everything in the app's window list, of which some may be no window. Enumerate only an explicitly verified
+    /// application. Revalidate each PID and ignore titles.
+    private static func listed(in app: NSRunningApplication, patience: Float = 0.4) throws -> [AXUIElement] {
         let pid = app.processIdentifier
-        guard trusted, pid > 0, pid != getpid(), !app.isTerminated, app.launchDate != nil else {
+        guard trusted, pid > 0, pid != getpid(), !app.isTerminated, ProcessStart.of(app) != nil else {
             throw Failure.unavailable
         }
         let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, 0.4)
+        AXUIElementSetMessagingTimeout(application, patience)
         guard let values = try read(kAXWindowsAttribute, from: application) as? [AnyObject],
               values.count <= 64 else { throw Failure.unavailable }
         return try values.map { raw in
@@ -186,7 +232,7 @@ public final class ManagedWindow {
 
     package static func verifiedDocument(in app: NSRunningApplication, file: URL,
                                          linked: ManagedWindow? = nil) throws -> ManagedWindow? {
-        guard let launched = app.launchDate else { throw Failure.unavailable }
+        guard let launched = ProcessStart.of(app) else { throw Failure.unavailable }
         if let linked {
             guard linked.belongs(to: app) else { throw Failure.unavailable }
             let live = try elements(in: app)
@@ -321,11 +367,12 @@ public final class ManagedWindow {
               let current = NSRunningApplication(processIdentifier: pid) else { return false }
         guard current.isEqual(app) else { return false }
         let child = fixture.map { $0.isRunning && $0.processIdentifier == pid }
-        return Self.lifetimeMatches(launched, current: current.launchDate, childStillRunning: child)
+        // The number was matched to this very application just above.
+        return Self.lifetimeMatches(launched, current: ProcessStart.of(pid: pid), childStillRunning: child)
     }
 
     // Only a retained child Process in the diagnostic harness can carry its own
-    // lifetime proof. A normal window always requires a stable launch date.
+    // lifetime proof. A normal window always requires the same known start, as `ProcessStart` gives it.
     nonisolated static func lifetimeMatches(_ original: Date?, current: Date?, childStillRunning: Bool?) -> Bool {
         if let childStillRunning { return childStillRunning }
         return original != nil && original == current
@@ -355,7 +402,7 @@ public final class ManagedWindow {
     }
 
     package func belongs(to candidate: NSRunningApplication) -> Bool {
-        candidate.isEqual(app) && candidate.processIdentifier == pid && candidate.launchDate == launched
+        candidate.isEqual(app) && candidate.processIdentifier == pid && ProcessStart.of(candidate) == launched
     }
 
     func matches(_ candidate: AXUIElement, owner: pid_t) -> Bool {
@@ -624,12 +671,13 @@ extension ManagedWindow {
         var found: [ManagedWindow] = []
         let apps = surfaces.map(\.pid).filter { only?.contains($0) != false && seen.insert($0).inserted }.compactMap { pid in
             NSRunningApplication(processIdentifier: pid).flatMap {
-                $0.activationPolicy == .regular && $0.launchDate != nil ? $0 : nil
+                $0.activationPolicy == .regular && ProcessStart.of($0) != nil ? $0 : nil
             }
         }
         let scan = WindowScan()
         let silent = scan.each(apps) { app in
-            guard let launched = app.launchDate, let live = scan.ask({ try elements(in: app) }) else { return }
+            // The sample refuses what is no window, with the same read and within the scan's budget.
+            guard let launched = ProcessStart.of(app), let live = scan.ask({ try listed(in: app) }) else { return }
             let pid = app.processIdentifier
             for element in live {
                 let window = ManagedWindow(app: app, pid: pid, launched: launched, element: element, fixture: nil)
@@ -647,14 +695,15 @@ extension ManagedWindow {
     /// Usable windows of an app that has just started, main window first. Empty while it is still starting.
     package static func launchedWindows(in app: NSRunningApplication) -> [ManagedWindow] {
         guard trusted, app.isFinishedLaunching, !app.isTerminated, !conceals(app),
-              let launched = app.launchDate else { return [] }
+              let launched = ProcessStart.of(app) else { return [] }
         let pid = app.processIdentifier
         let surfaces = DragSurface.onscreen().filter { $0.pid == pid }
         guard !surfaces.isEmpty else { return [] }
         var windows: [ManagedWindow] = []
         let scan = WindowScan()
         let silent = scan.each([app]) { app in
-            guard let live = scan.ask({ try elements(in: app) }) else { return }
+            // As in `openWindows`, the sample refuses what is no window.
+            guard let live = scan.ask({ try listed(in: app) }) else { return }
             for element in live {
                 let window = ManagedWindow(app: app, pid: pid, launched: launched, element: element, fixture: nil)
                 guard let sample = scan.ask({ try window.readVisibilitySample() }), sample.standard,
@@ -678,7 +727,8 @@ extension ManagedWindow {
     /// The app's ordinary windows, minimized and hidden ones included, main window first. Nil if the app did not
     /// answer or has windows that Accessibility does not list, such as those on another Space.
     package static func ordinaryWindows(in app: NSRunningApplication) -> [ManagedWindow]? {
-        guard trusted, app.isFinishedLaunching, !app.isTerminated, let launched = app.launchDate else { return nil }
+        guard trusted, app.isFinishedLaunching, !app.isTerminated, let launched = ProcessStart.of(app)
+        else { return nil }
         let pid = app.processIdentifier
         guard let live = try? elements(in: app) else { return nil }
         guard !live.isEmpty else {
@@ -712,10 +762,22 @@ extension ManagedWindow {
     /// Some dialogs are ordinary windows that block the rest of their app. False if the app does not say.
     package var isModal: Bool { (try? Self.read(kAXModalAttribute, from: element)) as? Bool == true }
 
-    /// The application's only window, including minimized ones. False if the application does not answer.
+    /// The application's only window, including minimized ones. False if the application does not answer. Finder's
+    /// desktop is no window.
     package var soleInApplication: Bool {
         guard sameProcess, let live = try? Self.elements(in: app), live.count == 1 else { return false }
         return CFEqual(live[0], element)
+    }
+
+    /// True only if the app has a window and every window is confirmed minimized. Reads no titles and changes
+    /// nothing. A failed read is not proof. Finder's desktop is no window, so it does not stand in the way.
+    package static func everyWindowMinimized(in app: NSRunningApplication) -> Bool {
+        guard let live = try? elements(in: app, patience: 0.3), !live.isEmpty else { return false }
+        return live.allSatisfy { element in
+            var minimized: CFTypeRef?
+            return AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &minimized) == .success
+                && (minimized as? Bool) == true
+        }
     }
 }
 
@@ -798,16 +860,22 @@ extension ManagedWindow {
         return application
     }
 
-    /// Finder and other shell processes live in /System/Library and are never hidden.
+    /// Finder and other shell processes live in /System/Library and are never hidden. A hidden Finder would show
+    /// all its windows again whenever the user clicks the desktop, so its windows are put away one by one.
     private var isOrdinaryApplication: Bool {
         guard app.activationPolicy == .regular else { return false }
-        // A directly spawned test child has no bundle or launch date of its own.
+        // A directly spawned test child has no bundle of its own.
         if fixture != nil { return true }
         guard launched != nil, app.bundleIdentifier != nil,
               let path = app.bundleURL?.standardizedFileURL.path else { return false }
         guard let parts = LocalPath.components(path) else { return false }
         return !parts.prefix(2).map { $0.lowercased() }.elementsEqual(["system", "library"])
     }
+
+    /// Whether the window's app is one that Reprise puts away as a whole. False for Finder and other shell
+    /// processes, whose windows are put away one by one. Asks the app nothing, so it does not say whether the app
+    /// accepts being hidden right now.
+    package var applicationCanBeHidden: Bool { isOrdinaryApplication }
 
     /// False is a known reason to use individual windows. A lost identity, an
     /// externally hidden app or an inconclusive read must stop the transaction.
@@ -876,23 +944,35 @@ extension ManagedWindow {
     /// Requires a one-to-one match between the allowlist and the application's AX windows.
     private func requireExactWindows(_ members: [ManagedWindow]) throws {
         let application = try verifiedApplication()
-        guard let live = try Self.read(kAXWindowsAttribute, from: application) as? [AnyObject],
-              !live.isEmpty, live.count <= 64, live.count == members.count else {
-            throw Failure.unsupported
-        }
-        for raw in live {
+        guard let listed = try Self.read(kAXWindowsAttribute, from: application) as? [AnyObject],
+              !listed.isEmpty, listed.count <= 64 else { throw Failure.unsupported }
+        let live = try listed.map { raw in
             guard CFGetTypeID(raw) == AXUIElementGetTypeID() else { throw Failure.unavailable }
+            let element = raw as! AXUIElement
             var owner: pid_t = 0
-            guard AXUIElementGetPid(raw as! AXUIElement, &owner) == .success, owner == pid else {
-                throw Failure.unavailable
-            }
+            guard AXUIElementGetPid(element, &owner) == .success, owner == pid else { throw Failure.unavailable }
+            // For the question about what it is, which only an entry outside the allowlist gets.
+            AXUIElementSetMessagingTimeout(element, 0.3)
+            return element
         }
+        guard try Self.exactWindows(live, members: members, holds: { CFEqual($1, $0.element) },
+                                    same: { $0.same(as: $1) }, role: Self.role(of:)) else { throw Failure.unsupported }
+    }
+
+    /// True if the allowlist and the windows in an app's list match one to one. Only an entry that the allowlist does
+    /// not hold is asked what it is, so an app whose list holds nothing but its known windows costs no further read.
+    /// Such an entry that is no window, like Finder's desktop, does not count. Throws if the app stops answering.
+    nonisolated static func exactWindows<Entry, Member>(
+        _ listed: [Entry], members: [Member], holds: (Member, Entry) -> Bool, same: (Member, Member) -> Bool,
+        role: (Entry) -> (status: AXError, value: CFTypeRef?)
+    ) throws -> Bool {
+        guard !members.isEmpty else { return false }
         for (index, member) in members.enumerated() {
-            guard !members[..<index].contains(where: { $0.same(as: member) }),
-                  live.filter({ CFEqual($0, member.element) }).count == 1 else {
-                throw Failure.unsupported
-            }
+            guard !members[..<index].contains(where: { same($0, member) }),
+                  listed.filter({ holds(member, $0) }).count == 1 else { return false }
         }
+        let others = listed.filter { entry in !members.contains { holds($0, entry) } }
+        return try windowsOnly(others, role: role).isEmpty
     }
 
     /// AX can omit panels and windows on other Spaces, so compare with the window server too.
@@ -1009,7 +1089,7 @@ extension ManagedWindow {
     /// windows do not count.
     package static func soleWindow(in app: NSRunningApplication) -> SoleWindow<ManagedWindow> {
         guard trusted, app.isFinishedLaunching, !app.isTerminated, !conceals(app),
-              let launched = app.launchDate, let live = try? elements(in: app),
+              let launched = ProcessStart.of(app), let live = try? elements(in: app),
               !live.isEmpty,
               let surfaces = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]]
         else { return .waiting }
@@ -1068,7 +1148,7 @@ extension ManagedWindow {
 
     /// Strict read-only lookup for recovery. Any doubt about any window refuses the whole lookup.
     package static func recoverableDocument(in app: NSRunningApplication, file: URL) throws -> ManagedWindow {
-        guard let launched = app.launchDate, !conceals(app) else { throw Failure.unavailable }
+        guard let launched = ProcessStart.of(app), !conceals(app) else { throw Failure.unavailable }
         let live = try elements(in: app)
         // A missing or unreadable document attribute throws here instead of being skipped.
         let documents: [String?] = try live.map { try read(kAXDocumentAttribute, from: $0) as? String }
