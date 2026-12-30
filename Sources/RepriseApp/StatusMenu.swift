@@ -116,7 +116,7 @@ extension AppDelegate {
         if let candidate {
             let title = candidate.pinned ? "Lossa fästet" : "Fäst på alla arbetsytor"
             add(title + shortcuts.suffix(12), to: local) { owner in
-                owner.inform(try owner.desktop.togglePin(candidate.window))
+                owner.inform(try owner.desktop.togglePin(candidate.window), .done)
             }
             if !candidate.pinned {
                 add("Stäng främsta fönstret i " + candidate.window.appName, to: local) {
@@ -273,7 +273,7 @@ extension AppDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.modal else { return }
             guard self.desktop.visit == command.visit, self.desktop.revision == command.revision else {
-                self.inform("Arbetsytan har ändrats. Öppna menyn igen.")
+                self.inform("Arbetsytan har ändrats. Öppna menyn igen.", .failure)
                 return
             }
             perform { try command.run(self) }

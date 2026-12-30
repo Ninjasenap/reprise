@@ -52,7 +52,7 @@ extension AppDelegate {
                                cancel: true, destructive: replacing) != nil else { return }
             try check(owner)
             try owner.desktop.commitPositions(plan)
-            owner.inform("Fönsterlägena är sparade.")
+            owner.inform("Fönsterlägena är sparade.", .done)
         }.isEnabled = ready
 
         add("Återställ…", to: section) { owner in
@@ -62,7 +62,9 @@ extension AppDelegate {
             let counts = owner.positionSummary(plan.count, plan.displayCount)
                 + " på arbetsytan \(name). \(plan.changedCount) ändras och \(unchanged) ligger redan rätt."
             guard plan.changedCount > 0 else {
-                _ = owner.prompt("Fönsterlägena stämmer redan", message: counts, button: "OK")
+                // Nothing to restore and nothing to choose, so no dialog.
+                owner.inform("Fönsterlägena stämmer redan. "
+                    + owner.positionSummary(plan.count, plan.displayCount) + " ligger rätt.", .done)
                 return
             }
             // Shortcuts are configurable, so point to the menu command instead of a key.
@@ -73,7 +75,7 @@ extension AppDelegate {
                                cancel: true) != nil else { return }
             try check(owner)
             try owner.desktop.commitPositions(plan)
-            owner.inform("Fönsterlägena är återställda. " + undo)
+            owner.inform("Fönsterlägena är återställda. " + undo, .done)
         }.isEnabled = ready && saved != nil
 
         add("Glöm…", to: section) { owner in
@@ -84,7 +86,7 @@ extension AppDelegate {
                                button: "Glöm", cancel: true, destructive: true) != nil else { return }
             try check(owner, needsAccess: false)
             owner.desktop.forgetPositions()
-            owner.inform("Fönsterlägena är borttagna.")
+            owner.inform("Fönsterlägena är borttagna.", .done)
         }.isEnabled = !opening && !modal && saved != nil
     }
 

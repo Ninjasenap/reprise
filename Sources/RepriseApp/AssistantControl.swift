@@ -266,7 +266,7 @@ extension AppDelegate {
                 let reply = await self?.answerAssistant(data) ?? ControlReply(ok: false, text: "Reprise avslutas.")
                 return (try? JSONEncoder().encode(reply)) ?? Data()
             }
-        } catch { inform(AssistantControl.startFailure(error)) }
+        } catch { inform(AssistantControl.startFailure(error), .failure) }
     }
 
     func answerAssistant(_ data: Data) async -> ControlReply {
@@ -347,11 +347,11 @@ extension AppDelegate {
                 assistant.working = false
                 let away = assistant.presence() != .here
                 assistant.settle(id, .failed, away ? AssistantControl.lockedText : "Reprise var upptaget. Inget har ändrats.")
-                if !away { inform("Reprise är upptaget. Inget har ändrats.") }
+                if !away { inform("Reprise är upptaget. Inget har ändrats.", .failure) }
                 return
             }
             let reply = await carryOut(question.request, id: id, expected: question.effects)
-            if !reply.ok { inform(reply.text) }
+            if !reply.ok { inform(reply.text, .failure) }
         }
     }
 
@@ -899,7 +899,7 @@ extension AppDelegate {
             if let request, let outcome = assistant.outcome, outcome.id == request {
                 assistant.settle(request, outcome.state, outcome.text + " " + text)
             }
-            inform(text)
+            inform(text, .warning)
         }
     }
 
@@ -1303,6 +1303,6 @@ extension AppDelegate {
     func setAssistantControl(_ enable: Bool) {
         assistant.setEnabled(enable)
         if enable { startAssistantControl() } else { assistant.stop() }
-        if !enable || assistant.listening { inform(enable ? "AI-styrning är på." : "AI-styrning är av.") }
+        if !enable || assistant.listening { inform(enable ? "AI-styrning är på." : "AI-styrning är av.", .done) }
     }
 }

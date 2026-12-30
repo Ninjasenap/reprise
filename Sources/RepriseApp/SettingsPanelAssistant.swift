@@ -90,7 +90,7 @@ struct SettingsAppearanceTab: View {
                 set: { value in
                     model.run(token) {
                         try $0.desktop.configure(project.id) { $0.highContrast = value }
-                        $0.inform(value ? "Hög kontrast är på." : "Hög kontrast är av.")
+                        $0.inform(value ? "Hög kontrast är på." : "Hög kontrast är av.", .done)
                     }
                 }))
                 .toggleStyle(.switch)

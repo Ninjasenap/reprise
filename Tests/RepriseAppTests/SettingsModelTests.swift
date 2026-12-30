@@ -105,7 +105,21 @@ struct SettingsModelTests {
             model.run(stale) { _ in ran = true }
             #expect(!ran && app.desktop.book == book)
             #expect(model.message?.contains("har ändrats") == true)
+            #expect(model.kind == .failure)
             #expect(model.pass > pass)
+        }
+    }
+
+    /// A refusal is no dialog on top of the settings. It stands at the foot of the window with the failure symbol.
+    @Test func aMessageCarriesItsKindUntilTheNextCommand() throws {
+        try withModel { _, model, _ in
+            #expect(model.message == nil && model.kind == .neutral)
+            model.report("Koppla loss arbetsytans fönster innan du tar bort den.", .failure)
+            #expect(model.message == "Koppla loss arbetsytans fönster innan du tar bort den." && model.kind == .failure)
+            model.report("Standard · Halvor", .done)
+            #expect(model.kind == .done)
+            model.run(model.token) { _ in }
+            #expect(model.message == nil && model.kind == .neutral)
         }
     }
 

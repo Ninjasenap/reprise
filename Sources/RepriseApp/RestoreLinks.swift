@@ -216,6 +216,11 @@ extension AppDelegate {
                               drag: drag.dragGeneration)
     }
 
+    /// A warning when a saved link could not be confirmed, or when the user has to pick one of several windows.
+    static func restoreKind(_ result: RestoreResult) -> StatusNotice.Kind {
+        result.failed.isEmpty && result.ambiguous.isEmpty ? .neutral : .warning
+    }
+
     static func restoreSummary(_ result: RestoreResult, automatic: Bool) -> String? {
         var parts: [String] = []
         if !result.linked.isEmpty {
@@ -251,7 +256,7 @@ extension AppDelegate {
             leftovers?.end(.unreadable)
             leftovers = nil
             notedLinks = nil
-            inform("Sparade fönsterkopplingar kunde inte läsas säkert. Inga fönster kopplades.")
+            inform("Sparade fönsterkopplingar kunde inte läsas säkert. Inga fönster kopplades.", .failure)
             return
         }
         guard !rules.isEmpty || startsUp else {
@@ -323,7 +328,7 @@ extension AppDelegate {
             }
             let texts = [Self.restoreSummary(result, automatic: self.desktop.linksAutomatically),
                          self.takePutAwayNotice()].compactMap { $0 }
-            if current(), !texts.isEmpty { self.inform(texts.joined(separator: " ")) }
+            if current(), !texts.isEmpty { self.inform(texts.joined(separator: " "), Self.restoreKind(result)) }
         }
     }
 
@@ -623,13 +628,13 @@ extension AppDelegate {
                      message: "\(app) hör inte längre till \(link.name). Appen och dess nuvarande fönster lämnas orörda.",
                      button: "Glöm", cancel: true, destructive: true) != nil else { return }
         try Self.forgetRestore(link.bundleID, in: link.workspace, service: service)
-        inform("Den sparade kopplingen är borttagen.")
+        inform("Den sparade kopplingen är borttagen.", .done)
     }
 
     func allowSavedLink(_ link: SavedLink, app: String, service: RestoreService = .shared) throws {
         try Self.forgetRestore(link.bundleID, in: link.workspace, service: service)
         desktop.allowRestoring(link.bundleID, in: link.workspace)
-        inform("\(app) kan kopplas till \(link.name) igen.")
+        inform("\(app) kan kopplas till \(link.name) igen.", .done)
     }
 
     /// Removes a saved workspace or an earlier choice to keep the app out of it.

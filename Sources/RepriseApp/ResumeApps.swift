@@ -372,7 +372,7 @@ extension AppDelegate {
         guard let rule = (try? saved.store.load())?.first(where: {
             $0.app.bundleID.lowercased() == bundleID.lowercased() && $0.workspaces.contains(request.project)
         }) else {
-            inform("Appens sparade koppling kunde inte läsas. Inget öppnades.")
+            inform("Appens sparade koppling kunde inte läsas. Inget öppnades.", .failure)
             return
         }
         service.open(rule.app, stillCurrent: request.current, wanted: request.wanted, link: request.link, finished: request.finished)
@@ -415,7 +415,7 @@ extension AppDelegate {
             $0.key == bundleID.lowercased() && $0.workspaces.contains(request.project)
         }) else {
             awaitedApp = nil
-            inform(MissingWindow.failure(name, here: desktop.active.name))
+            inform(MissingWindow.failure(name, here: desktop.active.name), .failure)
             return
         }
         let windows = ManagedWindow.ordinaryWindows(in: process)
@@ -425,7 +425,7 @@ extension AppDelegate {
             guard let window = windows?.first else { return }
             quietFocus()
             do { inform(try desktop.linkShown(window, focus: true), near: window) }
-            catch { inform(MissingWindow.failure(name, here: desktop.active.name)) }
+            catch { inform(MissingWindow.failure(name, here: desktop.active.name), .failure) }
             quietFocus()
         case .ask:
             Task { @MainActor [weak self] in
@@ -434,11 +434,11 @@ extension AppDelegate {
                 guard request.current() else { return }
                 if !linked { awaitedApp = nil }
                 inform(linked ? "\(name) är kopplat till \(desktop.active.name)."
-                    : MissingWindow.failure(name, here: desktop.active.name))
+                    : MissingWindow.failure(name, here: desktop.active.name), linked ? .done : .failure)
             }
         case .leave:
             awaitedApp = nil
-            inform(MissingWindow.failure(name, here: desktop.active.name))
+            inform(MissingWindow.failure(name, here: desktop.active.name), .failure)
         }
     }
 
@@ -502,8 +502,15 @@ extension AppDelegate {
             return linked
         }, finished: { [weak self] result in
             guard let self else { return }
-            if let text = Self.resumeSummary(result, automatic: self.desktop.linksAutomatically) { self.inform(text) }
+            if let text = Self.resumeSummary(result, automatic: self.desktop.linksAutomatically) {
+                self.inform(text, Self.resumeKind(result))
+            }
         })
+    }
+
+    /// A check when every app that was opened got its window linked. A warning when one is left to the user.
+    static func resumeKind(_ result: ResumeRunner.Result) -> StatusNotice.Kind {
+        result.failed.isEmpty && result.opened.allSatisfy(result.linked.contains) ? .done : .warning
     }
 
     static func resumeSummary(_ result: ResumeRunner.Result, automatic: Bool) -> String? {

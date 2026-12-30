@@ -55,7 +55,7 @@ extension AppDelegate {
         let shown = try Self.reach(change: switching ? { try self.switchTo(workspace) } : nil,
                                    inFront: { handle.switchFocusConfirmed() },
                                    forward: { self.desktop.bringForward(handle) })
-        if !shown { inform(Self.windowGone(window.name, switched: switching)) }
+        if !shown { inform(Self.windowGone(window.name, switched: switching), switching ? .warning : .failure) }
         // The activation arrives afterwards and is no choice of its own.
         quietFocus()
         settleChoice()
@@ -97,7 +97,7 @@ extension AppDelegate {
         guard awaited.isStillWanted(bundleID, visit: desktop.visit, presses: InputCount.current().presses),
               desktop.isHere(window) else { return }
         quietFocus()
-        if !desktop.bringForward(window) { inform(Self.windowGone(window.appName, switched: false)) }
+        if !desktop.bringForward(window) { inform(Self.windowGone(window.appName, switched: false), .failure) }
         quietFocus()
     }
 }

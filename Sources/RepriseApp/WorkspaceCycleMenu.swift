@@ -49,7 +49,7 @@ extension AppDelegate {
             let title = WorkspaceCycle.label(count, app: entry.window.appName, linked: link.linked, pinned: link.pinned)
             let row = add(title, to: menu) { owner in
                 let confirmed = try owner.desktop.activateCycle(entry, input: .capture())
-                if !confirmed { owner.inform("Fönsterfokus kunde inte bekräftas.") }
+                if !confirmed { owner.inform("Fönsterfokus kunde inte bekräftas.", .warning) }
             }
             row.tag = link.linked ? 1 : 0
         }
@@ -63,7 +63,7 @@ extension AppDelegate {
     /// Moves to the next suitable window on the active workspace.
     func cycleWorkspaceWindows() throws {
         guard !modal, !dial.visible, !palette.visible, !zonePicker.active else { return }
-        guard !opening else { inform("Vänta tills öppningen är klar."); return }
+        guard !opening else { inform("Vänta tills öppningen är klar.", .failure); return }
         guard ManagedWindow.trusted else { throw Desktop.Problem.noPermission }
         let input = PlacementInput.capture()
         let deadline = ContinuousClock.now + .seconds(2)
@@ -75,9 +75,9 @@ extension AppDelegate {
             activate: { try desktop.activateCycle($0, input: input) })
         switch outcome {
         case .activated: break
-        case .unconfirmed: inform("Fönsterfokus kunde inte bekräftas.")
-        case .empty: inform("Inga andra fönster att växla till")
-        case .interrupted: inform("Växlingen avbröts. Försök igen.")
+        case .unconfirmed: inform("Fönsterfokus kunde inte bekräftas.", .warning)
+        case .empty: inform("Inga andra fönster att växla till", .failure)
+        case .interrupted: inform("Växlingen avbröts. Försök igen.", .failure)
         }
     }
 }

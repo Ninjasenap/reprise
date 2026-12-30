@@ -23,16 +23,16 @@ extension AppDelegate {
     /// A click in the row: the app's latest window comes forward on the active workspace and is linked there.
     private func openFromRow(_ app: DialApp) throws {
         awaitedApp = nil
-        guard let process = app.process, !process.isTerminated else { return inform("\(app.name) är inte längre igång.") }
+        guard let process = app.process, !process.isTerminated else { return inform("\(app.name) är inte längre igång.", .failure) }
         settleChoice()
         guard app.refusal == nil else {
             guard let window = desktop.standingWindow(of: process) else {
-                return inform("\(app.name) visas inte på den här arbetsytan.")
+                return inform("\(app.name) visas inte på den här arbetsytan.", .failure)
             }
-            if !desktop.bringForward(window) { inform(Self.windowGone(app.name, switched: false)) }
+            if !desktop.bringForward(window) { inform(Self.windowGone(app.name, switched: false), .failure) }
             return
         }
-        guard let windows = ManagedWindow.ordinaryWindows(in: process) else { return inform(Self.unanswered(app.name)) }
+        guard let windows = ManagedWindow.ordinaryWindows(in: process) else { return inform(Self.unanswered(app.name), .failure) }
         guard let window = desktop.latest(of: windows) else {
             ask(process, named: app.name, focus: true)
             return
@@ -113,9 +113,9 @@ extension AppDelegate {
                 try ResumeSignature.captureLink(bundleID: id, at: url, pid: pid)
             }
             guard let self else { return }
-            guard let captured else { return inform("\(name) kopplades inte. \(LinkRefusal.signature.text).") }
-            do { inform(try desktop.linkApp(captured, name: name, to: target, hadRule: false)) }
-            catch { inform("\(name) kopplades inte. " + error.localizedDescription) }
+            guard let captured else { return inform("\(name) kopplades inte. \(LinkRefusal.signature.text).", .failure) }
+            do { inform(try desktop.linkApp(captured, name: name, to: target, hadRule: false), .done) }
+            catch { inform("\(name) kopplades inte. " + error.localizedDescription, .failure) }
         }
         return DialReply(text: "Kopplar \(name).", pending: true)
     }
@@ -131,7 +131,7 @@ extension AppDelegate {
             quietFocus()
             defer { quietFocus() }
             guard let window, let text = try? desktop.linkShown(window, focus: focus) else {
-                return inform(MissingWindow.failure(name, here: here))
+                return inform(MissingWindow.failure(name, here: here), .failure)
             }
             inform(text)
             _ = desktop.placeReopened(window, input: .capture())
