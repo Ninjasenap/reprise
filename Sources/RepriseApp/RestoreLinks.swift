@@ -254,7 +254,10 @@ extension AppDelegate {
             inform("Sparade fönsterkopplingar kunde inte läsas säkert. Inga fönster kopplades.")
             return
         }
-        guard !rules.isEmpty || startsUp else { return }
+        guard !rules.isEmpty || startsUp else {
+            sawSavedLinks = true
+            return
+        }
         service.start { [weak self] in
             guard let self else { return }
             let current: @MainActor () -> Bool = {
@@ -311,7 +314,9 @@ extension AppDelegate {
                 }
             }
             if self.startsUp, await self.waitUntilIdle(current) { self.restoreAfterQuit() }
-            // Every saved link has been looked at once. Nothing more is added to what the start puts away.
+            // Every saved link has been looked at once. From here on a switch treats an unlinked window as before,
+            // and nothing more is added to what the start puts away.
+            self.sawSavedLinks = true
             self.closeLeftovers()
             let texts = [Self.restoreSummary(result, automatic: self.desktop.linksAutomatically),
                          self.takePutAwayNotice()].compactMap { $0 }
@@ -378,7 +383,13 @@ extension AppDelegate {
             return .alreadyLinked
         }
         if let window = service.takeAway(in: process) {
-            return await restoreAway(window, rule, plan: plan, process: process, service: service, current: current)
+            return await restoreAway([window], rule, plan: plan, process: process, service: service, current: current,
+                                     kept: window)
+        }
+        // A switch may have put the app's windows away as unlinked before this link had been looked at. They are
+        // known by their handles, so they need not be in view.
+        if let away = awayWindows(of: process, plan: plan) {
+            return await restoreAway(away, rule, plan: plan, process: process, service: service, current: current)
         }
         // Skip before the signature check, which can take seconds. The rule is not settled.
         guard !RestorePace.concealed(process) else { return .concealed }
@@ -436,31 +447,64 @@ extension AppDelegate {
         guard let leftovers, leftovers.open, leftovers.visit == desktop.visit else { return }
         leftovers.add(desktop.numbersInView(of: windows).map(\.noted))
     }
+
+    /// What a saved link can say about windows that Reprise has put away while they were unlinked. It speaks only
+    /// for the app's one and only window.
+    /// `ordinary` counts every ordinary window of the app, also those that the user has put away, and is nil if the
+    /// app did not answer. `open` is true if the window server still shows a window of the app on some Space.
+    static func speaksForAway(away: Int, ordinary: Int?, workspaces: Int, open: Bool) -> Bool {
+        guard away > 0, let ordinary, ordinary >= away else { return false }
+        return workspaces > 0 && away == 1 && ordinary == 1 && !open
+    }
+
+    private func awayWindows(of process: NSRunningApplication, plan: RestoreRules.Plan) -> [ManagedWindow]? {
+        let away = desktop.putAwayWindows(of: process)
+        guard !away.isEmpty else { return nil }
+        let ordinary = ManagedWindow.ordinaryWindows(in: process)
+        // Without an answer from the window server the app may have a window on another Space.
+        let open = ManagedWindow.processesWithOpenWindows()?.contains(process.processIdentifier) ?? true
+        guard Self.speaksForAway(away: away.count, ordinary: ordinary?.count, workspaces: plan.workspaces.count,
+                                 open: open),
+              // The main window first, so that it is the one that gets the zone.
+              let ordered = ordinary?.filter({ window in away.contains { $0.same(as: window) } }),
+              ordered.count == away.count else { return nil }
+        return away.sorted { first, second in
+            (ordered.firstIndex { $0.same(as: first) } ?? 0) < (ordered.firstIndex { $0.same(as: second) } ?? 0)
+        }
+    }
 }
 
 extension AppDelegate {
-    /// Links a window that this run put away at the start. It was the app's only window, and is known by its handle.
-    private func restoreAway(_ window: ManagedWindow, _ rule: DurableLink, plan: RestoreRules.Plan,
+    /// Links windows that this run has put away while they were unlinked, and that are known by their handles.
+    /// `kept` is the window that the start itself put away, which is handed back for another attempt. The others
+    /// are found again.
+    private func restoreAway(_ windows: [ManagedWindow], _ rule: DurableLink, plan: RestoreRules.Plan,
                              process: NSRunningApplication, service: RestoreService,
-                             current: @escaping @MainActor () -> Bool) async -> RestoreCode {
+                             current: @escaping @MainActor () -> Bool, kept: ManagedWindow? = nil) async -> RestoreCode {
         do {
             try await Self.verifyRestore(rule.app, process: process)
             guard current() else {
                 // The user has moved on. The next pass tries again.
-                service.putAway(window, of: process)
+                if let kept { service.putAway(kept, of: process) }
                 return .interrupted
             }
-            try desktop.restoreAway(window, plan: plan) {
-                guard try service.store.load().contains(rule), !process.isTerminated, !window.closed,
+            try desktop.restoreAway(windows, plan: plan) {
+                guard try service.store.load().contains(rule), !process.isTerminated, !windows.contains(where: \.closed),
                       restoreProcess(rule.app.bundleID, onlyInstalled: false)?.isEqual(process) == true
                 else { throw Desktop.Problem.changed }
+                // The check of the signature takes time. The app may have got another window meanwhile, or the user
+                // may have brought one of these back.
+                if kept == nil {
+                    guard let still = awayWindows(of: process, plan: plan), ResumeBinding.sameWindows(still, windows)
+                    else { throw Desktop.Problem.changed }
+                }
                 try desktop.confirmCatalogue()
             }
             service.settle(rule, process)
             return .linked
         } catch {
             // The handle is good for another attempt if macOS did not answer because the screen was locked.
-            if coversDesktop { service.putAway(window, of: process) }
+            if coversDesktop, let kept { service.putAway(kept, of: process) }
             return .refused
         }
     }

@@ -165,6 +165,19 @@ The weakest point: a window of an app that is saved only on other workspaces, an
 
 Unlinked windows are never put away by a start, except those that Reprise itself had hidden when it quit less than five minutes earlier.
 
+### A switch right after a start
+
+A switch hides every unlinked window. Before the saved links have been looked at once, every window is unlinked, and an app that is hidden is passed over when links are restored. The dial opens at launch and restoring waits for it, so a workspace chosen there is the first thing that happens. Two steps keep that switch from hiding what belongs to the workspace:
+
+- Just before the switch, the windows named in [the record](#the-same-windows-after-a-restart) get their links, so the switch shows and hides them as linked windows. This is one look at the apps that the record names.
+- The apps whose saved link includes the chosen workspace keep their unlinked windows in view through that switch. The pass that follows links them. A window that cannot be linked then, for example one of several windows of its app, stays in view until the next switch.
+
+Windows of other apps are hidden as unlinked, as before. Reprise knows the windows that it has hidden by their handles, so the pass after the switch links an app's only window while it is out of view, with all its saved workspaces. If the active workspace is among them, the window is shown again. An app's only window is taken to be the only one when Accessibility lists no other ordinary window and the window server shows none of the app's on any Space.
+
+This holds until a pass has gone through every saved link once. After that a switch treats an unlinked window as it always has. A reviewed or assistant switch is not changed by any of this.
+
+Restoring waits while the dial, a menu or a dialog is open, and assistants are told that Reprise is busy. The dial that opens by itself at launch therefore closes after ten seconds if nobody uses it. Moving the pointer over it starts the ten seconds again. A key, a click or scrolling in it keeps it open until it is closed, as does opening it yourself. Restoring then starts within about half a second of closing.
+
 ### The same windows after a restart
 
 Reprise keeps a record of which windows are linked, with their workspaces and zones, in `linked-windows.json`. When it starts, the same windows in the same processes get exactly their own links back, also when an app has several. This comes before the saved links of the apps, and the saved list is not changed by it. Pinned windows and the projects' own Edge are not recorded.
@@ -231,5 +244,5 @@ Use disposable signed apps in `/Applications` and two empty workspaces, Alfa and
 3. Click a third app and leave it within a second. It must not be linked.
 4. Use Hyper + W in Alfa. The first press must only say that the window is linked already. Press again within three seconds. The window must be minimized at once and remain linked in Beta. Bring it forward in Alfa. It must be linked again. Repeat steps 1 and 4 on every workspace. The result must be the same.
 5. Minimize a linked window with the yellow button, another with Command + M and a third by double-clicking its title bar. One notice each must say that it was unlinked here only. Bring one forward from the Dock. It must be linked again with its old zone. Hide an app with Command + H. It must be unlinked too. Close a window. The link must remain, and the window must come back at the next visit.
-6. Quit Reprise in Beta. Every window that it hid must return. Start it again within five minutes. The same windows must be hidden again, but not one that you brought forward meanwhile. Wait more than five minutes instead. The windows that are linked only to Alfa must be hidden again, a notice must name their apps and Beta, and a switch to Alfa must show them. Unlinked windows and the window in front must stay in view. Then quit Reprise in Beta, quit and reopen one app that is saved only on Alfa and has one window, and start Reprise. That window must be put away with the same notice.
+6. Quit Reprise in Beta. Every window that it hid must return. Start it again within five minutes. The same windows must be hidden again, but not one that you brought forward meanwhile. Wait more than five minutes instead. The windows that are linked only to Alfa must be hidden again, a notice must name their apps and Beta, and a switch to Alfa must show them. Unlinked windows and the window in front must stay in view. Then quit Reprise in Beta, quit and reopen one app that is saved only on Alfa and has one window, and start Reprise. That window must be put away with the same notice. Choose Alfa in the dial that opens at the next start instead: the windows that are saved on Alfa must stay in view through the switch and be linked a moment later.
 7. Turn **Koppla fönster automatiskt** off. Unlinked windows must stay in view at a switch, and nothing may be linked by focus.

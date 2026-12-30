@@ -51,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var recordLooks = false
     /// A write has been asked for and not yet made.
     var recordPending = false
+    /// The saved links have all been looked at once since Reprise started.
+    var sawSavedLinks = false
     /// Windows whose links at this start come from the record alone. The note from an orderly quit a moment ago
     /// did not name them, so the record may be older than the user's last choice.
     var recordOnly: Set<HiddenWindow> = []
@@ -579,8 +581,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let input = PlacementInput.capture()
         timing.measure(.preparation) { desktop.rememberFocus() }
         let before = desktop.active.id
+        // The first switch after a start must not take a window for unlinked before its links have been looked at.
+        // Only in the running app, like the pass that follows the switch.
+        let awaiting = resume && id != before && item != nil
+            ? timing.measure(.preparation) { seeWindowsBeforeSwitch(to: id, service: service) } : []
         // A reviewed or AI switch changes only what was approved.
-        let raised = try desktop.select(id, input: input, timing: timing, remembering: resume)
+        let raised = try desktop.select(id, input: input, timing: timing, remembering: resume, awaiting: awaiting)
         if let pending = resourceOpening.id { resourceOpening.cancel(pending) }
         updateLabel()
         let changed = desktop.active.id != before

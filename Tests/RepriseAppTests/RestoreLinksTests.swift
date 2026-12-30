@@ -77,6 +77,35 @@ struct RestoreLinksTests {
 
     // MARK: After a start
 
+    /// Before the saved links have been looked at, a switch leaves the windows of the apps that are saved on the
+    /// workspace in view. Otherwise it would hide them as unlinked, on the very workspace they belong to.
+    @Test func aSwitchRightAfterAStartLeavesTheAppsOfItsWorkspaceInView() throws {
+        let a = UUID(), b = UUID()
+        let here = try rule("test.synthetic.one", in: [a, b]), there = try rule("test.synthetic.two", in: [b])
+        let gone = try rule("test.synthetic.three", in: [a]), unlinked = try rule("test.synthetic.four", in: [a])
+        let pids: [String: pid_t] = [here.key: 10, there.key: 20, unlinked.key: 40]
+        let awaited = AppDelegate.awaited([here, there, gone, unlinked], target: a,
+                                          removed: { $0 == "test.synthetic.four" }) { pids[$0.key] }
+        // One is saved elsewhere only, one is not running or is linked already, one was unlinked here in this run.
+        #expect(awaited == [10])
+        #expect(Desktop.takesAlong(pid: 20, awaiting: awaited) && !Desktop.takesAlong(pid: 10, awaiting: awaited))
+        #expect(Desktop.takesAlong(pid: 10, awaiting: []))
+    }
+
+    /// Windows that a switch put away as unlinked are known by their handles. A saved link is given only to the
+    /// app's one and only window.
+    @Test func aSavedLinkSpeaksOnlyForTheOnlyWindowThatWasPutAway() {
+        func speaks(_ away: Int, of ordinary: Int?, workspaces: Int, open: Bool = false) -> Bool {
+            AppDelegate.speaksForAway(away: away, ordinary: ordinary, workspaces: workspaces, open: open)
+        }
+        #expect(speaks(1, of: 1, workspaces: 1) && speaks(1, of: 1, workspaces: 2))
+        #expect(!speaks(1, of: 2, workspaces: 2) && !speaks(2, of: 2, workspaces: 1))
+        // Not if another window of the app is open on any Space.
+        #expect(!speaks(1, of: 1, workspaces: 2, open: true))
+        // Nothing without windows, without an answer from the app, or without a workspace.
+        #expect(!speaks(0, of: 1, workspaces: 1) && !speaks(1, of: nil, workspaces: 1) && !speaks(1, of: 1, workspaces: 0))
+    }
+
     /// The record can be older than the user's last choice when Reprise did not quit in order.
     @Test func aNotedLinkNeverGoesToAWorkspaceWhereTheAppWasUnlinkedSince() {
         let a = UUID(), b = UUID(), c = UUID(), gone = UUID()
