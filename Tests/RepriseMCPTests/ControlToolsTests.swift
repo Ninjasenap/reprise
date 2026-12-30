@@ -36,6 +36,84 @@ struct ControlToolsTests {
         return session
     }
 
+    /// Runs the helper's own loop over files, as `main` does over stdio.
+    private func serve(_ session: inout OfflineSession, _ input: String) throws -> (status: Int32, lines: [String]) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("input"), sink = folder.appendingPathComponent("output")
+        try Data(input.utf8).write(to: source)
+        try Data().write(to: sink)
+        let reader = try FileHandle(forReadingFrom: source), writer = try FileHandle(forWritingTo: sink)
+        defer {
+            try? reader.close()
+            try? writer.close()
+        }
+        let status = OfflineServer.run(&session, input: reader, output: writer)
+        let output = String(decoding: try Data(contentsOf: sink), as: UTF8.self)
+        return (status, output.split(separator: "\n").map(String.init))
+    }
+
+    private static let listRequest = #"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#
+
+    /// The client keeps one helper for the whole day. If it ended at a bad line, every tool would be gone until the
+    /// client was restarted.
+    @Test func aBadLineIsAnsweredAndTheSessionGoesOn() throws {
+        var session = try ready(Peer())
+        let long = String(repeating: "a", count: MessageLines.limit * 3)
+        let result = try serve(&session, "\n \t\r\n\(long)\n{\"a\":\u{1}}\n\(Self.listRequest)\n")
+        #expect(result.status == 0)
+        // Neither line was read as a message, so there is no id to give back. The revision that the helper offers
+        // first leaves the member out in that case, and its schema does not allow null.
+        #expect(result.lines.dropLast() == [
+            #"{"error":{"code":-32600,"message":"Request too large"},"jsonrpc":"2.0"}"#,
+            #"{"error":{"code":-32700,"message":"Parse error"},"jsonrpc":"2.0"}"#,
+        ])
+        #expect(result.lines.last?.contains(#""id":7"#) == true && result.lines.last?.contains("reprise_status") == true)
+    }
+
+    /// The other modes end at the first line that is not a message, as before.
+    @Test func theOtherModesStillEndAtABadLine() throws {
+        for input in ["\n", String(repeating: "a", count: MessageLines.limit + 1) + "\n"] {
+            var session = OfflineSession()
+            let result = try serve(&session, input + #"{"jsonrpc":"2.0","id":1,"method":"ping"}"# + "\n")
+            #expect(result.status == 65 && result.lines.isEmpty)
+        }
+    }
+
+    @Test func theInitializedNotificationMayCarryMore() throws {
+        var session = OfflineSession(control: Peer().tools())
+        _ = try send(&session, ["jsonrpc": "2.0", "id": 0, "method": "initialize", "params": [
+            "protocolVersion": "2025-11-25", "capabilities": [String: Any](),
+            "clientInfo": ["name": "synthetic", "version": "1"],
+        ] as [String: Any]])
+        let extra = try send(&session, ["jsonrpc": "2.0", "method": "notifications/initialized", "later": true,
+                                        "params": ["state": "synthetic"]] as [String: Any])
+        #expect(extra == nil)
+        let reply = try send(&session, ["jsonrpc": "2.0", "id": 1, "method": "tools/list"])
+        #expect((reply?["result"] as? [String: Any])?["tools"] != nil)
+    }
+
+    /// Revision 2025-03-26 obliges a server to accept batches. This one answers an array with an error, so it
+    /// agrees on the revision before that one instead.
+    @Test func agreesOnlyToRevisionsItCanHonour() throws {
+        func answer(_ asked: String) throws -> String? {
+            var session = OfflineSession(control: Peer().tools())
+            let reply = try send(&session, ["jsonrpc": "2.0", "id": 0, "method": "initialize", "params": [
+                "protocolVersion": asked, "capabilities": [String: Any](),
+            ] as [String: Any]])
+            return (reply?["result"] as? [String: Any])?["protocolVersion"] as? String
+        }
+        for known in ["2025-11-25", "2025-06-18", "2024-11-05"] { #expect(try answer(known) == known) }
+        #expect(try answer("2025-03-26") == "2024-11-05")
+        // Unknown revisions get the latest one, and the client decides whether to go on.
+        for unknown in ["2099-01-01", "2024-10-07", "", "synthetic"] { #expect(try answer(unknown) == "2025-11-25") }
+
+        var session = try ready(Peer(), version: "2024-11-05")
+        let batch = try session.reply(Data(#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#.utf8))
+        #expect(batch == Data(#"{"error":{"code":-32700,"message":"Parse error"},"jsonrpc":"2.0"}"#.utf8))
+    }
+
     @Test func modesAreSeparate() {
         #expect(OfflineServer.mode(["--control"]) == .control)
         #expect(OfflineServer.mode(["--control", "--context"]) == nil)
@@ -43,7 +121,7 @@ struct ControlToolsTests {
 
     @Test func passesACallToTheAppWithTheClientsName() throws {
         let peer = Peer()
-        for version in ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] { _ = try ready(peer, version: version) }
+        for version in ["2025-11-25", "2025-06-18", "2024-11-05"] { _ = try ready(peer, version: version) }
         var session = try ready(peer)
         // Reused and numerous IDs are the client's business in a session that lasts all day.
         for _ in 0..<3 {

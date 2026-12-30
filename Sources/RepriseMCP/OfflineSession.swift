@@ -42,6 +42,7 @@ struct OfflineSession {
 
         static let parse = Failure(code: -32700, message: "Parse error")
         static let request = Failure(code: -32600, message: "Invalid request")
+        static let tooLarge = Failure(code: -32600, message: "Request too large")
         static let reusedID = Failure(code: -32600, message: "Request ID already used")
         static let limit = Failure(code: -32600, message: "Session request limit reached")
         static let notReady = Failure(code: -32600, message: "Session not initialized")
@@ -67,6 +68,13 @@ struct OfflineSession {
     }
 
     var isExhausted: Bool { control == nil && usedIDs.count >= Self.maxRetainedIDs }
+
+    /// The answer to a line that never became a message. Nil in the modes that end at such a line. A control
+    /// session goes on instead, because its client would lose every tool until it was restarted.
+    var recovery: ((MessageLines.Defect) -> Data?)? {
+        guard control != nil else { return nil }
+        return { try? Self.encode($0 == .tooLong ? .tooLarge : .parse, id: nil) }
+    }
 
     mutating func reply(_ data: Data) throws -> Data? {
         guard let message = MessageObject.decode(data) else {
@@ -95,8 +103,10 @@ struct OfflineSession {
     }
 
     private mutating func receiveNotification(_ method: String, _ message: [String: Any]) {
-        guard method == "notifications/initialized", phase == .initializing,
-              Self.validEnvelope(message), (try? Self.params(message, allowing: [])) != nil
+        guard method == "notifications/initialized", phase == .initializing else { return }
+        // A control session takes the notification whatever else it carries. Without it, every later request
+        // would be refused for as long as the client runs.
+        guard control != nil || (Self.validEnvelope(message) && (try? Self.params(message, allowing: [])) != nil)
         else { return }
         phase = .ready
     }
@@ -155,7 +165,15 @@ struct OfflineSession {
         }
     }
 
-    private static let controlVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+    /// Newest first. 2025-03-26 is left out, because it obliges a server to accept batches and this one answers
+    /// an array with an error.
+    private static let controlVersions = ["2025-11-25", "2025-06-18", "2024-11-05"]
+
+    /// The asked revision if it is offered. Otherwise the newest offered one that is older, which a client is more
+    /// likely to know than a newer one, and failing that the latest.
+    private static func controlVersion(for asked: String) -> String {
+        controlVersions.first { $0 <= asked } ?? protocolVersion
+    }
 
     private mutating func initializeControl(_ message: [String: Any]) throws -> [String: Any] {
         guard phase == .new else { throw Failure.alreadyInitialized }
@@ -165,7 +183,7 @@ struct OfflineSession {
         client = info?["title"] as? String ?? info?["name"] as? String ?? ""
         phase = .initializing
         return [
-            "protocolVersion": Self.controlVersions.contains(asked) ? asked : Self.protocolVersion,
+            "protocolVersion": Self.controlVersion(for: asked),
             "capabilities": ["tools": ["listChanged": false]],
             "serverInfo": ["name": "reprise", "title": "Reprise", "version": "1"],
             "instructions": ControlTools.instructions,
