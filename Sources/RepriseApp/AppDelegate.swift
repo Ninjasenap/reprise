@@ -38,7 +38,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }, action: { [weak self] in self?.restoreLinksIfNeeded() })
     let resourceOpening = ResourceOpening()
     var opening: Bool { resourceOpening.id != nil }
+    /// Raised when the screens change and when the user changes Space. Guards whatever was read from the screen for
+    /// one command: a frame, a zone, a display or a review.
     private(set) var displayGeneration: UInt64 = 0
+    /// Raised only when the screens themselves change. Work that does not depend on the Space in view, such as
+    /// linking windows after a start, goes on across a change of Space.
+    private(set) var screenGeneration: UInt64 = 0
     var modal = false
     /// Set while the settings panel is open, which then shows messages itself.
     private var settingsReport: ((String) -> Void)?
@@ -142,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         checkPermission()
         NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displaysChanged(_:)),
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(spaceChanged(_:)),
             name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appLaunched(_:)),
             name: NSWorkspace.didLaunchApplicationNotification, object: nil)
@@ -328,11 +333,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if trusted { start() } else { stop() }
     }
 
-    @objc private func displaysChanged(_ notification: Notification) {
+    /// A display has come, gone or changed. Windows can have been moved out of view or out of their zones.
+    @objc func displaysChanged(_ notification: Notification) {
+        screenGeneration &+= 1
+        viewInterrupted()
+        leaveView()
+    }
+
+    /// Another Space is the user's own choice. The screens are the same, so only what belongs to the view that the
+    /// user has left is ended. A pass that links windows goes on.
+    @objc func spaceChanged(_ notification: Notification) {
+        minimizedLinks.pause()
+        leaveView()
+    }
+
+    /// What the user sees is no longer what a command in progress was started for.
+    private func leaveView() {
         displayGeneration &+= 1
-        // Another Space is the user's own choice, but a display that comes or goes can move windows out of view.
-        if notification.name == NSWorkspace.activeSpaceDidChangeNotification { minimizedLinks.pause() }
-        else { viewInterrupted() }
         contextSuggestions.clear()
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
         zonePicker.cancel()

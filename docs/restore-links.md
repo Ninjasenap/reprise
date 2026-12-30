@@ -135,7 +135,7 @@ A window is linked only when all of these hold:
 - No window of the app is already linked.
 - The app has exactly one open ordinary window, and it is visible. Panels, dialogs, overlays above the ordinary level and what macOS keeps of closed windows and background tabs do not count. A minimized window and one on another Space do. The window is stable for three looks and one final check. An app that has just launched gets up to 12 seconds.
 - The window does not show a document reserved by a workspace.
-- The visit, catalogue, displays, manual window actions and drag counter are unchanged, and Reprise shows no dialog or opening in progress.
+- The visit, catalogue, displays, manual window actions and drag counter are unchanged, and Reprise shows no dialog or opening in progress. A change of displays starts the pass over. A change of Space does not: only the app that was being looked at just then is looked at again, and the others go on.
 
 This does not raise, reveal, move or resize the window. Zones apply at the next switch. Each app is settled once per process, so a relaunched app gets a new attempt.
 

@@ -202,7 +202,7 @@ extension AppDelegate {
         var ambiguous: [String] = []
     }
 
-    /// Any difference means that the user, a display or another instance changed something meanwhile.
+    /// Any difference means that the user, a display, the Space or another instance changed something meanwhile.
     struct RestoreContext: Equatable {
         let visit: UUID, project: UUID, revision: Int64
         let manual: UInt64, display: UInt64, drag: UInt64
@@ -240,7 +240,8 @@ extension AppDelegate {
         leftoverRetry?.cancel()
         let visit = desktop.visit
         let project = desktop.active.id
-        let display = displayGeneration
+        // Another Space does not end the pass. Only the look in progress is made again, through `RestoreContext`.
+        let display = screenGeneration
         let rules: [DurableLink]
         do {
             rules = RestoreRules.eligible(try service.store.load(), active: project,
@@ -258,7 +259,7 @@ extension AppDelegate {
             guard let self else { return }
             let current: @MainActor () -> Bool = {
                 !Task.isCancelled && self.desktop.visit == visit && self.desktop.active.id == project
-                    && self.displayGeneration == display
+                    && self.screenGeneration == display
             }
             var result = RestoreResult()
             var unfinished = false
@@ -266,7 +267,7 @@ extension AppDelegate {
             // waits until Reprise is no longer busy and the screen is unlocked.
             defer {
                 if !Task.isCancelled, ManagedWindow.trusted {
-                    if unfinished || self.displayGeneration != display { self.requestRestore() }
+                    if unfinished || self.screenGeneration != display { self.requestRestore() }
                     self.retryLeftovers()
                 }
             }
