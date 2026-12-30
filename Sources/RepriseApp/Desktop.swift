@@ -125,6 +125,9 @@ final class Desktop {
     var isArriving: @MainActor (String?) -> Bool = { _ in false }
     private let placements = PlacementHistory<Window>()
     private var reached = ReachedFrames<Window>()
+    private var handMoves = HandMoves<Window>()
+    /// The latest placement outside a switch left out a window with a zone here, because it was not in view.
+    private var placementWaits = false
     // Opaque role IDs and geometry live only for this process and project.
     private var positions: [UUID: SessionArrangement] = [:]
     private(set) var visit = UUID()
@@ -139,6 +142,11 @@ final class Desktop {
     private var minimizedZones = MinimizedZones<Window> { $0.same(as: $1) }
     /// Links or focus order may have changed. Only schedules work.
     var linksChanged: (@MainActor () -> Void)?
+    /// The same moment, for the record of linked windows. Only schedules work.
+    var recordChanged: (@MainActor () -> Void)?
+    /// The window server's number of each linked window that has been seen alone in view. A number stays with its
+    /// window for as long as the window exists, so it is also right while the window is out of view.
+    private var numbers: [(window: Window, noted: HiddenWindow)] = []
     var linkedWindows: [Window] { group.linked }
     /// Receives the outcome of a save that continues after the command that started it has returned.
     var linkNotice: (@MainActor (String) -> Void)?
@@ -187,7 +195,10 @@ final class Desktop {
         let initial = try store.loadOrMigrate(names: ["Atlas", "Studio", "Analys", "Skriva", "Kod", "Arkiv"])
         book = initial.book
         revision = initial.revision
-        group.changed = { [weak self] in self?.linksChanged?() }
+        group.changed = { [weak self] in
+            self?.linksChanged?()
+            self?.recordChanged?()
+        }
     }
 
     /// Detect another instance changing or retiring the project during a local review.
@@ -294,6 +305,7 @@ final class Desktop {
         group.pruneClosed(where: Window.closedCheck())
         minimizedZones.prune { $0.applicationEnded }
         reached.prune { $0.applicationEnded }
+        handMoves.prune { $0.applicationEnded }
     }
 
     func items(display: String? = nil, refresh: Bool = true) -> [DialItem] {
@@ -618,19 +630,24 @@ final class Desktop {
     }
 
     /// `remembering` also hides unlinked windows.
-    /// Use it only for a switch that the user started.
+    /// Use it only for a switch that the user started. `awaiting` names the apps whose saved link includes the
+    /// workspace and has not been looked at since Reprise started. Their unlinked windows stay in view, and the
+    /// pass that follows the switch links them.
     func select(_ id: UUID, input: PlacementInput? = nil, timing: SwitchTiming = SwitchTiming(),
-                remembering: Bool = false) throws -> Bool {
+                remembering: Bool = false, awaiting: Set<pid_t> = []) throws -> Bool {
         var next = book
         try next.select(id)
-        return try transition(next, input: input, timing: timing, remembering: remembering)
+        return try transition(next, input: input, timing: timing, remembering: remembering, awaiting: awaiting)
     }
 
     /// Nothing here is saved. An unlinked window is hidden and does not return with any workspace.
-    private func rememberOpenWindows() {
+    private func rememberOpenWindows(awaiting: Set<pid_t>) {
         let open = Window.openWindows()
         // Windows of an app that Reprise is opening are linked, and if needed hidden, by that request.
-        let arrived = open.found.filter { !isArriving(process(of: $0)?.bundleIdentifier) }.map(canonical)
+        let arrived = open.found.filter { window in
+            !isArriving(process(of: window)?.bundleIdentifier)
+                && Self.takesAlong(pid: window.application.processIdentifier, awaiting: awaiting)
+        }.map(canonical)
         let found = Self.takenAlong(arrived, group: group) { $0.applicationCanBeHidden }
         Self.leaveAlone(allBut: found, group: group) { window in open.silent.contains { window.belongs(to: $0) } }
         silentApps = open.silent.count + (open.complete ? 0 : 1)
@@ -645,6 +662,10 @@ final class Desktop {
                                               silent: (Handle) -> Bool) {
         group.setAside { window in silent(window) || !found.contains { $0 === window } }
     }
+
+    /// A window whose app still waits for its saved link here is not hidden as unlinked. Hidden, its app would be
+    /// passed over, and the window would stay away from the very workspace that it is saved on.
+    static func takesAlong(pid: pid_t, awaiting: Set<pid_t>) -> Bool { !awaiting.contains(pid) }
 
     /// Finder is never hidden as an app, so an unlinked Finder window would go to the Dock by itself, and no
     /// workspace would bring it back. A switch leaves such a window in view until it has a place.
@@ -704,7 +725,8 @@ final class Desktop {
     // Keep only aggregate timing for the latest attempted workspace change.
     private func transition(
         _ candidate: ProjectBook, removing: UUID? = nil,
-        input: PlacementInput? = nil, timing: SwitchTiming = SwitchTiming(), remembering: Bool = false
+        input: PlacementInput? = nil, timing: SwitchTiming = SwitchTiming(), remembering: Bool = false,
+        awaiting: Set<pid_t> = []
     ) throws -> Bool {
         let start = (revision, visit)
         let input = input ?? .capture()
@@ -713,7 +735,7 @@ final class Desktop {
         let changed = next.active != book.active
         silentApps = 0
         if changed, remembering, linksAutomatically, Window.trusted {
-            timing.measure(.preparation) { rememberOpenWindows() }
+            timing.measure(.preparation) { rememberOpenWindows(awaiting: awaiting) }
             guard (revision, visit) == start else { throw Problem.changed }
         }
         do {
@@ -724,6 +746,9 @@ final class Desktop {
                 // Without confirmed focus nothing is placed, so report any configured zones as unconfirmed.
                 sharedPlacementFailed = !focused && hasSharedZones(in: next.active)
                 if focused { placeSharedWindows(input: input) }
+            } else if remembering, focused {
+                // The user chose the workspace that is already active.
+                placeBack(input: input)
             }
             return focused
         } catch {
@@ -1011,7 +1036,9 @@ final class Desktop {
     /// belong here are left alone, and quitting brings the others back again.
     func hideAgain(_ captured: [Window]) {
         prune()
-        let windows = captured.map(canonical).filter { !group.isMember($0, of: active.id) && !group.isPinned($0) }
+        let windows = Self.putAwayAgain(captured.map(canonical), active: active.id, group: group) {
+            $0.applicationCanBeHidden
+        }
         for window in windows { Self.remember(window, session: browserProject(of: window), group: group) }
         // One app that refuses must not keep the others in view.
         for app in Self.byApplication(windows) {
@@ -1022,6 +1049,14 @@ final class Desktop {
             }
         }
         manualGeneration &+= 1
+    }
+
+    /// What may be put away outside a switch. Never a window that belongs here, and, as in a switch, never an
+    /// unlinked window of an app that is not hidden as a whole. See `takenAlong`.
+    static func putAwayAgain<Handle: AnyObject>(_ windows: [Handle], active: UUID, group: WindowGroup<Handle>,
+                                                hideable: (Handle) -> Bool) -> [Handle] {
+        takenAlong(windows.filter { !group.isMember($0, of: active) && !group.isPinned($0) }, group: group,
+                   hideable: hideable)
     }
 
     static func byApplication<Handle: WorkspaceAppWindow>(_ windows: [Handle]) -> [[Handle]] {
@@ -1472,10 +1507,39 @@ extension Desktop {
         }
     }
 
+    /// The user has moved or resized this window by hand and let go of it.
+    func noteHandMove(_ captured: Window) {
+        let window = canonical(captured)
+        guard group.isMember(window, of: active.id), let frame = try? window.frame() else { return }
+        handMoves.note(window, frame: frame)
+    }
+
+    /// Puts the linked windows of the active workspace back in their zones without a switch: when the screens have
+    /// changed, and when the user chooses the workspace that is already active. A window that is still where the
+    /// user left it after moving it by hand stays there. False if something remains to be placed: a zone was
+    /// refused, the user did something meanwhile, or a window with a zone here is not in view yet.
+    @discardableResult
+    func placeAgain(input: PlacementInput = .capture()) -> Bool {
+        guard Window.trusted else { return false }
+        prune()
+        return placeBack(input: input)
+    }
+
+    /// Keeps the user's own placement undo, and what the latest switch reported about its zones.
+    @discardableResult
+    private func placeBack(input: PlacementInput) -> Bool {
+        let earlier = sharedPlacementFailed
+        defer { sharedPlacementFailed = earlier }
+        sharedPlacementFailed = false
+        placementWaits = false
+        placeSharedWindows(input: input, history: PlacementHistory(), keepingHandMoves: true)
+        return !sharedPlacementFailed && !placementWaits && input.unchanged
+    }
+
     /// The switch has already committed, so a failure here never undoes it. Minimized or hidden windows,
     /// disconnected displays and layouts with another structure are skipped without any write.
     private func placeSharedWindows(input: PlacementInput, only: [Window]? = nil,
-                                    history: PlacementHistory<Window>? = nil) {
+                                    history: PlacementHistory<Window>? = nil, keepingHandMoves: Bool = false) {
         let history = history ?? placements
         let project = active
         // Placement never bumps manualGeneration itself. A new value means a later user action.
@@ -1488,14 +1552,18 @@ extension Desktop {
         for window in group.members(in: project.id) where only?.contains(where: { $0 === window }) != false {
             guard let zone = group.zone(of: window, in: project.id) else { continue }
             guard input.unchanged else { return }
-            guard placeableShared(window, in: project.id), let frame = try? window.frame(),
-                  let origin = screen(for: frame),
+            guard placeableShared(window, in: project.id) else {
+                placementWaits = true
+                continue
+            }
+            guard let frame = try? window.frame(), let origin = screen(for: frame),
                   // The same window can have a zone on another display in each workspace.
                   let display = NSScreen.screens.first(where: { $0.repriseKey == zone.display }) else { continue }
             let area = display.visibleFrame
             guard let target = zone.destination(display: zone.display, template: project.template(for: zone.display),
                                                 area: area), !Self.settled(frame, target),
-                  !reached.holds(window, target: target, frame: frame) else { continue }
+                  !reached.holds(window, target: target, frame: frame),
+                  !(keepingHandMoves && handMoves.holds(window, frame: frame)) else { continue }
             // The reads above can block. Never prepare a choice that changed meanwhile.
             guard current(), group.zone(of: window, in: project.id) == zone else {
                 sharedPlacementFailed = true
@@ -1636,6 +1704,8 @@ extension Desktop {
         func sessionOnly(_ reason: LinkRefusal) -> String {
             "Gäller tills Reprise avslutas" + (brief ? "." : ". \(reason.text).")
         }
+        // A zone can change without anything else in the group changing.
+        recordChanged?()
         guard let state = sharing(for: window), let app = process(of: window) else { return sessionOnly(.ended) }
         if let reason = LinkRefusal.check(
             pinned: state.pinned, reserved: state.reserved, bundleID: app.bundleIdentifier,
@@ -1715,15 +1785,18 @@ extension Desktop {
     }
 
     /// Links a window that was linked when Reprise quit, without showing or moving it. Its app may have others.
-    func restoreNoted(_ captured: Window, plan: RestoreRules.Plan) -> NotedLinks<Window>.Outcome {
+    /// `unlinked` holds the workspaces where each saved app has been unlinked, as `unlinkedWorkspaces` gives them.
+    func restoreNoted(_ captured: Window, plan: RestoreRules.Plan,
+                      unlinked: [String: Set<UUID>] = [:]) -> NotedLinks<Window>.Outcome {
         let window = canonical(captured)
         // Whatever the user has done with it since the start stands.
         guard group.owner(of: window) == nil, !group.isPinned(window), (try? requireRestorable(window)) != nil
         else { return .skipped }
-        let known = Set(book.projects.map(\.id)), id = window.application.bundleIdentifier
-        let plan = plan.removing(plan.workspaces.filter { workspace in
-            !known.contains(workspace) || id.map { wasRemoved($0, from: workspace) } == true
-        })
+        let id = window.application.bundleIdentifier
+        let plan = Self.notedPlan(plan, known: Set(book.projects.map(\.id)),
+                                  unlinked: id.flatMap { unlinked[$0.lowercased()] } ?? []) { workspace in
+            id.map { wasRemoved($0, from: workspace) } == true
+        }
         guard !plan.workspaces.isEmpty else { return .skipped }
         do {
             if group.isTracked(window) { try group.settleRestored(window, read: Self.concealed) }
@@ -1734,22 +1807,120 @@ extension Desktop {
         return .linked
     }
 
-    /// Links a window that Reprise itself put away at the start. It stays out of view, unless it belongs here after
-    /// a switch meanwhile.
-    func restoreAway(_ captured: Window, plan: RestoreRules.Plan, verify: () throws -> Void) throws {
-        let window = canonical(captured)
-        guard Window.trusted, group.owner(of: window) == nil else { throw Problem.alreadyLinked }
-        try requireRestorable(window)
+    /// What a window gets of the links that were noted for it. A removed workspace is left out, and so is one
+    /// where its app has been unlinked since: the record is older than that choice when Reprise did not quit in
+    /// order. While a window of the app is linked to a workspace, the app is not unlinked there.
+    static func notedPlan(_ plan: RestoreRules.Plan, known: Set<UUID>, unlinked: Set<UUID>,
+                          removed: (UUID) -> Bool) -> RestoreRules.Plan {
+        plan.removing(plan.workspaces.filter { !known.contains($0) || unlinked.contains($0) || removed($0) })
+    }
+
+    /// The workspaces where each saved app has been unlinked, by the app's identifier in lower case. Nothing if
+    /// the list cannot be read.
+    func unlinkedWorkspaces() -> [String: Set<UUID>] {
+        Dictionary(((try? autoLink.store.load()) ?? []).map { ($0.key, $0.excluded) }, uniquingKeysWith: { $0.union($1) })
+    }
+
+    /// Links windows that Reprise itself has put away while they were unlinked, by their handles. They stay out of
+    /// view, unless they belong here. The first one gets the saved zones.
+    func restoreAway(_ captured: [Window], plan: RestoreRules.Plan, verify: () throws -> Void) throws {
+        let windows = captured.map(canonical)
+        guard Window.trusted, !windows.isEmpty, windows.allSatisfy({ group.owner(of: $0) == nil })
+        else { throw Problem.alreadyLinked }
+        for window in windows { try requireRestorable(window) }
         try verify()
         guard plan.workspaces.isSubset(of: Set(book.projects.map(\.id))) else { throw Problem.changed }
-        try Self.adoptAway(window, plan: plan, active: active.id, group: group)
+        try Self.adoptAway(windows, plan: plan, active: active.id, group: group)
         manualGeneration &+= 1
         guard plan.workspaces.contains(active.id) else { return }
-        try Self.showHere(window, in: active.id, group: group, visibility: visibility) { only, excluded in
-            try group.transitionBatched(
-                to: active.id, excluding: excluded, only: only, read: { try $0.minimizedForSwitch() },
-                begin: { try $0.beginMinimized($1) }, write: { try $0.setMinimized($1) }, commit: {})
+        for window in windows {
+            try Self.showHere(window, in: active.id, group: group, visibility: visibility) { only, excluded in
+                try group.transitionBatched(
+                    to: active.id, excluding: excluded, only: only, read: { try $0.minimizedForSwitch() },
+                    begin: { try $0.beginMinimized($1) }, write: { try $0.setMinimized($1) }, commit: {})
+            }
         }
+    }
+
+    /// Unlinked windows of the app that Reprise itself has put away and that are still out of view, for example
+    /// since a switch before their saved link had been looked at. One that the user has brought back is linked like
+    /// any other window that comes forward.
+    func putAwayWindows(of app: NSRunningApplication) -> [Window] {
+        group.unlinked.filter {
+            $0.belongs(to: app) && !$0.closed && wasPutAway($0) && (try? Self.concealed($0)) == true
+        }
+    }
+
+    /// Processes with a linked window. Asks no app.
+    func linkedProcesses() -> Set<pid_t> { Set(group.linked.map(\.application.processIdentifier)) }
+
+    /// Links every window in view of an app whose saved link names one workspace only, so that no window has to be
+    /// chosen for it. Without raising, showing or moving anything. The first window, the one in front, gets the
+    /// saved zone. Either every window is linked or none is. Returns the linked windows.
+    func restoreSeveral(_ captured: [Window], plan: RestoreRules.Plan, verify: () throws -> Void) throws -> [Window] {
+        prune()
+        guard Window.trusted, let workspace = plan.workspaces.first, plan.workspaces.count == 1,
+              captured.allSatisfy(unclaimedBrowser) else { throw Problem.alreadyLinked }
+        let windows = captured.map(canonical).filter { (try? requireRestorable($0)) != nil }
+        // The user may have linked one of them meanwhile. That choice stands, and the others follow by themselves.
+        guard !windows.isEmpty, windows.allSatisfy({ group.owner(of: $0) == nil }) else { throw Problem.alreadyLinked }
+        for window in windows where group.isTracked(window) {
+            do { try group.settleRestored(window, read: Self.concealed) } catch { throw Problem.notVisible }
+        }
+        try verify()
+        guard book.projects.contains(where: { $0.id == workspace }) else { throw Problem.changed }
+        _ = try Self.adoptAll(windows, plan: plan, active: workspace, group: group)
+        manualGeneration &+= 1
+        return windows
+    }
+
+    // MARK: The record of linked windows
+
+    /// The window has this number, as a record or a look in view has shown.
+    func noteNumber(_ noted: HiddenWindow, of captured: Window) {
+        let window = canonical(captured)
+        numbers.removeAll { $0.window === window }
+        numbers.append((window, noted))
+    }
+
+    /// The numbers of these windows, for those that are in view and can be told from every other window. Asks
+    /// their apps once.
+    func numbersInView(of captured: [Window]) -> [(window: Window, noted: HiddenWindow)] {
+        let found = Window.numbersInView(of: captured.map(canonical))
+        for item in found { noteNumber(item.noted, of: item.window) }
+        return found
+    }
+
+    /// The linked windows with their workspaces and zones, as the record holds them. Pinned windows and the
+    /// projects' own Edge are never linked again by themselves and are left out. With `looking`, linked windows
+    /// without a known number are looked for among the windows in view, which asks their apps. A window that has not
+    /// been seen alone in view since it was linked is left out, and gets its links from its app's saved link.
+    func recordedLinks(looking: Bool) -> [NotedLink] {
+        numbers.removeAll { !group.isTracked($0.window) || $0.window.applicationEnded }
+        let plans = group.linked.compactMap { window -> (window: Window, plan: RestoreRules.Plan)? in
+            guard let sharing = sharing(for: window), !sharing.pinned, !sharing.reserved else { return nil }
+            return (window, sharing.plan)
+        }
+        if looking, Window.trusted {
+            let unknown = plans.map(\.window).filter { window in !numbers.contains { $0.window === window } }
+            if !unknown.isEmpty { numbers += Window.numbersInView(of: unknown) }
+        }
+        return NotedLink.list(plans.compactMap { item in
+            numbers.first { $0.window === item.window }.map { (noted: [$0.noted], plan: item.plan) }
+        })
+    }
+
+    /// Changes whenever a window is linked or unlinked, or gets or loses a zone. Asks no app.
+    var linkState: [LinkState] {
+        group.linked.compactMap { window in
+            sharing(for: window).map { LinkState(window: ObjectIdentifier(window), plan: $0.plan, kept: !$0.pinned && !$0.reserved) }
+        }
+    }
+
+    struct LinkState: Equatable {
+        let window: ObjectIdentifier
+        let plan: RestoreRules.Plan
+        let kept: Bool
     }
 
     /// Like `adopt`, but keeps the obligation to bring the window back from the Dock.
@@ -1760,6 +1931,17 @@ extension Desktop {
                 : plan.workspaces.min(by: { $0.uuidString < $1.uuidString }) else { throw Problem.changed }
         try group.recover(handle, in: owner, sharedWith: plan.workspaces.subtracting([owner]))
         for (id, zone) in plan.zones where plan.workspaces.contains(id) { try group.setZone(zone, for: handle, in: id) }
+    }
+
+    /// Several windows of one app. Each keeps the obligation to be brought back. Only the first gets the saved
+    /// zones, so that the others are not laid on top of it.
+    static func adoptAway<Handle: AnyObject>(
+        _ handles: [Handle], plan: RestoreRules.Plan, active: UUID, group: WindowGroup<Handle>
+    ) throws {
+        for (index, handle) in handles.enumerated() {
+            try adoptAway(handle, plan: index == 0 ? plan : .init(workspaces: plan.workspaces, zones: [:]),
+                          active: active, group: group)
+        }
     }
 
     /// Brings one window of the active workspace back into view. Hides nothing.

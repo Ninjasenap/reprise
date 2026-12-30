@@ -10,6 +10,7 @@ The data folder is `Reprise` in the user's Application Support folder.
 | --- | --- | --- | --- |
 | `session.json` | when a run has opened its list | when the run has shown every window again | process number, kernel start time, one word |
 | `hidden-windows.json` | at quit, see [saved links](restore-links.md) | by the next start, once the list is open | process numbers, window numbers, workspace and zone identifiers |
+| `linked-windows.json` | two seconds after a switch or a changed link, and at quit, see [the record of linked windows](restore-links.md#the-same-windows-after-a-restart) | when no window is linked, when it cannot be written, or at a start that finds a newer `hidden-windows.json` | process numbers, start times, window numbers, workspace identifiers and zones with the name of their layout |
 | `Undanlagd lista <date> <time>` | when the user starts over with a new list | never by Reprise | the old list and what belongs to it |
 
 No file here holds an app name or a window title.

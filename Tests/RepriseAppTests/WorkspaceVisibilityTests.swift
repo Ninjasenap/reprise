@@ -295,6 +295,27 @@ private final class Fixture {
         #expect(!stray.minimized && !other.hidden)
     }
 
+    /// A switch hid both windows as unlinked before their app's saved link had been looked at. The link names one
+    /// workspace, so both belong there. They stay away until that workspace is chosen, and quitting shows them.
+    @Test(arguments: [false, true]) func severalPutAwayWindowsGetTheirLinksAndComeBack(inDock: Bool) throws {
+        let f = Fixture(), app = FakeApp()
+        app.supportsHide = !inDock
+        let first = f.remember(app), second = f.remember(app)
+        try f.go(from: UUID(), to: f.a)
+        #expect(first.minimized == inDock && second.minimized == inDock && app.hidden == !inDock)
+        let zone = try #require(SharedZone(display: UUID().uuidString, template: .preset(.thirds), index: 1, fixed: false))
+        try Desktop.adoptAway([first, second], plan: .init(workspaces: [f.b], zones: [f.b: zone]), active: f.a,
+                              group: f.group)
+        #expect(f.group.isMember(first, of: f.b) && f.group.isMember(second, of: f.b))
+        #expect(f.group.zone(of: first, in: f.b) == zone && f.group.zone(of: second, in: f.b) == nil)
+        #expect(first.minimized == inDock && second.minimized == inDock && app.hidden == !inDock)
+        try f.go(from: f.a, to: f.b)
+        #expect(!first.minimized && !second.minimized && !app.hidden)
+        try f.go(from: f.b, to: f.a)
+        #expect(first.minimized == inDock && second.minimized == inDock && app.hidden == !inDock)
+        #expect(f.quit() == 0 && !first.minimized && !second.minimized && !app.hidden)
+    }
+
     @Test func returnRestoresDestinationWithoutDockWrites() throws {
         let f = Fixture(), appA = FakeApp(), appB = FakeApp()
         let windows = [f.open(appA, in: f.a), f.open(appA, in: f.a), f.open(appB, in: f.b)]

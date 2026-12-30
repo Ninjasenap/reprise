@@ -222,11 +222,14 @@ final class RestoreSchedule {
         self.action = action
     }
 
+    /// The user may be back. A long rest ends and the state is asked again. Asks for nothing by itself.
+    func wake() { rest?.cancel() }
+
     func request(after delay: Duration) {
         let next = ContinuousClock.now + delay
         due = due.map { max($0, next) } ?? next
         // Something has happened, perhaps the user's return.
-        rest?.cancel()
+        wake()
         guard task == nil else { return }
         task = Task { @MainActor [weak self] in await self?.run() }
     }

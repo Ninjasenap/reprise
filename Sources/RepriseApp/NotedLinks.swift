@@ -90,11 +90,56 @@ extension AppDelegate {
         hideLeftovers(before: rules)
     }
 
-    private func restoreNotedLinks() {
-        guard let noted = notedLinks, restoreContext() != nil, !coversDesktop, NSEvent.pressedMouseButtons == 0
-        else { return }
-        let count = noted.attempt(find: ManagedWindow.find) { desktop.restoreNoted($0, plan: $1) }
+    /// Gives the windows in view the links that the note or the record holds for them. A window that gets none to
+    /// the active workspace is handed on to be put away. `beforeSwitch` is for the moment before a switch that the
+    /// user has chosen: the dial may still be open and its click still down, and nothing here moves a window.
+    func restoreNotedLinks(beforeSwitch: Bool = false) {
+        guard let noted = notedLinks, restoreContext() != nil, !ManagedWindow.screenLocked,
+              beforeSwitch || (!coversDesktop && NSEvent.pressedMouseButtons == 0) else { return }
+        var seen: [(window: ManagedWindow, noted: [HiddenWindow])] = [], elsewhere: [HiddenWindow] = []
+        let unlinked = recordOnly.isEmpty ? [:] : desktop.unlinkedWorkspaces()
+        let count = noted.attempt(find: {
+            seen = ManagedWindow.find($0)
+            return seen
+        }, link: { window, plan in
+            let entries = seen.first(where: { $0.window === window })?.noted ?? []
+            // The note was written at an orderly quit and is given back as it is. Only the record can be older
+            // than a workspace where the app has been unlinked since.
+            let outcome = desktop.restoreNoted(window, plan: plan,
+                                               unlinked: entries.contains(where: recordOnly.contains) ? unlinked : [:])
+            guard outcome == .linked, !entries.isEmpty else { return outcome }
+            // The record can hold this window from now on without another look.
+            if entries.count == 1 { desktop.noteNumber(entries[0], of: window) }
+            if !desktop.staysHere(window) { elsewhere += entries }
+            return outcome
+        })
+        leftovers?.add(elsewhere)
         if count > 0 { automaticLinks.count(returned: count) }
         if noted.links.isEmpty { notedLinks = nil }
+    }
+
+    /// Called before a switch that the user has chosen. Until the saved links have been looked at once, a switch
+    /// would take every window for unlinked and hide it, and a hidden app is passed over when links are restored.
+    /// First the windows that are named one by one get their links. Then the apps whose saved link includes the
+    /// workspace are returned, for the switch to leave their windows in view. Opens nothing and asks no app more
+    /// than the look for the named windows does.
+    func seeWindowsBeforeSwitch(to target: UUID, service: RestoreService) -> Set<pid_t> {
+        guard !sawSavedLinks, ManagedWindow.trusted else { return [] }
+        restoreNotedLinks(beforeSwitch: true)
+        // Without automatic linking a switch hides no unlinked window.
+        guard desktop.linksAutomatically, let rules = try? service.store.load() else { return [] }
+        let linked = desktop.linkedProcesses()
+        return Self.awaited(rules, target: target, removed: { desktop.wasRemoved($0, from: target) }) { rule in
+            guard let process = restoreProcess(rule.app.bundleID, onlyInstalled: false),
+                  !service.isSettled(rule, process), !linked.contains(process.processIdentifier) else { return nil }
+            return process.processIdentifier
+        }
+    }
+
+    /// The processes of the apps that are saved on `target` and not unlinked there in this run. `process` gives
+    /// the one running copy of an app, if its link still waits to be restored.
+    static func awaited(_ rules: [DurableLink], target: UUID, removed: (String) -> Bool,
+                        process: (DurableLink) -> pid_t?) -> Set<pid_t> {
+        Set(rules.filter { $0.workspaces.contains(target) && !removed($0.app.bundleID) }.compactMap(process))
     }
 }

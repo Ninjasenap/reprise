@@ -26,6 +26,41 @@ struct QuitRequestTests {
         try body(app, QuitNote(directory: root), releases)
     }
 
+    /// The note is good for five minutes. The record has no time limit, and holds the links of this quit and those
+    /// from before the start that still wait for their windows.
+    @Test func aQuitWritesTheRecordOfLinkedWindows() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try AppDelegate(testing: Desktop(directory: root), directory: root)
+        let here = UUID(), other = HiddenWindow(pid: 11, started: 5, number: 3)
+        let live = NotedLink(window: window, plan: .init(workspaces: [here], zones: [:]))
+        let waiting = NotedLink(window: other, plan: .init(workspaces: [here], zones: [:]))
+        // The window that is linked now is never listed with its older links as well.
+        app.notedLinks = NotedLinks([waiting, NotedLink(window: window, plan: .init(workspaces: [UUID()], zones: [:]))])
+        app.quitSeams.release = { (0, [], [live], []) }
+        #expect(app.applicationShouldTerminate(.shared) == .terminateNow)
+        let record = LinkRecord(directory: root)
+        // The note is written first, so it never speaks against the record of the same quit.
+        let noted = try #require(QuitNote(directory: root).written())
+        #expect(record.read(note: noted) == [live, waiting])
+        // A start reads the record without using it up, since it may end before anything is linked.
+        #expect(record.read().count == 2)
+        // The same windows are in the note, which a start within five minutes reads first.
+        #expect(QuitNote(directory: root).takeAll().links.count == 2)
+    }
+
+    @Test func aQuitThatIsCancelledLeavesTheRecordAsItWas() throws {
+        try delegate(remaining: 2) { app, _, _ in
+            let record = LinkRecord(directory: app.directory)
+            let earlier = [NotedLink(window: window, plan: .init(workspaces: [UUID()], zones: [:]))]
+            #expect(record.write(earlier))
+            app.quitSeams.ask = { false }
+            #expect(app.applicationShouldTerminate(.shared) == .terminateCancel)
+            #expect(record.read() == earlier)
+        }
+    }
+
     @Test func aQuitWhileADialogIsOpenIsNotRefused() throws {
         try delegate(remaining: 0) { app, note, releases in
             app.quitSeams.ask = {

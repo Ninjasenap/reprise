@@ -97,11 +97,16 @@ struct LeftoverTests {
         let windows: [Window]
         var log: [LeftoverCode] = [], hides = 0, blocked: LeftoverCode?, answers = true, input = InputCount(presses: 5, secondsSince: 60)
         var alike = false
+        /// What the user was told had been put away.
+        var told: [Window] = []
         private(set) var left: Leftovers<Window>!
 
-        init(_ windows: Window..., front: pid_t? = nil) {
+        /// `noted` are the windows from the note, if not all of them. `open` as when Reprise starts.
+        init(_ windows: Window..., front: pid_t? = nil, noted: [Window]? = nil, open: Bool = false) {
             self.windows = windows
-            left = Leftovers(windows.map(\.entry), visit: visit, front: front, input: input, now: start) { [unowned self] in log.append($0) }
+            left = Leftovers((noted ?? windows).map(\.entry), visit: visit, front: front, input: input, now: start,
+                             open: open) { [unowned self] in log.append($0) }
+            left.putAway = { [unowned self] in told += $0 }
         }
 
         func press() { input = InputCount(presses: input.presses + 1, secondsSince: 0) }
@@ -241,6 +246,61 @@ struct LeftoverTests {
         slow.stubborn = false
         rig.attempt(at: 2)
         #expect(slow.concealed && rig.log == [.putAway, .noEffect, .putAway])
+    }
+
+    // MARK: Windows that the start links only to other workspaces
+
+    /// The note names one window. The start then links another one elsewhere, which goes the same way, and the
+    /// user is told about that one only: the first was out of view a moment ago as well.
+    @Test func aWindowLinkedOnlyElsewhereAtStartIsPutAwayAndTold() {
+        let old = Window(10, 1), linked = Window(20, 2), rig = Rig(old, linked, noted: [old], open: true)
+        // Both got their links back. Only the second was not in the note.
+        rig.left.add([old.entry, linked.entry])
+        #expect(rig.left.windows == [old.entry, linked.entry])
+        rig.attempt(at: 1)
+        #expect(old.concealed && linked.concealed && rig.left.windows.isEmpty && rig.left.open)
+        #expect(rig.told.count == 1 && rig.told.first === linked && rig.log == [.putAway, .putAway])
+    }
+
+    /// The rules for the note hold for these windows too: never the window in front, never an app that the user
+    /// has turned to since the start, never one that belongs here.
+    @Test func aWindowLinkedElsewhereAtStartIsLeftWhenInFrontChosenOrLinkedHere() {
+        let front = Window(10, 1), chosen = Window(20, 2), here = Window(30, 3)
+        let rig = Rig(front, chosen, here, front: 10, noted: [], open: true)
+        front.inFront = true
+        here.belongs = true
+        rig.left.add([front.entry, chosen.entry, here.entry])
+        rig.press()
+        rig.left.activated(20, input: rig.input, now: rig.start + .seconds(1))
+        rig.left.settle(rig.input, now: rig.start + .seconds(1.5))
+        rig.attempt(at: 2)
+        #expect(rig.hides == 0 && rig.told.isEmpty && rig.windows.allSatisfy { !$0.concealed })
+        #expect(Set(rig.log) == [.visited, .linkedHere])
+    }
+
+    /// Nothing is added once every saved link has been looked at, after a switch or when the time has run out.
+    @Test func nothingIsAddedOnceTheStartIsOver() {
+        let window = Window(10, 1)
+        let closed = Rig(window, noted: [], open: true)
+        closed.left.close()
+        closed.left.add([window.entry])
+        #expect(closed.left.windows.isEmpty && !closed.left.open)
+        let switched = Rig(window, noted: [], open: true)
+        switched.attempt(at: 1, visit: UUID())
+        switched.left.add([window.entry])
+        #expect(switched.left.windows.isEmpty && !switched.left.open)
+        // A list that only holds the note takes nothing more, as before.
+        let plain = Rig(window, noted: [])
+        plain.left.add([window.entry])
+        #expect(plain.left.windows.isEmpty)
+    }
+
+    @Test func theNoticeNamesEachAppOnceAndTheWorkspace() {
+        #expect(AppDelegate.putAwayNotice([], workspace: "Kod") == nil)
+        #expect(AppDelegate.putAwayNotice(["Anteckningar"], workspace: "Kod")
+            == "Lade undan Anteckningar, som inte hör till Kod. Fönstret visas igen på sin arbetsyta eller när du tar fram det från Dock.")
+        #expect(AppDelegate.putAwayNotice(["Anteckningar", "Kartor", "Anteckningar"], workspace: "Skriva")
+            == "Lade undan Anteckningar och Kartor, som inte hör till Skriva. Fönstren visas igen på sin arbetsyta eller när du tar fram dem från Dock.")
     }
 
     @Test func aSwitchEndsIt() {

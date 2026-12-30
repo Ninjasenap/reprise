@@ -484,6 +484,28 @@ struct ResumeAppsTests {
         #expect(probe.checks == 3 && probe.offered == 1)
     }
 
+    /// Waking ends the long pause, so that what was asked for before the absence is carried out at once. It asks for
+    /// nothing new.
+    @Test(.timeLimit(.minutes(1))) func wakingEndsTheLongPauseWithoutANewRequest() async {
+        let probe = Probe()
+        let schedule = RestoreSchedule(poll: .milliseconds(1), absence: .seconds(30), away: { probe.running },
+                                       state: {
+            probe.checks += 1
+            return probe.running ? .wait : .ready
+        }, action: { probe.offered += 1 })
+        // Nothing has been asked for, so waking does nothing.
+        schedule.wake()
+        await schedule.waitForCurrent()
+        #expect(probe.checks == 0 && probe.offered == 0)
+        probe.running = true
+        schedule.request(after: .zero)
+        await until { probe.checks == 1 }
+        probe.running = false
+        schedule.wake()
+        await schedule.waitForCurrent()
+        #expect(probe.checks == 2 && probe.offered == 1)
+    }
+
     /// The long pause ends by itself, in case nobody says that the user is back.
     @Test(.timeLimit(.minutes(1))) func aReturnThatNobodyToldAboutIsFoundByTheLongPause() async {
         let probe = Probe()

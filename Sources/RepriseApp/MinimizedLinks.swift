@@ -259,6 +259,7 @@ extension AppDelegate {
     @objc private func systemInterrupted(_ notification: Notification) {
         minimizedLinks.note(notification.name)
         viewInterrupted()
+        userMayBeBack()
     }
 
     /// Whatever goes out of view now has not been put away by the user.

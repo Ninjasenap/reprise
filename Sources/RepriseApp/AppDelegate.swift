@@ -27,18 +27,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var leftovers: Leftovers<ManagedWindow>?
     var notedLinks: NotedLinks<ManagedWindow>?
     var leftoverRetry: Task<Void, Never>?
+    /// The app of each window that the start has put away and not yet told the user about.
+    var putAwayAtStart: [String] = []
     var menuGeneration: UInt64 = 0
     var menuOpen = false
     private var wasTrusted = false
     private let access = AccessRequest()
+    private let accessLoss = AccessLossWatch()
     /// A visit started by a reviewed or AI switch keeps exactly what was approved.
     private(set) var restoreBlockedVisit: UUID?
-    private lazy var restoreSchedule = RestoreSchedule(state: { [weak self] in
+    private lazy var restoreSchedule = RestoreSchedule(away: { ManagedWindow.screenLocked }, state: { [weak self] in
         self?.restoreState ?? .drop
     }, action: { [weak self] in self?.restoreLinksIfNeeded() })
+    /// Writes the record of linked windows once the links have been still for a moment.
+    private(set) lazy var recordSchedule = RestoreSchedule(state: { [weak self] in
+        self?.recordState ?? .drop
+    }, action: { [weak self] in self?.writeLinkRecord() })
+    /// What the record on disk holds, if this run wrote it.
+    var recorded: [NotedLink]?
+    /// The links as they were when the record was last written.
+    var recordedState: [Desktop.LinkState]?
+    /// Windows that have come into view since then may now be told apart.
+    var recordLooks = false
+    /// A write has been asked for and not yet made.
+    var recordPending = false
+    /// The saved links have all been looked at once since Reprise started.
+    var sawSavedLinks = false
+    /// Windows whose links at this start come from the record alone. The note from an orderly quit a moment ago
+    /// did not name them, so the record may be older than the user's last choice.
+    var recordOnly: Set<HiddenWindow> = []
+    /// Puts windows back in their zones once the screens have settled.
+    private lazy var zoneSchedule = RestoreSchedule(away: { ManagedWindow.screenLocked }, state: { [weak self] in
+        self?.zoneState ?? .drop
+    }, action: { [weak self] in self?.placeZonesAgain() })
+    private var zoneAttempts = 0
     let resourceOpening = ResourceOpening()
     var opening: Bool { resourceOpening.id != nil }
+    /// Raised when the screens change and when the user changes Space. Guards whatever was read from the screen for
+    /// one command: a frame, a zone, a display or a review.
     private(set) var displayGeneration: UInt64 = 0
+    /// Raised only when the screens themselves change. Work that does not depend on the Space in view, such as
+    /// linking windows after a start, goes on across a change of Space.
+    private(set) var screenGeneration: UInt64 = 0
     var modal = false
     /// Set while the settings panel is open, which then shows messages itself.
     private var settingsReport: ((String) -> Void)?
@@ -76,6 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } catch { self.perform { throw error } }
         self.quietFocus()
     }, adjusted: { [weak self] window in
+        // Where the user left it counts, whatever Reprise shows at the moment.
+        self?.desktop?.noteHandMove(window)
         guard let self, !self.modal, !self.opening, !self.dial.visible, !self.palette.visible, !self.zonePicker.active else { return }
         do { try self.desktop.recordAdjustment(window) }
         catch { self.inform("Kunde inte spara den manuella justeringen") }
@@ -109,15 +141,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let working = settleLastRun() {
             SingleInstance.giveWay(to: working, quiet: CommandLine.arguments.contains("--quiet"))
         }
+        // Read before the note is taken, which deletes it.
+        let noteWritten = QuitNote(directory: directory).written()
         guard let note = beginSession() else {
             NSApp.terminate(nil)
             return
         }
         // From here on this run may hide windows.
         SessionMarker(directory: directory).write(.running, started: ProcessFacts.started(getpid()) ?? 0)
-        startLeftovers(note.windows)
+        // Without window control nothing is linked at this start, so nothing is put away by it either.
+        startLeftovers(note.windows, open: ManagedWindow.trusted)
         automaticLinks.count(missed: note.missed)
-        if !note.links.isEmpty { notedLinks = NotedLinks(note.links) }
+        let links = LinkRecord.merged(note: note.links,
+                                      record: LinkRecord(directory: directory).read(note: noteWritten)) { $0.processLives }
+        if !links.isEmpty { notedLinks = NotedLinks(links) }
+        recordOnly = Set(links.map(\.window)).subtracting(note.links.map(\.window))
+        desktop.recordChanged = { [weak self] in self?.requestRecord() }
         // A saved link is confirmed only after a signature check, when the command itself has returned.
         desktop.linkNotice = { [weak self] in self?.inform($0) }
         LinkedCopies.isolated = { [weak self] in
@@ -142,8 +181,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         checkPermission()
         NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displaysChanged(_:)),
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(spaceChanged(_:)),
             name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke(_:)), name: name, object: nil)
+        }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appLaunched(_:)),
             name: NSWorkspace.didLaunchApplicationNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated(_:)),
@@ -253,15 +295,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             start: drag.start,
             stop: drag.stop
         )
-        // Also covers startup, where this is the first check.
-        if trusted, !wasTrusted {
+        switch AccessChange.of(trusted: trusted, wasTrusted: wasTrusted) {
+        case .granted:
+            // Also covers startup, where this is the first check.
             requestRestore()
             followFrontmost()
             followLinkedApps()
+        case .lost:
+            // Their observers may never report again, also after a new grant, and an app that is still watched
+            // is not asked again. Both therefore start empty at the grant.
+            automaticLinks.watch?.stop()
+            minimizedLinks.watch?.stop()
+            // Nothing can be put away without access, and a window that is linked later is no longer part of the start.
+            leftovers?.end(.busy)
+            leftovers = nil
+            if item != nil { inform(Desktop.Problem.noPermission.rawValue) }
+        case nil:
+            break
         }
         wasTrusted = trusted
-        if trusted { access.stopWaiting() }
-        else if item != nil {
+        guard item != nil else { return }
+        if trusted {
+            access.stopWaiting()
+            accessLoss.waitForLoss { [weak self] in self?.checkPermission() }
+        } else {
+            accessLoss.stopWaiting()
             access.waitForGrant { [weak self] in
                 self?.checkPermission()
                 self?.inform("Fönsterstyrning är aktiv.")
@@ -274,6 +332,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard item != nil else { return }
         contextSuggestions.quiet(for: delay + ContextSuggestionGate.quiet)
         restoreSchedule.request(after: delay)
+    }
+
+    /// What waits for the user looks again, without asking for anything new.
+    func userMayBeBack() {
+        restoreSchedule.wake()
+        zoneSchedule.wake()
+    }
+
+    /// The links or the focus order have changed. With `looking`, windows that have just come into view are also
+    /// looked at, to learn their numbers. Does nothing until launch has set up the menu bar item.
+    func requestRecord(looking: Bool = false) {
+        guard item != nil else { return }
+        if looking { recordLooks = true }
+        // A new request moves the time forward. Focus changes all the time, so only a look may do that.
+        guard looking || !recordPending else { return }
+        recordPending = true
+        recordSchedule.request(after: Self.recordDelay)
     }
 
     var restoreState: RestoreSchedule.State {
@@ -328,11 +403,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if trusted { start() } else { stop() }
     }
 
-    @objc private func displaysChanged(_ notification: Notification) {
+    /// A display has come, gone or changed. Windows can have been moved out of view or out of their zones.
+    @objc func displaysChanged(_ notification: Notification) {
+        screenGeneration &+= 1
+        viewInterrupted()
+        leaveView()
+        requestZones()
+    }
+
+    /// macOS can have moved windows while the Mac or its screens slept.
+    @objc private func woke(_ notification: Notification) { requestZones() }
+
+    /// Long enough for macOS to finish moving windows, and for windows that went out of view to be brought back
+    /// first. See `viewInterrupted`. Another change meanwhile starts the wait over.
+    static let screensSettle = Duration.seconds(4)
+    /// A window that is still on its way back into view gets these further tries, two seconds apart.
+    static let zoneRetries = 2
+
+    func requestZones() {
+        guard item != nil else { return }
+        zoneAttempts = 0
+        zoneSchedule.request(after: Self.screensSettle)
+    }
+
+    /// Waits while the screen is locked, while Reprise shows something of its own and while a button is down.
+    var zoneState: RestoreSchedule.State {
+        guard desktop != nil, ManagedWindow.trusted else { return .drop }
+        return opening || coversDesktop || NSEvent.pressedMouseButtons & 1 != 0 ? .wait : .ready
+    }
+
+    private func placeZonesAgain() {
+        guard !desktop.placeAgain(), zoneAttempts < Self.zoneRetries else { return }
+        zoneAttempts += 1
+        zoneSchedule.request(after: .seconds(2))
+    }
+
+    /// Another Space is the user's own choice. The screens are the same, so only what belongs to the view that the
+    /// user has left is ended. A pass that links windows goes on.
+    @objc func spaceChanged(_ notification: Notification) {
+        minimizedLinks.pause()
+        leaveView()
+    }
+
+    /// What the user sees is no longer what a command in progress was started for.
+    private func leaveView() {
         displayGeneration &+= 1
-        // Another Space is the user's own choice, but a display that comes or goes can move windows out of view.
-        if notification.name == NSWorkspace.activeSpaceDidChangeNotification { minimizedLinks.pause() }
-        else { viewInterrupted() }
         contextSuggestions.clear()
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
         zonePicker.cancel()
@@ -472,11 +587,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let input = PlacementInput.capture()
         timing.measure(.preparation) { desktop.rememberFocus() }
         let before = desktop.active.id
+        // The first switch after a start must not take a window for unlinked before its links have been looked at.
+        // Only in the running app, like the pass that follows the switch.
+        let awaiting = resume && id != before && item != nil
+            ? timing.measure(.preparation) { seeWindowsBeforeSwitch(to: id, service: service) } : []
         // A reviewed or AI switch changes only what was approved.
-        let raised = try desktop.select(id, input: input, timing: timing, remembering: resume)
+        let raised = try desktop.select(id, input: input, timing: timing, remembering: resume, awaiting: awaiting)
         if let pending = resourceOpening.id { resourceOpening.cancel(pending) }
         updateLabel()
         let changed = desktop.active.id != before
+        if changed {
+            // Windows of this workspace are in view now, and can be told apart for the record.
+            requestRecord(looking: true)
+            // What the start put away belonged to the workspace that was active then.
+            putAwayAtStart = []
+        }
         if changed, !raised, desktop.sharedPlacementFailed {
             inform("Arbetsytan byttes. Kontrollera fönsterfokus och zonerna.")
         }
@@ -752,6 +877,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
         minimizedLinks.pause()
         let note = QuitNote(directory: directory)
+        // Read before the windows are let go: the numbers that are known already, also for a window that is not
+        // found again when everything is shown.
+        let known = desktop.recordedLinks(looking: false)
         let (remaining, revealed, linked, missed) = quitSeams.release?() ?? desktop.releaseForQuit()
         // A quit soon after a start hands on what that start had not finished.
         let windows = Array(Set(revealed + (leftovers?.windows ?? [])))
@@ -767,6 +895,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard accepted || quitUnattended else { return .terminateCancel }
         }
         note.write(windows, links: links, missed: missed)
+        // The note is good for five minutes. The record gives the same windows their links however late Reprise
+        // starts again, for as long as their apps keep running.
+        recordSchedule.cancel()
+        // After the note, so that the record is never the older of the two.
+        LinkRecord(directory: directory).write(LinkRecord.current(linked + known, waiting: notedLinks?.links ?? []))
         // The marker goes only when every window is back, or when the user chose to quit without them.
         let marker = SessionMarker(directory: directory)
         if QuitRules.unfinished(remaining: remaining, accepted: accepted) {
@@ -778,7 +911,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        access.stopWaiting()
+        accessLoss.stopWaiting()
         restoreSchedule.cancel()
+        zoneSchedule.cancel()
+        recordSchedule.cancel()
         leftoverRetry?.cancel()
         contextSuggestions.clear()
         automaticLinks.stop()

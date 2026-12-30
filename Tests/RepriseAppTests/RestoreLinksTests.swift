@@ -75,6 +75,52 @@ struct RestoreLinksTests {
         #expect(group.isMember(window, of: c))
     }
 
+    // MARK: After a start
+
+    /// Before the saved links have been looked at, a switch leaves the windows of the apps that are saved on the
+    /// workspace in view. Otherwise it would hide them as unlinked, on the very workspace they belong to.
+    @Test func aSwitchRightAfterAStartLeavesTheAppsOfItsWorkspaceInView() throws {
+        let a = UUID(), b = UUID()
+        let here = try rule("test.synthetic.one", in: [a, b]), there = try rule("test.synthetic.two", in: [b])
+        let gone = try rule("test.synthetic.three", in: [a]), unlinked = try rule("test.synthetic.four", in: [a])
+        let pids: [String: pid_t] = [here.key: 10, there.key: 20, unlinked.key: 40]
+        let awaited = AppDelegate.awaited([here, there, gone, unlinked], target: a,
+                                          removed: { $0 == "test.synthetic.four" }) { pids[$0.key] }
+        // One is saved elsewhere only, one is not running or is linked already, one was unlinked here in this run.
+        #expect(awaited == [10])
+        #expect(Desktop.takesAlong(pid: 20, awaiting: awaited) && !Desktop.takesAlong(pid: 10, awaiting: awaited))
+        #expect(Desktop.takesAlong(pid: 10, awaiting: []))
+    }
+
+    /// A link with one workspace needs no choice between windows. A link with several is only ever given to the
+    /// app's one and only window.
+    @Test func aSavedLinkSpeaksForSeveralWindowsOnlyWhenItNamesOneWorkspace() {
+        let a = UUID(), b = UUID()
+        #expect(AppDelegate.linksEveryWindow(.init(workspaces: [a], zones: [:])))
+        #expect(!AppDelegate.linksEveryWindow(.init(workspaces: [a, b], zones: [:])))
+        #expect(!AppDelegate.linksEveryWindow(.init(workspaces: [], zones: [:])))
+        func speaks(_ away: Int, of ordinary: Int?, workspaces: Int, open: Bool = false) -> Bool {
+            AppDelegate.speaksForAway(away: away, ordinary: ordinary, workspaces: workspaces, open: open)
+        }
+        // Windows that a switch put away as unlinked. One workspace: all of them, whatever else the app has.
+        #expect(speaks(3, of: 3, workspaces: 1) && speaks(2, of: 5, workspaces: 1, open: true))
+        // Several workspaces: only the app's single window, and only if no other is open on any Space.
+        #expect(speaks(1, of: 1, workspaces: 2))
+        #expect(!speaks(1, of: 2, workspaces: 2) && !speaks(2, of: 2, workspaces: 2))
+        #expect(!speaks(1, of: 1, workspaces: 2, open: true))
+        // Nothing without windows, without an answer from the app, or without a workspace.
+        #expect(!speaks(0, of: 1, workspaces: 1) && !speaks(1, of: nil, workspaces: 1) && !speaks(1, of: 1, workspaces: 0))
+    }
+
+    /// The record can be older than the user's last choice when Reprise did not quit in order.
+    @Test func aNotedLinkNeverGoesToAWorkspaceWhereTheAppWasUnlinkedSince() {
+        let a = UUID(), b = UUID(), c = UUID(), gone = UUID()
+        let plan = RestoreRules.Plan(workspaces: [a, b, c, gone], zones: [:])
+        let kept = Desktop.notedPlan(plan, known: [a, b, c], unlinked: [b]) { $0 == c }
+        #expect(kept.workspaces == [a])
+        #expect(Desktop.notedPlan(plan, known: [a, b, c], unlinked: []) { _ in false }.workspaces == [a, b, c])
+    }
+
     @Test func theSummaryTellsWhatToDoNext() {
         #expect(AppDelegate.restoreSummary(.init(), automatic: true) == nil)
         #expect(AppDelegate.restoreSummary(.init(linked: ["A", "B"], failed: ["test.c"]), automatic: true)
@@ -92,6 +138,15 @@ struct RestoreLinksTests {
         for part in ["sparas direkt", "en zon för varje arbetsyta", "bara den arbetsyta du är på"] {
             #expect(text.contains(part))
         }
+    }
+
+    /// Finder, the system's apps and locally signed apps are saved too. See `LinkPolicy` and `LinkApp`.
+    @Test func helpNamesEveryKindOfAppThatIsSaved() {
+        let text = AppDelegate.restoreLimits
+        for part in ["giltig signatur", "Finder", "systemets egna appar", "signerade lokalt"] {
+            #expect(text.contains(part))
+        }
+        #expect(!text.contains("Det gäller signerade appar i mapparna för program, också"))
     }
 
     // MARK: Service

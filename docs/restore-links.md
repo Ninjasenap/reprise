@@ -8,7 +8,7 @@ A window can belong to several workspaces. All of them are equal. There are four
 
 - **Bring it forward.** With **Koppla fönster automatiskt** on, which is the default, a window is linked once it has been in front for about 0.7 seconds after a click or key press. This works the same on every workspace, and also if the window was unlinked there before. A short notice at the window's top edge says so.
 - **Place it in a zone** by dragging, with the keyboard, from the menu or by arranging the workspace. This links it if needed and saves the zone for this workspace only. With the setting off, only windows already linked here keep a zone.
-- **Hyper + W** or **Koppla eller lossa fönster**. On a window that is already linked here, the first press changes nothing and says so. A second press on the same window within three seconds unlinks it from this workspace only and minimizes it. Choosing another window or workspace in between starts over.
+- **Hyper + W** or **Koppla eller lossa fönster**. On a window that is already linked here, the first press changes nothing and says so. A second press on the same window within three seconds unlinks it from this workspace only and minimizes it. Choosing another window or workspace in between starts over. A press that waited more than half a second before Reprise could handle it is dropped, so presses made while Reprise was blocked are not carried out afterwards. Releasing a key always counts.
 - **Click or drag it in Krans.** The row above the ring holds every open app. This links the app's windows rather than the one in front, and works for any workspace.
 
 A linked window is always in view on the active workspace. One that is put away there is [unlinked](#minimizing-a-linked-window), and one that was put away elsewhere is brought out by the switch.
@@ -46,6 +46,9 @@ After the switch, each linked window with a zone in the destination moves there,
 ## Zones
 
 - Moving a window freely keeps its saved zone, which applies again at the next visit.
+- After a display has come, gone or changed, and after the Mac or its screens have woken, the linked windows of the active workspace are put back in their zones. Reprise waits until the screens have been quiet for four seconds, the screen is unlocked, no dial, menu or dialog of its own is open and no mouse button is down. A window that is not back in view by then gets two more tries, two seconds apart.
+- Choosing the workspace that is already active, in Krans, from the menu or with a shortcut, puts its windows back in their zones in the same way.
+- In both of these cases a window stays where the user left it after moving or resizing it with the mouse, for as long as nothing else has moved it since. Only a move with the mouse is seen. A window that was moved with the keyboard, by another tool or by its own app is put back in its zone. A switch to another workspace and back places every window, as before.
 - New widths or heights in the workspace's layout keep the zone number, as long as each column has as many zones as before. With any other structure, the window stays where it is until it is placed again.
 - A zone from a quick layout that differs from the workspace's own keeps the proportions of that quick layout.
 - The zone names a display. If that display is missing, the window is not moved.
@@ -116,8 +119,10 @@ The unlink happens at once if there has been a click or key press in the last 3 
 
 These never unlink. The window is brought out again instead:
 
-- sleep, a lock, a change of user, or a display that comes or goes. Reprise waits until the user is back.
+- sleep, a lock, a change of user, or a display that comes or goes. Reprise waits until the user is back. While the user is away it looks at most every 30 seconds, and at once when macOS says that the user is back. If macOS never says so, Reprise finds out by itself within about a minute.
 - a hide that Reprise itself caused
+
+Only windows that were in view before are brought out. With the setting off, a window that the user had minimized or hidden stays linked and stays where it is, also after sleep, a lock or a change of displays, until it is brought forward or the workspace is switched. Reprise knows this for windows it has seen out of view since the last switch.
 
 An app that Reprise is opening is left alone until it is ready. Pinned windows and a project's own Edge are never unlinked this way. Closing a window, quitting an app and Mission Control are not minimizing, and keep the saved link. The window that macOS moves focus to afterwards is not linked until the next click or key press.
 
@@ -133,19 +138,69 @@ A window is linked only when all of these hold:
 
 - Exactly one copy of the app is running, and it is in one of the folders above. Both its bundle and process pass the saved signature check. Other installed copies do not matter here. When Reprise [opens an app](resume-apps.md) or asks a running one for a window, it must also be the only installed copy, and an app directly in `/Applications` is then compared only with other copies there.
 - No window of the app is already linked.
-- The app has exactly one open ordinary window, and it is visible. Panels, dialogs, overlays above the ordinary level and what macOS keeps of closed windows and background tabs do not count. A minimized window and one on another Space do. The window is stable for three looks and one final check. An app that has just launched gets up to 12 seconds.
+- The app has exactly one open ordinary window, and it is visible. Panels, dialogs, overlays above the ordinary level and what macOS keeps of closed windows and background tabs do not count. A minimized window and one on another Space do. The window is stable for three looks and one final check. An app that has just launched gets up to 12 seconds. When the saved link names a single workspace, this condition is replaced by the one under [several windows](#several-windows).
 - The window does not show a document reserved by a workspace.
-- The visit, catalogue, displays, manual window actions and drag counter are unchanged, and Reprise shows no dialog or opening in progress.
+- The visit, catalogue, displays, manual window actions and drag counter are unchanged, and Reprise shows no dialog or opening in progress. A change of displays starts the pass over. A change of Space does not: only the app that was being looked at just then is looked at again, and the others go on.
 
 This does not raise, reveal, move or resize the window. Zones apply at the next switch. Each app is settled once per process, so a relaunched app gets a new attempt.
 
-If the app shows several windows, nothing is linked and one notice asks the user to bring the right one forward. That window is linked to the active workspace with the zone saved there. When a linked window is the app's only one, it gets all of the app's saved workspaces and zones.
+### Several windows
+
+A saved link names an app, not a window. What it can say about several windows depends on how many workspaces it names.
+
+- **One workspace.** Every ordinary window of the app that is in view belongs there, so no window has to be chosen. All of them are linked to that workspace once the same windows have been seen in three looks in a row. The one in front gets the saved zone, and the others get none, so that they are not laid on top of it. A window that is minimized, hidden, in full screen or on another Space is not linked this way. It is linked when it comes forward. This also covers an app that keeps surfaces which are no windows next to its one window, where the strict look for a single window never succeeds.
+- **Several workspaces.** Which window belongs where is not known. Nothing is linked, and one notice asks the user to bring the right one forward. That window is linked to the active workspace with the zone saved there. Only when the app has exactly one window does that window get all of the app's saved workspaces and zones.
+
+The weakest point of the first rule: a window that the user had left unlinked on purpose is linked too, if its app is saved on one workspace only and none of its windows is linked yet. That happens after a start of Reprise or of the app. It then shows on that workspace instead of nowhere.
+
+### What a start puts away
+
+At a start the active workspace is the one that was active when Reprise quit. Reprise then puts away the windows that it knows to belong only to other workspaces. A window is known that way when it has just been given links, none of them to the active workspace, in one of these ways:
+
+1. By [the record of linked windows](#the-same-windows-after-a-restart), for a window in a process that has kept running.
+2. By the app's saved link, for an app with exactly one window.
+3. By the app's saved link with one workspace, for every window in view of that app, see [several windows](#several-windows).
+
+Such a window is hidden the way a switch hides it, so a switch to one of its workspaces brings it back, and so does quitting Reprise. These are never put away:
+
+- the window in front, or any window of the app in front when macOS does not say which one is focused. If the user has clicked or typed since the start, the window is left for good. Otherwise it is tried again while it is no longer in front, for the time given under [windows that quitting brought back](#windows-that-quitting-brought-back).
+- every window of an app that the user has turned to since the start, with a click or a key press
+- a window that is linked to the active workspace, or pinned
+- a window that cannot be told from another window of its app, see [limits](#limits). It stays in view until the first switch.
+- anything at all when **Koppla fönster automatiskt** is off, when the user has switched workspace, while Reprise shows its dial, a menu or a dialog, while a mouse button is down, or later than five minutes after the start
+- a window that is linked after the start is over. The start is over when a pass has gone through every saved link without an attempt that was disturbed, and at the latest when the attempts under [windows that quitting brought back](#windows-that-quitting-brought-back) have run out.
+
+One notice names the apps: "Lade undan Anteckningar och Kartor, som inte hör till Kod. Fönstren visas igen på sin arbetsyta eller när du tar fram dem från Dock." It is not shown for windows that Reprise had hidden when it quit less than five minutes earlier, since they were out of view then too.
+
+The weakest point: a window of an app that is saved only on other workspaces, and that the user was reading before Reprise started without it being in front, is hidden at the start. The notice says so. Bringing it back from the Dock links it to the active workspace as well, like any window that comes forward.
+
+Unlinked windows are never put away by a start, except those that Reprise itself had hidden when it quit less than five minutes earlier.
+
+### A switch right after a start
+
+A switch hides every unlinked window. Before the saved links have been looked at once, every window is unlinked, and an app that is hidden is passed over when links are restored. The dial opens at launch and restoring waits for it, so a workspace chosen there is the first thing that happens. Two steps keep that switch from hiding what belongs to the workspace:
+
+- Just before the switch, the windows named in [the record](#the-same-windows-after-a-restart) get their links, so the switch shows and hides them as linked windows. This is one look at the apps that the record names.
+- The apps whose saved link includes the chosen workspace keep their unlinked windows in view through that switch. The pass that follows links them. A window that cannot be linked then, for example one of several in an app that is saved on several workspaces, stays in view until the next switch.
+
+Windows of other apps are hidden as unlinked, as before. Reprise knows the windows that it has hidden by their handles, so the pass after the switch links them while they are out of view: the app's only window gets all its saved workspaces, and with a saved link of one workspace every hidden window of the app gets that workspace. If the active workspace is among them, the window is shown again. An app's only window is taken to be the only one when Accessibility lists no other ordinary window and the window server shows none of the app's on any Space.
+
+This holds until a pass has gone through every saved link without an attempt that was disturbed, for example by a drag or a locked screen. After that a switch treats an unlinked window as it always has. A reviewed or assistant switch is not changed by any of this.
 
 Restoring waits while the dial, a menu or a dialog is open, and assistants are told that Reprise is busy. The dial that opens by itself at launch therefore closes after ten seconds if nobody uses it. Moving the pointer over it starts the ten seconds again. A key, a click or scrolling in it keeps it open until it is closed, as does opening it yourself. Restoring then starts within about half a second of closing.
 
-### The same windows after a quick restart
+### The same windows after a restart
 
-When Reprise quits it also notes which windows were linked, with their workspaces and zones. If it starts again within five minutes, the same windows in the same processes get exactly their own links back, also when an app has several. This comes before the saved links of the apps. The saved list is not changed. A window is known by its process, start time and window number, and two that cannot be told apart are noted only if they had the same links. Pinned windows and the projects' own Edge are not noted. A window that was on another Space, or that is not found again within the attempts below, is left to the saved link of its app.
+Reprise keeps a record of which windows are linked, with their workspaces and zones, in `linked-windows.json`. When it starts, the same windows in the same processes get exactly their own links back, also when an app has several. This comes before the saved links of the apps, and the saved list is not changed by it. Pinned windows and the projects' own Edge are not recorded.
+
+- **What names a window.** Its process number, the start time of that process and the window server's number of the window. An entry can therefore only fit the window it was written for, and it is of no use once the app has quit, the user has logged out or the Mac has restarted. This is why the record has no time limit. It holds workspaces by identifier and zones as the saved links do, which includes the name of a zone's layout. It holds no app, no app name and no window title.
+- **When it is written.** Two seconds after a switch, two seconds after a window has been linked, unlinked or placed in a zone, and when Reprise quits. A zone that changes in another way, for example by undo, is written at the next of these. It is replaced in one step. If it cannot be written, or holds no links, the file is removed, so that an old record never gives a window links that it no longer has. Reading leaves the file in place.
+- **Which windows it holds.** A linked window whose number is known. Reprise learns a number when the window is in view and no other window of its app in view has the same frame. The number then holds for as long as the window exists, also while it is hidden. When Reprise quits, windows that look alike are recorded too if they have the same links. A window that has never been seen alone in view since it was linked is not in the record, and is left to the saved link of its app.
+- **At a start.** The record is merged with the note from the quit, see below. The note decides for the windows that it names. A window is looked for among the windows in view. One that is on another Space, minimized or hidden then, and not found within the attempts below, is left to the saved link of its app and leaves the record at the next write. The same holds for every window that has not got its links back when a reviewed or assistant switch ends the start.
+- **After a run that did not end in order.** The record is at most a few seconds older than the last change. A workspace where the app has been unlinked since is left out of what a window gets from the record. What the note names is given back as it is.
+- **After a run of an earlier build.** A build without the record does not keep it, so the record is then older than what that run did. A quit writes the note first and the record after it, so a note that is newer than the record shows this, and the record is removed unread. An earlier build writes no note when it quits with nothing linked and nothing hidden, or when it does not quit in order. The old record is then used. Remove `linked-windows.json` by hand when going back to a build without it.
+
+When Reprise quits it also writes the same links into the note `hidden-windows.json`, which is used only within five minutes. An earlier build reads the note and ignores the record.
 
 An app can be slow to answer when Reprise quits, and a window can still be on its way out of the Dock. An app with a missing window is therefore looked at up to three more times, for about a second at most. The note also counts the linked windows that were left out, by fixed reasons without names.
 
@@ -155,7 +210,7 @@ Nothing is linked while the screen is locked, since macOS then answers no questi
 
 ### Windows that quitting brought back
 
-Quitting Reprise shows every window that it had hidden. If it starts again within five minutes, for example after an update, it puts the same windows away again. A window that could not be put away is tried again after 1, 2, 4, 8 and 15 seconds, counted from when the saved links have been restored. It is done only when the window is confirmed out of view. Time while Reprise's own dial, menu or dialog is open counts neither toward the five minutes nor as an attempt, and the pauses start over when it closes. Closing it with a click or a key counts as using the window in front, which then stays in view.
+Quitting Reprise shows every window that it had hidden. If it starts again within five minutes, for example after an update, it puts the same windows away again, linked or not. After more than five minutes only the windows described under [what a start puts away](#what-a-start-puts-away) are put away, and unlinked windows stay in view. A window that could not be put away is tried again after 1, 2, 4, 8 and 15 seconds, counted from when the saved links have been restored. It is done only when the window is confirmed out of view. Time while Reprise's own dial, menu or dialog is open counts neither toward the five minutes nor as an attempt, and the pauses start over when it closes. Closing it with a click or a key counts as using the window in front, which then stays in view.
 
 The windows are put away as soon as Reprise has started and has access, before the saved links are restored. Windows of an app that is linked to the active workspace wait until its link has been restored, so they are not hidden and then shown again. Such apps are restored first, and an app with several windows does not wait, since its link is not restored by itself. Links of windows that have been put away are restored without showing them.
 
@@ -165,6 +220,7 @@ The list comes from a small note, `hidden-windows.json`, that Reprise writes whe
 - all windows of an app that the user has turned to since the start, with a click or key press. macOS also moves focus by itself when Reprise quits, and that does not count.
 - windows in a process that has been restarted
 - windows that cannot be told apart, see [limits](#limits)
+- unlinked windows of Finder and other apps that are never hidden as a whole, as in a [switch](#switching). They would go to the Dock one by one, and no workspace would bring them back.
 
 **Inställningar → Kopplingar → Automatisk koppling, utfall…** also counts how many windows were put away and why others were not. It holds reasons only, never names.
 
@@ -188,15 +244,18 @@ To take an old list back, quit Reprise and move the files out of the dated folde
 
 - Two windows of one app share one saved zone per workspace. It changes only when a window is placed in a zone or its zone is chosen, undone or set by an assistant, never because a window is linked, restored or brought forward. Also, which window was which is not known after a restart. Titles, frames and window order can change or coincide, and window server numbers do not survive a restart. Any of them could attach the wrong window.
 - An app can say that it is hidden although its window is in view, for example if it was slow to carry out a hide that Reprise had already taken back. The window server decides what is in view. Such windows go to the Dock one by one, and so do all windows of an app where hiding has failed once.
-- macOS offers no public way to get a window's number from Accessibility. For the note at quit, Reprise matches process and frame within two points. If an app has several windows with the same frame, they are used only when all of them were hidden. Otherwise they stay in view.
+- macOS offers no public way to get a window's number from Accessibility. For the note at quit and for the record, Reprise matches process and frame within two points. If an app has several windows with the same frame, they are used at quit only when all of them were hidden, and otherwise stay in view. While Reprise runs, a window whose frame another window of its app shares gets no number and is not recorded. A window is matched only while it is in view, never while it is hidden or on another Space.
+- The record of linked windows holds what Reprise has seen. A window that was linked while out of view, for example by its app's saved link after a switch, enters the record only after a switch to one of its workspaces.
 - Minimizing by another tool, or by the app itself, counts as the user's if it happens within 3 seconds of a click or key press. Later than that, it is unlinked a moment later instead. An app that refuses to be observed is asked three times and then left alone.
+- If window control is taken away in System Settings while Reprise runs, Reprise notices within two seconds and says so. When it is given back, the watches for windows that come forward and for windows that are minimized are made anew, and the saved links are restored as after a start. A loss and a grant within those two seconds pass unseen. The watches can then stay silent until an app is quit and opened again, or Reprise is restarted. Whether macOS really silences a watch at a loss has not been measured, since that needs the permission to be switched off by hand.
 - **Hide Others** hides every other app, so all their windows linked here are unlinked at once. The notice gives the number.
 - Hiding covers the Space or Spaces in view. Windows on other Spaces are not touched.
-- An app that does not answer costs one read of at most 0.4 seconds when Reprise looks for unlinked windows, and its unlinked windows are left in view for that switch. That search starts no new read after one second in total, so many such apps can leave some windows in view. The notice after the switch says so. Linked windows of an app that does not answer are still read one by one. The time with many real windows has not been measured. **Senaste byte** under **Fönsterlägen** shows it for each switch.
+- An app that does not answer costs one read of at most 0.4 seconds when Reprise looks for unlinked windows, and its unlinked windows are left in view for that switch. That search starts no new read after one second in total, so many such apps can leave some windows in view. The notice after the switch says so. At a switch, linked windows of an app that does not answer are still read one by one. The look for linked windows out of view asks such an app once. After one missing answer its other windows are left as they are in that look. An app with more than 256 windows counts as not answering. The time with many real windows has not been measured. **Senaste byte** under **Fönsterlägen** shows it for each switch.
 - Two kinds of hidden AppKit surface are not counted as windows. One is the backing surface of a menu bar, matched against the actual screen geometry. The other is the 500 × 500 surface that AppKit keeps at the lower left corner of the primary display after text input starts. It is accepted once per process, only with that exact geometry and only when macOS lists its window number on no Space. A minimized window with exactly that frame on another Space could be mistaken for it. This case has not been tested.
-- Some apps keep other hidden surfaces. They are saved, but not linked automatically after a restart. Bringing the window forward still works.
+- Some apps keep other hidden surfaces. With a saved link of one workspace their windows in view are linked after a restart, see [several windows](#several-windows). With a saved link of several workspaces they are not, since Reprise cannot tell such a surface from a second window on another Space. Bringing the window forward still works. Which apps this concerns has not been measured.
 - Web apps and other locally signed apps are known by their bundle identifier alone, see [strict and local identity](#strict-and-local-identity).
 - A drag or window action during a restore check stops that attempt. A new one follows by itself.
+- A signature check that does not end within 60 seconds is not an answer about the app. Nothing is linked or reported, and the next pass checks again. The same check is not started again while it is still running.
 
 ## Manual check
 
@@ -207,5 +266,5 @@ Use disposable signed apps in `/Applications` and two empty workspaces, Alfa and
 3. Click a third app and leave it within a second. It must not be linked.
 4. Use Hyper + W in Alfa. The first press must only say that the window is linked already. Press again within three seconds. The window must be minimized at once and remain linked in Beta. Bring it forward in Alfa. It must be linked again. Repeat steps 1 and 4 on every workspace. The result must be the same.
 5. Minimize a linked window with the yellow button, another with Command + M and a third by double-clicking its title bar. One notice each must say that it was unlinked here only. Bring one forward from the Dock. It must be linked again with its old zone. Hide an app with Command + H. It must be unlinked too. Close a window. The link must remain, and the window must come back at the next visit.
-6. Quit Reprise in Beta. Every window that it hid must return. Start it again within five minutes. The same windows must be hidden again, but not one that you brought forward meanwhile. Wait more than five minutes instead, and all must stay in view.
+6. Quit Reprise in Beta. Every window that it hid must return. Start it again within five minutes. The same windows must be hidden again, but not one that you brought forward meanwhile. Wait more than five minutes instead. The windows that are linked only to Alfa must be hidden again, a notice must name their apps and Beta, and a switch to Alfa must show them. Unlinked windows and the window in front must stay in view. Then quit Reprise in Beta, quit and reopen one app that is saved only on Alfa and has one window, and start Reprise. That window must be put away with the same notice. Repeat with an app that is saved only on Alfa and shows two windows. Both must be put away, and a switch to Alfa must show both. Choose Alfa in the dial that opens at the next start instead: the windows that are saved on Alfa must stay in view through the switch and be linked a moment later.
 7. Turn **Koppla fönster automatiskt** off. Unlinked windows must stay in view at a switch, and nothing may be linked by focus.
