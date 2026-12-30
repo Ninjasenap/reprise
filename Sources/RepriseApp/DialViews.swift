@@ -150,6 +150,8 @@ struct KransView: View {
     var allowsRecall = false
     /// An app is being dragged, so the middle tells where it would be linked.
     var isLinking = false
+    /// The row of open apps is shown above the ring, so an app can be dragged from it to a workspace.
+    var canLinkApps = false
     let select: (Int) -> Void
     let changePage: () -> Void
     let cancel: () -> Void
@@ -177,9 +179,23 @@ struct KransView: View {
     /// What VoiceOver reads for the hint.
     static let recallHintSpoken = "Tryck R för att granska arbetsytan"
 
-    /// A hint in its wordings, the longest first, and what VoiceOver reads for it.
+    /// A workspace without links or saved resources says how it gets its first app. Only while the row of open apps
+    /// is there to drag from, and not during a drag, when the label at the pointer says more.
+    var linkHint: String? {
+        guard mode == .switchProject, canLinkApps, !isLinking, window == nil, let target, target.windows.isEmpty,
+              !target.project.options.resources.hasContent else { return nil }
+        return Self.linkHints[0]
+    }
+
+    static let linkHints = ["Dra en app till arbetsytan", "Dra hit en app"]
+    /// VoiceOver also gets the way without a pointer.
+    static let linkHintSpoken = "Dra en app från raden ovanför till arbetsytan, eller gå till raden med pil upp och tryck L"
+
+    /// A hint in its wordings, the longest first, and what VoiceOver reads for it. An empty workspace has nothing to
+    /// review, so its first app comes before R.
     var hubHint: (texts: [String], spoken: String)? {
-        recallHint == nil ? nil : (Self.recallHints, Self.recallHintSpoken)
+        if linkHint != nil { return (Self.linkHints, Self.linkHintSpoken) }
+        return recallHint == nil ? nil : (Self.recallHints, Self.recallHintSpoken)
     }
 
     private func hubLabel(_ target: DialItem) -> String {
@@ -191,6 +207,9 @@ struct KransView: View {
         if let index = state.candidate { return items[index] }
         return items.first { $0.id == active }
     }
+
+    /// What the middle says now. Nil without any workspace to name.
+    var hub: DialHub.Content? { target.map(hubContent) }
 
     /// What the middle says about `target`, before it is fitted to the ring.
     func hubContent(_ target: DialItem) -> DialHub.Content {

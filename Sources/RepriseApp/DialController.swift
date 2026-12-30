@@ -238,6 +238,8 @@ final class DialController {
     func tickForTesting() { tick() }
     var rowForTesting: (hot: Int?, message: String?, apps: [DialApp]) { (rowHot, message, links?.apps ?? []) }
     var gripForTesting: DialGrip? { grip }
+    /// What the middle of the ring says.
+    var hubForTesting: DialHub.Content? { krans?.hub }
     var itemsForTesting: [DialItem] { items }
     /// The middle of an app in the row, in the ring's coordinates.
     func rowPointForTesting(_ index: Int) -> CGPoint? {
@@ -462,7 +464,7 @@ final class DialController {
         guard let state else { return nil }
         return KransView(items: items, active: active, state: state, mode: mode,
                          allowsRecall: recallTarget(at: state.candidate) != nil && rowHot == nil && message == nil,
-                         isLinking: grip?.isDrag == true,
+                         isLinking: grip?.isDrag == true, canLinkApps: links != nil && row != nil,
                          select: { [weak self] in self?.choose($0) }, changePage: { [weak self] in
             self?.state?.nextPage()
             self?.refresh()
