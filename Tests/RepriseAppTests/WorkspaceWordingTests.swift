@@ -64,6 +64,35 @@ struct WorkspaceWordingTests {
         }
     }
 
+    /// No text in the app says "projekt" for a workspace. Three places keep the word, and none of them is read as a
+    /// text: a typed phrase that still finds a workspace, the words that pick an icon from a workspace's name, and
+    /// the list of word parts where a long name may be broken.
+    @Test func onlyTypedAndMatchedWordsSayProject() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources")
+        let literal = try NSRegularExpression(pattern: #""[^"]*projekt[^"]*""#, options: .caseInsensitive)
+        let kept = ["LocalRecall.swift": #"let prefixes = ["", "projekt ", phrase, phrase + "projekt "]"#,
+                    "WorkspaceIcon.swift": #"words("projekt project projects")"#,
+                    "DialText.swift": #""text", "projekt", "arbets","#]
+        var found: [String: Int] = [:]
+        let files = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+        for case let file as URL in files where file.pathExtension == "swift" {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                let code = String(line).trimmingCharacters(in: .whitespaces)
+                guard !code.hasPrefix("//"),
+                      literal.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil else { continue }
+                let name = file.lastPathComponent
+                #expect(kept[name].map(code.contains) == true, "\(name):\(number + 1) \(code)")
+                found[name, default: 0] += 1
+            }
+        }
+        #expect(found == ["LocalRecall.swift": 1, "WorkspaceIcon.swift": 1, "DialText.swift": 1])
+        // What a refused command says. That the typed phrase still works is tested with the search.
+        #expect(Desktop.Problem.restart.rawValue.hasPrefix("Listan över arbetsytor har ändrats."))
+        #expect(Desktop.Problem.protectedProfile.rawValue == "En arbetsytas eget Edge-fönster hör bara till den arbetsytan.")
+    }
+
     @Test func theThemeEditorNamesTheActiveWorkspace() {
         #expect(ThemeRole.active.label == "Aktiv arbetsyta")
         #expect(ThemeIssue.activeSurface.message

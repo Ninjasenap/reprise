@@ -224,7 +224,7 @@ The list comes from a small note, `hidden-windows.json`, that Reprise writes whe
 
 **Inställningar → Kopplingar → Automatisk koppling, utfall…** also counts how many windows were put away and why others were not. It holds reasons only, never names.
 
-Quitting again brings the rest back as usual. **Visa alla dolda projektfönster** writes no note. Without a valid note nothing is hidden.
+Quitting again brings the rest back as usual. **Mer → Visa alla dolda fönster** writes no note. Without a valid note nothing is hidden.
 
 ## Storage
 

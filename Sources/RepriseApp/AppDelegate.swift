@@ -71,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var screenGeneration: UInt64 = 0
     var modal = false
     /// Set while the settings panel is open, which then shows messages itself.
-    private var settingsReport: ((String) -> Void)?
+    private var settingsReport: ((String, StatusNotice.Kind) -> Void)?
     var reviewingDialogs = false
     /// The folder that holds everything Reprise saves.
     let directory: URL
@@ -116,7 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.quietFocus()
         do { if let note = try self.desktop.place(window, in: placement) { self.inform(note) } }
         catch Desktop.Problem.unsupported {
-            self.inform("Appen bekräftade inte zonens storlek. Prova en bredare zon.")
+            self.inform("Appen bekräftade inte zonens storlek. Prova en bredare zon.", .warning)
         } catch { self.perform { throw error } }
         self.quietFocus()
     }, adjusted: { [weak self] window in
@@ -124,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self?.desktop?.noteHandMove(window)
         guard let self, !self.modal, !self.opening, !self.dial.visible, !self.palette.visible, !self.zonePicker.active else { return }
         do { try self.desktop.recordAdjustment(window) }
-        catch { self.inform("Kunde inte spara den manuella justeringen") }
+        catch { self.inform("Kunde inte spara den manuella justeringen", .failure) }
     })
 
     static var dataFolder: URL {
@@ -186,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recordOnly = Set(links.map(\.window)).subtracting(note.links.map(\.window))
         desktop.recordChanged = { [weak self] in self?.requestRecord() }
         // A saved link is confirmed only after a signature check, when the command itself has returned.
-        desktop.linkNotice = { [weak self] in self?.inform($0) }
+        desktop.linkNotice = { [weak self] in self?.inform($0, $1) }
         LinkedCopies.isolated = { [weak self] in
             guard let desktop = self?.desktop else { return [] }
             return desktop.browser.dedicatedProcesses(projects: desktop.book.projects.map(\.id))
@@ -440,7 +440,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Nothing can be put away without access, and a window that is linked later is no longer part of the start.
             leftovers?.end(.busy)
             leftovers = nil
-            if item != nil { inform(Desktop.Problem.noPermission.rawValue) }
+            if item != nil { inform(Desktop.Problem.noPermission.rawValue, .warning) }
         case nil:
             break
         }
@@ -453,7 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             accessLoss.stopWaiting()
             access.waitForGrant { [weak self] in
                 self?.checkPermission()
-                self?.inform("Fönsterstyrning är aktiv.")
+                self?.inform("Fönsterstyrning är aktiv.", .done)
             }
         }
     }
@@ -465,8 +465,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         restoreSchedule.request(after: delay)
     }
 
-    /// What waits for the user looks again, without asking for anything new.
+    /// What waits for the user looks again, without asking for anything new. Once more a moment later, since the
+    /// system can still read as locked when it says that the lock has ended.
     func userMayBeBack() {
+        wakeSchedules()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            self?.wakeSchedules()
+        }
+    }
+
+    private func wakeSchedules() {
         restoreSchedule.wake()
         zoneSchedule.wake()
     }
@@ -629,12 +638,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             switch id {
             case 16:
-                guard !opening else { inform("Vänta tills öppningen är klar."); return }
+                guard !opening else { inform("Vänta tills öppningen är klar.", .failure); return }
                 try cycleWorkspaceWindows()
             case 15:
                 try returnToPrevious()
             case 14:
-                guard !opening else { inform("Vänta tills öppningen är klar."); return }
+                guard !opening else { inform("Vänta tills öppningen är klar.", .failure); return }
                 let input = PlacementInput.capture()
                 guard let target = desktop.zoneSelection(for: try desktop.front(), generation: displayGeneration)
                 else { throw Desktop.Problem.noWindow }
@@ -644,12 +653,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 else { throw Desktop.Problem.noWindow }
                 let zone = target.template.widths.count == 3 ? 1 : 0
                 let note = try desktop.place(target, zone: zone, generation: displayGeneration)
-                inform("Placerat i zon \(zone + 1) · " + target.display.localizedName + (note.map { ". " + $0 } ?? ""))
+                // A note says something about the link, good or bad. Which is not known here.
+                inform("Placerat i zon \(zone + 1) · " + target.display.localizedName + (note.map { ". " + $0 } ?? ""),
+                       note == nil ? .done : .neutral)
             case 6: try desktop.undoPlacement()
             case 7: try toggleLink(of: desktop.front())
             case 12:
                 guard let handle = desktop.pinCandidate(for: try desktop.front())?.window else { throw Desktop.Problem.noGroup }
-                inform(try desktop.togglePin(handle))
+                inform(try desktop.togglePin(handle), .done)
             default: break
             }
         }
@@ -697,7 +708,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func returnToPrevious(expected: UUID? = nil) throws {
         guard let id = try desktop.returnTarget(expected: expected) else {
-            inform("Byt arbetsyta en gång för att kunna gå tillbaka.")
+            inform("Byt arbetsyta en gång för att kunna gå tillbaka.", .failure)
             return
         }
         try switchTo(id, announce: true)
@@ -734,16 +745,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             putAwayAtStart = []
         }
         if changed, !raised, desktop.sharedPlacementFailed {
-            inform("Arbetsytan byttes. Kontrollera fönsterfokus och zonerna.")
+            inform("Arbetsytan byttes. Kontrollera fönsterfokus och zonerna.", .warning)
         }
-        else if !raised { inform("Arbetsytan byttes. Kontrollera fönsterfokus.") }
+        else if !raised { inform("Arbetsytan byttes. Kontrollera fönsterfokus.", .warning) }
         else if changed, desktop.sharedPlacementFailed {
-            inform("Arbetsytan byttes. Ett fönster kunde inte placeras i sin zon.")
+            inform("Arbetsytan byttes. Ett fönster kunde inte placeras i sin zon.", .warning)
         }
         else if changed, desktop.skippedWindows > 0 {
-            inform("Arbetsytan byttes. Ett fönster kunde inte döljas eller visas.")
+            inform("Arbetsytan byttes. Ett fönster kunde inte döljas eller visas.", .warning)
         }
-        else if announce { inform("Tillbaka till " + desktop.active.name) }
+        else if announce { inform("Tillbaka till " + desktop.active.name, .done) }
         if resume, changed {
             showLinkedWindows()
             resumeAppsIfNeeded()
@@ -850,11 +861,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         updateLabel()
         if shortcutLoadFailed {
-            inform("Kortkommandona kunde inte läsas in. De förvalda gäller så länge. Den sparade filen är orörd.")
+            inform("Kortkommandona kunde inte läsas in. De förvalda gäller så länge. Den sparade filen är orörd.", .failure)
         } else if failures.isEmpty {
-            inform("Alla kortkommandon är registrerade. Prova dem, Reprise får inget besked om en annan app använder samma tangenter.")
+            inform("Alla kortkommandon är registrerade. Prova dem, Reprise får inget besked om en annan app använder samma tangenter.", .done)
         } else {
-            inform("Ej aktiva kortkommandon \(failures.count). Se Kortkommandon och hjälp.")
+            inform("Ej aktiva kortkommandon \(failures.count). Se Kortkommandon och hjälp.", .warning)
         }
     }
 
@@ -862,7 +873,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !modal, !opening else { return }
         // Read before the panel takes focus. This is the display the user was working on.
         let model = SettingsModel(owner: self, screen: currentScreen())
-        settingsReport = { [weak model] in model?.report($0) }
+        settingsReport = { [weak model] in model?.report($0, $1) }
         _ = withDialog { () -> Void? in
             SettingsPanel.show(model)
             return ()
@@ -883,21 +894,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func inform(_ message: String) { inform(message, .neutral) }
 
-    /// The kind gives the notice beneath the menu bar its symbol. The settings window and the open dial show the
-    /// words alone.
+    /// The kind gives the notice its symbol, beneath the menu bar and at the foot of the settings window. The open
+    /// dial shows the words alone.
     func inform(_ message: String, _ kind: StatusNotice.Kind) {
-        if let settingsReport { return settingsReport(message) }
+        if let settingsReport { return settingsReport(message, kind) }
         // The dial covers the menu bar's notice, and shows what is linked now.
         guard !dial.showsLinks else { return dial.report(message) }
         if let button = item?.button { notice.show(message, kind: kind, from: button) }
     }
 
-    func inform(_ message: String, near window: ManagedWindow) { inform(message, at: try? window.frame()) }
+    func inform(_ message: String, _ kind: StatusNotice.Kind = .neutral, near window: ManagedWindow) {
+        inform(message, kind, at: try? window.frame())
+    }
 
-    func inform(_ message: String, at frame: CGRect?) {
-        if let settingsReport { return settingsReport(message) }
+    func inform(_ message: String, _ kind: StatusNotice.Kind = .neutral, at frame: CGRect?) {
+        if let settingsReport { return settingsReport(message, kind) }
         guard !dial.showsLinks else { return dial.report(message) }
-        if let button = item?.button { notice.show(message, from: button, near: frame) }
+        if let button = item?.button { notice.show(message, kind: kind, from: button, near: frame) }
     }
 
     /// Links the window, or unlinks it if this is the second press in a row.
@@ -916,23 +929,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         quietFocus()
         defer { quietFocus() }
         do { try action() }
-        catch let misfit as ZoneMisfit {
-            // The window is linked, so this is a notice and not a failure.
+        catch {
             updateLabel()
-            inform(misfit.text)
-        } catch {
-            updateLabel()
-            let detail: String
-            if error as? ProjectBook.Failure == .invalidLocation {
-                detail = "Reprise kunde inte bekräfta sparningen. Kontrollera projektlistan efter omstart innan du försöker igen. Behåll databas och journalfiler tillsammans."
-            } else if error is ProjectBook.Failure {
-                detail = "Välj ett unikt namn med 1 till 40 tecken. Du kan ha upp till 12 arbetsytor."
-            } else if error is Desktop.Problem || error is LocalizedError {
-                detail = error.localizedDescription
-            } else {
-                detail = "Kontrollera fönstren i Dock och behörigheten för fönsterstyrning."
-            }
-            _ = prompt("Reprise kunde inte slutföra åtgärden", message: detail, button: "OK")
+            // A notice for a refusal, a dialog for what must not vanish unread.
+            show(FailureReport.of(error))
         }
     }
 

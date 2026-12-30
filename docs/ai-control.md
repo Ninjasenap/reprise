@@ -57,7 +57,15 @@ A change that `reprise_undo` cannot bring back needs a yes in Reprise, whoever a
 - removing a workspace, which deletes its settings and its learning history
 - turning learning off for a workspace, which deletes its history. An assistant can never turn learning on.
 
-Everything else is done at once when the user asked for it, because undo restores it: names, layouts, zones, saved layouts, linked web pages, icons, contrast, the drag key, the three general switches, links and unlinks of apps, created workspaces and switches. A new kind of change needs a yes only if undo cannot restore it. `AssistantEffects.losses` decides this from the catalogue before and after the change.
+Everything else is done at once when the user asked for it. For most of it the reason is that undo restores it: names, layouts, zones, saved layouts, linked web pages, icons, contrast, the drag key, links and unlinks of apps, created workspaces and switches.
+
+The three general switches are also done at once, but undo restores only the switch, not what the switch caused in the meantime:
+
+- **Koppla fönster automatiskt.** While it was on, windows that the user brought forward were linked, and unlinked windows were minimized at a switch. Those links stay when the switch goes back off. Turning it off shows the windows that Reprise had hidden without a link.
+- **Koppla loss fönster som minimeras.** A window that was minimized while it was on stays unlinked.
+- **Öppna kopplade appar vid byte.** Apps that were opened stay open. Openings that were cancelled when it was turned off are not started again.
+
+When Reprise asks about one of them, the question says in words what turning it also does, where there is something to say. They need no yes, because `AssistantEffects.losses` counts only what is deleted for good: a removed workspace and a learning history. It decides this from the catalogue before and after the change, where the effects of a switch do not show. A new kind of change needs a yes if it deletes something that undo cannot restore.
 
 ### The question
 
@@ -75,7 +83,7 @@ Everything else is done at once when the user asked for it, because undo restore
 
 - Settings of workspaces are compared value by value: name, layout, zones for the workspace and for each screen, saved layouts, linked web pages, the icon, contrast and the drag key. A switch of workspace, new learning history or a change to something else does not stand in the way. A workspace whose old name is taken keeps its name, and the rest goes back.
 - A created workspace is removed only if it is unchanged, without windows and links, and not active. A removed workspace comes back with its settings in its old place, if its symbol and name are free. Learning stays off and its history is gone.
-- A general switch goes back only if it still has the value that the assistant gave it.
+- A general switch goes back only if it still has the value that the assistant gave it. What happened because of the switch in the meantime is not taken back, see [what always needs a yes](#what-always-needs-a-yes).
 - An unlinked app gets its saved link and its saved zone back, and every window that is still open is linked again with its own zone. An app that was linked is unlinked, and kept from automatic linking there if it was before. A single window that was linked beside the app's other windows is unlinked alone.
 - A zone goes back only where the window or the saved link still has the zone that the assistant chose.
 - Windows are moved back only if the latest placement is the assistant's own, and neither a switch nor a move by the user has come since. The user's own latest placement is never taken back.
@@ -137,7 +145,7 @@ Two installed apps can show the same name, as two web apps from one site do. Rep
 
 ## Clients
 
-`COMMAND` is the absolute path to the helper in the installed app.
+`COMMAND` is the absolute path to the helper in the installed app. Only Claude has been tried against the running app. The rows for the other clients describe where each one is configured and are untried, and the settings say the same.
 
 | Client | Configuration |
 | --- | --- |

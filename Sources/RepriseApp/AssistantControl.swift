@@ -266,7 +266,7 @@ extension AppDelegate {
                 let reply = await self?.answerAssistant(data) ?? ControlReply(ok: false, text: "Reprise avslutas.")
                 return (try? JSONEncoder().encode(reply)) ?? Data()
             }
-        } catch { inform(AssistantControl.startFailure(error)) }
+        } catch { inform(AssistantControl.startFailure(error), .failure) }
     }
 
     func answerAssistant(_ data: Data) async -> ControlReply {
@@ -347,11 +347,11 @@ extension AppDelegate {
                 assistant.working = false
                 let away = assistant.presence() != .here
                 assistant.settle(id, .failed, away ? AssistantControl.lockedText : "Reprise var upptaget. Inget har ändrats.")
-                if !away { inform("Reprise är upptaget. Inget har ändrats.") }
+                if !away { inform("Reprise är upptaget. Inget har ändrats.", .failure) }
                 return
             }
             let reply = await carryOut(question.request, id: id, expected: question.effects)
-            if !reply.ok { inform(reply.text) }
+            if !reply.ok { inform(reply.text, .failure) }
         }
     }
 
@@ -899,7 +899,7 @@ extension AppDelegate {
             if let request, let outcome = assistant.outcome, outcome.id == request {
                 assistant.settle(request, outcome.state, outcome.text + " " + text)
             }
-            inform(text)
+            inform(text, .warning)
         }
     }
 
@@ -1246,12 +1246,18 @@ extension AppDelegate {
 // MARK: - Menu
 
 extension AppDelegate {
+    /// Under the switch. Names the one client that has been tried, since the others are only described.
+    static let assistantSummary = "En AI på den här datorn kan byta arbetsyta, koppla appar och ändra inställningar. "
+        + "Hittills är det bara provat med Claude."
+
     static let assistantLimits = """
-        En AI på den här datorn, till exempel Claude, ChatGPT eller Gemini, kan byta arbetsyta, skapa och ändra \
-        arbetsytor, koppla appar, placera fönster i zoner och ändra inställningar.
+        En AI på den här datorn kan byta arbetsyta, skapa och ändra arbetsytor, koppla appar, placera fönster i zoner \
+        och ändra inställningar. Hittills är det bara provat med Claude. ChatGPT och Gemini är inte provade.
 
         Ber du om något gör Reprise det direkt. Kommer AI:n själv på det gäller ditt val här. Reprise kan inte \
-        kontrollera att du verkligen har bett om det, utan litar på vad AI:n uppger. Den senaste ändringen går att ångra.
+        kontrollera att du verkligen har bett om det, utan litar på vad AI:n uppger. Den senaste ändringen går att \
+        ångra. Har AI:n slagit på eller av Koppla fönster automatiskt, Koppla loss fönster som minimeras eller Öppna \
+        kopplade appar vid byte går reglaget tillbaka, men inte det som hann hända medan det var ändrat.
 
         Det som inte går att ångra kräver alltid ditt ja, vem som än ber om det: att ta bort en arbetsyta och att \
         stänga av inlärning, som raderar dess historik. Frågan visar allt som ändras och gäller bara det. När skärmen \
@@ -1303,6 +1309,6 @@ extension AppDelegate {
     func setAssistantControl(_ enable: Bool) {
         assistant.setEnabled(enable)
         if enable { startAssistantControl() } else { assistant.stop() }
-        if !enable || assistant.listening { inform(enable ? "AI-styrning är på." : "AI-styrning är av.") }
+        if !enable || assistant.listening { inform(enable ? "AI-styrning är på." : "AI-styrning är av.", .done) }
     }
 }

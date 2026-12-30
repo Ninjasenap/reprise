@@ -12,6 +12,10 @@ extension AppDelegate {
     }
 
     /// Commands for the work at hand. Everything that is a lasting choice is in the settings.
+    ///
+    /// The top level holds what is used every day: Krans, search, the workspaces, linking, the windows here and
+    /// placing. A row that asks for attention appears above them only while it applies. Everything else is in
+    /// **Mer**, so the menu stays as short as the number of workspaces allows.
     func fillMenu(_ menu: NSMenu) {
         guard let desktop else { return }
         menu.removeAllItems()
@@ -71,14 +75,27 @@ extension AppDelegate {
             + "Hör fönstret också till en annan arbetsyta finns det kvar där när du lossar det här."
         addLocalWindows(to: menu, items: items, windows: windows, front: front, shortcuts: shortcuts)
         addPlacement(to: menu, display: screenBeforeMenu, target: target)
-        addProjectContent(to: menu, front: front)
-        addAgentMenu(to: menu)
+        addMore(to: menu, front: front)
         menu.addItem(.separator())
         add("Inställningar…", to: menu) { $0.showSettings() }
             .image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         add("Kortkommandon och hjälp…", to: menu) { $0.help() }
-        add("Om Reprise", to: menu) { $0.showAbout() }
         add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
+    }
+
+    /// What is not used every day: what the workspace opens, the plan exchanged with an assistant by hand, the way
+    /// out when windows are still hidden, and the facts about the app.
+    private func addMore(to menu: NSMenu, front: ManagedWindow?) {
+        let more = submenu("Mer", in: menu)
+        addProjectContent(to: more, front: front)
+        more.addItem(.separator())
+        addAgentMenu(to: more)
+        more.addItem(.separator())
+        add("Visa alla dolda fönster", to: more) { owner in
+            if owner.desktop.release() > 0 { throw Desktop.Problem.incomplete }
+        }
+        more.addItem(.separator())
+        add("Om Reprise", to: more) { $0.showAbout() }
     }
 
     /// Which windows belong to the active workspace. The front one is named also when it does not.
@@ -100,7 +117,7 @@ extension AppDelegate {
         if let candidate {
             let title = candidate.pinned ? "Lossa fästet" : "Fäst på alla arbetsytor"
             add(title + shortcuts.suffix(12), to: local) { owner in
-                owner.inform(try owner.desktop.togglePin(candidate.window))
+                owner.inform(try owner.desktop.togglePin(candidate.window), .done)
             }
             if !candidate.pinned {
                 add("Stäng främsta fönstret i " + candidate.window.appName, to: local) {
@@ -114,9 +131,6 @@ extension AppDelegate {
         addMove(to: local, items: items, front: front)
         local.addItem(.separator())
         addCycleMenu(to: local)
-        add("Visa alla dolda projektfönster", to: local) { owner in
-            if owner.desktop.release() > 0 { throw Desktop.Problem.incomplete }
-        }
     }
 
     private func addMove(to local: NSMenu, items: [DialItem], front: ManagedWindow?) {
@@ -156,25 +170,27 @@ extension AppDelegate {
             }
             if move.items.isEmpty { add("Skapa först en annan arbetsyta", to: move) { _ in }.isEnabled = false }
         } else {
-            add("Välj ett kopplat fönster utan projektprofil", to: move) { _ in }.isEnabled = false
+            // A pinned window is already everywhere. A workspace's own Edge window gives no candidate at all.
+            let hint = candidate == nil ? "Välj ett kopplat fönster som inte är arbetsytans eget Edge-fönster"
+                : "Lossa fästet för att flytta fönstret"
+            add(hint, to: move) { _ in }.isEnabled = false
         }
     }
 
     /// Opens and reconnects what the active workspace contains. What it contains is chosen in the settings.
-    private func addProjectContent(to menu: NSMenu, front: ManagedWindow?) {
-        let section = submenu("Projektets innehåll", in: menu)
-        let review = add("Granska projekt i Krans…", to: section) { $0.showDial(held: false, review: true) }
+    private func addProjectContent(to section: NSMenu, front: ManagedWindow?) {
+        let review = add("Granska arbetsyta i Krans…", to: section) { $0.showDial(held: false, review: true) }
         review.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: nil)
         review.toolTip = "Välj vilka resurser som ska öppnas och om fönster ska ordnas."
         section.addItem(.separator())
-        add("Öppna projektets Edge-fönster", to: section) { $0.openBrowser() }
+        add("Öppna arbetsytans eget Edge-fönster", to: section) { $0.openBrowser() }
             .isEnabled = !opening && ManagedWindow.trusted
         let edge = add("Återkoppla Edge-fönstret…", to: section) { owner in
             guard let front else { throw Desktop.Problem.noWindow }
             owner.reviewOpenBrowser(front)
         }
         edge.isEnabled = !opening && ManagedWindow.trusted && front.map(desktop.canRecoverBrowser) == true
-        edge.toolTip = "Efter en omstart av Reprise, välj först projektets enda öppna Edge-fönster. Inga länkar skickas."
+        edge.toolTip = "Efter en omstart av Reprise, välj först det enda öppna fönstret i arbetsytans eget Edge. Inga länkar skickas."
         add("Nytt Word-dokument…", to: section) { try $0.newDocument() }
             .isEnabled = !opening && ManagedWindow.trusted
         if let front, front.isWordCandidate {
@@ -258,7 +274,7 @@ extension AppDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.modal else { return }
             guard self.desktop.visit == command.visit, self.desktop.revision == command.revision else {
-                self.inform("Arbetsytan har ändrats. Öppna menyn igen.")
+                self.inform("Arbetsytan har ändrats. Öppna menyn igen.", .failure)
                 return
             }
             perform { try command.run(self) }

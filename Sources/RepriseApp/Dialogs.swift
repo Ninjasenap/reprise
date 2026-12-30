@@ -49,7 +49,7 @@ extension AppDelegate {
         guard desktop.visit == visit, desktop.revision == revision else { throw Desktop.Problem.changed }
         try desktop.confirmCatalogue()
         try copyApprovedText(text)
-        inform("Kopierat · Lägg till din fråga hos din AI")
+        inform("Kopierat · Lägg till din fråga hos din AI", .done)
     }
 
     func copyApprovedText(_ text: String) throws {
@@ -65,7 +65,7 @@ extension AppDelegate {
         guard prompt("Ångra den senaste inställningsändringen?", message: "Fönster och Edge-profiler lämnas orörda.",
                      button: "Ångra", cancel: true, document: summary) != nil else { return }
         try desktop.undoConfiguration(expected: revision)
-        inform("Inställningarna har återställts.")
+        inform("Inställningarna har återställts.", .done)
     }
 
     func reviewConfiguration(_ scope: ConfigurationScope, display: ConfigurationDisplay?) throws {
@@ -137,7 +137,7 @@ extension AppDelegate {
         try proposal.reviewDisplay?.verify(generation: displayGeneration)
         try desktop.confirmCatalogue()
         try desktop.applyConfiguration(proposal.plan, verifiedDisplay: proposal.reviewDisplay?.id)
-        inform("Inställningarna har sparats")
+        inform("Inställningarna har sparats", .done)
     }
 
     func editMenu() {

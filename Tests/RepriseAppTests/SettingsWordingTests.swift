@@ -56,6 +56,20 @@ struct SettingsWordingTests {
     }
 
     /// The rule for a layout's name is told without the stored size. That size stops only a name of composed emoji.
+    /// Only Claude has been tried, and undo of a general switch takes back the switch alone. The texts say so.
+    @Test func theAssistantTextsClaimNoMoreThanIsTrue() {
+        #expect(AppDelegate.assistantSummary
+            == "En AI på den här datorn kan byta arbetsyta, koppla appar och ändra inställningar. "
+            + "Hittills är det bara provat med Claude.")
+        let limits = AppDelegate.assistantLimits
+        #expect(limits.contains("Hittills är det bara provat med Claude. ChatGPT och Gemini är inte provade."))
+        #expect(!limits.contains("till exempel Claude, ChatGPT eller Gemini"))
+        #expect(limits.contains("går reglaget tillbaka, men inte det som hann hända medan det var ändrat."))
+        for name in ["Koppla fönster automatiskt", "Koppla loss fönster som minimeras", "Öppna kopplade appar vid byte"] {
+            #expect(limits.contains(name), "\(name)")
+        }
+    }
+
     @Test func theRuleForALayoutNameIsInPlainWords() throws {
         let rule = ZoneEditor.Draft.nameRule
         #expect(rule == "Ange ett synligt namn på högst 32 tecken. Ett namn med många emojier kan behöva vara kortare.")

@@ -282,7 +282,7 @@ extension AppDelegate {
               (try? desktop.confirmCatalogue()) != nil,
               contextStillCurrent(suggestion, service: service), contextIdle else {
             service.clear()
-            inform("Förslaget gäller inte längre. Arbetsytan är oförändrad.")
+            inform("Förslaget gäller inte längre. Arbetsytan är oförändrad.", .failure)
             return
         }
         service.clear()

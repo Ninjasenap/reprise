@@ -44,7 +44,7 @@ extension AppDelegate {
         add("Avvisa förslaget", to: section) { owner in
             try scope.validate(owner)
             try owner.desktop.resolve(suggestion, on: display, accept: false)
-            owner.inform("Förslaget har avvisats. Layouten är oförändrad.")
+            owner.inform("Förslaget har avvisats. Layouten är oförändrad.", .done)
         }
     }
 
@@ -67,7 +67,7 @@ extension AppDelegate {
         let alert = LearningReview.alert(entry, number: number, display: display, project: desktop.active.name)
         guard withDialog({ alert.runModal() == .alertSecondButtonReturn }) == true else { return }
         try scope.forget(entry, in: self)
-        inform("Grupp \(number) har raderats. Sparade layouter finns kvar.")
+        inform("Grupp \(number) har raderats. Sparade layouter finns kvar.", .done)
     }
 
     func clearLearning() throws {
@@ -101,6 +101,6 @@ extension AppDelegate {
         guard NSScreen.screens.contains(display), display.visibleFrame == area,
               display.repriseKey == key else { throw Desktop.Problem.changed }
         try desktop.resolve(suggestion, on: display, accept: true)
-        inform("Skärmens layout · " + suggestion.layout.name)
+        inform("Skärmens layout · " + suggestion.layout.name, .done)
     }
 }

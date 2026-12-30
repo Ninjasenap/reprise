@@ -20,7 +20,7 @@ struct SettingsAssistantTab: View {
                 Toggle(isOn: Binding(get: { enabled },
                                      set: { value in model.run(token) { $0.setAssistantControl(value) } })) {
                     Text("Låt AI styra Reprise")
-                    Text("Claude, ChatGPT eller Gemini på den här datorn kan byta arbetsyta, koppla appar och ändra inställningar.")
+                    Text(AppDelegate.assistantSummary)
                 }
                 Picker("När AI:n själv tar initiativ", selection: Binding(
                     get: { model.owner.assistant.autonomy },
@@ -90,7 +90,7 @@ struct SettingsAppearanceTab: View {
                 set: { value in
                     model.run(token) {
                         try $0.desktop.configure(project.id) { $0.highContrast = value }
-                        $0.inform(value ? "Hög kontrast är på." : "Hög kontrast är av.")
+                        $0.inform(value ? "Hög kontrast är på." : "Hög kontrast är av.", .done)
                     }
                 }))
                 .toggleStyle(.switch)

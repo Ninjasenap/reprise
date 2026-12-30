@@ -6,10 +6,10 @@ extension AppDelegate {
     /// Only the window selected in the menu can be linked after both approvals.
     func reviewOpenBrowser(_ candidate: ManagedWindow) {
         guard !modal, !dial.visible, !palette.visible else { return }
-        guard !opening else { inform("En arbetsyta öppnas redan."); return }
-        guard ManagedWindow.trusted else { inform(Desktop.Problem.noPermission.rawValue); return }
+        guard !opening else { inform("En arbetsyta öppnas redan.", .failure); return }
+        guard ManagedWindow.trusted else { inform(Desktop.Problem.noPermission.rawValue, .failure); return }
         guard desktop.canRecoverBrowser(candidate), candidate.stillFocused() else {
-            inform("Välj ett öppet Edge-fönster som inte är kopplat och öppna menyn igen.")
+            inform("Välj ett öppet Edge-fönster som inte är kopplat och öppna menyn igen.", .failure)
             return
         }
 
@@ -42,7 +42,7 @@ extension AppDelegate {
         ) != nil else { return }
 
         guard !opening, valid() else {
-            inform(Desktop.Problem.changed.rawValue)
+            inform(Desktop.Problem.changed.rawValue, .failure)
             return
         }
 
@@ -88,10 +88,10 @@ extension AppDelegate {
                     try self.desktop.recoverBrowser(window, project: project.id)
                 }
                 // The successful link advances manualGeneration.
-                inform("Edge-fönstret hör nu till " + project.name)
+                inform("Edge-fönstret hör nu till " + project.name, .done)
             } catch {
                 guard valid() else {
-                    inform("Kontrollen avbröts. Kopplingen kunde inte bekräftas.")
+                    inform("Kontrollen avbröts. Kopplingen kunde inte bekräftas.", .warning)
                     return
                 }
                 // Do not surface profile paths, window titles or underlying system errors.
@@ -102,7 +102,7 @@ extension AppDelegate {
                     detail = "Reprise måste tidigare ha startat och verifierat Edge för den här arbetsytan."
                         + " Välj profilens enda öppna fönster och försök igen."
                 }
-                _ = prompt("Edge-fönstret kunde inte kopplas", message: detail, button: "OK")
+                show(.titled("Edge-fönstret kunde inte kopplas", detail))
             }
         }
     }

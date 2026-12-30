@@ -50,7 +50,7 @@ extension AppDelegate {
                 guard let target, target.template == current else { throw Desktop.Problem.changed }
                 let note = try owner.desktop.place(target, zone: index, generation: owner.displayGeneration)
                 owner.inform("Placerat i zon \(index + 1) · \(label) · " + target.display.localizedName
-                    + (note.map { ". " + $0 } ?? ""))
+                    + (note.map { ". " + $0 } ?? ""), note == nil ? .done : .neutral)
             }.isEnabled = target != nil
         }
 
@@ -83,7 +83,7 @@ extension AppDelegate {
         guard desktop.active.id == id else { throw Desktop.Problem.changed }
         if template != nil { try checkDisplayCapacity(for: key) }
         try desktop.configure(id) { $0.byDisplay[key] = template }
-        inform(template.map { "Skärmens layout · " + $0.name } ?? "Skärmen följer arbetsytans standard.")
+        inform(template.map { "Skärmens layout · " + $0.name } ?? "Skärmen följer arbetsytans standard.", .done)
     }
 
     func clearDisplayLayouts(for id: UUID) throws {
@@ -92,19 +92,19 @@ extension AppDelegate {
                      message: "Alla skärmar följer sedan arbetsytans standard, även skärmar som inte är anslutna nu. Sparade layouter finns kvar.",
                      button: "Rensa", cancel: true, destructive: true) != nil else { return }
         try desktop.configure(id) { $0.byDisplay = [:] }
-        inform("Alla skärmar följer arbetsytans standard.")
+        inform("Alla skärmar följer arbetsytans standard.", .done)
     }
 
     func forgetLayout(_ template: ZoneTemplate, for id: UUID) throws {
         let removed = try desktop.editSavedTemplate(
             .forget(template), project: id, revision: desktop.revision, visit: desktop.visit
         ) { plan in
-            prompt("Ta bort mallen ur listan?",
+            prompt("Ta bort layouten ur listan?",
                    message: "Fönstren ligger kvar. Arbetsytan och skärmarna behåller sina layouter.",
                    button: "Ta bort", cancel: true, document: ConfigurationReview.summary(plan),
                    destructive: true) != nil
         }
-        if removed { inform("Layouten togs bort från listan.") }
+        if removed { inform("Layouten togs bort från listan.", .done) }
     }
 
     func setDefaultLayout(_ template: ZoneTemplate, for id: UUID) throws {
@@ -137,12 +137,12 @@ extension AppDelegate {
                                                         visit: visit) { plan in
                 // The editor already confirms a new entry. Replacing an existing one needs its own review.
                 guard replaced else { return true }
-                return prompt("Ersätt den sparade mallen?",
+                return prompt("Ersätt den sparade layouten?",
                               message: "Bara listan ändras. Arbetsytan och skärmarna behåller sina layouter.",
-                              button: "Ersätt mallen", cancel: true, document: ConfigurationReview.summary(plan),
+                              button: "Ersätt layouten", cancel: true, document: ConfigurationReview.summary(plan),
                               destructive: true) != nil
             }
-            if changed { inform("Mall sparad · " + template.name) }
+            if changed { inform("Sparad i listan · " + template.name, .done) }
             return
         }
 
@@ -160,7 +160,7 @@ extension AppDelegate {
             // Choosing the workspace default must also take effect on the display being edited.
             if target == nil, let key { options.byDisplay[key] = nil }
         }
-        inform((target == nil ? "Standard · " : "Skärmens layout · ") + template.name)
+        inform((target == nil ? "Standard · " : "Skärmens layout · ") + template.name, .done)
     }
 
     func checkDisplayCapacity(for key: String) throws {
