@@ -1322,11 +1322,15 @@ extension Desktop {
                                     others: sharing(for: window) == nil ? "" : memberNames(of: window))
     }
 
-    /// Windows linked here that are neither in view nor put away by Reprise.
-    func linkedOutOfView() -> [Window] {
+    /// Windows linked here that are neither in view nor put away by Reprise. An app that does not answer is asked
+    /// once in the look, and its other windows are left unread.
+    func linkedOutOfView(_ pass: WindowScan.Pass<Window> = Window.pass()) -> [Window] {
         Self.outOfView(in: active.id, group: group,
-                       reserved: { browser.sessionOwner(of: $0) != nil || visibility.claims($0) || $0.closed },
-                       concealed: { try? Self.concealed($0) })
+                       reserved: { window in
+                           browser.sessionOwner(of: window) != nil || visibility.claims(window)
+                               || pass.check(window) { window.closed }
+                       },
+                       concealed: { window in pass.ask(window) { try Self.concealed(window) } })
     }
 
     static func outOfView<Handle: AnyObject>(

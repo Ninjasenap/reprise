@@ -57,9 +57,60 @@ package final class WindowScan {
     }
 }
 
+extension WindowScan {
+    /// One look at the windows of several apps in any order, outside a switch. An answer that does not come speaks
+    /// for the app's other windows: they are not asked in this look, so a silent app costs one timeout however many
+    /// windows it has and however many questions each window gets.
+    ///
+    /// Unlike a scan, a look has no budget. One that stopped early would leave windows of apps that do answer
+    /// unread, and the caller decides from a single look whether a window is shown or unlinked.
+    package final class Pass<Window> {
+        private let now: () -> ContinuousClock.Instant
+        private let sameApplication: (Window, Window) -> Bool
+        private var silent: [Window] = []
+
+        package init(now: @escaping () -> ContinuousClock.Instant = { .now },
+                     sameApplication: @escaping (Window, Window) -> Bool) {
+            self.now = now
+            self.sameApplication = sameApplication
+        }
+
+        /// True once a window of the same app has not answered in this look. Nothing is known about such a window.
+        package func isSilent(_ window: Window) -> Bool { silent.contains { sameApplication($0, window) } }
+
+        /// A request that throws when no answer comes. Nil also for a window that is not asked.
+        package func ask<T>(_ window: Window, _ request: () throws -> T) -> T? {
+            guard !isSilent(window) else { return nil }
+            let start = now()
+            if let value = try? request() { return value }
+            note(window, since: start)
+            return nil
+        }
+
+        /// A check that says false when no answer comes. False also for a window that is not asked.
+        package func check(_ window: Window, _ check: () -> Bool) -> Bool {
+            guard !isSilent(window) else { return false }
+            let start = now()
+            if check() { return true }
+            note(window, since: start)
+            return false
+        }
+
+        /// A failed request that took this long is a timeout, not a refusal.
+        private func note(_ window: Window, since start: ContinuousClock.Instant) {
+            if start.duration(to: now()) >= WindowScan.slow { silent.append(window) }
+        }
+    }
+}
+
 extension ManagedWindow {
     /// For one pass over many windows.
     package static func closedCheck() -> (ManagedWindow) -> Bool {
         WindowScan.patient(sameApplication: { $0.sameApplication(as: $1) }) { $0.closed }
+    }
+
+    /// For one look at windows of several apps.
+    package static func pass() -> WindowScan.Pass<ManagedWindow> {
+        WindowScan.Pass(sameApplication: { $0.sameApplication(as: $1) })
     }
 }
