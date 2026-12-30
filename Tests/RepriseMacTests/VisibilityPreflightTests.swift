@@ -1,3 +1,4 @@
+import RepriseCore
 @testable import RepriseMac
 import Testing
 
@@ -57,17 +58,20 @@ struct VisibilityPreflightTests {
         #expect(recorder.steps == [.verified, .write])
     }
 
-    @Test func revealPropagatesExactError() {
+    /// The caller writes only after the preflight, so a failure there proves that nothing was sent. The reason
+    /// itself is passed on unchanged.
+    @Test func revealRefusedBeforeTheWriteCarriesTheExactError() {
         let recorder = Recorder(), original = SyntheticError()
         recorder.errors[.verified] = original
         do {
             _ = try recorder.run(hiding: false)
             Issue.record("A reveal must propagate verification errors")
         } catch {
-            #expect(error as? SyntheticError === original)
+            #expect((error as? UnissuedChange)?.cause as? SyntheticError === original)
+            #expect((error as? UnissuedChange)?.outOfTheWay == false)
         }
         recorder.errors[.verified] = VisibilityFailure.ineligible
-        #expect(throws: VisibilityFailure.ineligible) { try recorder.run(hiding: false) }
+        #expect(throws: UnissuedChange.self) { try recorder.run(hiding: false) }
         #expect(recorder.steps == [.verified, .verified])
     }
 

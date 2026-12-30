@@ -10,8 +10,8 @@ protocol WorkspaceAppWindow: AnyObject {
     func applicationHidden() throws -> Bool
     /// Hidden according to the app, and none of its windows is in view.
     func applicationConcealed() throws -> Bool
-    /// A `VisibilityFailure` guarantees no request was issued. Only `.ineligible`
-    /// permits a Dock fallback. A late state change (`.notAttempted`) aborts the switch.
+    /// A `VisibilityFailure` or an `UnissuedChange` guarantees that no request was issued. Only `.ineligible`
+    /// permits a Dock fallback. After a late state change (`.notAttempted`) the app is left as it is.
     func setApplicationHidden(_ hidden: Bool, members: [Self]) throws
 }
 
@@ -19,6 +19,10 @@ extension ManagedWindow: WorkspaceAppWindow {}
 
 /// A hide belongs to a verified process, not to the app's bundle or a window title.
 /// A partial set of windows always goes through individual Dock operations.
+///
+/// A switch degrades app by app. An app that could not be asked, or that was asked nothing, is left as it is and
+/// its windows are reported with those that the Dock transaction leaves. Only a request whose outcome is unknown
+/// stops the switch for an app with a linked window.
 @MainActor
 final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
     @MainActor private final class Receipt {
@@ -58,6 +62,11 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
         switching = true
         defer { switching = false }
         var changes: [(receipt: Receipt, hide: Bool)] = []
+        /// Windows whose app this switch leaves as it is. Reported once the switch is saved.
+        var left: [Window] = []
+        /// Claims whose app gave no answer just now. They stay, and the app is not asked again in this switch.
+        var silent: [Receipt] = []
+        func answered(_ receipt: Receipt) -> Bool { !silent.contains { $0 === receipt } }
         let priorFailures = group.failedRollbacks
         do {
             hidden.removeAll { $0.first.applicationEnded }
@@ -66,17 +75,27 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
             // Settle hides in doubt first, whatever the app currently reads as.
             for receipt in hidden where receipt.uncertain {
                 do { try timing.measure(.applications) { try receipt.write(false) } } catch {
-                    guard isUnlinked(receipt, in: group) else { throw error }
+                    // Still in doubt, so the claim stays for a later switch or for quitting. Stopping here would
+                    // take nothing back, and would stop every switch for as long as the app is silent.
+                    silent.append(receipt)
+                    left += receipt.members
                     continue
                 }
                 forget(receipt)
             }
             // A manual reveal ends our claim. Never reveal an app hidden by someone else.
-            let retained = try timing.measure(.applications) {
-                try hidden.filter { try $0.first.applicationHidden() }
+            hidden = timing.measure(.applications) {
+                hidden.filter { receipt in
+                    // Only a successful reveal ends a claim whose hide may still land.
+                    if receipt.uncertain { return true }
+                    do { return try receipt.first.applicationHidden() } catch {
+                        // No answer is not a reveal. Assume that the app is still hidden and keep the claim.
+                        silent.append(receipt)
+                        return true
+                    }
+                }
             }
-            hidden = retained
-            for receipt in retained where !receipt.uncertain && ContinuousClock.now - receipt.since >= grace {
+            for receipt in hidden where answered(receipt) && ContinuousClock.now - receipt.since >= grace {
                 // The app says that it is hidden, but its windows are in view.
                 guard (try? receipt.first.applicationConcealed()) == false else { continue }
                 // Nothing is out of view, so nothing is lost if the app never confirms this.
@@ -86,12 +105,18 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
             }
             for receipt in hidden where only == nil && (!receipt.members.contains(where: { group.isTracked($0) })
                 || receipt.members.contains(where: { group.isPresent($0, in: target) })) {
+                guard answered(receipt) else {
+                    // Nothing is sent to an app that gave no answer a moment ago. It stays hidden for now.
+                    left += receipt.members.filter { group.isPresent($0, in: target) }
+                    continue
+                }
                 // One shared member is enough to reveal the app. Its siblings then use the Dock.
                 changes.append((receipt, false))
                 do { try timing.measure(.applications) { try receipt.write(false) } } catch {
-                    guard isUnlinked(receipt, in: group) else { throw error }
+                    guard wasNeverIssued(error) || isUnlinked(receipt, in: group) else { throw error }
                     // Keep the claim, so a later switch or quit tries again.
                     changes.removeLast()
+                    left += receipt.members.filter { group.isPresent($0, in: target) }
                     continue
                 }
                 timing.count(.revealed)
@@ -138,6 +163,13 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                         timing.count(.ineligible)
                         // Nothing was written, so these windows go through the Dock instead.
                         changes.removeLast()
+                    } catch VisibilityFailure.notAttempted where !isUnlinked(receipt, in: group) {
+                        // Nothing was written, and the app could not be asked or changed meanwhile: the user hid
+                        // it just now, or it does not answer. Its windows stay as they are and keep their links.
+                        changes.removeLast()
+                        aside.formUnion(members.map(ObjectIdentifier.init))
+                        left += members
+                        timing.count(.ineligible)
                     } catch {
                         guard isUnlinked(receipt, in: group) else { throw error }
                         // Take the hide back and try the Dock. If that fails, the claim stays for a later try.
@@ -152,8 +184,11 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
                     }
                 }
             }
-            let excluded = Set(hidden.flatMap { $0.members.map(ObjectIdentifier.init) })
+            // A claim can outlive what its app shows while the app is silent. A member that Reprise has put in
+            // the Dock meanwhile has to come back from there, so the Dock transaction keeps it.
+            let excluded = Set(hidden.flatMap { $0.members.filter(group.unowned).map(ObjectIdentifier.init) })
             try perform(excluded.union(aside))
+            group.noteSkipped(left)
         } catch {
             // The Dock transaction has attempted its rollback already, in both workspaces.
             // Reverse only our own actions, but report windows it could not restore.
@@ -181,10 +216,13 @@ final class WorkspaceVisibility<Window: WorkspaceAppWindow> {
     /// Hidden together with its app, as far as Reprise knows.
     func claims(_ window: Window) -> Bool { hidden.contains { $0.members.contains { $0 === window } } }
 
-    /// Windows that nobody has linked never stop a switch.
+    /// Windows that nobody has linked never stop a switch, even after a request with an unknown outcome.
     private func isUnlinked(_ receipt: Receipt, in group: WindowGroup<Window>) -> Bool {
         receipt.members.allSatisfy { group.owner(of: $0) == nil }
     }
+
+    /// Only these prove that the application was sent nothing.
+    private func wasNeverIssued(_ error: any Error) -> Bool { error is VisibilityFailure || error is UnissuedChange }
 
     /// Hiding the app has failed before, or it already says that it is hidden although its windows are in view.
     private func goesThroughDock(_ window: Window) -> Bool {

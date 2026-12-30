@@ -1,11 +1,14 @@
 import ApplicationServices
 import Foundation
+import RepriseCore
 
 /// A timed-out AX request may already have reached the Dock. Issue it only once.
 /// Poll the original handle instead of looking for a new focused window.
 enum DockConfirmation {
     enum Failure: Error, Equatable, LocalizedError {
         case write(Int32), read(Int32), timeout, invalidValue
+        /// A window in native full screen has a Space of its own and cannot go to the Dock. Found before any write.
+        case fullScreen
 
         var errorDescription: String? {
             "Fönstrets läge i Dock kunde inte bekräftas. Kontrollera fönstret innan du försöker igen."
@@ -162,6 +165,33 @@ final class DockConfirmationQueue {
             try self.wait(for: ticket)
             // A previous waiter may already have sampled this ticket twice.
             try ticket.verifyOwner()
+        }
+    }
+
+    /// Starts one change, or refuses it before anything is asked of the window. `preflight` returns false for a
+    /// window that is already in the requested state, and then nothing is written.
+    ///
+    /// Whatever fails before the setter is called proves that the window is as it was, and is thrown as an
+    /// `UnissuedChange`. From the setter on, the outcome is unknown and the error is thrown as it is.
+    func begin(to target: Bool,
+               preflight: () throws -> Bool,
+               verifyOwner: @escaping @MainActor () throws -> Void,
+               write: () -> AXError,
+               read: @escaping @MainActor () throws -> Bool?) throws -> DockFinish? {
+        let needed: Bool
+        do { needed = try preflight() } catch {
+            throw UnissuedChange(cause: error, outOfTheWay: error as? DockConfirmation.Failure == .fullScreen)
+        }
+        guard needed else { return nil }
+        var issued = false
+        do {
+            return try begin(to: target, verifyOwner: verifyOwner, write: {
+                issued = true
+                return write()
+            }, read: read)
+        } catch {
+            guard issued else { throw UnissuedChange(cause: error) }
+            throw error
         }
     }
 

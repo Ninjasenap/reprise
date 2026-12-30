@@ -75,8 +75,8 @@ private func embeddedError(_ error: AXError = .noValue) throws -> AXValue {
 @MainActor
 @Suite struct DockPreflightTests {
     private let batchOrder = ["copy", "writable", kAXMinimizedAttribute]
-    private let legacyOrder = ["copy", kAXRoleAttribute, kAXMinimizedAttribute, "writable",
-                               kAXSubroleAttribute, "AXFullScreen", kAXMinimizedAttribute]
+    private let legacyOrder = ["copy", kAXRoleAttribute, kAXMinimizedAttribute, "AXFullScreen", "writable",
+                               kAXSubroleAttribute, kAXMinimizedAttribute]
 
     private func expectRejected(
         _ trace: DockTrace, _ target: Bool, sourceLocation: SourceLocation = #_sourceLocation
@@ -195,6 +195,23 @@ private func embeddedError(_ error: AXError = .noValue) throws -> AXValue {
             expectRejected(trace, target)
             #expect(trace.requests == (legacy ? legacyOrder : batchOrder))
         }
+    }
+
+    /// A window in full screen is told apart from a failure, whatever it says about being minimized.
+    @Test(arguments: [true, false], [true, false])
+    func fullScreenIsRefusedByNameBeforeAnythingElseIsAsked(target: Bool, legacy: Bool) throws {
+        for writable in [true, false] {
+            let trace = DockTrace(minimized: !target, legacy: legacy)
+            trace.slots[3] = cfBool(true)
+            trace.isWritable = writable
+            #expect(throws: DockConfirmation.Failure.fullScreen) { _ = try trace.run(target) }
+            #expect(trace.requests == (legacy ? Array(legacyOrder.prefix(4)) : ["copy"]))
+            #expect(trace.isBracketed)
+        }
+        // Nothing has to change, so full screen is no reason to refuse.
+        let settled = DockTrace(minimized: target, legacy: legacy)
+        settled.slots[3] = cfBool(true)
+        #expect(try !settled.run(target))
     }
 
     @Test(arguments: [true, false])

@@ -22,6 +22,11 @@ private final class FakeApp {
     var pendingHide = false
     /// Taking a hide back does not stop it from landing afterwards.
     var ignoresTakeBack = false
+    /// Answers no question and confirms no request, like an app that hangs.
+    var silent = false
+    var pendingReveal = false
+    /// The process check before a reveal fails, so nothing is sent.
+    var refusesReveal = false
     var writes: [Bool] = []
     var didWrite: (Bool) -> Void = { _ in }
     /// Full membership checks, including attempts that require the Dock path.
@@ -30,6 +35,13 @@ private final class FakeApp {
     func landPendingHide() {
         if pendingHide { hidden = true }
         pendingHide = false
+    }
+
+    /// The app answers again and carries out what it was sent meanwhile.
+    func wake() {
+        silent = false
+        if pendingReveal { hidden = false }
+        pendingReveal = false
     }
 }
 
@@ -51,7 +63,7 @@ private final class FakeWindow: WorkspaceAppWindow {
     func sameApplication(as other: FakeWindow) -> Bool { app === other.app }
 
     func applicationHidden() throws -> Bool {
-        guard !app.ended else { throw AppFailure() }
+        guard !app.ended, !app.silent else { throw AppFailure() }
         return app.hidden
     }
 
@@ -60,7 +72,7 @@ private final class FakeWindow: WorkspaceAppWindow {
 
     private func isEligible(_ candidates: [FakeWindow]) throws -> Bool {
         app.hidePreflights += 1
-        guard !app.ended && !app.hidden else { throw VisibilityFailure.notAttempted }
+        guard !app.silent, !app.ended && !app.hidden else { throw VisibilityFailure.notAttempted }
         return app.supportsHide && candidates.allSatisfy { !$0.minimized }
             && Set(candidates.map { $0.id }) == app.openWindows
     }
@@ -77,6 +89,13 @@ private final class FakeWindow: WorkspaceAppWindow {
                 throw AppFailure()
             }
         } else if app.ended {
+            throw AppFailure()
+        } else if app.refusesReveal {
+            throw UnissuedChange(cause: AppFailure())
+        } else if app.silent {
+            // The request is sent, but nothing confirms it.
+            app.writes.append(false)
+            app.pendingReveal = true
             throw AppFailure()
         } else if app.failingReveals > 0 {
             app.failingReveals -= 1
@@ -465,17 +484,23 @@ private final class Fixture {
         #expect(app.hidden && app.writes.isEmpty && window.dockWrites.isEmpty)
     }
 
-    @Test func manualHideDuringPreflightAbortsWithoutRevealingIt() throws {
+    /// The user hid the app between Reprise's check and its request. Nothing was sent, so the switch goes on
+    /// and the app stays as the user left it. This used to stop the whole switch.
+    @Test func manualHideDuringPreflightIsLeftAloneWithoutRevealingIt() throws {
         let f = Fixture(), manual = FakeApp(), prior = FakeApp()
         let window = f.open(manual, in: f.a)
         f.open(prior, in: f.a) // Most recently bound, so hidden first.
         manual.manualHideDuringPreflight = true
-        #expect(throws: VisibilityFailure.notAttempted) { try f.go(from: f.a, to: f.b) }
+        try f.go(from: f.a, to: f.b)
         #expect(manual.hidePreflights == 1)
-        #expect(window.dockWrites.isEmpty)
+        #expect(window.dockWrites.isEmpty && f.excluded.contains(ObjectIdentifier(window)))
+        #expect(prior.hidden && prior.writes == [true])
+        #expect(!f.visibility.claims(window) && f.group.unowned(window))
+        // The way back shows the others and asks nothing of the app that the user hid.
+        try f.go(from: f.b, to: f.a)
         #expect(prior.writes == [true, false])
         #expect(f.visibility.release() == 0)
-        #expect(manual.hidden && manual.writes.isEmpty)
+        #expect(manual.hidden && manual.writes.isEmpty && window.dockWrites.isEmpty)
     }
 
     @Test(arguments: [false, true])
@@ -735,5 +760,161 @@ struct HideAgainTests {
         hide([stuck, fine], fixture, failing: stuck)
         #expect(!stuck.minimized && other.hidden && !fine.minimized)
         #expect(fixture.visibility.claims(fine) && !fixture.visibility.claims(stuck))
+    }
+}
+
+/// One app that does not answer must not stop a switch. All apps and windows are synthetic.
+@MainActor
+struct SilentAppTests {
+    // MARK: An app that Reprise has hidden
+
+    /// Reported by two reviewers: a hidden app that is slow to say so stopped every switch.
+    @Test func aSilentAppThatRepriseHidDoesNotStopOtherSwitches() throws {
+        let f = Fixture(), app = FakeApp(), c = UUID()
+        let window = f.open(app, in: f.a)
+        try f.go(from: f.a, to: f.b)
+        #expect(app.hidden)
+        app.silent = true
+        try f.go(from: f.b, to: c)
+        // No answer is not a reveal: the claim stands and nothing is sent.
+        #expect(app.writes == [true] && f.visibility.claims(window))
+        // As far as Reprise knows it is out of view, which is where it belongs here.
+        #expect(f.group.skipped.isEmpty)
+    }
+
+    /// Its own workspace opens without it. Reprise says so, and shows it at a later visit or when it quits.
+    @Test func aSilentAppStaysHiddenInItsOwnWorkspaceUntilItAnswers() throws {
+        let f = Fixture(), app = FakeApp(), other = FakeApp()
+        let window = f.open(app, in: f.a)
+        f.open(other, in: f.a)
+        try f.go(from: f.a, to: f.b)
+        app.silent = true
+        try f.go(from: f.b, to: f.a)
+        #expect(!other.hidden && app.hidden && app.writes == [true] && f.visibility.claims(window))
+        #expect(f.group.skipped.count == 1 && f.group.skipped.first === window)
+        // Quitting cannot ask it either. It sends nothing and keeps count of the app.
+        #expect(f.visibility.release() == 1 && app.writes == [true])
+        app.wake()
+        try f.go(from: f.a, to: f.b)
+        try f.go(from: f.b, to: f.a)
+        #expect(!app.hidden && app.writes == [true, false] && f.group.skipped.isEmpty)
+        #expect(f.quit() == 0)
+    }
+
+    /// A reveal that was refused before anything was sent leaves the claim for the next visit.
+    @Test func aRevealThatWasNeverSentDoesNotStopTheSwitch() throws {
+        let f = Fixture(), app = FakeApp(), other = FakeApp()
+        let window = f.open(app, in: f.a)
+        f.open(other, in: f.a)
+        try f.go(from: f.a, to: f.b)
+        app.refusesReveal = true
+        try f.go(from: f.b, to: f.a)
+        #expect(!other.hidden && app.hidden && app.writes == [true] && f.visibility.claims(window))
+        #expect(f.group.skipped.count == 1 && f.group.skipped.first === window)
+        app.refusesReveal = false
+        #expect(f.quit() == 0 && !app.hidden)
+    }
+
+    /// A hide in doubt cannot be settled while the app is silent. For a linked app that used to stop every switch.
+    @Test func aHideInDoubtDoesNotStopSwitchesWhileTheAppIsSilent() throws {
+        let f = Fixture(), app = FakeApp()
+        let window = f.open(app, in: f.a)
+        app.delayNextHide = true
+        app.failingReveals = 1
+        #expect(throws: Desktop.Problem.incomplete) { try f.go(from: f.a, to: f.b) }
+        app.silent = true
+        try f.go(from: f.a, to: f.b)
+        // The hide may still land, so the claim stays until a reveal has been confirmed.
+        #expect(f.visibility.claims(window) && f.excluded.contains(ObjectIdentifier(window)))
+        #expect(f.group.skipped.first === window && window.dockWrites.isEmpty)
+        #expect(f.visibility.release() == 1)
+        app.landPendingHide()
+        app.wake()
+        #expect(f.visibility.release() == 0 && !app.hidden)
+    }
+
+    /// A claim in doubt is not dropped because the app reads as visible. The hide may land afterwards.
+    @Test func aClaimInDoubtOutlivesAVisibleRead() throws {
+        let f = Fixture(), app = FakeApp()
+        let window = f.remember(app, in: [f.a])
+        app.delayNextHide = true
+        app.failingReveals = 2
+        try f.go(from: f.a, to: f.b)
+        #expect(!app.hidden && app.pendingHide && f.visibility.claims(window))
+        try f.go(from: f.b, to: f.a)
+        #expect(f.visibility.claims(window))
+        app.landPendingHide()
+        #expect(app.hidden && f.quit() == 0 && !app.hidden)
+    }
+
+    /// The user showed the app again and minimized its window before the app went silent. The claim cannot be
+    /// checked, and must not stop the switch because of what Reprise owes that window.
+    @Test func aStaleClaimOfASilentAppDoesNotStopTheSwitch() throws {
+        let f = Fixture(), app = FakeApp(), c = UUID()
+        let window = f.open(app, in: f.a)
+        try f.go(from: f.a, to: f.b)
+        app.hidden = false
+        window.minimized = true
+        f.group.claimMinimized(window)
+        app.silent = true
+        try f.go(from: f.b, to: c)
+        #expect(f.visibility.claims(window) && !f.excluded.contains(ObjectIdentifier(window)))
+        #expect(app.writes == [true] && window.minimized && !f.group.unowned(window))
+    }
+
+    // MARK: An app that is in view
+
+    /// Reported by two reviewers: an app with a linked window that hangs made it impossible to leave its workspace.
+    @Test func aLinkedAppThatDoesNotAnswerIsLeftInView() throws {
+        let f = Fixture(), app = FakeApp(), other = FakeApp()
+        let window = f.open(app, in: f.a)
+        f.open(other, in: f.a)
+        app.silent = true
+        try f.go(from: f.a, to: f.b)
+        // Nothing was sent, neither to the app nor to its window.
+        #expect(app.writes.isEmpty && window.dockWrites.isEmpty && !window.minimized)
+        #expect(other.hidden && !f.visibility.claims(window))
+        #expect(f.group.skipped.count == 1 && f.group.skipped.first === window)
+        #expect(f.group.owner(of: window) == f.a && f.group.unowned(window))
+
+        // The way back finds it where it was and asks nothing of it.
+        let asked = app.hidePreflights
+        try f.go(from: f.b, to: f.a)
+        #expect(!other.hidden && app.writes.isEmpty && window.dockWrites.isEmpty)
+        #expect(app.hidePreflights == asked && f.group.skipped.isEmpty)
+
+        // Once it answers, it is hidden and shown like any other app.
+        app.wake()
+        try f.go(from: f.a, to: f.b)
+        #expect(app.hidden && f.group.skipped.isEmpty)
+        try f.go(from: f.b, to: f.a)
+        #expect(!app.hidden && f.quit() == 0)
+    }
+
+    /// The user may deal with what was left in view. The way back does not undo that, and quitting does not either.
+    @Test(arguments: [false, true]) func theWayBackKeepsWhatTheUserDidToAnAppThatWasLeft(hidApp: Bool) throws {
+        let f = Fixture(), app = FakeApp()
+        let window = f.open(app, in: f.a)
+        app.silent = true
+        try f.go(from: f.a, to: f.b)
+        app.wake()
+        if hidApp { app.hidden = true } else { window.minimized = true }
+        try f.go(from: f.b, to: f.a)
+        #expect(app.writes.isEmpty && window.dockWrites.isEmpty && f.group.skipped.isEmpty)
+        #expect(f.quit() == 0 && app.hidden == hidApp && window.minimized == !hidApp)
+    }
+
+    /// A request that was sent and not confirmed still stops the switch for a linked app, and is taken back.
+    @Test func anUnconfirmedHideStillStopsTheSwitch() throws {
+        let f = Fixture(), app = FakeApp(), left = FakeApp(), prior = FakeApp()
+        f.open(app, in: f.a)
+        let window = f.open(left, in: f.a)
+        f.open(prior, in: f.a) // Most recently bound, so hidden first.
+        left.silent = true
+        app.failAfterHide = true
+        #expect(throws: AppFailure.self) { try f.go(from: f.a, to: f.b) }
+        #expect(!app.hidden && app.writes == [true, false] && !prior.hidden && prior.writes == [true, false])
+        // The app that was left got nothing, also during the rollback.
+        #expect(left.writes.isEmpty && window.dockWrites.isEmpty && f.visibility.release() == 0)
     }
 }
