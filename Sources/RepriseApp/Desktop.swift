@@ -1912,9 +1912,15 @@ extension Desktop {
 
     /// Changes whenever a window is linked or unlinked, or gets or loses a zone. Asks no app.
     var linkState: [LinkState] {
-        group.linked.compactMap { window in
+        Self.byArrival(group).compactMap { window in
             sharing(for: window).map { LinkState(window: ObjectIdentifier(window), plan: $0.plan, kept: !$0.pinned && !$0.reserved) }
         }
+    }
+
+    /// The linked windows in the order that they became known. Focus moves a window first among the linked ones,
+    /// and that alone must not look like a change of links.
+    static func byArrival<Handle: AnyObject>(_ group: WindowGroup<Handle>) -> [Handle] {
+        group.linked.map { (window: $0, serial: group.serial(of: $0)) }.sorted { $0.serial < $1.serial }.map(\.window)
     }
 
     struct LinkState: Equatable {
