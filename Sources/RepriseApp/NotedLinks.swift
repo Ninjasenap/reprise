@@ -90,10 +90,29 @@ extension AppDelegate {
         hideLeftovers(before: rules)
     }
 
+    /// Gives the windows in view the links that the note or the record holds for them. A window that gets none to
+    /// the active workspace is handed on to be put away.
     private func restoreNotedLinks() {
-        guard let noted = notedLinks, restoreContext() != nil, !coversDesktop, NSEvent.pressedMouseButtons == 0
-        else { return }
-        let count = noted.attempt(find: ManagedWindow.find) { desktop.restoreNoted($0, plan: $1) }
+        guard let noted = notedLinks, restoreContext() != nil, !ManagedWindow.screenLocked, !coversDesktop,
+              NSEvent.pressedMouseButtons == 0 else { return }
+        var seen: [(window: ManagedWindow, noted: [HiddenWindow])] = [], elsewhere: [HiddenWindow] = []
+        let unlinked = recordOnly.isEmpty ? [:] : desktop.unlinkedWorkspaces()
+        let count = noted.attempt(find: {
+            seen = ManagedWindow.find($0)
+            return seen
+        }, link: { window, plan in
+            let entries = seen.first(where: { $0.window === window })?.noted ?? []
+            // The note was written at an orderly quit and is given back as it is. Only the record can be older
+            // than a workspace where the app has been unlinked since.
+            let outcome = desktop.restoreNoted(window, plan: plan,
+                                               unlinked: entries.contains(where: recordOnly.contains) ? unlinked : [:])
+            guard outcome == .linked, !entries.isEmpty else { return outcome }
+            // The record can hold this window from now on without another look.
+            if entries.count == 1 { desktop.noteNumber(entries[0], of: window) }
+            if !desktop.staysHere(window) { elsewhere += entries }
+            return outcome
+        })
+        leftovers?.add(elsewhere)
         if count > 0 { automaticLinks.count(returned: count) }
         if noted.links.isEmpty { notedLinks = nil }
     }

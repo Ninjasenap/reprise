@@ -75,6 +75,17 @@ struct RestoreLinksTests {
         #expect(group.isMember(window, of: c))
     }
 
+    // MARK: After a start
+
+    /// The record can be older than the user's last choice when Reprise did not quit in order.
+    @Test func aNotedLinkNeverGoesToAWorkspaceWhereTheAppWasUnlinkedSince() {
+        let a = UUID(), b = UUID(), c = UUID(), gone = UUID()
+        let plan = RestoreRules.Plan(workspaces: [a, b, c, gone], zones: [:])
+        let kept = Desktop.notedPlan(plan, known: [a, b, c], unlinked: [b]) { $0 == c }
+        #expect(kept.workspaces == [a])
+        #expect(Desktop.notedPlan(plan, known: [a, b, c], unlinked: []) { _ in false }.workspaces == [a, b, c])
+    }
+
     @Test func theSummaryTellsWhatToDoNext() {
         #expect(AppDelegate.restoreSummary(.init(), automatic: true) == nil)
         #expect(AppDelegate.restoreSummary(.init(linked: ["A", "B"], failed: ["test.c"]), automatic: true)

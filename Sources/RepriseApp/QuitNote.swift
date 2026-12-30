@@ -56,6 +56,11 @@ struct QuitNote {
         return (content.windows, content.links ?? [], Dictionary(uniqueKeysWithValues: missed))
     }
 
+    /// When the note was written, however long ago. Only reads.
+    func written() -> Double? {
+        read().flatMap { try? JSONDecoder().decode(Content.self, from: $0) }?.written
+    }
+
     private func read() -> Data? {
         let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
         guard fd >= 0 else { return nil }
@@ -86,8 +91,9 @@ struct LeftoverDesk<Window> {
     let concealed: (Window) -> Bool
 }
 
-/// The note while Reprise starts. A window leaves it only when it is confirmed out of view, when the user has chosen
-/// its app, or when the time runs out. Anything the user does meanwhile takes precedence.
+/// The windows to put away while Reprise starts: those from the note, and those that the start has linked only to
+/// other workspaces. A window leaves it only when it is confirmed out of view, when the user has chosen its app, or
+/// when the time runs out. Anything the user does meanwhile takes precedence.
 @MainActor
 final class Leftovers<Window> {
     /// Between the attempts that follow once the saved links have been restored.
@@ -108,11 +114,18 @@ final class Leftovers<Window> {
     private var undecided: [pid_t: ContinuousClock.Instant] = [:]
     private var tried: [HiddenWindow: [Window]] = [:]
     private var reasons: [HiddenWindow: LeftoverCode] = [:]
+    /// True while the start may still link windows that belong elsewhere. An empty list is kept until then.
+    private(set) var open: Bool
+    /// Windows that were in view when Reprise quit, or when it was not running. The user is told when they go.
+    private var added: Set<HiddenWindow> = []
+    /// Called with the added windows that are confirmed out of view.
+    var putAway: (([Window]) -> Void)?
 
     init(_ windows: [HiddenWindow], visit: UUID, front: pid_t?, input: InputCount, now: ContinuousClock.Instant = .now,
-         log: @escaping (LeftoverCode) -> Void = { _ in }) {
+         open: Bool = false, log: @escaping (LeftoverCode) -> Void = { _ in }) {
         self.windows = windows
         self.visit = visit
+        self.open = open
         self.log = log
         last = front
         presses = input.presses
@@ -121,6 +134,19 @@ final class Leftovers<Window> {
     }
 
     var pids: Set<pid_t> { Set(windows.map(\.pid)) }
+
+    /// Windows that the start has just linked, none of them to the active workspace. The same rules apply to them
+    /// as to the windows from the note. One that the note names already is not told about.
+    func add(_ entries: [HiddenWindow]) {
+        guard open else { return }
+        for entry in entries where !windows.contains(entry) {
+            windows.append(entry)
+            added.insert(entry)
+        }
+    }
+
+    /// The start has looked at every saved link once. Nothing more is added.
+    func close() { open = false }
 
     /// Nothing is put away while Reprise's own dial, menu or dialog is open, so that time does not count.
     func cover(_ covered: Bool, now: ContinuousClock.Instant = .now) {
@@ -214,18 +240,27 @@ final class Leftovers<Window> {
     }
 
     /// The last attempt is over.
-    func end(_ code: LeftoverCode) { leave(windows, code) }
+    func end(_ code: LeftoverCode) {
+        open = false
+        leave(windows, code)
+    }
 
     /// Some windows are on their way when the attempt ends, so this is also the first step of the next one. Windows
     /// that look alike are confirmed together.
     private func confirm(_ desk: LeftoverDesk<Window>) {
-        leave(windows.filter { entry in tried[entry].map { !$0.isEmpty && $0.allSatisfy(desk.concealed) } ?? false }, .putAway)
+        let gone = windows.filter { entry in tried[entry].map { !$0.isEmpty && $0.allSatisfy(desk.concealed) } ?? false }
+        let told = gone.filter(added.contains).flatMap { tried[$0] ?? [] }
+        leave(gone, .putAway)
+        if !told.isEmpty { putAway?(told) }
     }
 
     private func leave(_ entries: [HiddenWindow], _ code: LeftoverCode) {
         note(entries, code)
         windows.removeAll(where: entries.contains)
-        for entry in entries { tried[entry] = nil }
+        for entry in entries {
+            tried[entry] = nil
+            added.remove(entry)
+        }
     }
 
     /// Counts each reason once in a row for a window, not once for every attempt.
@@ -235,11 +270,13 @@ final class Leftovers<Window> {
 }
 
 extension AppDelegate {
-    func startLeftovers(_ note: [HiddenWindow]) {
-        guard !note.isEmpty else { return }
+    /// `open` also without a note, so that the start can put away windows that it links only to other workspaces.
+    func startLeftovers(_ note: [HiddenWindow], open: Bool = false) {
+        guard !note.isEmpty || open else { return }
         leftovers = Leftovers(note, visit: desktop.visit,
                               front: NSWorkspace.shared.frontmostApplication?.processIdentifier, input: .current(),
-                              log: { [weak self] in self?.automaticLinks.count($0) })
+                              open: open, log: { [weak self] in self?.automaticLinks.count($0) })
+        leftovers?.putAway = { [weak self] in self?.putAwayAtStart += $0.map(\.appName) }
         // The dial opens at launch and can stay open for a long time before the first attempt.
         Task { @MainActor [weak self, weak leftovers] in
             while let self, let leftovers, self.leftovers === leftovers {
@@ -278,7 +315,30 @@ extension AppDelegate {
             return ManagedWindow.ordinaryWindows(in: app).map { $0.count < 2 } ?? true
         }.map(\.processIdentifier))
         left.attempt(held: held, visit: desktop.visit, input: .current(), desk: leftoverDesk())
+        if left.windows.isEmpty, !left.open { leftovers = nil }
+    }
+
+    /// The start has looked at every saved link once, so nothing more will be added to what it puts away.
+    func closeLeftovers() {
+        guard let left = leftovers else { return }
+        left.close()
         if left.windows.isEmpty { leftovers = nil }
+    }
+
+    /// One window for each name. Nil without any.
+    static func putAwayNotice(_ apps: [String], workspace: String) -> String? {
+        guard !apps.isEmpty else { return nil }
+        var names: [String] = []
+        for app in apps where !names.contains(app) { names.append(app) }
+        let rest = apps.count == 1 ? "Fönstret visas igen på sin arbetsyta eller när du tar fram det från Dock."
+            : "Fönstren visas igen på sin arbetsyta eller när du tar fram dem från Dock."
+        return "Lade undan \(Desktop.listed(names)), som inte hör till \(workspace). " + rest
+    }
+
+    /// What the start has put away since the last time this was asked.
+    func takePutAwayNotice() -> String? {
+        defer { putAwayAtStart = [] }
+        return Self.putAwayNotice(putAwayAtStart, workspace: desktop.active.name)
     }
 
     /// Tries again with growing pauses what could not be put away at once.
@@ -290,6 +350,7 @@ extension AppDelegate {
                 try await Leftovers<ManagedWindow>.retry(covered: { self?.coversDesktop == true }, attempt: {
                     guard let self else { return false }
                     self.restoreAfterQuit()
+                    if let text = self.takePutAwayNotice() { self.inform(text) }
                     return self.startsUp
                 }, sleep: { try await Task.sleep(for: $0) })
             } catch { return }
@@ -324,7 +385,8 @@ extension AppDelegate {
         quietFocus()
         desktop.hideAgain(windows)
         quietFocus()
-        for (app, only) in sole where (try? Desktop.concealed(only)) == true {
+        // A window that the start has linked already needs no link by its handle afterwards.
+        for (app, only) in sole where desktop.sharing(for: only) == nil && (try? Desktop.concealed(only)) == true {
             RestoreService.shared.putAway(only, of: app)
         }
     }

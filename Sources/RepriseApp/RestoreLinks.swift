@@ -311,7 +311,11 @@ extension AppDelegate {
                 }
             }
             if self.startsUp, await self.waitUntilIdle(current) { self.restoreAfterQuit() }
-            if current(), let text = Self.restoreSummary(result, automatic: self.desktop.linksAutomatically) { self.inform(text) }
+            // Every saved link has been looked at once. Nothing more is added to what the start puts away.
+            self.closeLeftovers()
+            let texts = [Self.restoreSummary(result, automatic: self.desktop.linksAutomatically),
+                         self.takePutAwayNotice()].compactMap { $0 }
+            if current(), !texts.isEmpty { self.inform(texts.joined(separator: " ")) }
         }
     }
 
@@ -422,7 +426,15 @@ extension AppDelegate {
         } catch { return .refused }
         service.settle(rule, process)
         if plan.workspaces.contains(desktop.active.id) { result.linked.append(window.appName) }
+        else { putAwayAtStart([window]) }
         return .linked
+    }
+
+    /// Windows that the start has just linked, none of them to the active workspace. They are put away under the
+    /// rules for a start. One that cannot be told from another window now stays in view until the first switch.
+    private func putAwayAtStart(_ windows: [ManagedWindow]) {
+        guard let leftovers, leftovers.open, leftovers.visit == desktop.visit else { return }
+        leftovers.add(desktop.numbersInView(of: windows).map(\.noted))
     }
 }
 
@@ -478,9 +490,13 @@ extension AppDelegate {
         fönster ber Reprise den om ett. Det stänger du av \
         med Öppna kopplade appar vid byte.
 
-        När Reprise har startats om kopplas appens fönster igen om appen är igång med exakt ett vanligt fönster. Det kan \
-        visa ett annat dokument än förut. Har appen flera fönster tar du fram rätt fönster på varje arbetsyta. Är något \
-        oklart kopplas inget, och det sparade finns kvar.
+        När Reprise har startats om får de fönster som var kopplade tillbaka sina kopplingar, så länge deras appar har \
+        varit igång hela tiden. Har en app startats om kopplas dess fönster igen om appen har exakt ett vanligt \
+        fönster. Det kan visa ett annat dokument än förut. Har appen flera fönster tar du fram rätt fönster på varje \
+        arbetsyta. Är något oklart kopplas inget, och det sparade finns kvar.
+
+        Fönster som bara hör till andra arbetsytor läggs undan när Reprise startar, och ett meddelande säger vilka. \
+        Fönstret längst fram och appar som du har valt sedan starten lämnas kvar.
         """
     }
 

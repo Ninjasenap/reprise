@@ -31,6 +31,20 @@ struct HiddenWindowTests {
         #expect(HiddenWindowMatch.chosen(windows, among: surfaces, noted: noted(1, 2, 3, pid: 2)).isEmpty)
     }
 
+    /// For the record of linked windows. A window that looks like another open one gets no number, since that one
+    /// may have other links or none.
+    @Test func onlyAWindowThatLooksLikeNoOtherGetsANumberOfItsOwn() {
+        let surfaces = [surface(1, left), surface(2, left), surface(3, right), surface(4, right, pid: 2)]
+        let open: [(pid: pid_t, frame: CGRect?)] = [(1, left), (1, left), (1, right), (2, right)]
+        #expect(WindowNumbers.own([0, 2, 3], among: open, surfaces: surfaces) == [2: 3, 3: 4])
+        // Only the windows that were asked for.
+        #expect(WindowNumbers.own([3], among: open, surfaces: surfaces) == [3: 4])
+        // No surface in view fits, as for a window on another Space.
+        #expect(WindowNumbers.own([0], among: [(1, right.offsetBy(dx: 40, dy: 0))], surfaces: surfaces).isEmpty)
+        // A window without a frame could be any of its app's.
+        #expect(WindowNumbers.own([0, 2], among: [(1, right), (1, nil), (2, right)], surfaces: surfaces) == [2: 4])
+    }
+
     @Test func anAppWithAnUnreadableWindowIsLeftOutAlone() {
         #expect(HiddenWindowMatch.readable([(1, left), (2, left), (1, nil), (3, right)]) == [1, 3])
         #expect(HiddenWindowMatch.readable([(1, left), (1, right)]) == [0, 1])

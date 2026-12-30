@@ -144,6 +144,11 @@ final class Desktop {
     private var minimizedZones = MinimizedZones<Window> { $0.same(as: $1) }
     /// Links or focus order may have changed. Only schedules work.
     var linksChanged: (@MainActor () -> Void)?
+    /// The same moment, for the record of linked windows. Only schedules work.
+    var recordChanged: (@MainActor () -> Void)?
+    /// The window server's number of each linked window that has been seen alone in view. A number stays with its
+    /// window for as long as the window exists, so it is also right while the window is out of view.
+    private var numbers: [(window: Window, noted: HiddenWindow)] = []
     var linkedWindows: [Window] { group.linked }
     /// Receives the outcome of a save that continues after the command that started it has returned.
     var linkNotice: (@MainActor (String) -> Void)?
@@ -192,7 +197,10 @@ final class Desktop {
         let initial = try store.loadOrMigrate(names: ["Atlas", "Studio", "Analys", "Skriva", "Kod", "Arkiv"])
         book = initial.book
         revision = initial.revision
-        group.changed = { [weak self] in self?.linksChanged?() }
+        group.changed = { [weak self] in
+            self?.linksChanged?()
+            self?.recordChanged?()
+        }
     }
 
     /// Detect another instance changing or retiring the project during a local review.
@@ -1689,6 +1697,8 @@ extension Desktop {
         func sessionOnly(_ reason: LinkRefusal) -> String {
             "Gäller tills Reprise avslutas" + (brief ? "." : ". \(reason.text).")
         }
+        // A zone can change without anything else in the group changing.
+        recordChanged?()
         guard let state = sharing(for: window), let app = process(of: window) else { return sessionOnly(.ended) }
         if let reason = LinkRefusal.check(
             pinned: state.pinned, reserved: state.reserved, bundleID: app.bundleIdentifier,
@@ -1768,15 +1778,18 @@ extension Desktop {
     }
 
     /// Links a window that was linked when Reprise quit, without showing or moving it. Its app may have others.
-    func restoreNoted(_ captured: Window, plan: RestoreRules.Plan) -> NotedLinks<Window>.Outcome {
+    /// `unlinked` holds the workspaces where each saved app has been unlinked, as `unlinkedWorkspaces` gives them.
+    func restoreNoted(_ captured: Window, plan: RestoreRules.Plan,
+                      unlinked: [String: Set<UUID>] = [:]) -> NotedLinks<Window>.Outcome {
         let window = canonical(captured)
         // Whatever the user has done with it since the start stands.
         guard group.owner(of: window) == nil, !group.isPinned(window), (try? requireRestorable(window)) != nil
         else { return .skipped }
-        let known = Set(book.projects.map(\.id)), id = window.application.bundleIdentifier
-        let plan = plan.removing(plan.workspaces.filter { workspace in
-            !known.contains(workspace) || id.map { wasRemoved($0, from: workspace) } == true
-        })
+        let id = window.application.bundleIdentifier
+        let plan = Self.notedPlan(plan, known: Set(book.projects.map(\.id)),
+                                  unlinked: id.flatMap { unlinked[$0.lowercased()] } ?? []) { workspace in
+            id.map { wasRemoved($0, from: workspace) } == true
+        }
         guard !plan.workspaces.isEmpty else { return .skipped }
         do {
             if group.isTracked(window) { try group.settleRestored(window, read: Self.concealed) }
@@ -1785,6 +1798,20 @@ extension Desktop {
         } catch { return .later }
         manualGeneration &+= 1
         return .linked
+    }
+
+    /// What a window gets of the links that were noted for it. A removed workspace is left out, and so is one
+    /// where its app has been unlinked since: the record is older than that choice when Reprise did not quit in
+    /// order. While a window of the app is linked to a workspace, the app is not unlinked there.
+    static func notedPlan(_ plan: RestoreRules.Plan, known: Set<UUID>, unlinked: Set<UUID>,
+                          removed: (UUID) -> Bool) -> RestoreRules.Plan {
+        plan.removing(plan.workspaces.filter { !known.contains($0) || unlinked.contains($0) || removed($0) })
+    }
+
+    /// The workspaces where each saved app has been unlinked, by the app's identifier in lower case. Nothing if
+    /// the list cannot be read.
+    func unlinkedWorkspaces() -> [String: Set<UUID>] {
+        Dictionary(((try? autoLink.store.load()) ?? []).map { ($0.key, $0.excluded) }, uniquingKeysWith: { $0.union($1) })
     }
 
     /// Links a window that Reprise itself put away at the start. It stays out of view, unless it belongs here after
@@ -1803,6 +1830,55 @@ extension Desktop {
                 to: active.id, excluding: excluded, only: only, read: { try $0.minimizedForSwitch() },
                 begin: { try $0.beginMinimized($1) }, write: { try $0.setMinimized($1) }, commit: {})
         }
+    }
+
+    // MARK: The record of linked windows
+
+    /// The window has this number, as a record or a look in view has shown.
+    func noteNumber(_ noted: HiddenWindow, of captured: Window) {
+        let window = canonical(captured)
+        numbers.removeAll { $0.window === window }
+        numbers.append((window, noted))
+    }
+
+    /// The numbers of these windows, for those that are in view and can be told from every other window. Asks
+    /// their apps once.
+    func numbersInView(of captured: [Window]) -> [(window: Window, noted: HiddenWindow)] {
+        let found = Window.numbersInView(of: captured.map(canonical))
+        for item in found { noteNumber(item.noted, of: item.window) }
+        return found
+    }
+
+    /// The linked windows with their workspaces and zones, as the record holds them. Pinned windows and the
+    /// projects' own Edge are never linked again by themselves and are left out. With `looking`, linked windows
+    /// without a known number are looked for among the windows in view, which asks their apps. A window that has not
+    /// been seen alone in view since it was linked is left out, and gets its links from its app's saved link.
+    func recordedLinks(looking: Bool) -> [NotedLink] {
+        numbers.removeAll { !group.isTracked($0.window) || $0.window.applicationEnded }
+        let plans = group.linked.compactMap { window -> (window: Window, plan: RestoreRules.Plan)? in
+            guard let sharing = sharing(for: window), !sharing.pinned, !sharing.reserved else { return nil }
+            return (window, sharing.plan)
+        }
+        if looking, Window.trusted {
+            let unknown = plans.map(\.window).filter { window in !numbers.contains { $0.window === window } }
+            if !unknown.isEmpty { numbers += Window.numbersInView(of: unknown) }
+        }
+        return NotedLink.list(plans.compactMap { item in
+            numbers.first { $0.window === item.window }.map { (noted: [$0.noted], plan: item.plan) }
+        })
+    }
+
+    /// Changes whenever a window is linked or unlinked, or gets or loses a zone. Asks no app.
+    var linkState: [LinkState] {
+        group.linked.compactMap { window in
+            sharing(for: window).map { LinkState(window: ObjectIdentifier(window), plan: $0.plan, kept: !$0.pinned && !$0.reserved) }
+        }
+    }
+
+    struct LinkState: Equatable {
+        let window: ObjectIdentifier
+        let plan: RestoreRules.Plan
+        let kept: Bool
     }
 
     /// Like `adopt`, but keeps the obligation to bring the window back from the Dock.
