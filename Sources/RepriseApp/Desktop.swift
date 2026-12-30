@@ -132,8 +132,6 @@ final class Desktop {
     private var history: [UUID] = []
     /// Lowercased identifiers of apps unlinked in each workspace. Also covers apps that cannot be saved.
     private var removedLinks: [UUID: Set<String>] = [:]
-    /// Single windows unlinked in a workspace where the app has other linked windows.
-    private var dropped: [(window: Window, workspace: UUID)] = []
     /// Zones replaced by the latest placement, for undo.
     private var replacedZones: [(window: Window, workspace: UUID, zone: SharedZone?)] = []
     private let autoLink: AutoLink
@@ -294,7 +292,6 @@ final class Desktop {
 
     private func prune() {
         group.pruneClosed(where: Window.closedCheck())
-        dropped.removeAll { $0.window.applicationEnded }
         minimizedZones.prune { $0.applicationEnded }
         reached.prune { $0.applicationEnded }
     }
@@ -420,7 +417,6 @@ final class Desktop {
             // The user is looking at the window, so it comes first here.
             group.touch(window, in: here)
         }
-        dropped.removeAll { $0.workspace == here && $0.window.same(as: window) }
         if let zone = minimizedZones.take(window, in: here, saved: rule?.zones[here]) {
             try group.setZone(zone, for: window, in: here)
         }
@@ -901,7 +897,6 @@ final class Desktop {
         manualGeneration &+= 1
         for window in windows {
             try Self.linkAway(window, to: target, active: active.id, zone: savedRule(for: window)?.zones[target], group: group)
-            dropped.removeAll { $0.workspace == target && $0.window.same(as: window) }
             minimizedZones.forget(window, in: target)
             if let id = linkedID(of: window) { allowRestoring(id, in: target) }
         }
@@ -1449,7 +1444,6 @@ extension Desktop {
             try forgetLink(of: window, in: target)
             return ""
         }
-        dropped.removeAll { $0.workspace == target && $0.window.same(as: window) }
         minimizedZones.forget(window, in: target)
         if let id = process(of: window)?.bundleIdentifier { allowRestoring(id, in: target) }
         return startSavingLink(of: window)
@@ -1570,7 +1564,6 @@ extension Desktop {
     /// Without `excluding`, the window may be linked there again by coming forward.
     @discardableResult
     private func forgetLink(of window: Window, in workspace: UUID, excluding: Bool = true) throws -> Bool {
-        if excluding { dropped.append((window, workspace)) }
         // A project's own Edge window says nothing about the ordinary Edge, in either direction.
         guard browser.sessionOwner(of: window) == nil else { return false }
         guard !group.linked.contains(where: {
@@ -2178,7 +2171,6 @@ extension Desktop {
             else { try Self.unlinkAway(window, from: project, group: group) }
             placements.remove { $0.same(as: window) }
             minimizedZones.forget(window, in: project)
-            if excluding { dropped.append((window, project)) }
             if group.owner(of: window) == nil { pendingLinks.cancel(window) }
             if project == book.active {
                 try? group.putAway(window, read: { try $0.minimized() }, write: { try $0.setMinimized($1) })
