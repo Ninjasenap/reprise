@@ -15,7 +15,7 @@ Open **Inställningar…** from the status menu. Lasting choices live here. The 
 | **Kortkommandon** | Key and modifiers for each global shortcut. One line says that Hyper is Control, Option, Shift and Command held together, since fifteen of the sixteen defaults use it. An alternate shortcut is listed directly below the shortcut it repeats. The saved order is unchanged. Changes apply after **Spara kortkommandon**. Duplicates and Hyper + V are rejected. If macOS refuses a new shortcut, Reprise tries to restore the previous set. macOS reports no error when another app already holds the same keys, so the tab says that this cannot be seen here and asks the user to try the shortcut after saving. A shortcut file that cannot be read is explained here, see [a file that cannot be read](#a-file-that-cannot-be-read). |
 | **Utseende** | Theme for Krans, and high contrast for the active workspace. **Förhandsvisa hög kontrast** above the preview changes only that picture. |
 | **Animationer** | One macOS window animation setting, plus links to System Settings. |
-| **Allmänt** | **Starta Reprise vid inloggning**, with the status that macOS reports. See [start at login](#start-at-login). |
+| **Allmänt** | **Starta Reprise vid inloggning**, with the status that macOS reports, and **Om Reprise** with name, version and build. See [start at login](#start-at-login) and [about](#about-reprise). |
 
 Changes take effect at once, except shortcuts and custom themes, which are saved with their own buttons. If the active workspace or its settings change while the panel is open, a choice made for the earlier state is refused with a message. **Ångra inställningsändring…** appears at the bottom of the panel when the latest change to the project catalogue can be undone.
 
@@ -59,6 +59,12 @@ The switch and the row **Status i macOS** always show what macOS reports, never 
 Each status has its own symbol as well as its own word. **Öppna Inloggningsobjekt…** opens that page of System Settings. If macOS refuses a change and the status does not explain it, the tab shows the system's own answer. macOS requires the app to be code signed. Whether a locally signed build is accepted has not been tested.
 
 Only the user's own press on the switch registers or unregisters anything. Tests use a stand-in for the service and never ask macOS.
+
+### About Reprise
+
+**Om Reprise** under **Allmänt** shows the name, the version and the build of the running copy. All three are read from the app's own property list (`CFBundleName`, `CFBundleShortVersionString` and `CFBundleVersion`), so they always describe the copy that is running. A copy without a property list, such as a development build started outside an app bundle, shows **Okänd** rather than a made-up number.
+
+`AppDelegate.showAbout()` shows the same three values in an ordinary dialog, for a menu item. No menu item calls it yet.
 
 ### Theme presets
 

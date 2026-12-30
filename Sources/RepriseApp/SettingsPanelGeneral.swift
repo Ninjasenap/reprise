@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 struct SettingsGeneralTab: View {
     let login: LoginItemModel
+    var about = AboutInfo.current
 
     var body: some View {
         Form {
@@ -23,6 +24,11 @@ struct SettingsGeneralTab: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Button(LoginItemModel.settingsButton) { login.openSystemSettings() }
+            }
+            Section(AboutInfo.title) {
+                ForEach(about.rows, id: \.label) { row in
+                    LabeledContent(row.label, value: row.value)
+                }
             }
         }
         .formStyle(.grouped)

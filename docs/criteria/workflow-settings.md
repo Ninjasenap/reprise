@@ -65,6 +65,8 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - The switch never shows what was asked for. Test a refusal, a registration that waits for approval, and a change made in System Settings while the panel is open, with a stand-in for the service.
 - Automated tests never register or unregister anything. Verify registration, approval and the next login by hand on the target Mac, with the installed build.
 
+**SET-07 About.** The settings show the name, the version and the build of the running copy, read from the app's own property list. A value that cannot be read is shown as unknown, never guessed.
+
 ## Workspaces and layouts
 
 **SPACE-01 Two to twelve.** Users can add, name, reorder and remove workspaces, keeping between 2 and 12. IDs, assignments and dial positions survive renaming and restart.
