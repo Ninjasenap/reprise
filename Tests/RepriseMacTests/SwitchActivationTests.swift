@@ -189,4 +189,22 @@ struct SwitchActivationTests {
             reject(raw)
         }
     }
+
+    /// An activation is a request. An app that answers "not frontmost" or names another window may be read again.
+    @Test func readingTellsALateAppFromNoAnswer() {
+        let yes: CFTypeRef = kCFBooleanTrue!, no: CFTypeRef = kCFBooleanFalse!
+        let window = NSObject()
+        func reading(_ slots: [CFTypeRef]?, status: AXError = .success, same: Bool = true) -> SwitchReading {
+            SwitchActivation.reading(status: status, values: slots.map { $0 as CFArray }) { _ in same }
+        }
+        #expect(reading([yes, window]) == .confirmed)
+        #expect(reading([no, window]) == .pending)
+        #expect(reading([yes, kCFNull!]) == .pending)
+        #expect(reading([yes, window], same: false) == .pending)
+        #expect(reading([yes, window], status: .cannotComplete) == .unavailable)
+        #expect(reading(nil) == .unavailable)
+        #expect(reading([yes]) == .unavailable)
+        #expect(reading([NSNumber(value: Int32(1)), window]) == .unavailable)
+        #expect(reading([kCFNull!, window]) == .unavailable)
+    }
 }

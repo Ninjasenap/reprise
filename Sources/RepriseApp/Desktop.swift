@@ -104,6 +104,8 @@ final class Desktop {
     private(set) var sharedPlacementFailed = false
     /// Windows that the latest switch could not hide or show. They never stop the switch.
     private(set) var skippedWindows = 0
+    /// What the latest committed switch did about focus and zones. Counts only.
+    private(set) var switchOutcome: SwitchOutcome?
     private var silentApps = 0
     /// Set from the user's choice. Off keeps every link manual and leaves unlinked windows alone.
     var linksAutomatically = false
@@ -739,13 +741,23 @@ final class Desktop {
             guard (revision, visit) == start else { throw Problem.changed }
         }
         do {
-            let focused = try performTransition(next, timing: timing, input: input)
+            let focus = try performTransition(next, timing: timing, input: input)
+            let focused = focus.settled
             if changed {
                 // The report covers the switch itself. Optional placement starts afterwards.
                 lastSwitch = timing.report(focused ? .completed : .focusFailed)
-                // Without confirmed focus nothing is placed, so report any configured zones as unconfirmed.
-                sharedPlacementFailed = !focused && hasSharedZones(in: next.active)
-                if focused { placeSharedWindows(input: input) }
+                sharedPlacementFailed = false
+                var zones = ZoneOutcome()
+                // Zones do not wait for focus. An app that has not answered as frontmost yet used to keep every
+                // window of the workspace out of its zone. Each window is still checked by itself before it is
+                // moved, and new input stops the placement.
+                if SwitchOutcome.placesZones(after: focus) {
+                    zones = placeSharedWindows(input: input)
+                } else if hasSharedZones(in: next.active) {
+                    zones.skipped = true
+                    sharedPlacementFailed = true
+                }
+                switchOutcome = SwitchOutcome(focus: focus, zones: zones)
             } else if remembering, focused {
                 // The user chose the workspace that is already active.
                 placeBack(input: input)
@@ -760,7 +772,8 @@ final class Desktop {
     }
 
     // Saving is the commit point. Failure to raise a window afterwards does not undo a switch.
-    private func performTransition(_ next: ProjectBook, timing: SwitchTiming, input: PlacementInput) throws -> Bool {
+    private func performTransition(_ next: ProjectBook, timing: SwitchTiming,
+                                   input: PlacementInput) throws -> SwitchOutcome.Focus {
         if !group.all.isEmpty && !Window.trusted { throw Problem.noPermission }
         let previous = book.active
         try visibility.transition(group: group, from: previous, to: next.active, timing: timing) { excluded in
@@ -786,7 +799,9 @@ final class Desktop {
                 group.present(in: next.active),
                 uninterrupted: { input.unchanged },
                 attempt: { try $0.focusForSwitch(input) },
-                confirmed: { $0.switchFocusConfirmed() }
+                confirmed: { $0.switchFocusReading() },
+                // The activation is a request. Only the read is repeated, within `SwitchFocus.patience`.
+                again: SwitchFocus.bounded()
             )
         }
     }
@@ -1538,11 +1553,15 @@ extension Desktop {
     }
 
     /// The switch has already committed, so a failure here never undoes it. Minimized or hidden windows,
-    /// disconnected displays and layouts with another structure are skipped without any write.
+    /// disconnected displays and layouts with another structure are skipped without any write. Returns what
+    /// happened to each window with a zone here, in counts.
+    @discardableResult
     private func placeSharedWindows(input: PlacementInput, only: [Window]? = nil,
-                                    history: PlacementHistory<Window>? = nil, keepingHandMoves: Bool = false) {
+                                    history: PlacementHistory<Window>? = nil,
+                                    keepingHandMoves: Bool = false) -> ZoneOutcome {
         let history = history ?? placements
         let project = active
+        var outcome = ZoneOutcome()
         // Placement never bumps manualGeneration itself. A new value means a later user action.
         let start = (revision, visit, manualGeneration)
         func current() -> Bool {
@@ -1552,42 +1571,82 @@ extension Desktop {
         var targets: [(Window, CGRect)] = []
         for window in group.members(in: project.id) where only?.contains(where: { $0 === window }) != false {
             guard let zone = group.zone(of: window, in: project.id) else { continue }
-            guard input.unchanged else { return }
+            guard input.unchanged else {
+                outcome.interrupted = true
+                return outcome
+            }
             guard placeableShared(window, in: project.id) else {
                 placementWaits = true
+                outcome.waiting += 1
                 continue
             }
-            guard let frame = try? window.frame(), let origin = screen(for: frame),
-                  // The same window can have a zone on another display in each workspace.
-                  let display = NSScreen.screens.first(where: { $0.repriseKey == zone.display }) else { continue }
+            guard let frame = try? window.frame(), let origin = screen(for: frame) else {
+                outcome.refused += 1
+                continue
+            }
+            // The same window can have a zone on another display in each workspace.
+            guard let display = NSScreen.screens.first(where: { $0.repriseKey == zone.display }) else {
+                outcome.unusable += 1
+                continue
+            }
             let area = display.visibleFrame
             guard let target = zone.destination(display: zone.display, template: project.template(for: zone.display),
-                                                area: area), !Self.settled(frame, target),
-                  !reached.holds(window, target: target, frame: frame),
-                  !(keepingHandMoves && handMoves.holds(window, frame: frame)) else { continue }
+                                                area: area) else {
+                outcome.unusable += 1
+                continue
+            }
+            guard !Self.settled(frame, target), !reached.holds(window, target: target, frame: frame) else {
+                outcome.inPlace += 1
+                continue
+            }
+            guard !(keepingHandMoves && handMoves.holds(window, frame: frame)) else {
+                outcome.keptByHand += 1
+                continue
+            }
             // The reads above can block. Never prepare a choice that changed meanwhile.
             guard current(), group.zone(of: window, in: project.id) == zone else {
                 sharedPlacementFailed = true
-                return
+                outcome.refused += 1
+                return outcome
             }
             prepared[ObjectIdentifier(window)] = PreparedZone(zone: zone, frame: frame, from: origin,
                                                               display: display, area: area)
             targets.append((window, target))
         }
-        guard !targets.isEmpty, input.unchanged else { return }
+        guard !targets.isEmpty else { return outcome }
+        guard input.unchanged else {
+            outcome.interrupted = true
+            return outcome
+        }
         do {
             try applyZones(targets, prepared: prepared, history: history, project: project.id, input: input,
                            current: current)
+            outcome.placed += targets.count
         } catch {
             sharedPlacementFailed = true
+            // New input stops every write, which is not an app that refused its zone.
+            guard input.unchanged else {
+                outcome.interrupted = true
+                return outcome
+            }
             // One app that refuses its zone must not keep the others out of theirs.
-            guard targets.count > 1 else { return }
+            guard targets.count > 1 else {
+                outcome.refused += 1
+                return outcome
+            }
             for target in targets {
-                guard input.unchanged, current() else { return }
-                try? applyZones([target], prepared: prepared, history: history, project: project.id, input: input,
-                                current: current)
+                guard input.unchanged, current() else {
+                    outcome.interrupted = true
+                    return outcome
+                }
+                do {
+                    try applyZones([target], prepared: prepared, history: history, project: project.id, input: input,
+                                   current: current)
+                    outcome.placed += 1
+                } catch { outcome.refused += 1 }
             }
         }
+        return outcome
     }
 
     private struct PreparedZone {

@@ -34,8 +34,8 @@ struct ClickStartedSwitchTests {
                 asked = true
                 during()
                 return .activated
-            }, confirmed: { _ in true })
-        return (focused, asked)
+            }, confirmed: { _ in .confirmed })
+        return (focused.settled, asked)
     }
 
     @Test func withoutTheClickAPressOnTheDialStopsFocusBeforeItStarts() {
