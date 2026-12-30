@@ -112,7 +112,7 @@ struct SettingsRoot: View {
                     .tabItem { Label("Layout", systemImage: "rectangle.split.3x1") }.tag(SettingsTab.layout)
                 SettingsAssistantTab(model: model)
                     .tabItem { Label("AI", systemImage: "wand.and.stars") }.tag(SettingsTab.assistant)
-                SettingsShortcutTab(owner: model.owner)
+                SettingsShortcutTab(owner: model.owner, openGuide: { model.leave { $0.showFirstRun() } })
                     .tabItem { Label("Kortkommandon", systemImage: "keyboard") }.tag(SettingsTab.shortcuts)
                 SettingsAppearanceTab(model: model)
                     .tabItem { Label("Utseende", systemImage: "paintpalette") }.tag(SettingsTab.appearance)
@@ -197,10 +197,19 @@ struct SettingsShortcutTab: View {
     @State private var saved: ShortcutSettings
     @State private var failures: [UInt32]
     @State private var feedback: Feedback?
+    /// The modifiers offered for every shortcut at once.
+    @State private var common: ShortcutSettings.Modifiers
+    /// What the latest change of all modifiers gave. Shown for as long as the draft is that result.
+    @State private var commonResult: ShortcutSettings.CommonChange?
+    /// Closes the settings and opens the guide for a new user. Nothing when the tab is shown without the panel.
+    private let openGuide: (() -> Void)?
 
     /// `store`, `repair` and `unreadable` are given by tests, which never read the user's folder or show a dialog.
-    init(owner: AppDelegate, store: ShortcutStore? = nil, repair: SavedFileRepair? = nil, unreadable: Bool? = nil) {
+    init(owner: AppDelegate, store: ShortcutStore? = nil, repair: SavedFileRepair? = nil, unreadable: Bool? = nil,
+         openGuide: (() -> Void)? = nil) {
         self.owner = owner
+        self.openGuide = openGuide
+        _common = State(initialValue: owner.shortcutSettings.commonModifiers)
         let store = store ?? ShortcutStore(directory: owner.directory)
         self.store = store
         self.repair = repair ?? .live(owner)
@@ -216,6 +225,7 @@ struct SettingsShortcutTab: View {
         VStack(alignment: .leading, spacing: 12) {
             header
             if let trouble { loadWarning(trouble) }
+            commonRow
             shortcutList
             footer
         }
@@ -228,9 +238,17 @@ struct SettingsShortcutTab: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("Kortkommandon", systemImage: "keyboard")
-                .font(.title2.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Label("Kortkommandon", systemImage: "keyboard")
+                    .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 12)
+                if let openGuide {
+                    Button("Visa guiden…", action: openGuide)
+                        .help("Stänger inställningarna och öppnar guiden \(FirstRunWindow.title). "
+                            + "Ändringar här som inte är sparade försvinner.")
+                }
+            }
 
             Text(
                 "Välj modifierare och A till Z, en siffra eller Tab. "
@@ -270,6 +288,41 @@ struct SettingsShortcutTab: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// One choice of modifiers for every row. Like every other choice here it changes the draft and nothing else.
+    private var commonRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text("Samma modifierare för alla")
+                    .accessibilityHidden(true)
+                Picker("Samma modifierare för alla kortkommandon", selection: $common) {
+                    ForEach(ShortcutSettings.Modifiers.allCases, id: \.self) { value in
+                        Text(value.label).tag(value)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .disabled(loadFailed)
+                Button("Byt i alla rader", action: useForAll)
+                    .disabled(loadFailed || ShortcutSettings.changingAll(to: common, in: draft, saved: saved) == nil)
+                    .help("Ändrar bara utkastet tills du sparar.")
+            }
+            if let commonResult, commonResult.settings == draft {
+                Label(commonResult.text, systemImage: "info.circle")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func useForAll() {
+        guard !loadFailed, let change = ShortcutSettings.changingAll(to: common, in: draft, saved: saved)
+        else { return }
+        draft = change.settings
+        commonResult = change
+        AccessibilityNotification.Announcement(change.text).post()
     }
 
     /// Positions in the draft, in the order of the rows: an alternate sits directly below its shortcut.
@@ -429,6 +482,8 @@ struct SettingsShortcutTab: View {
     private func refreshSaved() {
         saved = owner.shortcutSettings
         failures = owner.failures
+        // Its words are about a draft that is not saved, and what is shown now was just saved or read.
+        commonResult = nil
     }
 
     /// The app reads the file again and registers what it holds.
