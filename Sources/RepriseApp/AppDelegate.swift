@@ -101,6 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var questionForward: (() -> Void)?
     /// A question was put at start and has no answer yet. Reprise reads, hides and writes nothing until it has.
     var questionWaits: Bool { questionForward != nil }
+    /// A copy that started first, seen at a later look than the one before the delegate was made. This start
+    /// gives way to it.
+    private(set) var startedFirst: pid_t?
     private(set) lazy var drag = ShiftDrag(modifier: { [weak self] in
         self?.desktop?.active.options.dragModifier ?? .disabled
     }, layout: { [weak self] screen in
@@ -134,7 +137,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Only the application itself is created this way.
-    override convenience init() { self.init(directory: Self.dataFolder) }
+    override convenience init() {
+        self.init(directory: Self.dataFolder)
+        startSeams.verdict = SingleInstance.verdict
+    }
 
     #if DEBUG
     /// Exercise menu commands against an isolated catalogue without launching the application.
@@ -165,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Read before the note is taken, which deletes it.
         let noteWritten = QuitNote(directory: directory).written()
         guard let note = beginSession() else {
+            if let startedFirst { SingleInstance.giveWay(to: startedFirst, quiet: quietStart) }
             NSApp.terminate(nil)
             return
         }
@@ -219,10 +226,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Opens the list and only then takes what the last run noted. A start that fails must leave the note, which
-    /// is the only record of the windows that the last run hid. Nothing is returned when the start must end.
+    /// is the only record of the windows that the last run hid. Nothing is returned when the start must end:
+    /// the user chose to quit, or another copy started first (`startedFirst`).
     func beginSession() -> (windows: [HiddenWindow], links: [NotedLink], missed: [NoteGap: Int])? {
         guard openCatalogue() else { return nil }
+        // The last point where this start has taken nothing that only one copy may have. The note is deleted
+        // when it is taken, so a copy that gave way after that would leave the other one without it. The marker
+        // is written right after.
+        guard !mustGiveWay() else { return nil }
         return QuitNote(directory: directory).takeAll()
+    }
+
+    /// Asks once more whether another copy started first. The look before the delegate was made misses a copy
+    /// that the kernel still lists under the program that started it, so two starts within the same moment can
+    /// both pass it. By now that copy has been loaded for a long time. The copy that started first never gets
+    /// this answer, so at least one of them keeps running.
+    private func mustGiveWay() -> Bool {
+        if startedFirst != nil { return true }
+        guard case .yield(let first) = startSeams.verdict() else { return false }
+        startedFirst = first
+        return true
     }
 
     /// When the list cannot be opened the user is told why, and may look at the folder, try again, start over
@@ -233,6 +256,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 desktop = try startSeams.open?(directory) ?? Desktop(directory: directory)
                 return true
             } catch {
+                // A copy that started in the same moment may be the one that holds the list. Then there is
+                // nothing wrong to ask the user about.
+                guard !mustGiveWay() else { return false }
                 askedAtStart = true
                 guard tryAgain(after: ProjectStore(directory: directory).startProblem()) else { return false }
             }
@@ -325,6 +351,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             marker.remove()
             proceed(nil)
         case .ended(let state):
+            // Two starts within the same moment would otherwise both ask.
+            guard !mustGiveWay() else { return proceed(startedFirst) }
             askedAtStart = true
             let control = startSeams.windowControl?() ?? ManagedWindow.trusted
             var answered = false
@@ -333,6 +361,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let self, !answered else { return }
                 answered = true
                 self.questionForward = nil
+                // The answer can come long after the question. A copy that works by now has hidden windows of
+                // its own and written its own marker, and neither is this start's to touch.
+                if case .working(let pid) = marker.last() { return proceed(pid) }
                 self.startNotice = LastRun.settle(choice, windowControl: control, reveal: {
                     self.startSeams.reveal?() ?? LastRun.Reveal.live.run(limit: LastRun.Reveal.limit, windowControl: control)
                 }, forget: { marker.remove() })
@@ -1130,4 +1161,7 @@ struct StartSeams {
     var confirmStartOver: (() -> Bool)?
     var showFolder: ((URL) -> Void)?
     var tell: ((_ title: String, _ message: String) -> Void)?
+    /// Whether another copy started first. Only the application itself asks the kernel. A delegate made any
+    /// other way is alone, so a test never measures itself against the processes that happen to run.
+    var verdict: () -> SingleInstance.Verdict = { .run }
 }

@@ -473,6 +473,73 @@ struct LastRunTests {
         }
     }
 
+    /// Two starts within the same moment can both pass the first look. Only one of them may ask.
+    @Test func theQuestionIsLeftToACopyThatStartedFirst() throws {
+        try delegate { app, marker in
+            marker.write(.running, pid: 4242, started: 100)
+            var looks = 0
+            app.startSeams.verdict = {
+                looks += 1
+                return .yield(to: 777)
+            }
+            answer(app) { _, _ in
+                Issue.record("The copy that started first asks")
+                return .reveal
+            }
+            #expect(settle(app) == Settled(went: 1, working: 777))
+            #expect(looks == 1 && app.startedFirst == 777 && !app.questionWaits && !app.askedAtStart)
+            // Nothing of the last run has been touched.
+            #expect(marker.last() == .ended(.running))
+        }
+    }
+
+    @Test func aStartThatIsAloneAsksAfterOneMoreLook() throws {
+        try delegate { app, marker in
+            marker.write(.running, pid: 4242, started: 100)
+            var looks = 0, asked = 0
+            app.startSeams.verdict = {
+                looks += 1
+                return .run
+            }
+            answer(app) { _, _ in
+                // Looked before the question was put.
+                #expect(looks == 1)
+                asked += 1
+                return .leave
+            }
+            #expect(settle(app) == Settled(went: 1))
+            #expect(looks == 1 && asked == 1 && app.startedFirst == nil)
+        }
+    }
+
+    /// The answer can come long after the question. A copy that has begun to work by then has hidden windows of
+    /// its own and written its own marker.
+    @Test func anAnswerNeverTouchesTheWindowsOrTheMarkerOfACopyThatWorks() throws {
+        try delegate { app, marker in
+            marker.write(.unfinished, pid: 4242, started: 100)
+            var pending: ((LastRun.Choice?) -> Void)?
+            app.startSeams.askLastRun = { _, _, answer in
+                pending = answer
+                return {}
+            }
+            var settled = Settled()
+            app.settleLastRun { working in
+                settled.went += 1
+                settled.working = working
+            }
+            #expect(settled.went == 0 && app.questionWaits)
+            // The process that runs the tests stands in for the other copy.
+            let other = getppid()
+            let started = try #require(ProcessFacts.started(other))
+            marker.write(.running, pid: other, started: started)
+            let answer = try #require(pending)
+            answer(.reveal)
+            // Nothing was shown, since the reveal seam of this helper records an issue, and this start gives way.
+            #expect(settled == Settled(went: 1, working: other) && !app.questionWaits)
+            #expect(app.startNotice == nil && marker.last() == .working(other))
+        }
+    }
+
     @Test func aMarkerOfACopyThatIsStillAtWorkStopsTheStart() throws {
         try delegate { app, marker in
             // The process that runs the tests stands in for another copy.

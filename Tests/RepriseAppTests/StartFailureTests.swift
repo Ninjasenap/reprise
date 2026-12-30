@@ -99,6 +99,71 @@ struct StartFailureTests {
         }
     }
 
+    /// Two starts within the same moment can both pass the first look. The one that started later gives way at
+    /// the last point where it has taken nothing that only one copy may have.
+    @Test func aStartThatSeesAnEarlierCopyGivesWayBeforeItTakesTheNote() throws {
+        try folder { root in
+            _ = try Desktop(directory: root)
+            QuitNote(directory: root).write([window])
+            let before = try Set(files.contentsOfDirectory(atPath: root.path))
+            let note = try Data(contentsOf: root.appendingPathComponent(QuitNote.name))
+            let app = AppDelegate(directory: root)
+            var looks = 0
+            app.startSeams.verdict = {
+                // Asked when the list is open: an earlier look would not have seen a copy that was still loading.
+                #expect(app.desktop != nil)
+                looks += 1
+                return .yield(to: 4242)
+            }
+            app.startSeams.askStart = { _, _, _ in
+                Issue.record("Nothing is wrong with the list")
+                return .quit
+            }
+            #expect(app.beginSession() == nil)
+            #expect(looks == 1 && app.startedFirst == 4242 && !app.askedAtStart)
+            // The note is there for the copy that keeps running, and this copy has written nothing.
+            #expect(try Set(files.contentsOfDirectory(atPath: root.path)) == before)
+            #expect(try Data(contentsOf: root.appendingPathComponent(QuitNote.name)) == note)
+            #expect(SessionMarker(directory: root).last() == .nothing)
+        }
+    }
+
+    @Test func aStartThatIsAloneLooksOnceMoreAndTakesTheNote() throws {
+        try folder { root in
+            QuitNote(directory: root).write([window])
+            let app = AppDelegate(directory: root)
+            var looks = 0
+            app.startSeams.verdict = {
+                #expect(app.desktop != nil)
+                // The note is still there when the look is made.
+                #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(QuitNote.name).path))
+                looks += 1
+                return .run
+            }
+            let note = try #require(app.beginSession())
+            #expect(looks == 1 && note.windows == [window] && app.startedFirst == nil)
+            #expect(!files.fileExists(atPath: root.appendingPathComponent(QuitNote.name).path))
+        }
+    }
+
+    /// A list that cannot be opened may be held by the copy that started first. The user is then asked nothing.
+    @Test func aListThatCannotBeOpenedIsLeftToACopyThatStartedFirst() throws {
+        try folder { root in
+            QuitNote(directory: root).write([window])
+            let app = AppDelegate(directory: root)
+            app.startSeams.open = { _ in throw Refused() }
+            app.startSeams.verdict = { .yield(to: 4242) }
+            app.startSeams.askStart = { _, _, _ in
+                Issue.record("The copy that started first has the list")
+                return .quit
+            }
+            #expect(app.beginSession() == nil)
+            #expect(app.startedFirst == 4242 && app.desktop == nil && !app.askedAtStart)
+            let names = try files.contentsOfDirectory(atPath: root.path)
+            #expect(names == [QuitNote.name])
+        }
+    }
+
     @Test func quittingFromTheQuestionMovesNothing() throws {
         try folder { root in
             _ = try Desktop(directory: root)
