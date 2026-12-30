@@ -10,7 +10,7 @@ Look for the segmented ring with a compass needle in the menu bar. Hover for the
 
 Open Krans with Control + Command + K or choose **Visa Krans**. Highlight a workspace. Return switches immediately. Press **R** without modifiers to review its resources and layout before switching. Alternatively choose **Projektets innehåll → Granska projekt i Krans…** in the status menu and select a sector to review it, including the active project. Escape cancels. The dial selects the exact project even when its name resembles a command. R is local to the keyboard switch dial and requires an idle Reprise.
 
-Reprise tries to focus the most recently used linked window that is still available and unminimized. A new left click interrupts that attempt. If the app does not immediately confirm the exact foreground window, the switch stays in effect. Check **Fönster här** to choose a window. Reprise never retries that activation in the background.
+Reprise tries to focus the most recently used linked window that is still available and unminimized. A new left click interrupts that attempt. The click that chose the workspace in the dial, a menu or a dialog belongs to the switch: its button may be let go once, and macOS may count its press once, up to half a second late. Any click after that interrupts. If the app does not immediately confirm the exact foreground window, the switch stays in effect. Check **Fönster här** to choose a window. Reprise never retries that activation in the background.
 
 Highlighting a workspace opens a fan outside its sector with one icon for each linked window. Point at an icon and release, or click it, to switch and bring that window forward in one step. A badge shows the zone. Several windows of one app are numbered. A dimmed icon with a power symbol is a linked app that is not running. Choosing it opens the app, also when **Öppna kopplade appar vid byte** is off. Up to six windows are shown with names. With more, the hub names the highlighted app. In the keyboard dial, press Up to go out into the fan, Left and Right to move and Down to return. Krans never shows document titles or web addresses.
 
@@ -97,7 +97,7 @@ To keep a layout for later, choose **Spara bara som mall** in **Anpassa zoner…
 
 High contrast under **Utseende** changes Krans for the current workspace.
 
-Reprise checks the window after a placement, including when a position or size is temporarily missing. A match returns immediately. Waiting between reads is limited to 155 ms, with one more such allowance after a correction. The application can take additional time to answer. A new click interrupts further writes in a placement or undo.
+Reprise checks the window after a placement, including when a position or size is temporarily missing. A match returns immediately. Waiting between reads is limited to 155 ms, with one more such allowance after a correction. The application can take additional time to answer. A new click interrupts further writes in a placement or undo. The click that started the command is not a new click.
 
 If a placement fails partway through, Reprise attempts to reverse the changes. After an incomplete rollback, check the windows and use **Ångra placering** if it is available. It retries only the outstanding changes it can still identify. A new manual adjustment can prevent undo. After a drag, undo returns to the position and size the window had when you pressed the mouse button.
 
