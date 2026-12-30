@@ -15,6 +15,8 @@ To stop one app from opening in a workspace, unlink it there with Hyper + W, or 
 
 Reprise verifies the full signature of the only installed copy against the saved identity. It checks that the files are unchanged immediately before the request, and verifies the running process afterwards. A failure is reported once per app until Reprise restarts.
 
+A check that does not end within 60 seconds, the time in line included, is not a failure. Nothing was compared, so the app is neither confirmed nor refused. Reprise opens and links nothing from that check, reports nothing, and checks again at the next visit. The work of a check cannot be stopped, so Reprise does not start the same check again while the earlier one is still running. A check that hangs for good then holds one of the two places in line, and the other stays free for other apps. An app that was opened but could not be checked in time is left to the pass that [links running apps](restore-links.md), which checks it again.
+
 For an app with a [local identity](restore-links.md#strict-and-local-identity), the saved identity is the bundle identifier alone. Reprise then opens whatever validly signed build with that identifier is the only installed copy in the application folders. The process that starts must be valid, carry the same identifier and run from the bundle that was verified.
 
 The app is opened without documents or activation. It gets no arguments. It may still restore windows, use the network or take focus by itself.

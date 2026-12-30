@@ -113,7 +113,9 @@ final class ResumeRunner {
                     return await link(app, process)
                 }))
             } catch {
-                result.failed.append(app.bundleID)
+                // A check that ran out of time says nothing about the app. Nothing is opened or linked from here,
+                // and the next visit checks again.
+                if ResumeFailure.settles(error) { result.failed.append(app.bundleID) }
             }
         }
         for (name, task) in links {
@@ -139,7 +141,7 @@ final class ResumeRunner {
             !LinkedCopies.running(id).isEmpty
         }, verify: { app in
             guard let url = location(of: app.bundleID) else { throw ResumeFailure.location }
-            return try await ResumeSignature.run {
+            return try await ResumeSignature.run(key: "open " + url.path) {
                 try ResumeSignature.verify(app, at: url)
             }
         }, open: { app, target in
