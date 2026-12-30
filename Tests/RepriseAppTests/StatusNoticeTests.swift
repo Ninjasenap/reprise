@@ -3,6 +3,40 @@ import Testing
 @testable import RepriseApp
 
 struct StatusNoticeTests {
+    @MainActor @Test func failureKeepsItsReadingTimeAndOnlyOneFollowUp() {
+        var queue = StatusNotice.Queue()
+        #expect(queue.offer("Första", .failure)?.message == "Första")
+        #expect(queue.offer("Första", .failure) == nil)
+        #expect(queue.offer("Klart", .done) == nil)
+        #expect(queue.offer("Kontrollera", .warning) == nil)
+        #expect(queue.offer("Andra", .failure) == nil)
+        #expect(queue.offer("Tredje", .failure) == nil)
+        #expect(queue.offer("Klart igen", .done) == nil)
+        #expect(queue.advance()?.message == "Tredje")
+        #expect(queue.advance() == nil)
+        #expect(queue.offer("Ny", .neutral)?.message == "Ny")
+    }
+
+    @MainActor @Test func ordinaryFeedbackReplacesImmediatelyAndRefreshDropsStaleProgress() {
+        var queue = StatusNotice.Queue()
+        #expect(queue.offer("Startar", .neutral)?.message == "Startar")
+        #expect(queue.offer("Klar", .done)?.message == "Klar")
+        #expect(queue.offer("Fel", .failure)?.message == "Fel")
+        #expect(queue.offer("Vänta", .neutral) == nil)
+        #expect(queue.offer("Klar", .done) == nil)
+        #expect(queue.advance()?.message == "Klar")
+        #expect(queue.offer("Fel", .failure)?.message == "Fel")
+        #expect(queue.offer("Vänta", .neutral) == nil)
+        let kept = queue.refresh()
+        #expect(kept)
+        #expect(queue.offer("Mer", .neutral) == nil)
+        let stillKept = queue.refresh()
+        #expect(stillKept)
+        #expect(queue.advance() == nil)
+        let keptAfterExpiry = queue.refresh()
+        #expect(!keptAfterExpiry)
+    }
+
     private func text(_ count: Int) -> String { String(repeating: "a", count: count) }
 
     @Test func aNoticeStaysLongerTheMoreThereIsToRead() {

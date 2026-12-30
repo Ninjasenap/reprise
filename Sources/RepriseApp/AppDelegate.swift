@@ -790,7 +790,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func updateLabel() {
-        notice.hide()
+        notice.refreshLabel()
         var description = Self.statusDescription(project: desktop.active.name, guide: guide)
         if shortcutLoadFailed { description += " · Kortkommandona kunde inte läsas in" }
         item?.button?.toolTip = description

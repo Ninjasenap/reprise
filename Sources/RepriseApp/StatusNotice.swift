@@ -62,6 +62,44 @@ final class StatusNotice {
     private let label = NSTextField(wrappingLabelWithString: "")
     private let symbol = NSImageView()
     private var timer: Timer?
+    private weak var anchorButton: NSStatusBarButton?
+    private var queue = Queue()
+
+    struct Entry {
+        let message: String
+        let kind: Kind
+        let window: NSRect?
+    }
+
+    /// Keep a single follow-up so a burst cannot leave a backlog of obsolete feedback.
+    struct Queue {
+        private var current: Entry?
+        private var pending: Entry?
+
+        mutating func offer(_ message: String, _ kind: Kind, near window: NSRect? = nil) -> Entry? {
+            guard !message.isEmpty else { return nil }
+            let entry = Entry(message: message, kind: kind, window: window)
+            if let current, current.kind == .failure {
+                if kind == .failure && message == current.message { return nil }
+                if pending?.kind != .failure || kind == .failure { pending = entry }
+                return nil
+            }
+            current = entry
+            return entry
+        }
+
+        mutating func advance() -> Entry? {
+            current = pending
+            pending = nil
+            return current
+        }
+
+        /// A label refresh makes ordinary feedback stale. Preserve errors across the refresh.
+        mutating func refresh() -> Bool {
+            if pending?.kind != .failure { pending = nil }
+            return current?.kind == .failure
+        }
+    }
 
     init() {
         panel.isReleasedWhenClosed = false
@@ -156,15 +194,18 @@ final class StatusNotice {
 
     /// `window` is where the user is looking. Without it, or if it is off screen, the menu bar item is used.
     func show(_ message: String, kind: Kind = .neutral, from button: NSStatusBarButton, near window: NSRect? = nil) {
-        hide()
-        guard !message.isEmpty else { return }
-        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
-            .announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue
-        ])
+        guard let entry = queue.offer(message, kind, near: window) else { return }
+        anchorButton = button
+        present(entry, from: button)
+    }
+
+    private func present(_ entry: Entry, from button: NSStatusBarButton) {
+        timer?.invalidate()
+        let (message, kind, window) = (entry.message, entry.kind, entry.window)
         let near = window.flatMap { frame in
             NSScreen.screens.first { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }.map { (frame, $0) }
         }
-        guard let screen = near?.1 ?? button.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let screen = near?.1 ?? button.window?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return hide() }
         let area = screen.visibleFrame.insetBy(dx: 8, dy: 6)
         let size = arrange(message, kind: kind, limit: area.size).size
         let anchor = button.window?.convertToScreen(button.convert(button.bounds, to: nil))
@@ -180,13 +221,27 @@ final class StatusNotice {
         // A common-mode timer also fires while a menu or modal alert blocks the main queue.
         let time = Self.duration(for: message, atWindow: near != nil)
         let timer = Timer(timeInterval: time, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.hide() }
+            MainActor.assumeIsolated { self?.expire() }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
+            .announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue
+        ])
+    }
+
+    private func expire() {
+        guard let button = anchorButton, let next = queue.advance() else { return hide() }
+        present(next, from: button)
+    }
+
+    func refreshLabel() {
+        if !queue.refresh() { hide() }
     }
 
     func hide() {
+        queue = Queue()
+        anchorButton = nil
         timer?.invalidate()
         timer = nil
         panel.orderOut(nil)
