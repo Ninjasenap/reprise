@@ -112,4 +112,25 @@ struct LinkRecordTests {
         #expect(twice.map(\.window) == [entry(3), entry(4)] && twice[0].plan.workspaces == [here])
         #expect(twice[1].plan.workspaces == [there])
     }
+
+    private final class Handle {}
+
+    /// Focus moves a window first among the linked ones. The record compares the links in the order that the
+    /// windows became known, so that a change of focus alone never makes it ask the apps again.
+    @MainActor @Test func focusAloneIsNoChangeOfLinks() {
+        let group = WindowGroup<Handle>()
+        let first = Handle(), second = Handle(), third = Handle()
+        for window in [first, second, third] { group.bind(window, to: here) }
+        let before = Desktop.byArrival(group).map(ObjectIdentifier.init)
+        let focus = group.linked.map(ObjectIdentifier.init)
+        for window in [first, third, second] {
+            group.touch(window, in: here)
+            #expect(Desktop.byArrival(group).map(ObjectIdentifier.init) == before)
+        }
+        // The focus order did change meanwhile.
+        #expect(group.linked.map(ObjectIdentifier.init) != focus)
+        // A link that ends is a change.
+        group.detach(third)
+        #expect(Desktop.byArrival(group).map(ObjectIdentifier.init) == before.filter { $0 != ObjectIdentifier(third) })
+    }
 }

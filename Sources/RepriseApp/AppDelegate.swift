@@ -334,8 +334,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         restoreSchedule.request(after: delay)
     }
 
-    /// What waits for the user looks again, without asking for anything new.
+    /// What waits for the user looks again, without asking for anything new. Once more a moment later, since the
+    /// system can still read as locked when it says that the lock has ended.
     func userMayBeBack() {
+        wakeSchedules()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            self?.wakeSchedules()
+        }
+    }
+
+    private func wakeSchedules() {
         restoreSchedule.wake()
         zoneSchedule.wake()
     }
