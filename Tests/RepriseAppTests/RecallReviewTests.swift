@@ -162,7 +162,36 @@ struct RecallReviewTests {
         #expect(missingNames.isEmpty)
         #expect(views(NSScrollView.self, in: review).count == 1)
         #expect(views(LayoutDiagram.self, in: review).count == (canArrange ? 1 : 0))
-        #expect(review.alert.informativeText.contains("Kopplade appar visas i listan nedan."))
+        #expect(review.alert.informativeText.contains("Kopplade appar visas överst i listan nedan."))
+        // Alone in the list, one app on each line.
+        #expect(text.hasPrefix("Kopplade appar\n" + apps.prefix(2).map(ConfigurationReview.quotedName).joined(separator: "\n")))
+    }
+
+    /// The reported fault: the alert said that the apps were listed below, but the list came after several
+    /// paragraphs about resources and was out of view.
+    @Test(arguments: [false, true])
+    func theListThatTheTextPointsToComesFirst(canArrange: Bool) throws {
+        let apps = (1...9).map { "Testapp \($0)" }
+        let labels = apps.map(ConfigurationReview.quotedName)
+        let saved = try resources()
+        let described = ResourceRecall.describe(saved, mode: .launch)
+        let review = try makeReview(apps: apps, resources: saved, canArrange: canArrange, summary: described)
+        #expect(review.alert.informativeText.contains(RecallReview.listedBelow))
+        let scroll = try #require(views(NSScrollView.self, in: review).first)
+        let view = try #require(scroll.documentView as? NSTextView)
+        let text = view.string
+        // The apps first, as one paragraph, and the description of the resources whole after them.
+        #expect(text.hasPrefix("Kopplade appar\n" + labels.joined(separator: ", ") + "\n\n"))
+        #expect(text.hasSuffix(described))
+        // The beginning of the description is in view without scrolling, also in the lowest list.
+        let layout = try #require(view.layoutManager), container = try #require(view.textContainer)
+        layout.ensureLayout(for: container)
+        let start = (text as NSString).range(of: described).location
+        try #require(start != NSNotFound)
+        let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: start, length: 40), actualCharacterRange: nil)
+        let line = layout.boundingRect(forGlyphRange: glyphs, in: container)
+        #expect(line.maxY + view.textContainerInset.height <= scroll.frame.height, "\(line) \(scroll.frame)")
+        #expect(scroll.frame.height >= 120)
     }
 
     @Test func invalidDisplayPreventsApproval() throws {

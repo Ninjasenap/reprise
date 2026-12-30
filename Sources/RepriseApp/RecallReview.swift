@@ -6,6 +6,8 @@ import RepriseCore
 @MainActor
 struct RecallReview {
     private static let longList = 90
+    /// Said in place of a list of apps that is too long for the text of the alert.
+    static let listedBelow = "Kopplade appar visas överst i listan nedan."
 
     let alert: NSAlert
     let arrange: NSButton?
@@ -24,13 +26,16 @@ struct RecallReview {
         let labels = apps.map(ConfigurationReview.quotedName)
         let list = labels.joined(separator: ", ")
         let scrollsList = list.count > Self.longList
+        let described = summary?.isEmpty == false
         var sections: [String] = []
-        if let summary, !summary.isEmpty { sections.append(summary) }
-        if scrollsList { sections.append("Kopplade appar\n" + labels.joined(separator: "\n")) }
+        // First in the list, since the text above the list points to it. Alone, the apps stand one on each line.
+        // Before a description of resources they are one paragraph, so that the description is still in view.
+        if scrollsList { sections.append("Kopplade appar\n" + (described ? list : labels.joined(separator: "\n"))) }
+        if let summary, described { sections.append(summary) }
         let document = sections.isEmpty ? nil : sections.joined(separator: "\n\n")
 
         var lines = [apps.isEmpty ? "Inga kopplade fönster"
-            : scrollsList ? "Kopplade appar visas i listan nedan." : "Kopplade appar · " + list]
+            : scrollsList ? Self.listedBelow : "Kopplade appar · " + list]
         if missing {
             lines.append("Fönsterstyrning saknas. Bara arbetsytan kan bytas.")
         } else if arranges {
@@ -55,9 +60,9 @@ struct RecallReview {
         let accessory = AppDelegate.optionAccessory(preview: preview, options: options.buttons,
                                                     option: checkbox, diagram: diagram)
         let needsAccessory = document != nil || checkbox != nil || !options.buttons.isEmpty
-        let described = options.buttons.isEmpty || (!missing && summary?.isEmpty == false)
+        let explained = options.buttons.isEmpty || (!missing && described)
         let validArea = !arranges || !placement.template.frames(in: CGRect(origin: .zero, size: area)).isEmpty
-        let complete = validArea && described && (document == nil || preview != nil)
+        let complete = validArea && explained && (document == nil || preview != nil)
             && (!needsAccessory || accessory != nil)
 
         let alert = NSAlert()
