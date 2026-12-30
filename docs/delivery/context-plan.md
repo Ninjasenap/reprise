@@ -2,7 +2,7 @@
 
 ## Resume here
 
-Start from current `main` on a new branch. Check Git and the installed signature before relying on the last verified build. Keep the version and build unchanged. P5 and P7 remain open. See the [handoff](../../CLAUDE.md), [launch review](launch-readiness.md) and the open checks below. Older branch, installation and rollback instructions in the dated log are historical.
+Start from current `main` on a new branch. Check Git and the installed signature before relying on the last verified build. Keep the version and build unchanged. P5 and P7 remain open. See [AGENTS.md](../../AGENTS.md), [launch review](launch-readiness.md) and the open checks below. Older branch, installation and rollback instructions in the dated log are historical.
 
 ## Evening verification, 30 December 2026
 
@@ -25,7 +25,7 @@ Start from current `main` on a new branch. Check Git and the installed signature
 
 ## Working agreement
 
-The lead owns scope, sequencing, contracts, integration and independent verification. Delegate narrowly scoped implementation and reviews through Claude Code on the configured subscription. Use isolated source snapshots, one writer per file. Independent preparation may overlap. Each handoff must state files changed, checks performed and limits. Use synthetic data only. Do not pass real browser content, accounts, screenshots or credentials to a model.
+The lead owns scope, sequencing, contracts, integration and independent verification. Delegate narrowly scoped implementation and reviews per [AGENTS.md](../../AGENTS.md) and [the model strategy](../model-strategy.md) on the configured subscriptions. Use isolated source snapshots, one writer per file. Independent preparation may overlap. Each handoff must state files changed, checks performed and limits. Use synthetic data only. Do not pass real browser content, accounts, screenshots or credentials to a model.
 
 For each pass update this file with the observed result and next task. Keep incomplete capabilities open, including unattended recovery of distinct windows without a stable identity, cross-client interoperability and distribution readiness.
 
