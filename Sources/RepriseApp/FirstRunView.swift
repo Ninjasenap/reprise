@@ -230,8 +230,10 @@ struct FirstRunStepView: View {
         .pickerStyle(.radioGroup)
         .labelsHidden()
         .disabled(model.shortcuts.unreadable)
-        note(ShortcutSettings.hyperExplanation + " Det krockar sällan med andra appar men kräver fyra tangenter, om "
-            + "du inte har lagt Hyper på en egen tangent med ett annat program.")
+        // Says what the choice costs either way, and nothing about which keys other apps use.
+        note(ShortcutSettings.hyperExplanation + " Fyra tangenter är svåra att hålla ned, om du inte har lagt Hyper "
+            + "på en egen tangent med ett annat program. Med färre tangenter ökar risken att en annan app använder "
+            + "samma kortkommando.")
         if model.shortcuts.unreadable {
             state("exclamationmark.triangle.fill", "De sparade kortkommandona kunde inte läsas in, så de går inte "
                 + "att ändra här. Se Inställningar, fliken Kortkommandon.")
