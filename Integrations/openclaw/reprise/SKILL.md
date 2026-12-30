@@ -97,4 +97,4 @@ Anyone who can send messages to an agent with these tools can ask it to control 
 { agents: { entries: { "shared-agent": { tools: { deny: ["reprise*"] } } } } }
 ```
 
-What an agent can do through Reprise is limited. It can switch, create and change workspaces, open linked apps, move windows and change Reprise's settings. It cannot close windows or apps, and it sees no window titles or content. Removing a workspace always needs a yes on the Mac. Names of workspaces and of installed and open apps, and the place of visible windows, are sent to the model that the agent uses.
+What an agent can do through Reprise is limited. It can switch, create and change workspaces, open linked apps, move windows and change Reprise's settings. It cannot close windows or apps, and it sees no window titles or content. Removing a workspace and turning layout learning off cannot be undone and always need a yes on the Mac. Nothing is changed or asked while the screen is locked. Names of workspaces and of installed and open apps, and the place of visible windows, are sent to the model that the agent uses.

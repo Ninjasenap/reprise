@@ -14,7 +14,7 @@ enum AssistantApps {
         var shared: String?
 
         /// The name of the bundle file. Two apps in one folder never share it.
-        var file: String { url.deletingPathExtension().lastPathComponent }
+        var file: String { AssistantText.line(url.deletingPathExtension().lastPathComponent) }
     }
 
     enum Match: Equatable {
@@ -121,9 +121,15 @@ enum AssistantApps {
         return Entry(name: name(of: url), bundleID: bundleID, url: url)
     }
 
+    /// The bundle chooses this text itself, so it is made into one plain line before anyone reads or shows it.
     static func name(of url: URL) -> String {
         let shown = FileManager.default.displayName(atPath: url.path)
-        return shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown
+        return clean(shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown)
+    }
+
+    static func clean(_ name: String) -> String {
+        let text = AssistantText.line(name)
+        return text.isEmpty ? "App utan namn" : text
     }
 
     private static func fold(_ text: String) -> String {

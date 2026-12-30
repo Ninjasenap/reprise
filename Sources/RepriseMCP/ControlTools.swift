@@ -136,8 +136,8 @@ struct ControlTools {
                        ], destructive: true),
             descriptor(.configure,
                        "Change other settings: rename or remove a workspace, zones for one screen, saved layouts, "
-                           + "drag key, contrast, linked web pages and general switches. Removing a workspace always "
-                           + "asks the user.",
+                           + "drag key, contrast, linked web pages and general switches. Removing a workspace and "
+                           + "turning layout learning off cannot be undone and always ask the user.",
                        [
                            "changes": [
                                "type": "array", "maxItems": ConfigurationSchema.maxOperations,
