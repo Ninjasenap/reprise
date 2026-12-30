@@ -92,15 +92,21 @@ struct RestoreLinksTests {
         #expect(Desktop.takesAlong(pid: 10, awaiting: []))
     }
 
-    /// Windows that a switch put away as unlinked are known by their handles. A saved link is given only to the
+    /// A link with one workspace needs no choice between windows. A link with several is only ever given to the
     /// app's one and only window.
-    @Test func aSavedLinkSpeaksOnlyForTheOnlyWindowThatWasPutAway() {
+    @Test func aSavedLinkSpeaksForSeveralWindowsOnlyWhenItNamesOneWorkspace() {
+        let a = UUID(), b = UUID()
+        #expect(AppDelegate.linksEveryWindow(.init(workspaces: [a], zones: [:])))
+        #expect(!AppDelegate.linksEveryWindow(.init(workspaces: [a, b], zones: [:])))
+        #expect(!AppDelegate.linksEveryWindow(.init(workspaces: [], zones: [:])))
         func speaks(_ away: Int, of ordinary: Int?, workspaces: Int, open: Bool = false) -> Bool {
             AppDelegate.speaksForAway(away: away, ordinary: ordinary, workspaces: workspaces, open: open)
         }
-        #expect(speaks(1, of: 1, workspaces: 1) && speaks(1, of: 1, workspaces: 2))
-        #expect(!speaks(1, of: 2, workspaces: 2) && !speaks(2, of: 2, workspaces: 1))
-        // Not if another window of the app is open on any Space.
+        // Windows that a switch put away as unlinked. One workspace: all of them, whatever else the app has.
+        #expect(speaks(3, of: 3, workspaces: 1) && speaks(2, of: 5, workspaces: 1, open: true))
+        // Several workspaces: only the app's single window, and only if no other is open on any Space.
+        #expect(speaks(1, of: 1, workspaces: 2))
+        #expect(!speaks(1, of: 2, workspaces: 2) && !speaks(2, of: 2, workspaces: 2))
         #expect(!speaks(1, of: 1, workspaces: 2, open: true))
         // Nothing without windows, without an answer from the app, or without a workspace.
         #expect(!speaks(0, of: 1, workspaces: 1) && !speaks(1, of: nil, workspaces: 1) && !speaks(1, of: 1, workspaces: 0))

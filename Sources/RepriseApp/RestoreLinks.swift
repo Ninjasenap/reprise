@@ -411,34 +411,74 @@ extension AppDelegate {
             return copies.count == 1 && copies[0].isEqual(process)
         }
         let pace = RestorePace()
-        guard let window = await ResumeBinding.settle(
+        let sole = await ResumeBinding.settle(
             valid: valid, look: {
                 pace.check(ManagedWindow.soleWindow(in: process),
                            launching: RestorePace.launching(ProcessStart.of(process)),
                            concealed: { RestorePace.concealed(process) })
             },
             same: { $0.same(as: $1) }, pause: { try await Task.sleep(for: ResumeBinding.interval) }
-        ) else {
+        )
+        // A link that names one workspace needs no choice between windows: every window in view belongs there.
+        // That also covers an app that shows surfaces which are no windows next to its one window, where the strict
+        // look above never finds a single window.
+        var several: [ManagedWindow]?
+        if sole == nil, Self.linksEveryWindow(plan), valid(), !RestorePace.concealed(process),
+           // An app without a window in view is not waited for.
+           case .ready = Self.windowsInView(of: process) {
+            several = await ResumeBinding.settle(
+                attempts: Self.severalAttempts, valid: valid, look: { Self.windowsInView(of: process) },
+                same: ResumeBinding.sameWindows, pause: { try await Task.sleep(for: ResumeBinding.interval) })
+        }
+        guard sole != nil || several != nil else {
             if pace.several, valid(), plan.workspaces.contains(desktop.active.id),
                service.shouldHint(rule, process) { result.ambiguous.append(process.localizedName ?? id) }
             return pace.several ? .several : valid() ? .noWindow : .interrupted
         }
         // No suspension from here on. A pressed button may be an unfinished move.
+        let linked: [ManagedWindow]
         do {
-            try desktop.restoreLink(window, plan: plan) {
-                guard NSEvent.pressedMouseButtons & 1 == 0,
-                      // The rule may have been forgotten or replaced meanwhile.
-                      try service.store.load().contains(rule),
-                      case .ready(let last) = ManagedWindow.soleWindow(in: process), last.same(as: window)
-                else { throw Desktop.Problem.changed }
-                try desktop.confirmCatalogue()
-                guard valid() else { throw Desktop.Problem.changed }
+            if let window = sole {
+                try desktop.restoreLink(window, plan: plan) {
+                    guard NSEvent.pressedMouseButtons & 1 == 0,
+                          // The rule may have been forgotten or replaced meanwhile.
+                          try service.store.load().contains(rule),
+                          case .ready(let last) = ManagedWindow.soleWindow(in: process), last.same(as: window)
+                    else { throw Desktop.Problem.changed }
+                    try desktop.confirmCatalogue()
+                    guard valid() else { throw Desktop.Problem.changed }
+                }
+                linked = [window]
+            } else {
+                let windows = several ?? []
+                linked = try desktop.restoreSeveral(windows, plan: plan) {
+                    guard NSEvent.pressedMouseButtons & 1 == 0, try service.store.load().contains(rule),
+                          case .ready(let last) = Self.windowsInView(of: process),
+                          ResumeBinding.sameWindows(last, windows) else { throw Desktop.Problem.changed }
+                    try desktop.confirmCatalogue()
+                    guard valid() else { throw Desktop.Problem.changed }
+                }
             }
         } catch { return .refused }
         service.settle(rule, process)
-        if plan.workspaces.contains(desktop.active.id) { result.linked.append(window.appName) }
-        else { putAwayAtStart([window]) }
+        if plan.workspaces.contains(desktop.active.id) { result.linked.append(linked.first?.appName ?? id) }
+        else { putAwayAtStart(linked) }
         return .linked
+    }
+
+    /// True if the saved link settles where every window of the app belongs.
+    static func linksEveryWindow(_ plan: RestoreRules.Plan) -> Bool { plan.workspaces.count == 1 }
+
+    /// Looks of the same windows in a row are required, so this allows for a window that opens meanwhile.
+    static var severalAttempts: Int { 8 }
+
+    /// The app's ordinary windows in view, front to back. Not one that is minimized, hidden, in full screen or on
+    /// another Space, and no dialog. Nothing yet if the app did not answer in full.
+    static func windowsInView(of process: NSRunningApplication) -> SoleWindow<[ManagedWindow]> {
+        let open = ManagedWindow.openWindows(only: [process.processIdentifier])
+        let found = open.found.filter { !$0.isModal }
+        guard open.complete, open.silent.isEmpty, !found.isEmpty else { return .waiting }
+        return .ready(found)
     }
 
     /// Windows that the start has just linked, none of them to the active workspace. They are put away under the
@@ -448,13 +488,14 @@ extension AppDelegate {
         leftovers.add(desktop.numbersInView(of: windows).map(\.noted))
     }
 
-    /// What a saved link can say about windows that Reprise has put away while they were unlinked. It speaks only
-    /// for the app's one and only window.
+    /// What a saved link can say about windows that Reprise has put away while they were unlinked. A link with one
+    /// workspace speaks for them all. A link with several speaks only for the app's one and only window.
     /// `ordinary` counts every ordinary window of the app, also those that the user has put away, and is nil if the
     /// app did not answer. `open` is true if the window server still shows a window of the app on some Space.
     static func speaksForAway(away: Int, ordinary: Int?, workspaces: Int, open: Bool) -> Bool {
         guard away > 0, let ordinary, ordinary >= away else { return false }
-        return workspaces > 0 && away == 1 && ordinary == 1 && !open
+        if workspaces == 1 { return true }
+        return workspaces > 1 && away == 1 && ordinary == 1 && !open
     }
 
     private func awayWindows(of process: NSRunningApplication, plan: RestoreRules.Plan) -> [ManagedWindow]? {
@@ -475,9 +516,9 @@ extension AppDelegate {
 }
 
 extension AppDelegate {
-    /// Links windows that this run has put away while they were unlinked, and that are known by their handles.
-    /// `kept` is the window that the start itself put away, which is handed back for another attempt. The others
-    /// are found again.
+    /// Links windows that this run has put away while they were unlinked, and that are known by their handles: the
+    /// app's only window, or every one of them when the link names a single workspace. `kept` is the window that
+    /// the start itself put away, which is handed back for another attempt. The others are found again.
     private func restoreAway(_ windows: [ManagedWindow], _ rule: DurableLink, plan: RestoreRules.Plan,
                              process: NSRunningApplication, service: RestoreService,
                              current: @escaping @MainActor () -> Bool, kept: ManagedWindow? = nil) async -> RestoreCode {
@@ -535,8 +576,9 @@ extension AppDelegate {
         med Öppna kopplade appar vid byte.
 
         När Reprise har startats om får de fönster som var kopplade tillbaka sina kopplingar, så länge deras appar har \
-        varit igång hela tiden. Har en app startats om kopplas dess fönster igen om appen har exakt ett vanligt \
-        fönster. Det kan visa ett annat dokument än förut. Har appen flera fönster tar du fram rätt fönster på varje \
+        varit igång hela tiden. Har en app startats om kopplas dess fönster igen om appen har exakt ett vanligt fönster, \
+        eller om appen bara hör till en arbetsyta. Då kopplas alla dess synliga fönster dit. Fönstret kan visa ett annat \
+        dokument än förut. Hör appen till flera arbetsytor och har flera fönster tar du fram rätt fönster på varje \
         arbetsyta. Är något oklart kopplas inget, och det sparade finns kvar.
 
         Fönster som bara hör till andra arbetsytor läggs undan när Reprise startar, och ett meddelande säger vilka. \

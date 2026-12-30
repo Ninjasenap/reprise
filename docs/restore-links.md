@@ -136,13 +136,20 @@ A window is linked only when all of these hold:
 
 - Exactly one copy of the app is running, and it is in one of the folders above. Both its bundle and process pass the saved signature check. Other installed copies do not matter here. When Reprise [opens an app](resume-apps.md) or asks a running one for a window, it must also be the only installed copy, and an app directly in `/Applications` is then compared only with other copies there.
 - No window of the app is already linked.
-- The app has exactly one open ordinary window, and it is visible. Panels, dialogs, overlays above the ordinary level and what macOS keeps of closed windows and background tabs do not count. A minimized window and one on another Space do. The window is stable for three looks and one final check. An app that has just launched gets up to 12 seconds.
+- The app has exactly one open ordinary window, and it is visible. Panels, dialogs, overlays above the ordinary level and what macOS keeps of closed windows and background tabs do not count. A minimized window and one on another Space do. The window is stable for three looks and one final check. An app that has just launched gets up to 12 seconds. When the saved link names a single workspace, this condition is replaced by the one under [several windows](#several-windows).
 - The window does not show a document reserved by a workspace.
 - The visit, catalogue, displays, manual window actions and drag counter are unchanged, and Reprise shows no dialog or opening in progress. A change of displays starts the pass over. A change of Space does not: only the app that was being looked at just then is looked at again, and the others go on.
 
 This does not raise, reveal, move or resize the window. Zones apply at the next switch. Each app is settled once per process, so a relaunched app gets a new attempt.
 
-If the app shows several windows, nothing is linked and one notice asks the user to bring the right one forward. That window is linked to the active workspace with the zone saved there. When a linked window is the app's only one, it gets all of the app's saved workspaces and zones.
+### Several windows
+
+A saved link names an app, not a window. What it can say about several windows depends on how many workspaces it names.
+
+- **One workspace.** Every ordinary window of the app that is in view belongs there, so no window has to be chosen. All of them are linked to that workspace once the same windows have been seen in three looks in a row. The one in front gets the saved zone, and the others get none, so that they are not laid on top of it. A window that is minimized, hidden, in full screen or on another Space is not linked this way. It is linked when it comes forward. This also covers an app that keeps surfaces which are no windows next to its one window, where the strict look for a single window never succeeds.
+- **Several workspaces.** Which window belongs where is not known. Nothing is linked, and one notice asks the user to bring the right one forward. That window is linked to the active workspace with the zone saved there. Only when the app has exactly one window does that window get all of the app's saved workspaces and zones.
+
+The weakest point of the first rule: a window that the user had left unlinked on purpose is linked too, if its app is saved on one workspace only and none of its windows is linked yet. That happens after a start of Reprise or of the app. It then shows on that workspace instead of nowhere.
 
 ### What a start puts away
 
@@ -150,6 +157,7 @@ At a start the active workspace is the one that was active when Reprise quit. Re
 
 1. By [the record of linked windows](#the-same-windows-after-a-restart), for a window in a process that has kept running.
 2. By the app's saved link, for an app with exactly one window.
+3. By the app's saved link with one workspace, for every window in view of that app, see [several windows](#several-windows).
 
 Such a window is hidden the way a switch hides it, so a switch to one of its workspaces brings it back, and so does quitting Reprise. These are never put away:
 
@@ -170,9 +178,9 @@ Unlinked windows are never put away by a start, except those that Reprise itself
 A switch hides every unlinked window. Before the saved links have been looked at once, every window is unlinked, and an app that is hidden is passed over when links are restored. The dial opens at launch and restoring waits for it, so a workspace chosen there is the first thing that happens. Two steps keep that switch from hiding what belongs to the workspace:
 
 - Just before the switch, the windows named in [the record](#the-same-windows-after-a-restart) get their links, so the switch shows and hides them as linked windows. This is one look at the apps that the record names.
-- The apps whose saved link includes the chosen workspace keep their unlinked windows in view through that switch. The pass that follows links them. A window that cannot be linked then, for example one of several windows of its app, stays in view until the next switch.
+- The apps whose saved link includes the chosen workspace keep their unlinked windows in view through that switch. The pass that follows links them. A window that cannot be linked then, for example one of several in an app that is saved on several workspaces, stays in view until the next switch.
 
-Windows of other apps are hidden as unlinked, as before. Reprise knows the windows that it has hidden by their handles, so the pass after the switch links an app's only window while it is out of view, with all its saved workspaces. If the active workspace is among them, the window is shown again. An app's only window is taken to be the only one when Accessibility lists no other ordinary window and the window server shows none of the app's on any Space.
+Windows of other apps are hidden as unlinked, as before. Reprise knows the windows that it has hidden by their handles, so the pass after the switch links them while they are out of view: the app's only window gets all its saved workspaces, and with a saved link of one workspace every hidden window of the app gets that workspace. If the active workspace is among them, the window is shown again. An app's only window is taken to be the only one when Accessibility lists no other ordinary window and the window server shows none of the app's on any Space.
 
 This holds until a pass has gone through every saved link once. After that a switch treats an unlinked window as it always has. A reviewed or assistant switch is not changed by any of this.
 
@@ -231,7 +239,7 @@ Quitting again brings the rest back as usual. **Visa alla dolda projektfönster*
 - Hiding covers the Space or Spaces in view. Windows on other Spaces are not touched.
 - An app that does not answer costs one read of at most 0.4 seconds when Reprise looks for unlinked windows, and its unlinked windows are left in view for that switch. That search starts no new read after one second in total, so many such apps can leave some windows in view. The notice after the switch says so. Linked windows of an app that does not answer are still read one by one. The time with many real windows has not been measured. **Senaste byte** under **Fönsterlägen** shows it for each switch.
 - Two kinds of hidden AppKit surface are not counted as windows. One is the backing surface of a menu bar, matched against the actual screen geometry. The other is the 500 × 500 surface that AppKit keeps at the lower left corner of the primary display after text input starts. It is accepted once per process, only with that exact geometry and only when macOS lists its window number on no Space. A minimized window with exactly that frame on another Space could be mistaken for it. This case has not been tested.
-- Some apps keep other hidden surfaces. They are saved, but not linked automatically after a restart. Bringing the window forward still works.
+- Some apps keep other hidden surfaces. With a saved link of one workspace their windows in view are linked after a restart, see [several windows](#several-windows). With a saved link of several workspaces they are not, since Reprise cannot tell such a surface from a second window on another Space. Bringing the window forward still works. Which apps this concerns has not been measured.
 - Web apps and other locally signed apps are known by their bundle identifier alone, see [strict and local identity](#strict-and-local-identity).
 - A drag or window action during a restore check stops that attempt. A new one follows by itself.
 
@@ -244,5 +252,5 @@ Use disposable signed apps in `/Applications` and two empty workspaces, Alfa and
 3. Click a third app and leave it within a second. It must not be linked.
 4. Use Hyper + W in Alfa. The first press must only say that the window is linked already. Press again within three seconds. The window must be minimized at once and remain linked in Beta. Bring it forward in Alfa. It must be linked again. Repeat steps 1 and 4 on every workspace. The result must be the same.
 5. Minimize a linked window with the yellow button, another with Command + M and a third by double-clicking its title bar. One notice each must say that it was unlinked here only. Bring one forward from the Dock. It must be linked again with its old zone. Hide an app with Command + H. It must be unlinked too. Close a window. The link must remain, and the window must come back at the next visit.
-6. Quit Reprise in Beta. Every window that it hid must return. Start it again within five minutes. The same windows must be hidden again, but not one that you brought forward meanwhile. Wait more than five minutes instead. The windows that are linked only to Alfa must be hidden again, a notice must name their apps and Beta, and a switch to Alfa must show them. Unlinked windows and the window in front must stay in view. Then quit Reprise in Beta, quit and reopen one app that is saved only on Alfa and has one window, and start Reprise. That window must be put away with the same notice. Choose Alfa in the dial that opens at the next start instead: the windows that are saved on Alfa must stay in view through the switch and be linked a moment later.
+6. Quit Reprise in Beta. Every window that it hid must return. Start it again within five minutes. The same windows must be hidden again, but not one that you brought forward meanwhile. Wait more than five minutes instead. The windows that are linked only to Alfa must be hidden again, a notice must name their apps and Beta, and a switch to Alfa must show them. Unlinked windows and the window in front must stay in view. Then quit Reprise in Beta, quit and reopen one app that is saved only on Alfa and has one window, and start Reprise. That window must be put away with the same notice. Repeat with an app that is saved only on Alfa and shows two windows. Both must be put away, and a switch to Alfa must show both. Choose Alfa in the dial that opens at the next start instead: the windows that are saved on Alfa must stay in view through the switch and be linked a moment later.
 7. Turn **Koppla fönster automatiskt** off. Unlinked windows must stay in view at a switch, and nothing may be linked by focus.

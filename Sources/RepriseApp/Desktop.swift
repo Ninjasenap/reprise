@@ -1857,6 +1857,26 @@ extension Desktop {
     /// Processes with a linked window. Asks no app.
     func linkedProcesses() -> Set<pid_t> { Set(group.linked.map(\.application.processIdentifier)) }
 
+    /// Links every window in view of an app whose saved link names one workspace only, so that no window has to be
+    /// chosen for it. Without raising, showing or moving anything. The first window, the one in front, gets the
+    /// saved zone. Either every window is linked or none is. Returns the linked windows.
+    func restoreSeveral(_ captured: [Window], plan: RestoreRules.Plan, verify: () throws -> Void) throws -> [Window] {
+        prune()
+        guard Window.trusted, let workspace = plan.workspaces.first, plan.workspaces.count == 1,
+              captured.allSatisfy(unclaimedBrowser) else { throw Problem.alreadyLinked }
+        let windows = captured.map(canonical).filter { (try? requireRestorable($0)) != nil }
+        // The user may have linked one of them meanwhile. That choice stands, and the others follow by themselves.
+        guard !windows.isEmpty, windows.allSatisfy({ group.owner(of: $0) == nil }) else { throw Problem.alreadyLinked }
+        for window in windows where group.isTracked(window) {
+            do { try group.settleRestored(window, read: Self.concealed) } catch { throw Problem.notVisible }
+        }
+        try verify()
+        guard book.projects.contains(where: { $0.id == workspace }) else { throw Problem.changed }
+        _ = try Self.adoptAll(windows, plan: plan, active: workspace, group: group)
+        manualGeneration &+= 1
+        return windows
+    }
+
     // MARK: The record of linked windows
 
     /// The window has this number, as a record or a look in view has shown.
