@@ -158,6 +158,162 @@ struct HotKeysTests {
         #expect(recorder.events.isEmpty)
     }
 
+    // MARK: Presses that have waited
+
+    /// Seconds since startup, as Carbon counts them.
+    private final class Time { var now: TimeInterval = 1_000 }
+
+    /// An expectation cannot change a value, so the count is kept here.
+    private final class Ages {
+        private var age = PressAge()
+        func drops(occurred: TimeInterval?, now: TimeInterval) -> Bool { age.drops(occurred: occurred, now: now) }
+    }
+
+    /// Hyper + W twice confirms an unlink. Two presses made while Reprise could not answer must not do that when it
+    /// is back.
+    @Test func aPressThatHasWaitedIsDroppedAndItsReleaseIsDelivered() async {
+        let recorder = Recorder(), time = Time()
+        let delivery = HotKeyDelivery(now: { time.now })
+        delivery.start { recorder.record($0, $1) }
+        // Reprise was blocked for two seconds. Everything that was pressed meanwhile arrives at once.
+        delivery.send(7, pressed: true, occurred: time.now - 2)
+        delivery.send(7, pressed: false, occurred: time.now - 1.9)
+        delivery.send(7, pressed: true, occurred: time.now - 1.2)
+        delivery.send(7, pressed: false, occurred: time.now - 1.1)
+        // A held switch key keeps its own count of presses and releases.
+        delivery.send(15, pressed: true, occurred: time.now - 1)
+        delivery.send(15, pressed: true, occurred: time.now - 0.9)
+        delivery.send(15, pressed: false, occurred: time.now - 0.8)
+        // What was pressed just now is carried out.
+        delivery.send(7, pressed: true, occurred: time.now - 0.1)
+        delivery.send(15, pressed: true, occurred: time.now)
+        await drain()
+        withExtendedLifetime(delivery) {}
+        #expect(recorder.events == ["7 up", "7 up", "15 up", "7 down", "15 down"])
+    }
+
+    /// The age is taken when the press is handled, so the wait in Reprise's own line counts as well.
+    @Test func aPressBehindASlowActionIsDropped() async {
+        let recorder = Recorder(), time = Time()
+        let delivery = HotKeyDelivery(now: { time.now })
+        delivery.start { id, pressed in
+            recorder.record(id, pressed)
+            // This one took two seconds.
+            if id == 3, pressed { time.now += 2 }
+        }
+        delivery.send(3, pressed: true, occurred: time.now)
+        delivery.send(7, pressed: true, occurred: time.now)
+        delivery.send(7, pressed: false, occurred: time.now)
+        delivery.send(3, pressed: false, occurred: time.now)
+        await drain()
+        withExtendedLifetime(delivery) {}
+        #expect(recorder.events == ["3 down", "7 up", "3 up"])
+    }
+
+    @Test func aPressIsInTimeUpToTheLimit() {
+        let age = Ages()
+        #expect(PressAge.limit > 0.2 && PressAge.limit < 1)
+        for waited in [0, 0.001, 0.2, PressAge.limit] { #expect(!age.drops(occurred: 500 - waited, now: 500)) }
+        #expect(age.drops(occurred: 500 - PressAge.limit - 0.01, now: 500))
+        #expect(age.drops(occurred: 400, now: 500))
+    }
+
+    /// Dropping a press on a time that says nothing would leave the keys dead.
+    @Test func aPressWithoutATimeToTrustIsDelivered() async {
+        let age = Ages()
+        for occurred in [nil, 0, -5, .nan, .infinity, -.infinity, 500.001, 9_000] as [TimeInterval?] {
+            #expect(!age.drops(occurred: occurred, now: 500))
+        }
+        #expect(!age.drops(occurred: 1, now: .nan) && !age.drops(occurred: 1, now: .infinity))
+        let recorder = Recorder(), time = Time()
+        let delivery = HotKeyDelivery(now: { time.now })
+        delivery.start { recorder.record($0, $1) }
+        delivery.send(7, pressed: true)
+        delivery.send(7, pressed: true, occurred: time.now + 30)
+        delivery.send(7, pressed: true, occurred: 0)
+        await drain()
+        withExtendedLifetime(delivery) {}
+        #expect(recorder.events == ["7 down", "7 down", "7 down"])
+    }
+
+    /// If the two times did not share a clock, every press could look old. Then the keys come back by themselves.
+    @Test func pressesThatAlwaysLookOldAreDeliveredAfterAFewOccasions() {
+        let age = Ages()
+        var now: TimeInterval = 500
+        for _ in 0..<PressAge.occasions {
+            // Everything handled together is one occasion.
+            for _ in 0..<4 { #expect(age.drops(occurred: now - 5, now: now)) }
+            now += PressAge.apart + 0.5
+        }
+        #expect(!age.drops(occurred: now - 5, now: now))
+        now += 60
+        #expect(!age.drops(occurred: now - 5, now: now))
+        // A press in time shows that the times can be trusted, and the count starts over.
+        #expect(!age.drops(occurred: now - 0.1, now: now))
+        for _ in 0..<PressAge.occasions {
+            now += PressAge.apart + 0.5
+            #expect(age.drops(occurred: now - 5, now: now))
+        }
+        now += PressAge.apart + 0.5
+        #expect(!age.drops(occurred: now - 5, now: now))
+    }
+
+    /// Ordinary use: an old press now and then, with presses in time between them, is dropped every time.
+    @Test func anOldPressNowAndThenIsAlwaysDropped() {
+        let age = Ages()
+        var now: TimeInterval = 500
+        for _ in 0..<20 {
+            #expect(age.drops(occurred: now - 3, now: now))
+            now += 10
+            #expect(!age.drops(occurred: now - 0.05, now: now))
+            now += 10
+        }
+    }
+
+    /// Carbon gives a hot key event the time when the app took it from the window server. The time of the press is
+    /// on the event behind it.
+    @Test func theTimeOfThePressComesFromTheEventBehindTheCarbonEvent() throws {
+        // A clock that counts in nanoseconds, as on Intel.
+        let intel = HotKeys.EventClock(ticks: 900_000_000_000, nanosecondsPerTick: 1)
+        #expect(HotKeys.pressTime(carbon: 900, underlying: 895_500_000_000, clock: intel) == 895.5)
+        #expect(HotKeys.pressTime(carbon: 900, underlying: nil) == 900)
+        #expect(HotKeys.pressTime(carbon: 900, underlying: 0) == 900)
+        // A press later than the event made from it comes from another clock.
+        #expect(HotKeys.pressTime(carbon: 900, underlying: 950_000_000_000, clock: intel) == 900)
+        #expect(HotKeys.pressTime(carbon: 0, underlying: 895_500_000_000, clock: intel) == 895.5)
+
+        // Apple silicon: 24 million ticks a second. The same press stamped in nanoseconds or in ticks is the same time.
+        let ticking = HotKeys.EventClock(ticks: 21_600_000_000, nanosecondsPerTick: 125.0 / 3)
+        for stamp in [895_500_000_000, 21_492_000_000] as [UInt64] {
+            let read = try #require(HotKeys.pressTime(carbon: 900, underlying: stamp, clock: ticking))
+            #expect(abs(read - 895.5) < 0.000_001)
+        }
+        for carbon in [0, -1, .nan, .infinity] as [TimeInterval] {
+            #expect(HotKeys.pressTime(carbon: carbon, underlying: nil) == nil)
+        }
+
+        // An empty event that is never posted, made five seconds ago.
+        let source = try #require(CGEvent(source: nil))
+        let pressed = GetCurrentEventTime() - 5
+        source.timestamp = UInt64(pressed * 1_000_000_000)
+        var made: EventRef?
+        try #require(CreateEventWithCGEvent(nil, source, EventAttributes(kEventAttributeNone), &made) == noErr)
+        let event = try #require(made)
+        defer { ReleaseEvent(event) }
+        // As for a hot key: the Carbon event says now.
+        #expect(SetEventTime(event, GetCurrentEventTime()) == noErr)
+        let read = try #require(HotKeys.pressTime(of: event))
+        #expect(abs(read - pressed) < 0.001)
+
+        // With nothing behind it, the Carbon time is all there is.
+        var bare: EventRef?
+        try #require(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), pressed,
+                                 EventAttributes(kEventAttributeNone), &bare) == noErr)
+        let plain = try #require(bare)
+        defer { ReleaseEvent(plain) }
+        #expect(abs(try #require(HotKeys.pressTime(of: plain)) - pressed) < 0.001)
+    }
+
     @Test func queuedEventDoesNotKeepDeliveryAlive() async {
         let recorder = Recorder()
         var delivery: HotKeyDelivery? = HotKeyDelivery()

@@ -8,7 +8,12 @@ enum ResumeFailure: String, LocalizedError {
     case location = "Appen måste ligga i en mapp för program: Program, dina egna program eller en av systemets mappar."
     case identity = "Appens signatur kunde inte bekräftas."
     case launch = "Appen kunde inte öppnas eller bekräftas."
+    /// The check did not end in time. Nothing was compared, so the app is neither confirmed nor refused.
+    case timeout = "Appens signatur hann inte kontrolleras."
     var errorDescription: String? { rawValue }
+
+    /// Whether a failed check is an answer about the app. One that ran out of time is not, and is tried again later.
+    static func settles(_ error: any Error) -> Bool { error as? ResumeFailure != .timeout }
 }
 
 enum ResumePolicy {
@@ -73,24 +78,56 @@ enum ResumeSignature {
         return queue
     }()
 
-    /// Fails after the limit, the time in line included, so that a check that hangs never looks like a saved link.
+    /// How many checks with each key have run out of time while their work is still running.
+    private static let overdue = OSAllocatedUnfairLock(initialState: [String: Int]())
+
+    /// Fails with `ResumeFailure.timeout` after the limit, the time in line included, so that a check that hangs
+    /// never looks like a saved link. That failure says nothing about the app, so the caller may try again later.
+    ///
+    /// The work itself cannot be stopped. With a key, a check that ran out of time is therefore not started again
+    /// while its work is still running, and the call fails at once. A check that hangs for good then holds one of
+    /// the two places in line, and a second try cannot take the other.
     static func run<Value: Sendable>(qos: QualityOfService = .userInitiated, limit: TimeInterval = 60,
+                                     key: String? = nil,
                                      _ work: @escaping @Sendable () throws -> Value) async throws -> Value {
-        try await withCheckedThrowingContinuation { continuation in
-            let answered = OSAllocatedUnfairLock(initialState: false)
+        if let key, overdue.withLock({ $0[key] != nil }) { throw ResumeFailure.timeout }
+        return try await withCheckedThrowingContinuation { continuation in
+            // `left` is set when the limit passes while the work is running.
+            let progress = OSAllocatedUnfairLock(initialState: (answered: false, expired: false, working: false,
+                                                                left: false))
             @Sendable func answer(_ result: Result<Value, any Error>) {
-                let first = answered.withLock { done in
-                    defer { done = true }
-                    return !done
+                let first = progress.withLock { state in
+                    defer { state.answered = true }
+                    return !state.answered
                 }
                 if first { continuation.resume(with: result) }
             }
-            let operation = BlockOperation { answer(Result(catching: work)) }
+            let operation = BlockOperation {
+                // Nobody waits for work that begins after the limit.
+                let wanted = progress.withLock { state in
+                    state.working = !state.expired
+                    return state.working
+                }
+                guard wanted else { return }
+                let result = Result(catching: work)
+                progress.withLock { state in
+                    state.working = false
+                    guard state.left, let key else { return }
+                    overdue.withLock { $0[key] = $0[key].flatMap { $0 > 1 ? $0 - 1 : nil } }
+                }
+                answer(result)
+            }
             operation.qualityOfService = qos
             queue.addOperation(operation)
             DispatchQueue.global().asyncAfter(deadline: .now() + limit) {
                 operation.cancel()
-                answer(.failure(ResumeFailure.identity))
+                progress.withLock { state in
+                    state.expired = true
+                    guard state.working, !state.left, let key else { return }
+                    state.left = true
+                    overdue.withLock { $0[key, default: 0] += 1 }
+                }
+                answer(.failure(ResumeFailure.timeout))
             }
         }
     }

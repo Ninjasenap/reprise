@@ -55,6 +55,15 @@ On the development Mac, a minimized AppKit standard window reported the AXDialog
 
 The [tab-order check](../../Sources/RepriseProbe/TabOrder.swift) inspects only the run's disposable data directory. It compares navigation entries with the six exact loopback URLs and reads the window and tab indices in the generated snapshot. It accepts a limited subset of the Chromium session format with two opaque record sizes seen on Edge 159. The test reports inconclusive for other formats. The app has no session-file reader.
 
+## Hot key time evidence
+
+Recorded on 30 December 2026, on macOS 27.4. Reprise drops a key press that has waited more than half a second when its turn comes, so it needs the time of the press.
+
+- **Stated by Apple.** The Carbon headers say that `GetEventTime` gives the time an event occurred, in seconds since startup, that `GetCurrentEventTime` counts the same way, that `CreateEvent` takes zero to mean now, and that `CreateEventWithCGEvent` copies the time of the event it is given. They say nothing about the time of a hot key event.
+- **Read from HIToolbox.** The function that makes a hot key event is called only from `CreateEventWithCGEvent`. It calls `CreateEvent` with the time zero and attaches the event from the window server without copying its time. A hot key event therefore carries the time when the app took it from the window server, not the time of the press.
+- **Measured.** A hot key event was built in memory from a system event dated five seconds back and converted the same way. Nothing was posted. `GetEventTime` gave an age of about zero, and `CopyEventCGEvent` gave back the event with an age of 5.0 seconds. `GetCurrentEventTime` and the system uptime differed by less than a microsecond.
+- **Not verified.** No key was pressed for this, so it is not confirmed that an event from a real press carries the window server's event, or that its time is the time of the press. If it carries none, Reprise uses the Carbon time and drops only a press that waited in its own line. The unit of that stamp is documented as nanoseconds, while Apple silicon counts its clock in ticks of about 42 nanoseconds. A stamp that the clock has already passed in ticks is read as ticks, so either unit gives the same time. The Mac had not slept since startup, so the two clocks were not compared across sleep. A press whose time is missing or in the future is always delivered, and so are presses that look old on three occasions in a row.
+
 ## Next decision
 
 Verify whether a second native ChatGPT window can hold a separate test conversation. Keep Word's unsaved edit as a control. Only then attempt the [two-project acceptance test](../criteria/workspaces.md#two-project-acceptance-test). A window is a weaker guarantee than an independent account. Keep a required profile blocked until it can be verified.

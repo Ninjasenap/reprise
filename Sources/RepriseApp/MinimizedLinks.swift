@@ -65,6 +65,32 @@ struct MinimizedZones<Handle> {
     mutating func prune(where ended: (Handle) -> Bool) { entries.removeAll { ended($0.window) } }
 }
 
+/// Linked windows that a look found out of view and left there. With unlinking off, a window that the user
+/// minimizes or hides stays linked, and it must not come back by itself after sleep, a lock or a change of displays.
+/// The list belongs to one visit to a workspace, since a switch brings every linked window out.
+struct KeptWindows<Handle> {
+    private let same: (Handle, Handle) -> Bool
+    private var visit: UUID?
+    private var windows: [Handle] = []
+
+    init(same: @escaping (Handle, Handle) -> Bool) { self.same = same }
+
+    /// True if an earlier look in this visit left the window out of view.
+    func contains(_ window: Handle, in visit: UUID) -> Bool {
+        self.visit == visit && windows.contains { same($0, window) }
+    }
+
+    /// Call after every look. `kept` are the windows that it left out of view. One from an earlier look stays only
+    /// if this look could not read it. Any other has been seen in view, or is no longer linked here.
+    mutating func update(_ kept: [Handle], in visit: UUID, unread: (Handle) -> Bool) {
+        let earlier = self.visit == visit ? windows.filter(unread) : []
+        self.visit = visit
+        windows = (kept + earlier).reduce(into: []) { found, window in
+            if !found.contains(where: { same($0, window) }) { found.append(window) }
+        }
+    }
+}
+
 extension Desktop {
     enum MinimizedOutcome: Equatable {
         case unlinked(String)
@@ -122,8 +148,10 @@ final class MinimizedLinkService {
     var interrupted = false
     /// Apps that were hidden while Reprise was acting.
     var ours: Set<pid_t> = []
-    /// What currently keeps the user away from the screen.
-    private var away: Set<String> = []
+    /// What the user had put out of view before the latest look.
+    var kept = KeptWindows<ManagedWindow>(same: { $0.same(as: $1) })
+    /// What currently keeps the user away from the screen, and since when in time awake.
+    private var away: [Absence: SuspendingClock.Instant] = [:]
     private var update: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
@@ -137,26 +165,48 @@ final class MinimizedLinkService {
 
     enum Fate: Equatable { case later, show, unlink, keep }
 
-    /// What happens to a linked window that is out of view.
-    static func fate(arriving: Bool, protected: Bool, unlinks: Bool) -> Fate {
+    /// What happens to a linked window that is out of view. `protected` means that sleep, a lock, a change of
+    /// displays or Reprise itself may have put it there. Such a window is brought out, unless an earlier look had
+    /// already left it out of view: then it was the user's doing, and it is `kept` where it is.
+    static func fate(arriving: Bool, protected: Bool, unlinks: Bool, kept: Bool = false) -> Fate {
         if arriving { return .later }
-        if protected { return .show }
+        if protected { return kept ? .keep : .show }
         return unlinks ? .unlink : .keep
     }
 
-    private static let pairs: [Notification.Name: String] = [
-        NSWorkspace.didWakeNotification: "sleep", NSWorkspace.willSleepNotification: "sleep",
-        NSWorkspace.screensDidWakeNotification: "screens", NSWorkspace.screensDidSleepNotification: "screens",
-        NSWorkspace.sessionDidBecomeActiveNotification: "session",
-        NSWorkspace.sessionDidResignActiveNotification: "session"
+    enum Absence: CaseIterable { case sleep, screens, session, lock }
+
+    /// The system posts these two to every app. They are not in its headers, so nothing here depends on them: the
+    /// lock itself is read, and they only tell sooner that it has begun or ended.
+    static let screenLocked = Notification.Name("com.apple.screenIsLocked")
+    static let screenUnlocked = Notification.Name("com.apple.screenIsUnlocked")
+
+    private static let leaves: [Notification.Name: Absence] = [
+        NSWorkspace.willSleepNotification: .sleep, NSWorkspace.screensDidSleepNotification: .screens,
+        NSWorkspace.sessionDidResignActiveNotification: .session, screenLocked: .lock
     ]
+    private static let returns: [Notification.Name: Absence] = [
+        NSWorkspace.didWakeNotification: .sleep, NSWorkspace.screensDidWakeNotification: .screens,
+        NSWorkspace.sessionDidBecomeActiveNotification: .session, screenUnlocked: .lock
+    ]
+    /// A notice of absence stands unchecked for this long, in time awake. The system may say it before it is so.
+    static let grace = Duration.seconds(30)
+
     var isSuspended: Bool { !away.isEmpty }
 
-    func note(_ name: Notification.Name) {
-        guard let kind = Self.pairs[name] else { return }
-        let leaves = [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
-                      NSWorkspace.sessionDidResignActiveNotification].contains(name)
-        if leaves { away.insert(kind) } else { away.remove(kind) }
+    func note(_ name: Notification.Name, now: SuspendingClock.Instant = .now) {
+        if let kind = Self.leaves[name], away[kind] == nil { away[kind] = now }
+        if let kind = Self.returns[name] { away[kind] = nil }
+    }
+
+    /// The system does not always say that the user is back, and one missed notice must not hold the look for
+    /// good. A notice older than `grace` therefore stands only while `still` reads the same from the system now.
+    /// That the Mac is about to sleep cannot be read, and a Mac that has been awake that long is not about to, so
+    /// that notice ends by itself.
+    func confirmAway(now: SuspendingClock.Instant = .now, still: (Absence) -> Bool) {
+        away = away.filter { kind, since in
+            since.duration(to: now) < Self.grace || (kind != .sleep && still(kind))
+        }
     }
 
     /// Many changes at once lead to a single update.
@@ -186,13 +236,20 @@ extension AppDelegate {
         desktop.linksChanged = { [weak self] in
             self?.minimizedLinks.schedule { [weak self] in self?.followLinkedApps() }
         }
-        minimizedLinks.recheck = RestoreSchedule(state: { [weak self] in self?.viewState ?? .drop },
+        minimizedLinks.recheck = RestoreSchedule(away: { [weak self] in self?.userAway ?? false },
+                                                 state: { [weak self] in self?.viewState ?? .drop },
                                                  action: { [weak self] in self?.checkView() })
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
                      NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
                      NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             center.addObserver(self, selector: #selector(systemInterrupted(_:)), name: name, object: nil)
+        }
+        // Without immediate delivery, an app that is not in front gets these only when it comes forward.
+        for name in [MinimizedLinkService.screenLocked, MinimizedLinkService.screenUnlocked] {
+            DistributedNotificationCenter.default().addObserver(
+                self, selector: #selector(systemInterrupted(_:)), name: name, object: nil,
+                suspensionBehavior: .deliverImmediately)
         }
         center.addObserver(self, selector: #selector(appHidden(_:)),
                            name: NSWorkspace.didHideApplicationNotification, object: nil)
@@ -224,7 +281,8 @@ extension AppDelegate {
     func followLinkedApps() {
         // The dial shows these icons and must open without reading them.
         if minimizedLinks.watch != nil { loadDialIcons() }
-        minimizedLinks.watch?.follow(unlinksMinimized ? desktop.linkedApplications : [])
+        // Also with unlinking off: the look that follows a minimized window then notes that the user put it away.
+        minimizedLinks.watch?.follow(desktop.linkedApplications)
     }
 
     private func loadDialIcons() {
@@ -236,8 +294,7 @@ extension AppDelegate {
 
     /// Unlike a focus change, this names the exact window. Which app is in front does not matter.
     private func windowMinimized(_ matches: @escaping @MainActor (ManagedWindow) -> Bool) {
-        guard unlinksMinimized else { return }
-        if minimizedLinks.gate.accepts(.current()), !minimizedLinksBusy {
+        if unlinksMinimized, minimizedLinks.gate.accepts(.current()), !minimizedLinksBusy {
             // macOS now moves focus to another window, which nobody has chosen.
             automaticLinks.pause()
             automaticLinks.putAway()
@@ -273,8 +330,25 @@ extension AppDelegate {
 
     private var viewState: RestoreSchedule.State {
         guard desktop != nil, ManagedWindow.trusted else { return .drop }
-        return minimizedLinksBusy || minimizedLinks.gate.isQuiet() || minimizedLinks.isSuspended
+        return minimizedLinksBusy || minimizedLinks.gate.isQuiet() || userAway
             || NSEvent.pressedMouseButtons != 0 ? .wait : .ready
+    }
+
+    /// Sleep, a lock, another user's session or a display that is off. Nothing is decided until the user is back,
+    /// and macOS answers no questions about windows while the screen is locked. What the system has said is
+    /// checked against what can be read now. The lock is also read when nothing was said about it. The others
+    /// count only after a notice, as before, since a Mac without a display of its own may read differently.
+    private var userAway: Bool {
+        let screen = ManagedWindow.screen
+        minimizedLinks.confirmAway { kind in
+            switch kind {
+            case .sleep: false
+            case .screens: screen.asleep
+            case .session: screen.elsewhere
+            case .lock: screen.locked
+            }
+        }
+        return minimizedLinks.isSuspended || screen.locked
     }
 
     /// Every window linked to the active workspace is in view, or it is not linked there. After sleep, a lock or a
@@ -286,23 +360,30 @@ extension AppDelegate {
         service.ours = []
         let unlinks = unlinksMinimized
         var notes: [String] = [], later = false, shown = false
-        for window in desktop.linkedOutOfView() {
+        let pass = ManagedWindow.pass(), visit = desktop.visit
+        var kept: [ManagedWindow] = []
+        for window in desktop.linkedOutOfView(pass) {
             let app = window.application
+            // Only what was in view before is brought out. What the user had put away stays there.
+            let wasKept = service.kept.contains(window, in: visit)
             switch MinimizedLinkService.fate(arriving: isArriving(app), protected: interrupted
-                                                || ours.contains(app.processIdentifier), unlinks: unlinks) {
+                                                || ours.contains(app.processIdentifier), unlinks: unlinks,
+                                             kept: wasKept) {
             case .later:
                 later = true
                 if ours.contains(app.processIdentifier) { service.ours.insert(app.processIdentifier) }
                 if interrupted { service.interrupted = true }
+                if wasKept { kept.append(window) }
             case .show:
                 if !shown { quietFocus() }
                 shown = true
                 try? desktop.bringOut(window)
             case .unlink:
                 do { notes.append(try desktop.unlinkAway(window)) } catch { notes.append(error.localizedDescription) }
-            case .keep: break
+            case .keep: kept.append(window)
             }
         }
+        service.kept.update(kept, in: visit, unread: pass.isSilent)
         if shown { quietFocus() }
         if !notes.isEmpty { automaticLinks.putAway() }
         if let first = notes.first {

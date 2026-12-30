@@ -355,7 +355,7 @@ extension AppDelegate {
     static func verifyRestore(_ app: LinkApp, process: NSRunningApplication) async throws {
         guard let url = process.bundleURL else { throw ResumeFailure.location }
         let pid = process.processIdentifier
-        try await ResumeSignature.run {
+        try await ResumeSignature.run(key: "restore \(pid) " + url.path) {
             let target = try ResumeSignature.verify(app, at: url)
             try ResumeSignature.verifyRunning(app, pid: pid, at: target.url)
         }
@@ -381,6 +381,9 @@ extension AppDelegate {
         do { try await Self.verifyRestore(rule.app, process: process) }
         catch {
             guard current() else { return .interrupted }
+            // A check that ran out of time says nothing about the app. The rule stays open, and the next pass checks
+            // again.
+            guard ResumeFailure.settles(error) else { return .busy }
             // Report a mismatch once per process instead of at every switch.
             service.settle(rule, process)
             result.failed.append(id)
@@ -446,9 +449,10 @@ extension AppDelegate {
             service.settle(rule, process)
             return .linked
         } catch {
-            // The handle is good for another attempt if macOS did not answer because the screen was locked.
-            if coversDesktop { service.putAway(window, of: process) }
-            return .refused
+            // The handle is good for another attempt if macOS did not answer because the screen was locked, or if
+            // the signature check ran out of time.
+            if coversDesktop || !ResumeFailure.settles(error) { service.putAway(window, of: process) }
+            return ResumeFailure.settles(error) ? .refused : .busy
         }
     }
 }

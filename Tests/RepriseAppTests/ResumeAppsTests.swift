@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 import RepriseCore
 import RepriseMac
 import Testing
@@ -84,13 +85,84 @@ struct ResumeAppsTests {
         await #expect(throws: ResumeFailure.identity) { try await ResumeSignature.run { throw ResumeFailure.identity } }
     }
 
-    @Test(.timeLimit(.minutes(1))) func aCheckThatHangsFailsAndLetsOthersRun() async throws {
+    /// Running out of time is not a verdict on the app, so it has an error of its own.
+    ///
+    /// The three parts hold places in the line of checks, and each needs the other place to be free. They therefore
+    /// run one after the other, in one test.
+    @Test(.timeLimit(.minutes(3))) func aCheckThatHangsRunsOutOfTimeAndLetsOthersRun() async throws {
         let release = DispatchSemaphore(value: 0)
-        defer { release.signal() }
-        await #expect(throws: ResumeFailure.identity) {
+        await #expect(throws: ResumeFailure.timeout) {
             try await ResumeSignature.run(limit: 0.1) { release.wait() }
         }
         #expect(try await ResumeSignature.run { 1 } == 1)
+        release.signal()
+        #expect(!ResumeFailure.settles(ResumeFailure.timeout))
+        for verdict in [ResumeFailure.identity, .location, .launch] { #expect(ResumeFailure.settles(verdict)) }
+        #expect(ResumeFailure.settles(CancellationError()))
+        #expect(ResumeFailure.timeout.localizedDescription != ResumeFailure.identity.localizedDescription)
+        try await aCheckThatIsStillRunningIsNotStartedAgain()
+        try await aCheckThatRanOutOfTimeInLineIsTriedAgainAtOnce()
+    }
+
+    private final class Starts: Sendable {
+        private let count = OSAllocatedUnfairLock(initialState: 0)
+        var value: Int { count.withLock { $0 } }
+        func add() { count.withLock { $0 += 1 } }
+    }
+
+    /// The work of a check cannot be stopped. A second try of the same check would take the other place in line,
+    /// and after that no check at all could run.
+    private func aCheckThatIsStillRunningIsNotStartedAgain() async throws {
+        let key = "test.synthetic.\(UUID().uuidString)"
+        let release = DispatchSemaphore(value: 0), starts = Starts()
+        let work: @Sendable () -> Int = {
+            starts.add()
+            release.wait()
+            return 7
+        }
+        // A try that runs out of time in line never begins its work, and then the next one does.
+        for _ in 0..<20 where starts.value == 0 {
+            await #expect(throws: ResumeFailure.timeout) { try await ResumeSignature.run(limit: 0.5, key: key, work) }
+        }
+        #expect(starts.value == 1)
+        // At once, and without the work.
+        let before = ContinuousClock.now
+        await #expect(throws: ResumeFailure.timeout) { try await ResumeSignature.run(limit: 30, key: key, work) }
+        #expect(ContinuousClock.now - before < .seconds(5))
+        #expect(starts.value == 1)
+        // Another check is not held back.
+        #expect(try await ResumeSignature.run(key: key + ".other") { 1 } == 1)
+        // Once the work has ended, the same check runs again.
+        release.signal()
+        var answer: Int?
+        for _ in 0..<200 where answer == nil {
+            answer = try? await ResumeSignature.run(limit: 30, key: key) { 8 }
+            if answer == nil { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        #expect(answer == 8)
+    }
+
+    /// Its work never began, so nothing is left running that a later try must stay clear of.
+    private func aCheckThatRanOutOfTimeInLineIsTriedAgainAtOnce() async throws {
+        let key = "test.synthetic.\(UUID().uuidString)"
+        let release = DispatchSemaphore(value: 0), started = DispatchSemaphore(value: 0), starts = Starts()
+        // Fill both places.
+        let blockers = (0..<2).map { _ in
+            Task { try await ResumeSignature.run(limit: 120) { started.signal(); release.wait() } }
+        }
+        for _ in blockers {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().async { started.wait(); continuation.resume() }
+            }
+        }
+        await #expect(throws: ResumeFailure.timeout) {
+            try await ResumeSignature.run(limit: 0.1, key: key) { starts.add() }
+        }
+        release.signal()
+        release.signal()
+        for blocker in blockers { try await blocker.value }
+        try await ResumeSignature.run(limit: 30, key: key) { starts.add() }
+        #expect(starts.value == 1)
     }
 
     @Test func backgroundFlagsAcceptCommonEncodings() {
@@ -115,6 +187,26 @@ struct ResumeAppsTests {
         let result = await runner.run(apps, stillCurrent: { true }, link: { _, _ in true })
         #expect(probe.opened == ["test.c.valid"])
         #expect(result == ResumeRunner.Result(opened: ["Synthetic"], failed: ["test.b.invalid"]))
+    }
+
+    /// A check that ran out of time is neither a failure to report nor a reason to open the app unchecked. The next
+    /// visit checks again.
+    @Test func aCheckThatRanOutOfTimeOpensNothingAndIsNotReported() async throws {
+        let probe = Probe()
+        let item = try app()
+        let runner = ResumeRunner(running: { _ in false }, verify: { _ in
+            probe.checks += 1
+            if probe.checks == 1 { throw ResumeFailure.timeout }
+            return Self.target
+        }, open: { app, _ in probe.opened.append(app.bundleID); return nil })
+        let first = await runner.run([item], stillCurrent: { true }, link: { _, _ in true })
+        #expect(first == ResumeRunner.Result() && probe.opened.isEmpty && !runner.isPending(item.bundleID))
+        let second = await runner.run([item], stillCurrent: { true }, link: { _, _ in true })
+        #expect(second == ResumeRunner.Result(opened: ["Synthetic"]) && probe.opened == [item.bundleID])
+        // The app was opened but could not be checked in time. It is left to the pass that links running apps.
+        let late = ResumeRunner(running: { _ in false }, verify: { _ in Self.target },
+                                open: { _, _ in throw ResumeFailure.timeout })
+        #expect(await late.run([item], stillCurrent: { true }, link: { _, _ in true }) == ResumeRunner.Result())
     }
 
     @Test(arguments: [true, false])
@@ -363,6 +455,72 @@ struct ResumeAppsTests {
         probe.running = false
         await schedule.waitForCurrent()
         #expect(probe.offered == 1)
+    }
+
+    /// Nothing can change while the user is away, so the schedule does not keep asking. It asks again when a
+    /// request comes, which is how the caller says that the user is back.
+    @Test(.timeLimit(.minutes(1))) func theScheduleDoesNotKeepAskingWhileTheUserIsAway() async {
+        let probe = Probe()
+        let schedule = RestoreSchedule(poll: .milliseconds(1), absence: .seconds(30), away: { probe.running },
+                                       state: {
+            probe.checks += 1
+            return probe.running ? .wait : .ready
+        }, action: { probe.offered += 1 })
+        probe.running = true
+        schedule.request(after: .zero)
+        await until { probe.checks == 1 }
+        try? await Task.sleep(for: .milliseconds(150))
+        // With the ordinary pause it would have asked about a hundred times by now.
+        #expect(probe.checks == 1 && probe.offered == 0)
+        // Something happens while the user is still away. One look, and the long pause again.
+        schedule.request(after: .zero)
+        await until { probe.checks == 2 }
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(probe.checks == 2 && probe.offered == 0)
+        // The user is back.
+        probe.running = false
+        schedule.request(after: .zero)
+        await schedule.waitForCurrent()
+        #expect(probe.checks == 3 && probe.offered == 1)
+    }
+
+    /// The long pause ends by itself, in case nobody says that the user is back.
+    @Test(.timeLimit(.minutes(1))) func aReturnThatNobodyToldAboutIsFoundByTheLongPause() async {
+        let probe = Probe()
+        let schedule = RestoreSchedule(poll: .milliseconds(1), absence: .milliseconds(40), away: { probe.running },
+                                       state: {
+            probe.checks += 1
+            if probe.checks == 3 { probe.running = false }
+            return probe.running ? .wait : .ready
+        }, action: { probe.offered += 1 })
+        probe.running = true
+        let start = ContinuousClock.now
+        schedule.request(after: .zero)
+        await schedule.waitForCurrent()
+        #expect(probe.checks == 3 && probe.offered == 1)
+        #expect(ContinuousClock.now - start >= .milliseconds(80))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingEndsTheLongPause() async {
+        let probe = Probe()
+        let schedule = RestoreSchedule(poll: .milliseconds(1), absence: .seconds(30), away: { true },
+                                       state: { probe.checks += 1; return .wait }, action: { probe.offered += 1 })
+        schedule.request(after: .zero)
+        await until { probe.checks == 1 }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(probe.checks == 1)
+        schedule.cancel()
+        await schedule.waitForCurrent()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(probe.checks == 1 && probe.offered == 0)
+        // It works again afterwards, and a wait that is not about the user's absence keeps the short pause.
+        let other = RestoreSchedule(poll: .milliseconds(1), absence: .seconds(30), away: { false }, state: {
+            probe.looks += 1
+            return probe.looks < 20 ? .wait : .ready
+        }, action: { probe.offered += 1 })
+        other.request(after: .zero)
+        await other.waitForCurrent()
+        #expect(probe.looks == 20 && probe.offered == 1)
     }
 
     @Test func onlyOtherRegularAppsRequestARestore() {

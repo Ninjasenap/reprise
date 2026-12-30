@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RepriseCore
 import RepriseMac
@@ -204,6 +205,97 @@ struct MinimizedLinksTests {
         count = 0
         try group.unlink(window, from: a)
         #expect(count > 0)
+    }
+
+    // MARK: Out of view before an interruption
+
+    /// With unlinking off, a minimized window stays linked. Sleep, a lock or a change of displays must not bring
+    /// it back: only what was in view before is brought out.
+    @Test func whatTheUserHadPutAwayIsNotBroughtOutAfterAnInterruption() {
+        typealias Service = MinimizedLinkService
+        for unlinks in [true, false] {
+            #expect(Service.fate(arriving: false, protected: true, unlinks: unlinks, kept: true) == .keep)
+            #expect(Service.fate(arriving: false, protected: true, unlinks: unlinks, kept: false) == .show)
+            #expect(Service.fate(arriving: true, protected: true, unlinks: unlinks, kept: true) == .later)
+        }
+        // Without an interruption the setting decides, as before.
+        #expect(Service.fate(arriving: false, protected: false, unlinks: true, kept: true) == .unlink)
+        #expect(Service.fate(arriving: false, protected: false, unlinks: false, kept: true) == .keep)
+    }
+
+    @Test func aWindowIsRememberedAsPutAwayUntilItIsSeenInViewOrTheWorkspaceChanges() {
+        var kept = KeptWindows<Window>(same: ===)
+        let visit = UUID(), first = Window(), second = Window(), third = Window()
+        #expect(!kept.contains(first, in: visit))
+        kept.update([first, second], in: visit, unread: { _ in false })
+        #expect(kept.contains(first, in: visit) && kept.contains(second, in: visit) && !kept.contains(third, in: visit))
+        // The next look finds only the second one out of view. The first one has come back.
+        kept.update([second], in: visit, unread: { _ in false })
+        #expect(!kept.contains(first, in: visit) && kept.contains(second, in: visit))
+        // An app that did not answer says nothing about its window, which is still taken as put away.
+        kept.update([third], in: visit, unread: { $0 === second })
+        #expect(kept.contains(second, in: visit) && kept.contains(third, in: visit))
+        kept.update([third, third], in: visit, unread: { _ in false })
+        #expect(!kept.contains(second, in: visit) && kept.contains(third, in: visit))
+        // A switch brings every linked window out, so nothing is remembered from an earlier visit.
+        let next = UUID()
+        #expect(!kept.contains(third, in: next))
+        kept.update([first], in: next, unread: { _ in true })
+        #expect(kept.contains(first, in: next) && !kept.contains(third, in: next) && !kept.contains(first, in: visit))
+    }
+
+    // MARK: While the user is away
+
+    private static let locked = Notification.Name("com.apple.screenIsLocked")
+    private static let unlocked = Notification.Name("com.apple.screenIsUnlocked")
+
+    @Test func aLockCountsLikeSleepAndAnotherUsersSession() {
+        let service = MinimizedLinkService()
+        service.note(Self.locked)
+        #expect(service.isSuspended)
+        service.note(NSWorkspace.screensDidSleepNotification)
+        service.note(NSWorkspace.screensDidWakeNotification)
+        #expect(service.isSuspended)
+        service.note(Self.unlocked)
+        #expect(!service.isSuspended)
+        service.note(Notification.Name("test.reprise.other"))
+        #expect(!service.isSuspended)
+    }
+
+    /// The system does not always say that the user is back. What it once said is then checked against what can
+    /// be read, so that the look for windows out of view is not held for good.
+    @Test func aReturnThatWasNeverToldDoesNotHoldTheLookForGood() {
+        let service = MinimizedLinkService()
+        let start = SuspendingClock.now, soon = start + .seconds(5)
+        let late = start + MinimizedLinkService.grace + .seconds(1)
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification, Self.locked] {
+            service.note(name, now: start)
+        }
+        // A fresh notice stands whatever is read. The system may say it before it is so.
+        service.confirmAway(now: soon) { _ in false }
+        #expect(service.isSuspended)
+        // Later, each one stands only while it can still be read.
+        var asked: [MinimizedLinkService.Absence] = []
+        service.confirmAway(now: late) { kind in
+            asked.append(kind)
+            return kind == .session
+        }
+        #expect(Set(asked) == [.screens, .session, .lock])
+        #expect(service.isSuspended)
+        service.confirmAway(now: late) { _ in false }
+        #expect(!service.isSuspended)
+        // A notice that the Mac will sleep cannot be read. It ends by itself, in time awake.
+        service.note(NSWorkspace.willSleepNotification, now: start)
+        service.confirmAway(now: soon) { _ in true }
+        #expect(service.isSuspended)
+        service.confirmAway(now: late) { _ in true }
+        #expect(!service.isSuspended)
+        // The first notice counts. One repeated later does not start the time over.
+        service.note(Self.locked, now: start)
+        service.note(Self.locked, now: late)
+        service.confirmAway(now: late) { _ in false }
+        #expect(!service.isSuspended)
     }
 
     @Test func theSettingIsOnUntilTurnedOffAndUpdatesAreMerged() async throws {
