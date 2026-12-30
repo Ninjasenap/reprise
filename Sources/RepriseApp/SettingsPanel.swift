@@ -236,7 +236,7 @@ struct SettingsShortcutTab: View {
                 "Tangenterna följer den fysiska placeringen på ett amerikanskt "
                     + "ANSI-tangentbord. Med en annan layout kan tecknet på "
                     + "tangenten vara ett annat. Hyper + V är reserverat "
-                    + "och kan inte användas här."
+                    + "och kan inte användas här. " + ShortcutSettings.undetectedNote
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -386,9 +386,7 @@ struct SettingsShortcutTab: View {
               failures.contains(HotKeys.bindings[index].id)
         else { return nil }
 
-        let choice = saved.choices[index]
-        return "Det sparade kortkommandot \(choice.modifiers.label) + \(choice.key) "
-            + "kunde inte aktiveras. Det kan vara upptaget av en annan app."
+        return ShortcutSettings.refusedNote(saved.choices[index])
     }
 
     private func save() {

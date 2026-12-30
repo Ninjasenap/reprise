@@ -59,8 +59,9 @@ nonisolated struct ShortcutSettings: Codable, Equatable, Sendable {
                 let outcome = restored
                     ? "De tidigare kortkommandona gäller igen."
                     : "Alla tidigare kortkommandon kunde inte återställas."
-                return "Kunde inte registrera \(names.joined(separator: ", ")). "
-                    + "Kortkommandot kan användas av en annan app. " + outcome
+                // macOS reports no error for a chord that another app holds, so no cause is guessed here.
+                return "Kunde inte aktivera \(names.joined(separator: ", ")). "
+                    + "macOS tog inte emot \(names.count == 1 ? "kortkommandot" : "kortkommandona"). " + outcome
             }
         }
     }
@@ -75,6 +76,16 @@ nonisolated struct ShortcutSettings: Codable, Equatable, Sendable {
 
     /// Descriptions aligned with `HotKeys.bindings`.
     static let actions: [String] = HotKeys.bindings.map { action(for: $0.id) }
+
+    /// Registration succeeds also when another app holds the same chord, so the settings can never show that.
+    static let undetectedNote = "Reprise får inget besked om en annan app redan använder samma tangenter. "
+        + "Prova kortkommandot när du har sparat."
+
+    /// For a saved shortcut that macOS refused. The cause is not known, so none is named.
+    static func refusedNote(_ choice: Choice) -> String {
+        "Det sparade kortkommandot \(choice.modifiers.label) + \(choice.key) kunde inte aktiveras. "
+            + "macOS tog inte emot det. Välj ett annat kortkommando."
+    }
 
     /// What Hyper stands for, since nearly every default uses it.
     static let hyperExplanation = "Hyper är Control, Option, Shift och Command (⌃⌥⇧⌘) nedtryckta samtidigt."

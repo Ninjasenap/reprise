@@ -81,6 +81,22 @@ struct SettingsPanelShortcutTests {
         #expect(!text.contains("\n"))
     }
 
+    @Test func noTextClaimsToSeeAKeyThatAnotherAppHolds() {
+        // Registration reports no error then, so a refusal is not blamed on another app either.
+        let refused = ShortcutSettings.refusedNote(.init(key: "J", modifiers: .controlOptionCommand))
+        #expect(refused == "Det sparade kortkommandot Control + Option + Command + J kunde inte aktiveras. "
+            + "macOS tog inte emot det. Välj ett annat kortkommando.")
+        let one = Problem.unavailable(names: ["Hyper + J"], restored: true).localizedDescription
+        let two = Problem.unavailable(names: ["Hyper + J", "Hyper + L"], restored: false).localizedDescription
+        #expect(one == "Kunde inte aktivera Hyper + J. macOS tog inte emot kortkommandot. De tidigare kortkommandona gäller igen.")
+        #expect(two == "Kunde inte aktivera Hyper + J, Hyper + L. macOS tog inte emot kortkommandona. "
+            + "Alla tidigare kortkommandon kunde inte återställas.")
+        for text in [refused, one, two] {
+            #expect(!text.contains("annan app") && !text.contains("upptaget"))
+        }
+        #expect(ShortcutSettings.undetectedNote.contains("får inget besked"))
+    }
+
     @Test func slotSixteenIsHyperTab() throws {
         let index = try Self.index(of: 16)
         let choice = ShortcutSettings.defaults.choices[index]

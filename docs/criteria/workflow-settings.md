@@ -40,6 +40,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - Register the new key before releasing the old one. If registration or saving fails, keep the old binding working.
 - Reject duplicates by naming the conflicting action. Never assign Hyper + V.
 - Test reload, reset one, reset all, a taken key and a failed save with a synthetic registry.
+- Registration was measured to report no error for a key that another app holds. No text may therefore claim that such a key is detected, or that every shortcut works because none was refused.
 
 **SET-03 Accessible themes.** Offer built-in light, dark and high-contrast themes, plus custom themes that can be created, duplicated, renamed and deleted.
 
