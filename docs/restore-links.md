@@ -46,6 +46,9 @@ After the switch, each linked window with a zone in the destination moves there,
 ## Zones
 
 - Moving a window freely keeps its saved zone, which applies again at the next visit.
+- After a display has come, gone or changed, and after the Mac or its screens have woken, the linked windows of the active workspace are put back in their zones. Reprise waits until the screens have been quiet for four seconds, the screen is unlocked, no dial, menu or dialog of its own is open and no mouse button is down. A window that is not back in view by then gets two more tries, two seconds apart.
+- Choosing the workspace that is already active, in Krans, from the menu or with a shortcut, puts its windows back in their zones in the same way.
+- In both of these cases a window stays where the user left it after moving or resizing it with the mouse, for as long as nothing else has moved it since. Only a move with the mouse is seen. A window that was moved with the keyboard, by another tool or by its own app is put back in its zone. A switch to another workspace and back places every window, as before.
 - New widths or heights in the workspace's layout keep the zone number, as long as each column has as many zones as before. With any other structure, the window stays where it is until it is placed again.
 - A zone from a quick layout that differs from the workspace's own keeps the proportions of that quick layout.
 - The zone names a display. If that display is missing, the window is not moved.

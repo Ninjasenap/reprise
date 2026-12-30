@@ -125,6 +125,9 @@ final class Desktop {
     var isArriving: @MainActor (String?) -> Bool = { _ in false }
     private let placements = PlacementHistory<Window>()
     private var reached = ReachedFrames<Window>()
+    private var handMoves = HandMoves<Window>()
+    /// The latest placement outside a switch left out a window with a zone here, because it was not in view.
+    private var placementWaits = false
     // Opaque role IDs and geometry live only for this process and project.
     private var positions: [UUID: SessionArrangement] = [:]
     private(set) var visit = UUID()
@@ -297,6 +300,7 @@ final class Desktop {
         dropped.removeAll { $0.window.applicationEnded }
         minimizedZones.prune { $0.applicationEnded }
         reached.prune { $0.applicationEnded }
+        handMoves.prune { $0.applicationEnded }
     }
 
     func items(display: String? = nil, refresh: Bool = true) -> [DialItem] {
@@ -728,6 +732,9 @@ final class Desktop {
                 // Without confirmed focus nothing is placed, so report any configured zones as unconfirmed.
                 sharedPlacementFailed = !focused && hasSharedZones(in: next.active)
                 if focused { placeSharedWindows(input: input) }
+            } else if remembering, focused {
+                // The user chose the workspace that is already active.
+                placeBack(input: input)
             }
             return focused
         } catch {
@@ -1484,10 +1491,39 @@ extension Desktop {
         }
     }
 
+    /// The user has moved or resized this window by hand and let go of it.
+    func noteHandMove(_ captured: Window) {
+        let window = canonical(captured)
+        guard group.isMember(window, of: active.id), let frame = try? window.frame() else { return }
+        handMoves.note(window, frame: frame)
+    }
+
+    /// Puts the linked windows of the active workspace back in their zones without a switch: when the screens have
+    /// changed, and when the user chooses the workspace that is already active. A window that is still where the
+    /// user left it after moving it by hand stays there. False if something remains to be placed: a zone was
+    /// refused, the user did something meanwhile, or a window with a zone here is not in view yet.
+    @discardableResult
+    func placeAgain(input: PlacementInput = .capture()) -> Bool {
+        guard Window.trusted else { return false }
+        prune()
+        return placeBack(input: input)
+    }
+
+    /// Keeps the user's own placement undo, and what the latest switch reported about its zones.
+    @discardableResult
+    private func placeBack(input: PlacementInput) -> Bool {
+        let earlier = sharedPlacementFailed
+        defer { sharedPlacementFailed = earlier }
+        sharedPlacementFailed = false
+        placementWaits = false
+        placeSharedWindows(input: input, history: PlacementHistory(), keepingHandMoves: true)
+        return !sharedPlacementFailed && !placementWaits && input.unchanged
+    }
+
     /// The switch has already committed, so a failure here never undoes it. Minimized or hidden windows,
     /// disconnected displays and layouts with another structure are skipped without any write.
     private func placeSharedWindows(input: PlacementInput, only: [Window]? = nil,
-                                    history: PlacementHistory<Window>? = nil) {
+                                    history: PlacementHistory<Window>? = nil, keepingHandMoves: Bool = false) {
         let history = history ?? placements
         let project = active
         // Placement never bumps manualGeneration itself. A new value means a later user action.
@@ -1500,14 +1536,18 @@ extension Desktop {
         for window in group.members(in: project.id) where only?.contains(where: { $0 === window }) != false {
             guard let zone = group.zone(of: window, in: project.id) else { continue }
             guard input.unchanged else { return }
-            guard placeableShared(window, in: project.id), let frame = try? window.frame(),
-                  let origin = screen(for: frame),
+            guard placeableShared(window, in: project.id) else {
+                placementWaits = true
+                continue
+            }
+            guard let frame = try? window.frame(), let origin = screen(for: frame),
                   // The same window can have a zone on another display in each workspace.
                   let display = NSScreen.screens.first(where: { $0.repriseKey == zone.display }) else { continue }
             let area = display.visibleFrame
             guard let target = zone.destination(display: zone.display, template: project.template(for: zone.display),
                                                 area: area), !Self.settled(frame, target),
-                  !reached.holds(window, target: target, frame: frame) else { continue }
+                  !reached.holds(window, target: target, frame: frame),
+                  !(keepingHandMoves && handMoves.holds(window, frame: frame)) else { continue }
             // The reads above can block. Never prepare a choice that changed meanwhile.
             guard current(), group.zone(of: window, in: project.id) == zone else {
                 sharedPlacementFailed = true

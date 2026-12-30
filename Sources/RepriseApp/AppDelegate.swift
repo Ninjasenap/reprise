@@ -37,6 +37,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var restoreSchedule = RestoreSchedule(state: { [weak self] in
         self?.restoreState ?? .drop
     }, action: { [weak self] in self?.restoreLinksIfNeeded() })
+    /// Puts windows back in their zones once the screens have settled.
+    private lazy var zoneSchedule = RestoreSchedule(state: { [weak self] in
+        self?.zoneState ?? .drop
+    }, action: { [weak self] in self?.placeZonesAgain() })
+    private var zoneAttempts = 0
     let resourceOpening = ResourceOpening()
     var opening: Bool { resourceOpening.id != nil }
     /// Raised when the screens change and when the user changes Space. Guards whatever was read from the screen for
@@ -82,6 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } catch { self.perform { throw error } }
         self.quietFocus()
     }, adjusted: { [weak self] window in
+        // Where the user left it counts, whatever Reprise shows at the moment.
+        self?.desktop?.noteHandMove(window)
         guard let self, !self.modal, !self.opening, !self.dial.visible, !self.palette.visible, !self.zonePicker.active else { return }
         do { try self.desktop.recordAdjustment(window) }
         catch { self.inform("Kunde inte spara den manuella justeringen") }
@@ -150,6 +157,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(spaceChanged(_:)),
             name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke(_:)), name: name, object: nil)
+        }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appLaunched(_:)),
             name: NSWorkspace.didLaunchApplicationNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated(_:)),
@@ -352,6 +362,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         screenGeneration &+= 1
         viewInterrupted()
         leaveView()
+        requestZones()
+    }
+
+    /// macOS can have moved windows while the Mac or its screens slept.
+    @objc private func woke(_ notification: Notification) { requestZones() }
+
+    /// Long enough for macOS to finish moving windows, and for windows that went out of view to be brought back
+    /// first. See `viewInterrupted`. Another change meanwhile starts the wait over.
+    static let screensSettle = Duration.seconds(4)
+    /// A window that is still on its way back into view gets these further tries, two seconds apart.
+    static let zoneRetries = 2
+
+    func requestZones() {
+        guard item != nil else { return }
+        zoneAttempts = 0
+        zoneSchedule.request(after: Self.screensSettle)
+    }
+
+    /// Waits while the screen is locked, while Reprise shows something of its own and while a button is down.
+    var zoneState: RestoreSchedule.State {
+        guard desktop != nil, ManagedWindow.trusted else { return .drop }
+        return opening || coversDesktop || NSEvent.pressedMouseButtons & 1 != 0 ? .wait : .ready
+    }
+
+    private func placeZonesAgain() {
+        guard !desktop.placeAgain(), zoneAttempts < Self.zoneRetries else { return }
+        zoneAttempts += 1
+        zoneSchedule.request(after: .seconds(2))
     }
 
     /// Another Space is the user's own choice. The screens are the same, so only what belongs to the view that the
@@ -804,6 +842,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         access.stopWaiting()
         accessLoss.stopWaiting()
         restoreSchedule.cancel()
+        zoneSchedule.cancel()
         leftoverRetry?.cancel()
         contextSuggestions.clear()
         automaticLinks.stop()
