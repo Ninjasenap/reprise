@@ -119,7 +119,7 @@ struct SettingsRoot: View {
                 AnimationSettingsView()
                     .tabItem { Label("Animationer", systemImage: "sparkles") }.tag(SettingsTab.animations)
                 // Last, so that the panel still opens on the workspaces.
-                SettingsGeneralTab(login: login)
+                SettingsGeneralTab(login: login, openGuide: { model.leave { $0.showFirstRun() } })
                     .tabItem { Label("Allmänt", systemImage: "gearshape") }.tag(SettingsTab.general)
             }
             .modifier(VisibleTabs())
@@ -197,10 +197,15 @@ struct SettingsShortcutTab: View {
     @State private var saved: ShortcutSettings
     @State private var failures: [UInt32]
     @State private var feedback: Feedback?
+    /// The modifiers offered for every shortcut at once.
+    @State private var common: ShortcutSettings.Modifiers
+    /// What the latest change of all modifiers gave. Shown for as long as the draft is that result.
+    @State private var commonResult: ShortcutSettings.CommonChange?
 
     /// `store`, `repair` and `unreadable` are given by tests, which never read the user's folder or show a dialog.
     init(owner: AppDelegate, store: ShortcutStore? = nil, repair: SavedFileRepair? = nil, unreadable: Bool? = nil) {
         self.owner = owner
+        _common = State(initialValue: owner.shortcutSettings.commonModifiers)
         let store = store ?? ShortcutStore(directory: owner.directory)
         self.store = store
         self.repair = repair ?? .live(owner)
@@ -216,6 +221,7 @@ struct SettingsShortcutTab: View {
         VStack(alignment: .leading, spacing: 12) {
             header
             if let trouble { loadWarning(trouble) }
+            commonRow
             shortcutList
             footer
         }
@@ -270,6 +276,41 @@ struct SettingsShortcutTab: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// One choice of modifiers for every row. Like every other choice here it changes the draft and nothing else.
+    private var commonRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text("Samma modifierare för alla")
+                    .accessibilityHidden(true)
+                Picker("Samma modifierare för alla kortkommandon", selection: $common) {
+                    ForEach(ShortcutSettings.Modifiers.allCases, id: \.self) { value in
+                        Text(value.label).tag(value)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .disabled(loadFailed)
+                Button("Byt i alla rader", action: useForAll)
+                    .disabled(loadFailed || ShortcutSettings.changingAll(to: common, in: draft, saved: saved) == nil)
+                    .help("Ändrar bara utkastet tills du sparar.")
+            }
+            if let commonResult, commonResult.settings == draft {
+                Label(commonResult.text, systemImage: "info.circle")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func useForAll() {
+        guard !loadFailed, let change = ShortcutSettings.changingAll(to: common, in: draft, saved: saved)
+        else { return }
+        draft = change.settings
+        commonResult = change
+        AccessibilityNotification.Announcement(change.text).post()
     }
 
     /// Positions in the draft, in the order of the rows: an alternate sits directly below its shortcut.
@@ -429,6 +470,8 @@ struct SettingsShortcutTab: View {
     private func refreshSaved() {
         saved = owner.shortcutSettings
         failures = owner.failures
+        // Its words are about a draft that is not saved, and what is shown now was just saved or read.
+        commonResult = nil
     }
 
     /// The app reads the file again and registers what it holds.

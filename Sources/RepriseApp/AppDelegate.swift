@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var menuGeneration: UInt64 = 0
     var menuOpen = false
     private var wasTrusted = false
-    private let access = AccessRequest()
+    let access = AccessRequest()
     private let accessLoss = AccessLossWatch()
     /// A visit started by a reviewed or AI switch keeps exactly what was approved.
     private(set) var restoreBlockedVisit: UUID?
@@ -143,6 +143,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // Read before the note is taken, which deletes it.
         let noteWritten = QuitNote(directory: directory).written()
+        // Asked before the session creates the list, which is what makes the folder look used.
+        let newUser = FirstRun.isNew(directory: directory)
         guard let note = beginSession() else {
             NSApp.terminate(nil)
             return
@@ -190,10 +192,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSWorkspace.didLaunchApplicationNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        // A new user reads why before macOS asks, so the guide opens in place of the request and the dial.
+        let guided = FirstRun.opens(new: newUser, askedAtStart: askedAtStart, arguments: CommandLine.arguments)
         // The dial would cover or take focus from the system's own dialog.
-        let asked = access.requestAtLaunch()
+        let asked = !guided && access.requestAtLaunch()
         if let startNotice { inform(startNotice) }
-        if !asked, !askedAtStart, !CommandLine.arguments.contains("--quiet") {
+        if guided {
+            showFirstRun(atStart: true)
+        } else if !asked, !askedAtStart, !CommandLine.arguments.contains("--quiet") {
             showDial(held: false, limit: DialController.launchLimit)
         }
     }

@@ -117,6 +117,87 @@ nonisolated struct ShortcutSettings: Codable, Equatable, Sendable {
         })
     }
 
+    /// What one set of modifiers for every shortcut gives.
+    nonisolated struct Bulk: Equatable, Sendable {
+        let settings: ShortcutSettings
+        /// Positions in `choices` that could not take the modifiers because a row above has the same key, in the
+        /// order of the rows.
+        var kept: [Int] = []
+        /// Positions that would have become Hyper + V.
+        var reserved: [Int] = []
+    }
+
+    /// The modifiers that most shortcuts use, and the first in `Modifiers.allCases` when several are as common.
+    var commonModifiers: Modifiers {
+        let counts = Dictionary(grouping: choices, by: \.modifiers).mapValues(\.count)
+        return Modifiers.allCases.max { (counts[$0] ?? 0) < (counts[$1] ?? 0) } ?? .hyper
+    }
+
+    /// Gives every shortcut the same modifiers, in the order of the rows. Nothing is registered or saved here.
+    ///
+    /// Two shortcuts with one key cannot have the same modifiers, as the dial and its alternate would. The lower
+    /// row then keeps its own. If those are the new ones already, it takes the modifiers that the upper row gave
+    /// up. A shortcut on V keeps its own when the new modifiers are Hyper, since Hyper + V is reserved. A set that
+    /// was valid is valid afterwards, so the change never has to be refused.
+    func settingModifiers(_ modifiers: Modifiers) -> Bulk {
+        var next = choices
+        var kept: [Int] = [], reserved: [Int] = []
+        // What the first row with each key had before it took the new modifiers.
+        var gaveUp: [String: Modifiers] = [:]
+        let known = choices.indices
+        let order = Self.rowOrder.filter(known.contains) + known.filter { !Self.rowOrder.contains($0) }
+        for index in order {
+            let choice = choices[index]
+            if modifiers == .hyper, choice.key == "V" {
+                if choice.modifiers != modifiers { reserved.append(index) }
+            } else if let free = gaveUp[choice.key] {
+                if choice.modifiers == modifiers { next[index].modifiers = free }
+                kept.append(index)
+            } else {
+                gaveUp[choice.key] = choice.modifiers
+                next[index].modifiers = modifiers
+            }
+        }
+        return Bulk(settings: ShortcutSettings(choices: next), kept: kept, reserved: reserved)
+    }
+
+    /// Says how many shortcuts have the modifiers after `settingModifiers`, and names each one that has others
+    /// with the reason.
+    static func summary(of bulk: Bulk, modifiers: Modifiers) -> String {
+        let choices = bulk.settings.choices
+        func named(_ index: Int) -> String? {
+            guard choices.indices.contains(index), actions.indices.contains(index) else { return nil }
+            return "\"\(actions[index])\" har \(choices[index].modifiers.label) + \(choices[index].key)"
+        }
+        let count = choices.filter { $0.modifiers == modifiers }.count
+        var parts = ["\(count) av \(choices.count) kortkommandon använder \(modifiers.label)."]
+        let kept = bulk.kept.compactMap(named), reserved = bulk.reserved.compactMap(named)
+        if !kept.isEmpty {
+            parts.append(kept.joined(separator: ", ") + ", eftersom två kortkommandon inte kan vara lika.")
+        }
+        if !reserved.isEmpty {
+            parts.append(reserved.joined(separator: ", ") + ", eftersom Hyper + V är reserverat.")
+        }
+        return parts.joined(separator: " ")
+    }
+
+    /// A draft in which every shortcut has the same modifiers, with the words that say what became of it.
+    nonisolated struct CommonChange: Equatable, Sendable {
+        let settings: ShortcutSettings
+        let text: String
+    }
+
+    /// What the settings show when the user asks for the same modifiers in every row. Nil when no row would
+    /// change. Only the draft is given back: nothing is registered or saved before the user saves.
+    static func changingAll(to modifiers: Modifiers, in draft: ShortcutSettings,
+                            saved: ShortcutSettings) -> CommonChange? {
+        let bulk = draft.settingModifiers(modifiers)
+        guard bulk.settings != draft else { return nil }
+        let text = summary(of: bulk, modifiers: modifiers)
+            + (bulk.settings == saved ? " Det är det som är sparat." : " Ändringen gäller när du sparar.")
+        return CommonChange(settings: bulk.settings, text: text)
+    }
+
     /// Validates the complete set and derives physical key codes and display names.
     func bindings() throws -> [HotKeys.Binding] {
         let registry = HotKeys.bindings

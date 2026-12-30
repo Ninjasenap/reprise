@@ -36,6 +36,7 @@ Started with `--context`, the same helper can also [exchange a window plan with 
 | What has to work before we commit to a build? | [Product criteria and decision points](docs/criteria/README.md) |
 | What happens to Edge, Word and ChatGPT when I switch projects? | [Workspaces and sessions](docs/criteria/workspaces.md) |
 | How do I select a project and drop windows into place? | [Radial dial and zones](docs/criteria/interaction.md) |
+| What does a new user meet at the first start? | [The guide for a new user](docs/first-run.md) |
 | What can I customize, share or reopen? | [Workflow and settings](docs/workflow-settings.md) |
 | How does Reprise remember, learn and respond to an agent? | [Project recall and learning](docs/criteria/intelligence.md) |
 | Where will a new app, action or connector fit? | [Proposed architecture](docs/architecture.md) |

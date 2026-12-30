@@ -6,6 +6,8 @@ import SwiftUI
 struct SettingsGeneralTab: View {
     let login: LoginItemModel
     var about = AboutInfo.current
+    /// Closes the settings and opens the guide for a new user. Nothing when the tab is shown without the panel.
+    var openGuide: (() -> Void)?
 
     var body: some View {
         Form {
@@ -24,6 +26,12 @@ struct SettingsGeneralTab: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Button(LoginItemModel.settingsButton) { login.openSystemSettings() }
+            }
+            if let openGuide {
+                Section("Introduktion") {
+                    Button("Visa guiden…", action: openGuide)
+                        .help("Stänger inställningarna och öppnar guiden \(FirstRunWindow.title).")
+                }
             }
             Section(AboutInfo.title) {
                 ForEach(about.rows, id: \.label) { row in

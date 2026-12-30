@@ -80,6 +80,7 @@ extension AppDelegate {
         add("Inställningar…", to: menu) { $0.showSettings() }
             .image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         add("Kortkommandon och hjälp…", to: menu) { $0.help() }
+        addFirstRun(to: menu)
         add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
     }
 
