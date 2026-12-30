@@ -77,6 +77,7 @@ extension AppDelegate {
         add("Inställningar…", to: menu) { $0.showSettings() }
             .image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         add("Kortkommandon och hjälp…", to: menu) { $0.help() }
+        add("Om Reprise", to: menu) { $0.showAbout() }
         add("Avsluta Reprise", to: menu) { _ in NSApp.terminate(nil) }
     }
 
@@ -201,12 +202,12 @@ extension AppDelegate {
         add("Sök arbetsyta…" + shortcuts.searchSuffix, to: menu) { $0.recall() }
             .image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
         if shortcutLoadFailed && !opening {
-            let reload = add("Läs in genvägarna igen", to: menu) { $0.retryShortcuts() }
+            let reload = add("Läs in kortkommandona igen", to: menu) { $0.retryShortcuts() }
             reload.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
-            reload.toolTip = "Genvägarna kunde inte läsas in och är avstängda. Den sparade filen är orörd."
+            reload.toolTip = "De sparade kortkommandona kunde inte läsas in. De förvalda gäller så länge. Den sparade filen är orörd."
         } else if !shortcuts.unavailable.isEmpty && !opening {
             let count = shortcuts.unavailable.count
-            let title = count == 1 ? "Försök aktivera 1 genväg igen" : "Försök aktivera \(count) genvägar igen"
+            let title = count == 1 ? "Försök aktivera 1 kortkommando igen" : "Försök aktivera \(count) kortkommandon igen"
             let retry = add(title, to: menu) { $0.retryShortcuts() }
             retry.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
             retry.toolTip = "Ej aktiva · " + shortcuts.unavailable.joined(separator: ", ")

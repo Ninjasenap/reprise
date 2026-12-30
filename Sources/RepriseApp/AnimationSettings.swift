@@ -233,17 +233,33 @@ enum AnimationSettingsDestination: CaseIterable, Sendable {
 }
 
 struct AnimationSettingsView: View {
-    @State private var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    @State private var model = WindowAnimationModel(store: SystemWindowAnimationStore())
+    @State private var reduceMotion: Bool
+    @State private var model: WindowAnimationModel
     @State private var navigationMessage: String?
+    /// Reads the status of Reduce Motion in macOS.
+    private let readsReduceMotion: () -> Bool
 
-    init() {}
+    /// Tests give a fixed status and a store of their own, so that nothing is read from the Mac.
+    init(reduceMotion: Bool? = nil, store: (any WindowAnimationStore)? = nil) {
+        let reads = { reduceMotion ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+        readsReduceMotion = reads
+        _reduceMotion = State(initialValue: reads())
+        _model = State(initialValue: WindowAnimationModel(store: store ?? SystemWindowAnimationStore()))
+    }
+
+    /// The advice follows the status, so it never asks for what is already done.
+    static func reduceMotionNote(on: Bool, path: String) -> String {
+        on ? "”Minska rörelse” är på, så macOS minskar redan vissa systemanimationer. Du ändrar det under \(path). "
+                + "Reprise kan bara läsa av inställningen."
+            : "Slå på ”Minska rörelse” under \(path) för att minska vissa systemanimationer. "
+                + "Reprise kan bara läsa av inställningen."
+    }
 
     var body: some View {
         Form {
             Section("Minska rörelse") {
                 LabeledContent("Status i macOS", value: reduceMotion ? "På" : "Av")
-                note("Slå på ”Minska rörelse” under \(AnimationSettingsDestination.reduceMotion.path) för att minska vissa systemanimationer. Reprise kan bara läsa av inställningen.")
+                note(Self.reduceMotionNote(on: reduceMotion, path: AnimationSettingsDestination.reduceMotion.path))
                 Button("Öppna \(AnimationSettingsDestination.reduceMotion.path)…") { open(.reduceMotion) }
             }
 
@@ -270,7 +286,7 @@ struct AnimationSettingsView: View {
                 .publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
                 .receive(on: DispatchQueue.main)
         ) { _ in
-            reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            reduceMotion = readsReduceMotion()
         }
         .onReceive(
             NotificationCenter.default
@@ -309,7 +325,7 @@ struct AnimationSettingsView: View {
     }
 
     private func refresh() {
-        reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        reduceMotion = readsReduceMotion()
         model.refresh()
     }
 

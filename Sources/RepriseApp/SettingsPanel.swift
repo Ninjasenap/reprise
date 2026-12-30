@@ -1,4 +1,5 @@
 import AppKit
+import RepriseMac
 import SwiftUI
 
 /// Presents settings in one app-modal panel. The caller owns dialog state and activation.
@@ -6,7 +7,8 @@ import SwiftUI
 enum SettingsPanel {
     // Fits the tallest tab and the footer within the visible area of a 1280x720 display.
     private static let initialSize = NSSize(width: 780, height: 580)
-    private static let minimumSize = NSSize(width: 680, height: 560)
+    // Eight tab labels need 692 points at their natural width, and the bar has 16 points on each side.
+    private static let minimumSize = NSSize(width: 740, height: 560)
 
     static func show(_ model: SettingsModel) {
         guard NSApp.modalWindow == nil else { return }
@@ -83,17 +85,20 @@ private final class SettingsLifecycle: NSObject, NSWindowDelegate {
 }
 
 enum SettingsTab: String, CaseIterable {
-    case workspaces, links, layout, assistant, shortcuts, appearance, animations
+    case workspaces, links, layout, assistant, shortcuts, appearance, animations, general
 }
 
 @MainActor
 struct SettingsRoot: View {
     let model: SettingsModel
     @State private var tab: SettingsTab
+    @State private var login: LoginItemModel
 
-    init(model: SettingsModel, tab: SettingsTab = .workspaces) {
+    /// Tests give a stand-in for the login item, so that nothing is asked of macOS.
+    init(model: SettingsModel, tab: SettingsTab = .workspaces, loginItem: (any LoginItemService)? = nil) {
         self.model = model
         _tab = State(initialValue: tab)
+        _login = State(initialValue: LoginItemModel(service: loginItem ?? SystemLoginItem()))
     }
 
     var body: some View {
@@ -113,6 +118,9 @@ struct SettingsRoot: View {
                     .tabItem { Label("Utseende", systemImage: "paintpalette") }.tag(SettingsTab.appearance)
                 AnimationSettingsView()
                     .tabItem { Label("Animationer", systemImage: "sparkles") }.tag(SettingsTab.animations)
+                // Last, so that the panel still opens on the workspaces.
+                SettingsGeneralTab(login: login)
+                    .tabItem { Label("Allmänt", systemImage: "gearshape") }.tag(SettingsTab.general)
             }
             .modifier(VisibleTabs())
             .padding([.horizontal, .top], 16)
@@ -146,7 +154,7 @@ struct SettingsRoot: View {
     }
 }
 
-/// Later systems move automatic tabs to the title bar, where seven of them collapse into a menu.
+/// Later systems move automatic tabs to the title bar, where this many of them collapse into a menu.
 private struct VisibleTabs: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 15.0, *) {
@@ -181,24 +189,33 @@ struct SettingsShortcutTab: View {
     }
 
     private let owner: AppDelegate
-    private let loadFailed: Bool
+    private let store: ShortcutStore
+    private let repair: SavedFileRepair
+    /// Why the saved shortcuts could not be read. Nothing when they were.
+    @State private var trouble: ProjectStore.StartProblem?
     @State private var draft: ShortcutSettings
     @State private var saved: ShortcutSettings
     @State private var failures: [UInt32]
     @State private var feedback: Feedback?
 
-    init(owner: AppDelegate) {
+    /// `store`, `repair` and `unreadable` are given by tests, which never read the user's folder or show a dialog.
+    init(owner: AppDelegate, store: ShortcutStore? = nil, repair: SavedFileRepair? = nil, unreadable: Bool? = nil) {
         self.owner = owner
-        loadFailed = owner.shortcutLoadFailed
+        let store = store ?? ShortcutStore(directory: owner.directory)
+        self.store = store
+        self.repair = repair ?? .live(owner)
+        _trouble = State(initialValue: (unreadable ?? owner.shortcutLoadFailed) ? store.problem() : nil)
         _draft = State(initialValue: owner.shortcutSettings)
         _saved = State(initialValue: owner.shortcutSettings)
         _failures = State(initialValue: owner.failures)
     }
 
+    private var loadFailed: Bool { trouble != nil }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            if loadFailed { loadWarning }
+            if let trouble { loadWarning(trouble) }
             shortcutList
             footer
         }
@@ -220,11 +237,13 @@ struct SettingsShortcutTab: View {
                     + "Ändringarna börjar gälla när du sparar."
             )
 
+            Text(ShortcutSettings.hyperExplanation)
+
             Text(
                 "Tangenterna följer den fysiska placeringen på ett amerikanskt "
-                    + "ANSI-tangentbord. Med en annan layout kan tecknet på "
+                    + "ANSI-tangentbord. Med en annan tangentbordslayout kan tecknet på "
                     + "tangenten vara ett annat. Hyper + V är reserverat "
-                    + "och kan inte användas här."
+                    + "och kan inte användas här. " + ShortcutSettings.undetectedNote
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -232,27 +251,39 @@ struct SettingsShortcutTab: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var loadWarning: some View {
-        Label(
-            "De sparade kortkommandona kunde inte läsas. "
-                + "Stäng inställningarna och försök igen från Reprise-menyn.",
-            systemImage: "exclamationmark.triangle.fill"
-        )
-        .fixedSize(horizontal: false, vertical: true)
+    /// Says why, and offers what can help: reading again, the folder, and starting over where the file is at fault.
+    private func loadWarning(_ problem: ProjectStore.StartProblem) -> some View {
+        // Without a single registered shortcut the defaults are not in use either.
+        let idle = Set(failures).isSuperset(of: HotKeys.bindings.map(\.id))
+        return VStack(alignment: .leading, spacing: 8) {
+            Label(SavedFileTrouble.message(problem, for: .shortcuts, idle: idle),
+                  systemImage: "exclamationmark.triangle.fill")
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button(SavedFileTrouble.retryButton, action: reload)
+                Button(SavedFileTrouble.showButton) { repair.show(owner.directory) }
+                if SavedFileTrouble.canStartOver(problem) {
+                    Button(SavedFileTrouble.startOverButton(.shortcuts), action: startOver)
+                }
+            }
+        }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private var rowIndices: Range<Int> {
-        0..<min(draft.choices.count, ShortcutSettings.actions.count)
+    /// Positions in the draft, in the order of the rows: an alternate sits directly below its shortcut.
+    private var rowIndices: [Int] {
+        let known = 0..<min(draft.choices.count, ShortcutSettings.actions.count)
+        return ShortcutSettings.rowOrder.filter(known.contains)
     }
 
     private var shortcutList: some View {
-        ScrollView {
+        let rows = rowIndices
+        return ScrollView {
             VStack(spacing: 0) {
-                ForEach(rowIndices, id: \.self) { index in
-                    if index > 0 { Divider().padding(.leading, 12) }
+                ForEach(rows, id: \.self) { index in
+                    if index != rows.first { Divider().padding(.leading, 12) }
                     // Disable rows, not the scroll view, so the list still scrolls.
                     row(index).disabled(loadFailed)
                 }
@@ -362,9 +393,7 @@ struct SettingsShortcutTab: View {
               failures.contains(HotKeys.bindings[index].id)
         else { return nil }
 
-        let choice = saved.choices[index]
-        return "Det sparade kortkommandot \(choice.modifiers.label) + \(choice.key) "
-            + "kunde inte aktiveras. Det kan vara upptaget av en annan app."
+        return ShortcutSettings.refusedNote(saved.choices[index])
     }
 
     private func save() {
@@ -400,6 +429,28 @@ struct SettingsShortcutTab: View {
     private func refreshSaved() {
         saved = owner.shortcutSettings
         failures = owner.failures
+    }
+
+    /// The app reads the file again and registers what it holds.
+    private func reload() {
+        owner.performFromSettings { $0.retryShortcuts() }
+        refreshSaved()
+        draft = saved
+        trouble = owner.shortcutLoadFailed ? store.problem() : nil
+    }
+
+    private func startOver() {
+        guard case .moved(let folder) = repair.startOver(.shortcuts, setAside: { try store.setAside() })
+        else { return reload() }
+        reload()
+        if loadFailed {
+            report(.warning(SavedFileTrouble.movedButUnread(to: folder)))
+        } else if failures.isEmpty {
+            report(.success(SavedFileTrouble.moved(to: folder, .shortcuts)))
+        } else {
+            report(.warning(SavedFileTrouble.moved(to: folder, .shortcuts)
+                + " Alla kunde inte aktiveras. Se raderna med varningar."))
+        }
     }
 
     private func report(_ value: Feedback) {

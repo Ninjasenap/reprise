@@ -27,7 +27,8 @@ struct LinkedWordPromptTests {
         #expect(alert.alertStyle == (replacing ? .warning : .informational))
         #expect(alert.messageText.contains(#""Studio \"A\"""#))
         #expect(alert.messageText.hasPrefix(replacing ? "Ersätt" : "Spara"))
-        #expect(alert.informativeText.contains("bara sökvägen i den lokala SQLite-databasen"))
+        #expect(alert.informativeText.contains("bara sökvägen, och den stannar på den här datorn"))
+        #expect(!alert.informativeText.contains("SQLite"))
         #expect(alert.informativeText.contains("Filer, flikar, chatt och öppna fönster lämnas oförändrade"))
         let view = try preview(alert)
         let prefix = replacing ? "Sparad sökväg som ersätts\n\"\(original.path)\"\n\n" : ""

@@ -14,8 +14,8 @@ final class BrowserDelivery {
 
     enum Failure: String, LocalizedError {
         case denied = "Reprise saknar tillåtelse att skicka länkar till Microsoft Edge."
-        case busy = "Reprise arbetar redan med projektets Edge-fönster."
-        case uncertain = "Reprise kunde inte bekräfta att alla länkar skickades till Edge. Kontrollera projektfönstret. Länkarna skickas inte igen till det här fönstret."
+        case busy = "Reprise arbetar redan med arbetsytans Edge-fönster."
+        case uncertain = "Reprise kunde inte bekräfta att alla länkar skickades till Edge. Kontrollera arbetsytans Edge-fönster. Länkarna skickas inte igen till det här fönstret."
 
         var errorDescription: String? { rawValue }
     }

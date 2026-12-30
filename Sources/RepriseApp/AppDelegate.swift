@@ -509,14 +509,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var parts = ["Reprise", project]
         if let dial = guide.dial { parts.append("Krans " + dial) }
         if let search = guide.search { parts.append("Sök " + search) }
-        if !guide.unavailable.isEmpty { parts.append("Ej aktiva genvägar \(guide.unavailable.count)") }
+        if !guide.unavailable.isEmpty { parts.append("Ej aktiva kortkommandon \(guide.unavailable.count)") }
         return parts.joined(separator: " · ")
     }
 
     func updateLabel() {
         notice.hide()
         var description = Self.statusDescription(project: desktop.active.name, guide: guide)
-        if shortcutLoadFailed { description += " · Genvägarna kunde inte läsas in" }
+        if shortcutLoadFailed { description += " · Kortkommandona kunde inte läsas in" }
         item?.button?.toolTip = description
         item?.button?.setAccessibilityValue(desktop.active.name)
         item?.button?.setAccessibilityHelp(item?.button?.toolTip)
@@ -524,7 +524,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private nonisolated struct ShortcutsUnreadable: LocalizedError {
         var errorDescription: String? {
-            "De sparade genvägarna kunde inte läsas in. Läs in dem igen innan du sparar ändringar."
+            "De sparade kortkommandona kunde inte läsas in. Läs in dem igen innan du sparar ändringar."
         }
     }
 
@@ -544,9 +544,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             shortcutLoadFailed = false
             failures = registerShortcuts(bindings)
         } catch {
-            keys.uninstall()
+            // The saved file cannot be read. It is left alone, and the defaults apply meanwhile.
+            shortcutSettings = .defaults
+            shortcutBindings = HotKeys.bindings
             shortcutLoadFailed = true
-            failures = shortcutBindings.map(\.id)
+            failures = registerShortcuts(HotKeys.bindings)
         }
     }
 
@@ -582,6 +584,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !modal, !opening else { return }
         guard shortcutLoadFailed || !failures.isEmpty else { return }
         if shortcutLoadFailed {
+            // A reload replaces the registrations that are live now.
+            cancelHeldShortcuts()
             loadShortcuts()
         } else {
             failures = keys.retry { [weak self] id, down in
@@ -590,11 +594,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         updateLabel()
         if shortcutLoadFailed {
-            inform("Genvägarna kunde inte läsas in. Den sparade filen är orörd.")
+            inform("Kortkommandona kunde inte läsas in. De förvalda gäller så länge. Den sparade filen är orörd.")
         } else if failures.isEmpty {
-            inform("Alla genvägar är aktiva")
+            inform("Alla kortkommandon är registrerade. Prova dem, Reprise får inget besked om en annan app använder samma tangenter.")
         } else {
-            inform("Ej aktiva genvägar \(failures.count). Se Kortkommandon och hjälp.")
+            inform("Ej aktiva kortkommandon \(failures.count). Se Kortkommandon och hjälp.")
         }
     }
 
@@ -796,7 +800,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let modifier = desktop.active.options.dragModifier
         let gesture = modifier == .disabled ? "Zoner vid dragning är av." : modifier.guidance
         let hint = failures.isEmpty ? "Välj en arbetsyta i Krans eller sök efter den."
-            : "Alla genvägar är inte aktiva. Försök aktivera dem igen i menyraden."
+            : "Alla kortkommandon är inte aktiva. Försök aktivera dem igen i menyraden."
         _ = prompt("Kortkommandon och hjälp", message: hint, button: "OK",
                    document: guide.help(gesture: gesture))
     }

@@ -59,8 +59,9 @@ nonisolated struct ShortcutSettings: Codable, Equatable, Sendable {
                 let outcome = restored
                     ? "De tidigare kortkommandona gäller igen."
                     : "Alla tidigare kortkommandon kunde inte återställas."
-                return "Kunde inte registrera \(names.joined(separator: ", ")). "
-                    + "Kortkommandot kan användas av en annan app. " + outcome
+                // macOS reports no error for a chord that another app holds, so no cause is guessed here.
+                return "Kunde inte aktivera \(names.joined(separator: ", ")). "
+                    + "macOS tog inte emot \(names.count == 1 ? "kortkommandot" : "kortkommandona"). " + outcome
             }
         }
     }
@@ -75,6 +76,37 @@ nonisolated struct ShortcutSettings: Codable, Equatable, Sendable {
 
     /// Descriptions aligned with `HotKeys.bindings`.
     static let actions: [String] = HotKeys.bindings.map { action(for: $0.id) }
+
+    /// Registration succeeds also when another app holds the same chord, so the settings can never show that.
+    static let undetectedNote = "Reprise får inget besked om en annan app redan använder samma tangenter. "
+        + "Prova kortkommandot när du har sparat."
+
+    /// For a saved shortcut that macOS refused. The cause is not known, so none is named.
+    static func refusedNote(_ choice: Choice) -> String {
+        "Det sparade kortkommandot \(choice.modifiers.label) + \(choice.key) kunde inte aktiveras. "
+            + "macOS tog inte emot det. Välj ett annat kortkommando."
+    }
+
+    /// What Hyper stands for, since nearly every default uses it.
+    static let hyperExplanation = "Hyper är Control, Option, Shift och Command (⌃⌥⇧⌘) nedtryckta samtidigt."
+
+    /// A second shortcut for an action that already has one, by the stable id of its binding, with the id of the
+    /// shortcut it repeats.
+    static let alternates: [UInt32: UInt32] = [9: 2, 13: 8]
+
+    /// The rows of the settings as positions in `choices`: the registry's order, with each alternate directly below
+    /// the shortcut it repeats. Only the order on screen differs. Saved choices keep the registry's order.
+    static let rowOrder: [Int] = rowOrder(of: HotKeys.bindings.map(\.id))
+
+    static func rowOrder(of ids: [UInt32]) -> [Int] {
+        var order: [Int] = []
+        // An alternate whose shortcut is missing keeps its own place, so no row is ever lost.
+        for (index, id) in ids.enumerated() where alternates[id].map(ids.contains) != true {
+            order.append(index)
+            order += ids.indices.filter { alternates[ids[$0]] == id }
+        }
+        return order
+    }
 
     static var defaults: ShortcutSettings {
         ShortcutSettings(choices: HotKeys.bindings.map { binding in

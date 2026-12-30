@@ -1,12 +1,17 @@
 import AppKit
+import RepriseMac
 import SwiftUI
 
 /// How windows are linked to workspaces, and which links are saved.
 @MainActor
 struct SettingsLinksTab: View {
     let model: SettingsModel
+    /// Tests give a list in a folder of their own, and replace what would reach the screen.
+    var store: DurableStore = RestoreService.shared.store
+    var repair: SavedFileRepair?
     @State private var links: [AppDelegate.SavedLink] = []
-    @State private var unreadable = false
+    /// Why the saved links could not be read. Nothing when they were.
+    @State private var trouble: ProjectStore.StartProblem?
 
     var body: some View {
         let token = model.token
@@ -40,8 +45,8 @@ struct SettingsLinksTab: View {
                 }
             }
             Section("Sparade fönsterkopplingar") {
-                if unreadable {
-                    Label("Kopplingarna kunde inte läsas säkert.", systemImage: "exclamationmark.triangle.fill")
+                if let trouble {
+                    unreadable(trouble)
                 } else if links.isEmpty {
                     Text("Inga sparade kopplingar").foregroundStyle(.secondary)
                 }
@@ -99,13 +104,34 @@ struct SettingsLinksTab: View {
         model.run(token) { _ = $0.prompt(title, message: text, button: "OK") }
     }
 
+    /// Says why, and offers what can help: reading again, the folder, and starting over where the list is at fault.
+    private func unreadable(_ problem: ProjectStore.StartProblem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(SavedFileTrouble.message(problem, for: .links), systemImage: "exclamationmark.triangle.fill")
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button(SavedFileTrouble.retryButton) { load() }
+                Button(SavedFileTrouble.showButton) { (repair ?? .live(model.owner)).show(store.location) }
+                if SavedFileTrouble.canStartOver(problem) {
+                    Button(SavedFileTrouble.startOverButton(.links)) { startOver() }
+                }
+            }
+        }
+    }
+
+    private func startOver() {
+        let outcome = (repair ?? .live(model.owner)).startOver(.links) { try store.setAside() }
+        if case .moved(let folder) = outcome { model.report(SavedFileTrouble.moved(to: folder, .links)) }
+        load()
+    }
+
     private func load() {
         do {
-            links = AppDelegate.savedLinks(try RestoreService.shared.store.load(), projects: model.desktop.book.projects)
-            unreadable = false
+            links = AppDelegate.savedLinks(try store.load(), projects: model.desktop.book.projects)
+            trouble = nil
         } catch {
             links = []
-            unreadable = true
+            trouble = store.problem()
         }
     }
 }

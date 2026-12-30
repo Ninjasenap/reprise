@@ -135,12 +135,20 @@ struct ThemeSettingsView: View {
     /// What the preview shows besides colour. The dial tests check both halves against what is drawn.
     static let previewCaption = "Aktiv arbetsyta har även en bock. Markerat val har även en kraftig kontur."
 
+    /// This switch changes the picture below it and nothing else. High contrast in the dial itself is chosen for
+    /// each workspace, by the switch at the bottom of the tab.
+    static let previewContrastLabel = "Förhandsvisa hög kontrast"
+    static let previewContrastHelp = "Ändrar bara bilden här. Hög kontrast i Krans väljer du för varje arbetsyta, "
+        + "längst ned på fliken."
+
     private var preview: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Förhandsvisning").font(.headline)
                 Spacer()
-                Toggle("Hög kontrast", isOn: $showsHighContrast).toggleStyle(.switch).controlSize(.small)
+                Toggle(Self.previewContrastLabel, isOn: $showsHighContrast).toggleStyle(.switch).controlSize(.small)
+                    .help(Self.previewContrastHelp)
+                    .accessibilityHint(Self.previewContrastHelp)
             }
             ThemePreview(theme: shown, highContrast: showsHighContrast)
             Text(Self.previewCaption).font(.caption).foregroundStyle(.secondary)

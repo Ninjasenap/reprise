@@ -17,7 +17,7 @@ enum LinkRefusal: Equatable {
     var text: String {
         switch self {
         case .pinned: "Fönstret är fäst på alla arbetsytor"
-        case .reserved: "Projektets eget Edge-fönster kopplas på nytt med Återkoppla Edge-fönstret"
+        case .reserved: "Arbetsytans eget Edge-fönster kopplas på nytt med Återkoppla Edge-fönstret"
         case .unsupported: "Appen kan inte identifieras eller är en bakgrundsapp"
         case .location: "Appen ligger inte i en mapp för program"
         case .ended: "Fönstret är inte längre kopplat"

@@ -26,7 +26,7 @@ extension AppDelegate {
             return
         }
         guard !state.pinned else { note("Lossa fästet för att välja arbetsytor"); return }
-        guard !state.reserved else { note("Projektets Edge-fönster kan inte delas"); return }
+        guard !state.reserved else { note("Arbetsytans eget Edge-fönster kan inte delas"); return }
         guard projects.count > 1 else { note("Skapa först en annan arbetsyta"); return }
 
         for project in projects where project.id != source {

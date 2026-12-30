@@ -21,6 +21,11 @@ enum SettingsProjects {
         var errorDescription: String? { rawValue }
     }
 
+    /// Why nothing more can be created, shown beside the controls that are then turned off.
+    static var fullNote: String {
+        "Du har \(maximum) av \(maximum) arbetsytor, och fler får inte plats. Ta bort en för att kunna skapa en ny."
+    }
+
     /// Apply one explicit action against the exact state the user reviewed.
     /// Returns false only when an active workspace was removed but focus failed.
     static func apply(
@@ -210,6 +215,7 @@ struct SettingsWorkspaceTab: View {
                     remove(project, from: snapshot)
                 }
                 .disabled(snapshot.projects.count <= SettingsProjects.minimum)
+                .help(snapshot.projects.count <= SettingsProjects.minimum ? SettingsProjects.Problem.minimum.rawValue : "")
                 .accessibilityLabel("Ta bort \(project.name)")
             }
         }
@@ -243,21 +249,30 @@ struct SettingsWorkspaceTab: View {
 
     private func createRow(_ snapshot: WorkspaceSnapshot) -> some View {
         let isFull = snapshot.projects.count >= SettingsProjects.maximum
-        return HStack(spacing: 10) {
-            // What the name would give. Without a match, one that is free is used.
-            Image(systemName: WorkspaceIcon.automatic(for: newName) ?? "square.dashed").font(.system(size: 16))
-                .frame(width: 30, height: 26)
-                .foregroundStyle(WorkspaceIcon.automatic(for: newName) == nil ? .secondary : .primary)
-                .accessibilityHidden(true)
-            TextField("Namn på ny arbetsyta", text: $newName)
-                .textFieldStyle(.roundedBorder)
-                .disabled(isFull)
-            Button {
-                create(from: snapshot)
-            } label: {
-                Label("Skapa arbetsyta", systemImage: "plus")
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                // What the name would give. Without a match, one that is free is used.
+                Image(systemName: WorkspaceIcon.automatic(for: newName) ?? "square.dashed").font(.system(size: 16))
+                    .frame(width: 30, height: 26)
+                    .foregroundStyle(WorkspaceIcon.automatic(for: newName) == nil ? .secondary : .primary)
+                    .accessibilityHidden(true)
+                TextField("Namn på ny arbetsyta", text: $newName)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(isFull)
+                Button {
+                    create(from: snapshot)
+                } label: {
+                    Label("Skapa arbetsyta", systemImage: "plus")
+                }
+                .disabled(isFull || isBlank(newName))
             }
-            .disabled(isFull || isBlank(newName))
+            // A row that is turned off says why.
+            if isFull {
+                Label(SettingsProjects.fullNote, systemImage: "info.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

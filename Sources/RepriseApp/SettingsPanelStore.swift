@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import RepriseCore
+import RepriseMac
 import SQLite3
 
 /// Persists shortcut choices in the existing private application directory.
@@ -9,9 +10,16 @@ nonisolated struct ShortcutStore {
     nonisolated enum Failure: LocalizedError {
         case unsafeLocation
         case busy
+        /// The file itself is not an ordinary private file.
+        case unsafeFile
+        /// A journal or another file that only another program leaves beside the file.
+        case sidecar
         case invalidContent
+        /// Written by a later version.
+        case newer
         case changed
         case notSaved
+        case notMoved
 
         var errorDescription: String? {
             switch self {
@@ -20,15 +28,24 @@ nonisolated struct ShortcutStore {
                     + "Kontrollera ägare och behörigheter för Reprises datamapp."
             case .busy:
                 "Reprises datamapp används just nu. Försök igen om en stund."
+            case .unsafeFile:
+                "Filen med kortkommandon är inte en vanlig privat fil. Den har lämnats orörd."
+            case .sidecar:
+                "Bredvid filen med kortkommandon ligger filer som Reprise inte har skapat. "
+                    + "Filen har lämnats orörd."
             case .invalidContent:
                 "Filen med kortkommandon är skadad eller har ett format som inte stöds. "
                     + "Den har lämnats orörd."
+            case .newer:
+                "Kortkommandona är sparade av en nyare version av Reprise. Filen har lämnats orörd."
             case .changed:
                 "Kortkommandona har ändrats sedan de lästes in. "
                     + "Läs in inställningarna på nytt och försök igen."
             case .notSaved:
                 "Kortkommandona kunde inte sparas. "
                     + "Kontrollera att det finns ledigt utrymme och försök igen."
+            case .notMoved:
+                "Filen med kortkommandon kunde inte flyttas. Inget har raderats."
             }
         }
     }
@@ -36,6 +53,10 @@ nonisolated struct ShortcutStore {
     private static let maximumBytes = 65_536
     private static let maximumPayload = 8192
     private static let fileName = "shortcuts.sqlite"
+    /// This store never creates these, so one beside the file means foreign or partial state.
+    private static let sidecars = ["-journal", "-wal", "-shm"]
+    /// The first words in the name of a folder that holds a file that was set aside.
+    static let asideLabel = "Undanlagda kortkommandon"
     private static let pageSize = 4096
     private static let schemaVersion: UInt32 = 1
     private static let applicationID: UInt32 = 0x5250_5253
@@ -72,6 +93,48 @@ nonisolated struct ShortcutStore {
         }
     }
 
+    /// Why the shortcuts cannot be read, in the causes that `ProjectStore.StartProblem` names for the list of
+    /// workspaces. Found by reading again with the checks of `load`, so it changes nothing and can never disagree
+    /// with them. `unknown` when the file can be read or is absent.
+    func problem() -> ProjectStore.StartProblem {
+        do {
+            _ = try load()
+            return .unknown
+        } catch { return Self.cause(of: error) }
+    }
+
+    /// Moves the file and what lies beside it to a new folder in the same folder, so that the next read gives the
+    /// defaults. Nothing is deleted or overwritten. The file is read once more under the lock of a save, and one
+    /// that can be read, is held by another program or comes from a later version stays where it is. Returns the
+    /// name of the new folder.
+    func setAside(now: Date = Date()) throws -> String {
+        try withDirectory(writing: true) { folder in
+            let seen: ProjectStore.StartProblem
+            do {
+                _ = try Self.open(in: folder) { _, existing in try Self.read(existing) }
+                seen = .unknown
+            } catch { seen = Self.cause(of: error) }
+            guard SavedFileTrouble.canStartOver(seen) else { throw Failure.changed }
+            // The file goes first, so that a move that is cut short never leaves it alone and looking whole.
+            let items = ([""] + Self.sidecars).map { Self.fileName + $0 }
+                .filter { AsideFolder.present($0, in: folder.fd) }
+            guard let target = AsideFolder.move(items, in: folder.fd, label: Self.asideLabel, now: now)
+            else { throw Failure.notMoved }
+            return target
+        }
+    }
+
+    private static func cause(of error: any Error) -> ProjectStore.StartProblem {
+        switch error as? Failure {
+        case .busy: .busy
+        case .unsafeLocation: .folder
+        case .sidecar: .sidecar
+        case .unsafeFile: .database
+        case .newer: .newer
+        default: .content
+        }
+    }
+
     // MARK: - Location
 
     private struct Folder {
@@ -94,35 +157,39 @@ nonisolated struct ShortcutStore {
         let folder: Folder
         let fd: Int32
 
+        /// A fault here lies in the file, not in the folder.
         func verify() throws -> Int {
-            try folder.verify(fd, named: ShortcutStore.fileName)
+            do { return try folder.verify(fd, named: ShortcutStore.fileName) }
+            catch { throw Failure.unsafeFile }
         }
     }
 
     private func withFile<T>(writing: Bool, _ body: (Folder, Existing?) throws -> T) throws -> T {
-        try withDirectory(writing: writing) { folder in
-            let name = Self.fileName
-            // This store never creates journals, so a sidecar means foreign or partial state.
-            for suffix in ["-journal", "-wal", "-shm"] {
-                var sidecar = stat()
-                guard fstatat(folder.fd, name + suffix, &sidecar, AT_SYMLINK_NOFOLLOW) != 0,
-                      errno == ENOENT
-                else { throw Failure.invalidContent }
-            }
-            var info = stat()
-            if fstatat(folder.fd, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
-                guard errno == ENOENT else { throw Failure.unsafeLocation }
-                return try body(folder, nil)
-            }
-            // Inspect before opening to avoid blocking on FIFOs or opening a device.
-            guard Self.isPrivateFile(info) else { throw Failure.unsafeLocation }
-            let fd = openat(folder.fd, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
-            guard fd >= 0 else { throw Failure.unsafeLocation }
-            defer { close(fd) }
-            let existing = Existing(folder: folder, fd: fd)
-            _ = try existing.verify()
-            return try body(folder, existing)
+        try withDirectory(writing: writing) { folder in try Self.open(in: folder, body) }
+    }
+
+    /// The caller holds the folder's lock.
+    private static func open<T>(in folder: Folder, _ body: (Folder, Existing?) throws -> T) throws -> T {
+        let name = fileName
+        for suffix in sidecars {
+            var sidecar = stat()
+            guard fstatat(folder.fd, name + suffix, &sidecar, AT_SYMLINK_NOFOLLOW) != 0,
+                  errno == ENOENT
+            else { throw Failure.sidecar }
         }
+        var info = stat()
+        if fstatat(folder.fd, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
+            guard errno == ENOENT else { throw Failure.unsafeFile }
+            return try body(folder, nil)
+        }
+        // Inspect before opening to avoid blocking on FIFOs or opening a device.
+        guard isPrivateFile(info) else { throw Failure.unsafeFile }
+        let fd = openat(folder.fd, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { throw Failure.unsafeFile }
+        defer { close(fd) }
+        let existing = Existing(folder: folder, fd: fd)
+        _ = try existing.verify()
+        return try body(folder, existing)
     }
 
     private func withDirectory<T>(writing: Bool, _ body: (Folder) throws -> T) throws -> T {
@@ -180,7 +247,7 @@ nonisolated struct ShortcutStore {
         let count = data.withUnsafeMutableBytes {
             Darwin.read(existing.fd, $0.baseAddress, $0.count)
         }
-        guard count == size, try existing.verify() == size else { throw Failure.unsafeLocation }
+        guard count == size, try existing.verify() == size else { throw Failure.unsafeFile }
         data.removeLast()
         return try decode(data)
     }
@@ -222,6 +289,7 @@ nonisolated struct ShortcutStore {
     }
 
     private static func extractPayload(from data: Data) throws -> Data {
+        guard !isNewer(data) else { throw Failure.newer }
         guard hasValidHeader(data) else { throw Failure.invalidContent }
         let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: data.count)
         // SQLite borrows the buffer. withConnection closes before this defer runs.
@@ -250,6 +318,18 @@ nonisolated struct ShortcutStore {
         }
     }
 
+    private static func word(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
+        bytes[offset..<(offset + 4)].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+    }
+
+    /// A file of Reprise's own with a later schema version. Every change to what is stored must raise the version,
+    /// so that an older build names the file as newer and does not call it damaged.
+    private static func isNewer(_ data: Data) -> Bool {
+        let bytes = [UInt8](data.prefix(100))
+        return bytes.count == 100 && bytes.starts(with: "SQLite format 3\0".utf8)
+            && word(bytes, 68) == applicationID && word(bytes, 60) > schemaVersion
+    }
+
     /// Checks the fixed header fields before SQLite parses any external data.
     private static func hasValidHeader(_ data: Data) -> Bool {
         let bytes = [UInt8](data)
@@ -257,9 +337,7 @@ nonisolated struct ShortcutStore {
               bytes.count % pageSize == 0,
               bytes.starts(with: "SQLite format 3\0".utf8)
         else { return false }
-        func word(_ offset: Int) -> UInt32 {
-            bytes[offset..<(offset + 4)].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-        }
+        func word(_ offset: Int) -> UInt32 { Self.word(bytes, offset) }
         // Page size 4096 followed by rollback journal format, which excludes WAL.
         guard word(16) == 0x1000_0101 else { return false }
         // Page count, UTF-8 encoding, schema version and application identifier.

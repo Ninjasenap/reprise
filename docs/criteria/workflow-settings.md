@@ -40,6 +40,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - Register the new key before releasing the old one. If registration or saving fails, keep the old binding working.
 - Reject duplicates by naming the conflicting action. Never assign Hyper + V.
 - Test reload, reset one, reset all, a taken key and a failed save with a synthetic registry.
+- Registration was measured to report no error for a key that another app holds. No text may therefore claim that such a key is detected, or that every shortcut works because none was refused.
 
 **SET-03 Accessible themes.** Offer built-in light, dark and high-contrast themes, plus custom themes that can be created, duplicated, renamed and deleted.
 
@@ -51,6 +52,20 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 
 - Migrate a synthetic older database without losing fields. Interrupt migration at each stage and verify the original remains readable.
 - A stale edit, invalid value or failed write leaves both the stored and the active settings unchanged. One undo restores the previous batch.
+
+**SET-05 A file that cannot be read.** A settings file that fails a strict check turns its feature off without changing the file, and the settings pane for that feature offers a way back.
+
+- The pane names the cause. Test damaged content, a file beside it, a link, a file readable for others, a folder in use, a folder that is not private and a later format version, each with a synthetic file in a temporary folder.
+- One action moves the file and what lies beside it into a new dated folder in the same private folder, after a confirmation, and continues with defaults or an empty list. The result names the folder. Nothing is deleted or overwritten, also when the action is repeated within one second.
+- The action is absent for a file that is only in use, for a folder that is not private and for a file from a later version, and the text says which. A file that can be read by the time of the move stays where it is.
+- Cancel the confirmation. Nothing may move.
+
+**SET-06 Start at login.** A switch in the settings adds or removes the app itself as a login item, and shows the status that macOS reports: on, off, waiting for approval or unknown, each in words and with its own symbol.
+
+- The switch never shows what was asked for. Test a refusal, a registration that waits for approval, and a change made in System Settings while the panel is open, with a stand-in for the service.
+- Automated tests never register or unregister anything. Verify registration, approval and the next login by hand on the target Mac, with the installed build.
+
+**SET-07 About.** The settings show the name, the version and the build of the running copy, read from the app's own property list. A value that cannot be read is shown as unknown, never guessed.
 
 ## Workspaces and layouts
 

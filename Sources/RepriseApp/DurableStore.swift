@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import RepriseCore
+import RepriseMac
 import SQLite3
 
 /// A small private database, separate from the project catalogue and its revision.
@@ -14,6 +15,8 @@ struct DurableStore: Sendable {
     static let database = "links.sqlite"
     /// The unchanged version 1 database, for going back to an older build.
     static let backup = "links-v1.sqlite"
+    /// The first words in the name of a folder that holds a list that was set aside.
+    static let asideLabel = "Undanlagda kopplingar"
     static let maximumLinks = 256
     private static let maximumBytes: Int64 = 2_097_152
     private static let applicationID = "1380992076" // RPDL
@@ -72,8 +75,29 @@ struct DurableStore: Sendable {
         ) STRICT
         """
 
+    /// What stopped a read. `load` and `save` report every one of these as `DurableFailure.storage`, as before.
+    /// Only `problem` and `setAside` tell them apart.
+    private enum Refusal: Error {
+        case busy, folder, sidecar, journal, database, content, newer
+
+        var problem: ProjectStore.StartProblem {
+            switch self {
+            case .busy: .busy
+            case .folder: .folder
+            case .sidecar: .sidecar
+            case .journal: .journal
+            case .database: .database
+            case .content: .content
+            case .newer: .newer
+            }
+        }
+    }
+
     private let parent: String
     private var path: String { parent + "/" + Self.folder + "/" + Self.database }
+
+    /// The folder that holds the list, for showing it to the user.
+    var location: URL { URL(fileURLWithPath: parent + "/" + Self.folder, isDirectory: true) }
 
     /// The directory must already exist when saving. Only the private subfolder is created here.
     init(directory: URL) {
@@ -84,12 +108,54 @@ struct DurableStore: Sendable {
 
     /// Reading never creates a folder or database.
     func load() throws -> [DurableLink] {
-        try withFolder(create: false) { fd -> [DurableLink] in
-            guard let before = try inspect(fd) else { return [] }
-            let links = try transaction(writing: false) { db, empty in try empty ? [] : Self.read(db) }
-            try confirm(fd, before)
-            return links
-        } ?? []
+        try reported { try withFolder(create: false, read) ?? [] }
+    }
+
+    /// Why the list cannot be read, in the causes that `ProjectStore.StartProblem` names for the list of
+    /// workspaces. Found by reading again with the checks of `load`, so it can never disagree with them.
+    /// `unknown` when the list can be read or is absent.
+    func problem() -> ProjectStore.StartProblem {
+        do {
+            _ = try withFolder(create: false, read)
+            return .unknown
+        } catch { return (error as? Refusal)?.problem ?? .content }
+    }
+
+    /// Moves the list and what lies beside it to a new folder in the same folder, so that the next read gives an
+    /// empty list. Nothing is deleted or overwritten. The list is read once more under the folder's lock, and one
+    /// that can be read, is held by another program or comes from a later version stays where it is. Returns the
+    /// name of the new folder.
+    func setAside(now: Date = Date()) throws -> String {
+        let moved: String? = try reported {
+            try withFolder(create: false) { fd -> String in
+                let seen: ProjectStore.StartProblem
+                do {
+                    _ = try read(fd)
+                    seen = .unknown
+                } catch { seen = (error as? Refusal)?.problem ?? .content }
+                guard SavedFileTrouble.canStartOver(seen) else { throw DurableFailure.conflict }
+                // The database goes before its journal, so that a move that is cut short never leaves the
+                // database alone, looking whole without the journal that repairs it.
+                let items = ["", "-journal", "-wal", "-shm"].map { Self.database + $0 }
+                    .filter { AsideFolder.present($0, in: fd) }
+                guard let target = AsideFolder.move(items, in: fd, label: Self.asideLabel, now: now)
+                else { throw DurableFailure.storage }
+                return target
+            }
+        }
+        guard let moved else { throw DurableFailure.conflict }
+        return moved
+    }
+
+    private func read(_ fd: Int32) throws -> [DurableLink] {
+        guard let before = try inspect(fd) else { return [] }
+        let links = try transaction(writing: false) { db, empty in try empty ? [] : Self.read(db) }
+        try confirm(fd, before)
+        return links
+    }
+
+    private func reported<T>(_ body: () throws -> T) throws -> T {
+        do { return try body() } catch is Refusal { throw DurableFailure.storage }
     }
 
     /// Compares and replaces the complete list inside one write transaction.
@@ -98,7 +164,7 @@ struct DurableStore: Sendable {
         guard Set(links.map(\.key)).count == links.count else { throw DurableFailure.invalid }
         let next = Self.sorted(links), previous = Self.sorted(expected)
 
-        let saved: Void? = try withFolder(create: true) { fd -> Void in
+        let saved: Void? = try reported { try withFolder(create: true) { fd -> Void in
             if try inspect(fd) == nil {
                 guard previous.isEmpty else { throw DurableFailure.conflict }
                 let file = openat(fd, Self.database, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
@@ -129,7 +195,7 @@ struct DurableStore: Sendable {
                 guard try Self.read(db) == next else { throw DurableFailure.storage }
             }
             try confirm(fd, before)
-        }
+        } }
         guard saved != nil else { throw DurableFailure.storage }
     }
 
@@ -142,22 +208,22 @@ struct DurableStore: Sendable {
     /// Returns nil only when a read finds that the folder does not exist.
     private func withFolder<T>(create: Bool, _ body: (Int32) throws -> T) throws -> T? {
         guard LocalPath.components(parent) != nil, path.utf8.count < Int(PATH_MAX) - 80
-        else { throw DurableFailure.storage }
+        else { throw Refusal.folder }
         let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC
         let root = Darwin.open(parent, flags | O_NOFOLLOW_ANY)
         if root < 0, errno == ENOENT, !create { return nil }
-        guard root >= 0 else { throw DurableFailure.storage }
+        guard root >= 0 else { throw Refusal.folder }
         defer { close(root) }
         var info = stat()
         guard fstat(root, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o022 == 0
-        else { throw DurableFailure.storage }
-        if create, mkdirat(root, Self.folder, 0o700) != 0, errno != EEXIST { throw DurableFailure.storage }
+        else { throw Refusal.folder }
+        if create, mkdirat(root, Self.folder, 0o700) != 0, errno != EEXIST { throw Refusal.folder }
         let fd = openat(root, Self.folder, flags | O_NOFOLLOW)
         if fd < 0, errno == ENOENT, !create { return nil }
-        guard fd >= 0 else { throw DurableFailure.storage }
+        guard fd >= 0 else { throw Refusal.folder }
         defer { close(fd) }
-        guard fstat(fd, &info) == 0, Self.isPrivate(fd, info, mode: 0o700),
-              flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw DurableFailure.storage }
+        guard fstat(fd, &info) == 0, Self.isPrivate(fd, info, mode: 0o700) else { throw Refusal.folder }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw errno == EWOULDBLOCK ? Refusal.busy : Refusal.folder }
         defer { _ = flock(fd, LOCK_UN) }
         return try body(fd)
     }
@@ -169,36 +235,38 @@ struct DurableStore: Sendable {
         return false
     }
 
-    private func file(_ folder: Int32, _ name: String, limit: Int64) throws -> stat? {
+    /// `fault` names the file to the user when it is not an ordinary private file within the limit.
+    private func file(_ folder: Int32, _ name: String, limit: Int64, fault: Refusal) throws -> stat? {
         let fd = openat(folder, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
         if fd < 0, errno == ENOENT { return nil }
-        guard fd >= 0 else { throw DurableFailure.storage }
+        guard fd >= 0 else { throw fault }
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
-              info.st_size <= limit, Self.isPrivate(fd, info, mode: 0o600) else { throw DurableFailure.storage }
+              info.st_size <= limit, Self.isPrivate(fd, info, mode: 0o600) else { throw fault }
         return info
     }
 
     /// Every descriptor closes before SQLite opens, so no POSIX lock can be released early.
     private func inspect(_ folder: Int32) throws -> stat? {
-        let main = try file(folder, Self.database, limit: Self.maximumBytes)
+        let main = try file(folder, Self.database, limit: Self.maximumBytes, fault: .database)
         // A private rollback journal may remain after a crash. SQLite owns recovery.
-        let journal = try file(folder, Self.database + "-journal", limit: 2 * Self.maximumBytes)
-        guard main != nil || journal == nil,
-              try file(folder, Self.database + "-wal", limit: 0) == nil,
-              try file(folder, Self.database + "-shm", limit: 0) == nil else { throw DurableFailure.storage }
+        let journal = try file(folder, Self.database + "-journal", limit: 2 * Self.maximumBytes, fault: .journal)
+        guard main != nil || journal == nil else { throw Refusal.journal }
+        guard try file(folder, Self.database + "-wal", limit: 0, fault: .sidecar) == nil,
+              try file(folder, Self.database + "-shm", limit: 0, fault: .sidecar) == nil else { throw Refusal.sidecar }
         return main
     }
 
     private func confirm(_ folder: Int32, _ expected: stat) throws {
         guard let current = try inspect(folder), current.st_dev == expected.st_dev,
-              current.st_ino == expected.st_ino else { throw DurableFailure.storage }
+              current.st_ino == expected.st_ino else { throw Refusal.database }
     }
 
     /// The caller holds the folder lock, and no journal remains. Replaces an earlier copy in one step.
     private func copyOld(_ folder: Int32) throws {
-        guard try file(folder, Self.database + "-journal", limit: 0) == nil else { throw DurableFailure.storage }
+        guard try file(folder, Self.database + "-journal", limit: 0, fault: .journal) == nil
+        else { throw DurableFailure.storage }
         let source = openat(folder, Self.database, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
         guard source >= 0 else { throw DurableFailure.storage }
         defer { close(source) }
@@ -219,12 +287,12 @@ struct DurableStore: Sendable {
     private func transaction<T>(writing: Bool, _ body: (OpaquePointer, Bool) throws -> T) throws -> T {
         var handle: OpaquePointer?
         defer { sqlite3_close(handle) }
-        guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK,
-              let db = handle else { throw DurableFailure.storage }
+        let opened = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nil)
+        guard opened == SQLITE_OK, let db = handle else { throw Self.refusal(opened) }
         try Self.run(db, "PRAGMA trusted_schema = OFF")
         try Self.run(db, "PRAGMA fullfsync = ON")
         try Self.run(db, "PRAGMA synchronous = EXTRA")
-        guard try Self.run(db, "PRAGMA journal_mode") == [["delete"]] else { throw DurableFailure.storage }
+        guard try Self.run(db, "PRAGMA journal_mode") == [["delete"]] else { throw Refusal.content }
         // Counting pages first rolls back a leftover journal. BEGIN IMMEDIATE would add a page.
         let empty = try Self.run(db, "PRAGMA page_count") == [["0"]]
         try Self.run(db, writing ? "BEGIN IMMEDIATE" : "BEGIN")
@@ -267,12 +335,17 @@ struct DurableStore: Sendable {
     /// Any unexpected value rejects the whole list. A link is never partly restored.
     private static func read(_ db: OpaquePointer) throws -> [DurableLink] {
         let old = try isOld(db)
-        guard try run(db, "PRAGMA application_id") == [[applicationID]],
-              try old || run(db, "PRAGMA user_version") == [[version]],
+        guard try run(db, "PRAGMA application_id") == [[applicationID]] else { throw Refusal.content }
+        let stored = try run(db, "PRAGMA user_version")
+        // A list of Reprise's own with a later version number. Every change to what is stored must raise it.
+        if let later = stored.first?.first.flatMap(Int.init), let known = Int(version), later > known {
+            throw Refusal.newer
+        }
+        guard old || stored == [[version]],
               try run(db, "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")
                 == (old ? [[oldLinksTable], [oldSharesTable], [oldZonesTable]]
                     : [[appsTable], [placesTable], [zonesTable]]),
-              try run(db, "PRAGMA integrity_check(1)") == [["ok"]] else { throw DurableFailure.storage }
+              try run(db, "PRAGMA integrity_check(1)") == [["ok"]] else { throw Refusal.content }
 
         // Version 1 kept the owner apart from the shares. All of them become equal places.
         let places = try run(db, old ? """
@@ -318,12 +391,20 @@ struct DurableStore: Sendable {
         return id
     }
 
+    /// A database that another program holds is busy, not damaged. Any other code is reported as before.
+    private static func refusal(_ code: Int32) -> any Error {
+        switch code & 0xFF {
+        case SQLITE_BUSY, SQLITE_LOCKED: Refusal.busy
+        default: DurableFailure.storage
+        }
+    }
+
     /// Only constants enter SQL text. Stored values always use bound parameters.
     @discardableResult
     private static func run(_ db: OpaquePointer, _ sql: String, _ values: [String] = []) throws -> [[String]] {
         var prepared: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &prepared, nil) == SQLITE_OK, let statement = prepared
-        else { throw DurableFailure.storage }
+        let ready = sqlite3_prepare_v2(db, sql, -1, &prepared, nil)
+        guard ready == SQLITE_OK, let statement = prepared else { throw refusal(ready) }
         defer { sqlite3_finalize(statement) }
         guard Int(sqlite3_bind_parameter_count(statement)) == values.count else { throw DurableFailure.storage }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -344,7 +425,7 @@ struct DurableStore: Sendable {
                           !text.utf8.contains(0) else { throw DurableFailure.storage }
                     return text
                 })
-            default: throw DurableFailure.storage
+            case let code: throw refusal(code)
             }
         }
     }

@@ -174,6 +174,16 @@ Quitting again brings the rest back as usual. **Visa alla dolda projektfönster*
 
 `Durable/links.sqlite` uses format version 2. A local identity uses the same columns and the same version. Version 1 had one owner per app and optional shares. It is read as it is, with the owner and shares as equal workspaces. The first save converts it in one transaction and leaves the original beside it as `links-v1.sqlite`. Older builds refuse version 2. To go back, quit Reprise and restore that copy.
 
+### A list that cannot be read
+
+Every read checks the folder, the file, the format version and each row, and a list that fails is refused as a whole. Nothing is then linked or opened from it, and a new link cannot be saved over it. The file is never changed, repaired or deleted.
+
+**Sparade fönsterkopplingar** under **Inställningar → Kopplingar** says why. **Försök igen** reads again, and **Visa mappen** opens the `Durable` folder. **Börja om med tom lista…** is offered when the list itself is at fault: damaged or altered content, a journal that cannot be used, a `-wal` or `-shm` file beside it, or a file that is a link, too large or readable for others. After one more question it moves `links.sqlite` and what lies beside it into a new folder inside `Durable`, named `Undanlagda kopplingar` with date and time. The database is moved before its journal, so a move that is cut short never leaves the database alone. The copy `links-v1.sqlite` stays where it is. Reprise then continues with an empty list. Windows that are linked now stay linked while Reprise runs, and are saved again when they are linked or placed again.
+
+Starting over is not offered when another program holds the folder or the database, when the folder is not private, or when the list has a later format version than this build knows. The text then says so. A list from a later version is recognised by its version number alone, so it is never offered for replacement here. Start the later version, or move the file by hand.
+
+To take an old list back, quit Reprise and move the files out of the dated folder.
+
 ## Limits
 
 - Two windows of one app share one saved zone per workspace. It changes only when a window is placed in a zone or its zone is chosen, undone or set by an assistant, never because a window is linked, restored or brought forward. Also, which window was which is not known after a restart. Titles, frames and window order can change or coincide, and window server numbers do not survive a restart. Any of them could attach the wrong window.

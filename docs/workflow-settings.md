@@ -4,21 +4,67 @@ This page describes behaviour in the current source. It is not evidence of a tes
 
 ## Settings panel
 
-Open **Inställningar…** from the status menu. Lasting choices live here. The [status menu](#status-menu) only operates windows and workspaces. The panel has seven tabs.
+Open **Inställningar…** from the status menu. Lasting choices live here. The [status menu](#status-menu) only operates windows and workspaces. The panel has eight tabs.
 
 | Tab | What it changes |
 | --- | --- |
-| **Arbetsytor** | Create, rename and remove workspaces. At least two must remain. Unlink a workspace's windows before removing it. Files and browser profiles stay on the Mac. **Projektets resurser…** edits the links and documents of the active workspace. |
-| **Kopplingar** | Automatic linking, unlinking of minimized windows, opening of linked apps and workspace suggestions. Lists the saved window links, and reports outcomes under **Felsökning**. |
+| **Arbetsytor** | Create, rename and remove workspaces. At least two must remain. With twelve, the row for creating one is turned off and says why. Unlink a workspace's windows before removing it. Files and browser profiles stay on the Mac. **Arbetsytans resurser…** edits the links and documents of the active workspace. |
+| **Kopplingar** | Automatic linking, unlinking of minimized windows, opening of linked apps and workspace suggestions. Lists the saved window links, and reports outcomes under **Felsökning**. A list that cannot be read is explained here, see [a file that cannot be read](#a-file-that-cannot-be-read). |
 | **Layout** | Default layout, layout for one display, saved layouts, drag modifier and layout suggestions for the active workspace. No windows move. |
 | **AI** | Assistant control, and configuration through the clipboard. |
-| **Kortkommandon** | Key and modifiers for each global shortcut. Changes apply after **Spara kortkommandon**. Duplicates and Hyper + V are rejected. If a new shortcut cannot be registered, Reprise tries to restore the previous set. |
-| **Utseende** | Theme for Krans, and high contrast for the active workspace. |
+| **Kortkommandon** | Key and modifiers for each global shortcut. One line says that Hyper is Control, Option, Shift and Command held together, since fifteen of the sixteen defaults use it. An alternate shortcut is listed directly below the shortcut it repeats. The saved order is unchanged. Changes apply after **Spara kortkommandon**. Duplicates and Hyper + V are rejected. If macOS refuses a new shortcut, Reprise tries to restore the previous set. macOS reports no error when another app already holds the same keys, so the tab says that this cannot be seen here and asks the user to try the shortcut after saving. A shortcut file that cannot be read is explained here, see [a file that cannot be read](#a-file-that-cannot-be-read). |
+| **Utseende** | Theme for Krans, and high contrast for the active workspace. **Förhandsvisa hög kontrast** above the preview changes only that picture. |
 | **Animationer** | One macOS window animation setting, plus links to System Settings. |
+| **Allmänt** | **Starta Reprise vid inloggning**, with the status that macOS reports, and **Om Reprise** with name, version and build. See [start at login](#start-at-login) and [about](#about-reprise). |
 
 Changes take effect at once, except shortcuts and custom themes, which are saved with their own buttons. If the active workspace or its settings change while the panel is open, a choice made for the earlier state is refused with a message. **Ångra inställningsändring…** appears at the bottom of the panel when the latest change to the project catalogue can be undone.
 
 Keys follow physical positions on an ANSI keyboard, so the printed character can differ on other layouts.
+
+### A file that cannot be read
+
+The shortcuts and the saved window links each live in a file of their own, and each is checked strictly before it is used. A file that fails a check is never changed, repaired or deleted. The **Kortkommandon** tab and the **Kopplingar** tab then say why, in the same causes as the [start dialog](recovery.md#when-the-list-cannot-be-opened) uses for the list of workspaces, and offer up to three actions.
+
+| Action | What it does |
+| --- | --- |
+| **Försök igen** | Reads the file again. For the shortcuts, Reprise also registers what the file holds. |
+| **Visa mappen** | Opens the folder in Finder: `~/Library/Application Support/Reprise/` for the shortcuts and its `Durable` folder for the links. |
+| **Börja om med förvalda kortkommandon…** or **Börja om med tom lista…** | Asks once more, then moves the file and what lies beside it into a new folder in the same folder. Nothing is deleted or overwritten. Reprise continues with the default shortcuts or an empty list, and the message names the new folder. |
+
+The new folder is named `Undanlagda kortkommandon` or `Undanlagda kopplingar`, followed by date and time, for example `Undanlagda kortkommandon 2026-01-02 03.04.05`. A second one within the same second gets ` (2)` after the name. To take the old file back, quit Reprise and move it out of that folder by hand.
+
+Starting over is offered only when the file itself or a file beside it is at fault: damaged or foreign content, a journal that cannot be used, a file beside it that Reprise did not make, or a file that is a link, too large or readable for others. It is not offered, and the text says why, when:
+
+- another program holds the folder or the file. Close it and choose **Försök igen**.
+- the file was saved by a later version of Reprise. Start that version to use it. An older build recognises this by the version number in the file, so every change to what is stored must raise that number.
+- the folder is not private to the account. Correct the folder first.
+
+The file is read once more under the same lock as a save, immediately before it is moved. A file that can be read by then, is held by another program or comes from a later version stays where it is.
+
+While the shortcut file cannot be read, the shortcut rows are disabled and nothing can be saved over it. While the list of links cannot be read, no window is linked from it and no app is opened from it. Windows that are linked now stay linked for as long as Reprise runs.
+
+### Start at login
+
+**Starta Reprise vid inloggning** under **Allmänt** adds or removes the app itself as a login item, through `SMAppService.mainApp`. Nothing is installed besides the app, and macOS lists it under **Inloggningsobjekt** in System Settings, where it can also be turned off.
+
+The switch and the row **Status i macOS** always show what macOS reports, never what was asked for. The status is read when the tab appears, after every change and when Reprise becomes active again.
+
+| Status | Meaning |
+| --- | --- |
+| **På** | Reprise starts when the user logs in. |
+| **Av** | Reprise starts only when the user opens it. |
+| **Väntar på godkännande** | Reprise is registered, but macOS does not start it until the user allows it under **Inloggningsobjekt**. The switch is on, and the text says where to go. |
+| **Okänd** | macOS knows no login item for this copy of Reprise. Turning the switch on may still add it. |
+
+Each status has its own symbol as well as its own word. **Öppna Inloggningsobjekt…** opens that page of System Settings. If macOS refuses a change and the status does not explain it, the tab shows the system's own answer. macOS requires the app to be code signed. Whether a locally signed build is accepted has not been tested.
+
+Only the user's own press on the switch registers or unregisters anything. Tests use a stand-in for the service and never ask macOS.
+
+### About Reprise
+
+**Om Reprise** under **Allmänt** shows the name, the version and the build of the running copy. All three are read from the app's own property list (`CFBundleName`, `CFBundleShortVersionString` and `CFBundleVersion`), so they always describe the copy that is running. A copy without a property list, such as a development build started outside an app bundle, shows **Okänd** rather than a made-up number.
+
+`AppDelegate.showAbout()` shows the same three values in an ordinary dialog, for a menu item. No menu item calls it yet.
 
 ### Theme presets
 
@@ -30,7 +76,7 @@ The presets are Reprise, Forest, Darcula, macOS Dark, macOS Light, Nord, Dracula
 
 Reprise asks before each change, saves the previous value and reads the result back. It refuses managed or unexpected values. Quitting Reprise does not restore the setting. Turn it back on in the same tab.
 
-Reprise only reads **Minska rörelse** and does not change the Dock. The button opens **Hjälpmedel → Rörelse** on macOS 26 and later, and **Hjälpmedel → Bildskärm** on earlier versions. This setting does not remove Dock, Mission Control or Space animations.
+Reprise only reads **Minska rörelse** and does not change the Dock. The text under the status follows it: with the setting on, it says that macOS already reduces some animations, and it asks for the setting to be turned on only when it is off. The button opens **Hjälpmedel → Rörelse** on macOS 26 and later, and **Hjälpmedel → Bildskärm** on earlier versions. This setting does not remove Dock, Mission Control or Space animations.
 
 ## Status menu
 
