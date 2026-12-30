@@ -297,7 +297,7 @@ extension AppDelegate {
 
 /// What the start says when the list of workspaces cannot be opened, one text for each cause.
 enum StartFailure {
-    enum Choice: Equatable { case show, startOver, quit }
+    enum Choice: Equatable { case show, startOver, retry, quit }
 
     static let title = "Listan över arbetsytor kunde inte öppnas"
 
@@ -325,7 +325,7 @@ enum StartFailure {
         case .legacy:
             cause = "Den äldre listan projects.json kunde inte läsas, så Reprise har inte kunnat föra över den."
         case .unknown:
-            cause = "Reprise hittar inget fel på filerna nu, så hindret kan ha varit tillfälligt. Starta Reprise igen. Om det "
+            cause = "Reprise hittar inget fel på filerna nu, så hindret kan ha varit tillfälligt. Välj Försök igen. Om det "
                 + "händer igen, behåll hela mappen Reprise i Bibliotek/Application Support, också journalfiler."
         }
         let offer = ProjectStore.canStartOver(problem)
@@ -334,10 +334,18 @@ enum StartFailure {
         return cause + " Ingen annan lista har lästs in i stället." + offer
     }
 
-    /// Starting over is offered only where moving the list aside can help.
+    /// Starting over is offered only where moving the list aside can help. Where nothing is seen to be wrong the
+    /// list may be whole, so another try is offered instead, and comes first.
     static func choices(_ problem: ProjectStore.StartProblem) -> [(label: String, choice: Choice)] {
-        let all: [(label: String, choice: Choice)] = [("Visa mappen", .show), ("Börja om med ny lista", .startOver), ("Avsluta", .quit)]
-        return all.filter { $0.choice != .startOver || ProjectStore.canStartOver(problem) }
+        let all: [(label: String, choice: Choice)] = [("Försök igen", .retry), ("Visa mappen", .show),
+                                                      ("Börja om med ny lista", .startOver), ("Avsluta", .quit)]
+        return all.filter { item in
+            switch item.choice {
+            case .retry: problem == .unknown
+            case .startOver: ProjectStore.canStartOver(problem)
+            case .show, .quit: true
+            }
+        }
     }
 
     static let confirmTitle = "Börja om med en ny lista?"
@@ -347,6 +355,11 @@ enum StartFailure {
     static let confirmButton = "Börja om"
 
     static func moved(to folder: String) -> String { "Ny lista skapad. Den gamla ligger i mappen \(folder)." }
+
+    /// The cause was gone when the move looked again, so the list stayed.
+    static let keptTitle = "Listan över arbetsytor flyttades inte"
+    static let keptMessage = "Reprise hittar inget fel på listan längre, så den ligger kvar orörd. Reprise försöker nu "
+        + "starta med den."
 
     static let notMovedTitle = "Den gamla listan kunde inte flyttas"
     static let notMovedMessage = "Inget har raderats. Titta i mappen Reprise innan du försöker igen. Det som redan har "

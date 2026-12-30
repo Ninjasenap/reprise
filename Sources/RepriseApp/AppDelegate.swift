@@ -88,8 +88,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var startSeams = StartSeams()
     /// A question was put at start, so the dial does not open on top of the answer.
     private(set) var askedAtStart = false
+    /// Started at login or with `--quiet`. Nobody has asked to see Reprise then, so nothing opens by itself.
+    private(set) var quietStart = false
     /// Told once the menu bar item exists.
     private(set) var startNotice: String?
+    /// The menu bar item while the start is not complete. It becomes `item` when the start is, so that `item`
+    /// keeps meaning that Reprise works.
+    private var startItem: NSStatusItem?
+    private var startMenu: StartMenu?
+    /// The question that the start waits for, and what brings it in front of other windows.
+    private var startQuestion: StartQuestion?
+    private var questionForward: (() -> Void)?
+    /// A question was put at start and has no answer yet. Reprise reads, hides and writes nothing until it has.
+    var questionWaits: Bool { questionForward != nil }
+    /// A copy that started first, seen at a later look than the one before the delegate was made. This start
+    /// gives way to it.
+    private(set) var startedFirst: pid_t?
     private(set) lazy var drag = ShiftDrag(modifier: { [weak self] in
         self?.desktop?.active.options.dragModifier ?? .disabled
     }, layout: { [weak self] screen in
@@ -123,7 +137,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Only the application itself is created this way.
-    override convenience init() { self.init(directory: Self.dataFolder) }
+    override convenience init() {
+        self.init(directory: Self.dataFolder)
+        startSeams.verdict = SingleInstance.verdict
+    }
 
     #if DEBUG
     /// Exercise menu commands against an isolated catalogue without launching the application.
@@ -136,16 +153,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The event that opened the app says whether macOS did it at login. It is at hand only now.
+        quietStart = StartKind.quiet(arguments: CommandLine.arguments,
+                                     event: NSAppleEventManager.shared().currentAppleEvent)
         followQuitRequests()
-        // Asked also at a quiet start, and before this run reads or hides anything.
-        if let working = settleLastRun() {
-            SingleInstance.giveWay(to: working, quiet: CommandLine.arguments.contains("--quiet"))
-        }
+        // Asked also at a quiet start, and before this run reads or hides anything. The start goes on when the
+        // question has its answer, which can be much later.
+        settleLastRun { [weak self] working in self?.startWorking(besides: working) }
+    }
+
+    /// Everything a start does once nothing from the last run stands in its way.
+    private func startWorking(besides working: pid_t?) {
+        if let working { SingleInstance.giveWay(to: working, quiet: quietStart) }
+        // Before the list is opened: a list that cannot be opened is asked about in a dialog, and Reprise must
+        // be there to find meanwhile.
+        placeStartItem()
         // Read before the note is taken, which deletes it.
         let noteWritten = QuitNote(directory: directory).written()
         // Asked before the session creates the list, which is what makes the folder look used.
         let newUser = FirstRun.isNew(directory: directory)
         guard let note = beginSession() else {
+            if let startedFirst { SingleInstance.giveWay(to: startedFirst, quiet: quietStart) }
             NSApp.terminate(nil)
             return
         }
@@ -169,11 +197,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startMinimizedLinks()
         startAssistantControl()
         editMenu()
-        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = MenuBarMark.make()
-        item.autosaveName = "Reprise"
-        item.button?.imagePosition = .imageOnly
-        item.button?.setAccessibilityLabel("Reprise")
+        // The same item as during the start, now with the menu of a Reprise that works.
+        item = placeStartItem()
+        startItem = nil
+        startMenu = nil
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -193,40 +220,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
         // A new user reads why before macOS asks, so the guide opens in place of the request and the dial.
-        let guided = FirstRun.opens(new: newUser, askedAtStart: askedAtStart, arguments: CommandLine.arguments)
+        let guided = !quietStart
+            && FirstRun.opens(new: newUser, askedAtStart: askedAtStart, arguments: CommandLine.arguments)
         // The dial would cover or take focus from the system's own dialog.
         let asked = !guided && access.requestAtLaunch()
         if let startNotice { inform(startNotice) }
         if guided {
             showFirstRun(atStart: true)
-        } else if !asked, !askedAtStart, !CommandLine.arguments.contains("--quiet") {
+        } else if StartRules.opensDial(askedForAccess: asked, askedAtStart: askedAtStart, quiet: quietStart) {
             showDial(held: false, limit: DialController.launchLimit)
         }
     }
 
     /// Opens the list and only then takes what the last run noted. A start that fails must leave the note, which
-    /// is the only record of the windows that the last run hid. Nothing is returned when the start must end.
+    /// is the only record of the windows that the last run hid. Nothing is returned when the start must end:
+    /// the user chose to quit, or another copy started first (`startedFirst`).
     func beginSession() -> (windows: [HiddenWindow], links: [NotedLink], missed: [NoteGap: Int])? {
         guard openCatalogue() else { return nil }
+        // The last point where this start has taken nothing that only one copy may have. The note is deleted
+        // when it is taken, so a copy that gave way after that would leave the other one without it. The marker
+        // is written right after.
+        guard !mustGiveWay() else { return nil }
         return QuitNote(directory: directory).takeAll()
     }
 
-    /// When the list cannot be opened the user is told why, and may look at the folder, start over with a new
-    /// list or quit. Returns false when the start must end.
+    /// Asks once more whether another copy started first. The look before the delegate was made misses a copy
+    /// that the kernel still lists under the program that started it, so two starts within the same moment can
+    /// both pass it. By now that copy has been loaded for a long time. The copy that started first never gets
+    /// this answer, so at least one of them keeps running.
+    private func mustGiveWay() -> Bool {
+        if startedFirst != nil { return true }
+        guard case .yield(let first) = startSeams.verdict() else { return false }
+        startedFirst = first
+        return true
+    }
+
+    /// When the list cannot be opened the user is told why, and may look at the folder, try again, start over
+    /// with a new list or quit. Returns false when the start must end.
     private func openCatalogue() -> Bool {
         while true {
             do {
                 desktop = try startSeams.open?(directory) ?? Desktop(directory: directory)
                 return true
             } catch {
+                // A copy that started in the same moment may be the one that holds the list. Then there is
+                // nothing wrong to ask the user about.
+                guard !mustGiveWay() else { return false }
                 askedAtStart = true
-                guard startOver(after: ProjectStore(directory: directory).startProblem()) else { return false }
+                guard tryAgain(after: ProjectStore(directory: directory).startProblem()) else { return false }
             }
         }
     }
 
-    /// Returns true when the old list has been moved aside, so that the start can be tried again.
-    private func startOver(after problem: ProjectStore.StartProblem) -> Bool {
+    /// Returns true when the start is to be tried again: the user asked for it, or the old list has been moved
+    /// aside or was found to be in order after all.
+    private func tryAgain(after problem: ProjectStore.StartProblem) -> Bool {
         let message = StartFailure.message(problem), choices = StartFailure.choices(problem)
         while true {
             let answer = startSeams.askStart.map { $0(problem, message, choices.map(\.label)) }
@@ -235,6 +283,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             switch answer {
             case .show:
                 showFolder()
+            case .retry:
+                return true
             case .startOver:
                 // Asked once more, and never offered where it cannot help.
                 guard ProjectStore.canStartOver(problem), confirmStartOver() else { continue }
@@ -242,14 +292,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let folder = try ProjectStore(directory: directory).setAside(also: [DurableStore.folder])
                     startNotice = StartFailure.moved(to: folder)
                     return true
+                } catch is ProjectStore.InOrder {
+                    // What stopped the start went away while the question was open. The list is where it was.
+                    tell(StartFailure.keptTitle, StartFailure.keptMessage)
+                    return true
                 } catch {
-                    if let tell = startSeams.tell { tell(StartFailure.notMovedTitle, StartFailure.notMovedMessage) }
-                    else { _ = prompt(StartFailure.notMovedTitle, message: StartFailure.notMovedMessage, button: "OK") }
+                    tell(StartFailure.notMovedTitle, StartFailure.notMovedMessage)
                 }
             case .quit, nil:
                 return false
             }
         }
+    }
+
+    private func tell(_ title: String, _ message: String) {
+        if let tell = startSeams.tell { tell(title, message) } else { _ = prompt(title, message: message, button: "OK") }
     }
 
     private func confirmStartOver() -> Bool {
@@ -268,28 +325,105 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Looks at what the last run left. When it did not end in order, offers to bring every window back.
-    /// Returns the copy that is still at work, if the marker belongs to one.
-    func settleLastRun() -> pid_t? {
+    /// The menu bar item of a start that is not complete: the mark, and a menu that leads to the question that
+    /// waits and out of Reprise. Made once.
+    @discardableResult
+    private func placeStartItem() -> NSStatusItem {
+        if let startItem { return startItem }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = MenuBarMark.make()
+        item.autosaveName = "Reprise"
+        item.button?.imagePosition = .imageOnly
+        item.button?.setAccessibilityLabel("Reprise")
+        let menu = StartMenu(show: { [weak self] in self?.showWhatWaits() }, quit: { NSApp.terminate(nil) })
+        item.menu = menu.menu
+        startItem = item
+        startMenu = menu
+        return item
+    }
+
+    /// Looks at what the last run left. When it did not end in order, offers to bring every window back and
+    /// waits for the answer without holding up the app: the menu bar item is there, and opening Reprise once
+    /// more leads to the question. `proceed` is called once, when the start can go on, with the copy that is
+    /// still at work if the marker belongs to one. Until then only the marker has been read, and nothing is
+    /// hidden or written.
+    func settleLastRun(then proceed: @escaping (pid_t?) -> Void) {
         let marker = SessionMarker(directory: directory)
         switch marker.last() {
-        case .nothing: return nil
-        case .working(let pid): return pid
+        case .nothing: proceed(nil)
+        case .working(let pid): proceed(pid)
+        case .earlier:
+            // Left by a logout, a restart or a shutdown. Every app has been started anew since then, so there
+            // is nothing to ask about, and showing every window would only undo what macOS restored.
+            marker.remove()
+            proceed(nil)
         case .ended(let state):
+            // Two starts within the same moment would otherwise both ask.
+            guard !mustGiveWay() else { return proceed(startedFirst) }
             askedAtStart = true
             let control = startSeams.windowControl?() ?? ManagedWindow.trusted
-            startNotice = LastRun.settle(state, windowControl: control, ask: { title, message in
-                if let ask = startSeams.askLastRun { return ask(title, message) }
-                return choose(title, message: message, buttons: LastRun.buttons, escape: 1).map { $0 == 0 ? .reveal : .leave }
-            }, reveal: {
-                startSeams.reveal?() ?? LastRun.Reveal.live.run(limit: LastRun.Reveal.limit, windowControl: control)
-            }, forget: { marker.remove() })
-            return nil
+            var answered = false
+            let forward = (startSeams.askLastRun ?? putLastRunQuestion)(
+                LastRun.title(state), LastRun.message(windowControl: control)) { [weak self] choice in
+                guard let self, !answered else { return }
+                answered = true
+                self.questionForward = nil
+                // The answer can come long after the question. A copy that works by now has hidden windows of
+                // its own and written its own marker, and neither is this start's to touch.
+                if case .working(let pid) = marker.last() { return proceed(pid) }
+                self.startNotice = LastRun.settle(choice, windowControl: control, reveal: {
+                    self.startSeams.reveal?() ?? LastRun.Reveal.live.run(limit: LastRun.Reveal.limit, windowControl: control)
+                }, forget: { marker.remove() })
+                proceed(nil)
+            }
+            if !answered { questionForward = forward }
         }
     }
 
+    /// The question about the last run as a window of its own, with the menu bar item in place first.
+    private func putLastRunQuestion(_ title: String, _ message: String,
+                                    _ answer: @escaping (LastRun.Choice?) -> Void) -> () -> Void {
+        placeStartItem()
+        startItem?.button?.toolTip = StartMenu.waiting
+        startItem?.button?.setAccessibilityHelp(StartMenu.waiting)
+        let question = StartQuestion(title: title, message: message, buttons: LastRun.buttons, escape: 1) { [weak self] index in
+            self?.startQuestion = nil
+            self?.startItem?.button?.toolTip = nil
+            self?.startItem?.button?.setAccessibilityHelp(nil)
+            answer(index == 0 ? .reveal : .leave)
+        }
+        startQuestion = question
+        question.show()
+        return { [weak question] in question?.bringForward() }
+    }
+
+    /// Reprise was opened once more, or a second copy was started and gave way. Whatever waits for an answer
+    /// comes forward. Otherwise the dial is shown. Nobody asked for that dial with a key, and macOS can send
+    /// the same event by itself, so it closes when nobody uses it.
+    func reopened() {
+        switch StartRules.reopen(questionWaits: questionWaits, working: desktop != nil, dialogOpen: modal,
+                                 dialOpen: dial.visible, paletteOpen: palette.visible) {
+        case .question, .dialog: showWhatWaits()
+        case .dial:
+            // Someone who opens Reprise again while the guide is open is looking for the guide.
+            if !FirstRunWindow.shared.bringForward() { showDial(held: false, limit: DialController.launchLimit) }
+        case .nothing: break
+        }
+    }
+
+    /// Brings the question of the start, or the dialog that is open, in front of other windows.
+    private func showWhatWaits() {
+        if let questionForward { return questionForward() }
+        guard let dialog = NSApp.modalWindow else { return }
+        NSApp.activate()
+        dialog.makeKeyAndOrderFront(nil)
+    }
+
+    /// AppKit asks this from its own handler of the event, and not while a dialog runs as a modal session. In
+    /// the running app the event therefore goes to a handler of Reprise's own (`followQuitRequests`), which
+    /// answers the same way. This stays for a start where that handler is not in place.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if desktop != nil && !modal && !dial.visible && !palette.visible { showDial(held: false) }
+        reopened()
         return true
     }
 
@@ -676,7 +810,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Unsafe storage leaves every shortcut unregistered and the stored file untouched.
+    /// A saved file that cannot be read is left untouched, and the default shortcuts are registered meanwhile.
     private func loadShortcuts() {
         do {
             let loaded = try ShortcutStore(directory: directory).load()
@@ -813,10 +947,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// AppKit's own handler refuses a quit event while a dialog is open, without asking the delegate. Logout,
     /// restart and a quit from another program then fail. This handler asks the delegate every time.
+    /// The same holds for the event that opening Reprise once more sends: measured on macOS 27.4, AppKit's
+    /// handler does not ask the delegate during a modal session, and a handler of the app's own is reached.
+    /// A dialog at start could then not be found again that way.
     private func followQuitRequests() {
         NSAppleEventManager.shared().setEventHandler(
             self, andSelector: #selector(quitEvent(_:withReplyEvent:)),
             forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEQuitApplication))
+        NSAppleEventManager.shared().setEventHandler(
+            self, andSelector: #selector(reopenEvent(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEReopenApplication))
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(poweringOff(_:)),
             name: NSWorkspace.willPowerOffNotification, object: nil)
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(secondStart(_:)),
@@ -839,8 +979,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Another copy was started and gave way. Answer as when Reprise is opened a second time.
-    @objc private func secondStart(_ notification: Notification) {
-        _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+    @objc private func secondStart(_ notification: Notification) { reopened() }
+
+    @objc private func reopenEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        reopened()
     }
 
     @objc private func poweringOff(_ notification: Notification) { poweringOffSince = .now }
@@ -993,11 +1135,33 @@ enum QuitRules {
     static func unfinished(remaining: Int, accepted: Bool) -> Bool { remaining > 0 && !accepted }
 }
 
+/// What a start shows by itself.
+enum StartRules {
+    /// The dial opens by itself only at a start that somebody is looking at. It would cover the system's request
+    /// for window control and lie on top of an answer that was just given, and at login or with `--quiet`
+    /// nobody has asked to see it. An open dial holds up saved links and assistants.
+    static func opensDial(askedForAccess: Bool, askedAtStart: Bool, quiet: Bool) -> Bool {
+        !askedForAccess && !askedAtStart && !quiet
+    }
+
+    enum Reopen: Equatable { case question, dialog, dial, nothing }
+
+    /// What opening Reprise once more leads to. A question that the start waits for and a dialog that is open
+    /// come forward, also before the list is open: that is how the user finds them again. The dial needs a
+    /// Reprise that works, and is not shown on top of itself or of the search.
+    static func reopen(questionWaits: Bool, working: Bool, dialogOpen: Bool, dialOpen: Bool, paletteOpen: Bool) -> Reopen {
+        if questionWaits { return .question }
+        if dialogOpen { return .dialog }
+        return working && !dialOpen && !paletteOpen ? .dial : .nothing
+    }
+}
+
 /// The parts of starting that reach the screen or other apps.
 @MainActor
 struct StartSeams {
-    /// The answer about the last run, or nothing when no answer was given.
-    var askLastRun: ((_ title: String, _ message: String) -> LastRun.Choice?)?
+    /// Puts the question about the last run. `answer` gets the choice, or nothing when no answer was given, and
+    /// may be called much later. Returns what brings the question in front of other windows.
+    var askLastRun: ((_ title: String, _ message: String, _ answer: @escaping (LastRun.Choice?) -> Void) -> () -> Void)?
     var reveal: (() -> LastRun.Outcome)?
     var windowControl: (() -> Bool)?
     var open: ((URL) throws -> Desktop)?
@@ -1006,4 +1170,7 @@ struct StartSeams {
     var confirmStartOver: (() -> Bool)?
     var showFolder: ((URL) -> Void)?
     var tell: ((_ title: String, _ message: String) -> Void)?
+    /// Whether another copy started first. Only the application itself asks the kernel. A delegate made any
+    /// other way is alone, so a test never measures itself against the processes that happen to run.
+    var verdict: () -> SingleInstance.Verdict = { .run }
 }

@@ -85,7 +85,14 @@ public struct ProjectStore: Sendable {
     }
 
     /// Moving the list aside cannot help while another process holds the folder or the folder itself is wrong.
-    public static func canStartOver(_ problem: StartProblem) -> Bool { problem != .busy && problem != .folder }
+    /// Where nothing is seen to be wrong the list may be whole, so it is never offered there either.
+    public static func canStartOver(_ problem: StartProblem) -> Bool {
+        problem != .busy && problem != .folder && problem != .unknown
+    }
+
+    /// Thrown by `setAside` when nothing is seen to be wrong with the list any more: it can be read, a start can
+    /// repair it with its journal, or it is gone. Nothing has been moved then.
+    public struct InOrder: Error, Equatable, Sendable {}
 
     public func startProblem() -> StartProblem {
         var opened = false
@@ -99,8 +106,9 @@ public struct ProjectStore: Sendable {
     }
 
     /// Moves the list, the files that belong to it and the named folders that point into it to a new folder
-    /// beside them, so that the next start makes a new list. Nothing is deleted or overwritten. Returns the
-    /// name of the new folder.
+    /// beside them, so that the next start makes a new list. Nothing is deleted or overwritten. The folder is
+    /// looked at once more under the lock that a start takes, and a list with nothing wrong stays where it is:
+    /// the cause that the user was shown may be gone by the time of the answer. Returns the name of the new folder.
     public func setAside(also extra: [String] = [], now: Date = Date()) throws -> String {
         guard extra.allSatisfy({ !$0.isEmpty && !$0.contains("/") && !$0.utf8.contains(0) && $0 != "." && $0 != ".." })
         else { throw Self.unsafe }
@@ -371,6 +379,9 @@ public struct ProjectStore: Sendable {
         /// goes before its journal, so that a move that is cut short never leaves the database alone, looking
         /// whole without the journal that repairs it.
         func setAside(_ name: String, legacy: String, extra: [String], now: Date) throws -> String {
+            let seen = problem(name, legacy: legacy)
+            guard seen != .unknown else { throw InOrder() }
+            guard canStartOver(seen) else { throw unsafe }
             let current = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
             guard current >= 0 else { throw unsafe }
             defer { close(current) }

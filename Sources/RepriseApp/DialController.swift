@@ -95,9 +95,10 @@ final class DialController {
     private var needsReload = false
     /// Showing or hiding a window can take the keyboard from the panel. Until then it is taken back.
     private var settling: Duration = .zero
-    /// How long a dial that opened by itself stays when nobody uses it.
+    /// How long a dial that nobody opened with a key or from the menu stays when nobody uses it: the one at
+    /// launch, and the one that opening Reprise once more shows.
     static let launchLimit = Duration.seconds(10)
-    /// Set while the dial opened by itself and is unused, since an open dial holds up saved links and assistants.
+    /// Set while such a dial is unused, since an open dial holds up saved links and assistants.
     private var limit: Duration?
     private var closes: Duration = .zero
     private let ghost = DialGhost()

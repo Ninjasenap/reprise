@@ -392,10 +392,32 @@ extension AppDelegate {
     }
 }
 
+/// Which login a process belongs to: which start of the Mac, and which login at the screen since that start.
+/// Two identifiers that macOS makes, and nothing about the user.
+struct LoginSession: Codable, Equatable {
+    /// `kern.bootsessionuuid`, which the kernel makes anew every time the Mac starts.
+    let boot: String
+    /// The number of the audit session. launchd creates one when the user logs in at the screen and every app of
+    /// that login runs in it. The numbers begin anew when the Mac starts, so one alone does not tell a login.
+    let login: Int32
+
+    /// The login of this process. Nothing when either part cannot be read.
+    static var current: LoginSession? {
+        var size = 0
+        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 1 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname("kern.bootsessionuuid", &buffer, &size, nil, 0) == 0 else { return nil }
+        let boot = String(decoding: buffer.prefix(size).prefix { $0 != 0 }, as: UTF8.self)
+        var info = auditinfo_addr_t()
+        guard !boot.isEmpty, getaudit_addr(&info, Int32(MemoryLayout<auditinfo_addr_t>.size)) == 0 else { return nil }
+        return LoginSession(boot: boot, login: info.ai_asid)
+    }
+}
+
 /// Says that a run is working with the user's windows. Written when the run has opened its list and removed when it
 /// has shown every window again. A marker that is still there at the next start means that the run ended some other
 /// way: a crash, a forced quit, a power loss, or a quit where a window could not be shown and nobody could be asked.
-/// Holds a process number, its start time and one word. Never a name or a title.
+/// Holds a process number, its start time, one word and the login it was written in. Never a name or a title.
 struct SessionMarker {
     static let name = "session.json"
     private static let limit = 1024
@@ -413,6 +435,8 @@ struct SessionMarker {
         /// Kernel start time in microseconds, which tells the process from a later one with the same number.
         let started: Int64
         let state: State
+        /// Absent in markers from earlier builds, and when the run could not read its own login.
+        var session: LoginSession?
     }
 
     /// What the last run left behind.
@@ -421,6 +445,9 @@ struct SessionMarker {
         /// The process that wrote the marker is still running.
         case working(pid_t)
         case ended(State)
+        /// The run ended in an earlier login, or before the Mac was last started. A logout, a restart and a
+        /// shutdown end every app, so nothing that the run hid is still hidden by it.
+        case earlier
     }
 
     let directory: URL
@@ -428,8 +455,9 @@ struct SessionMarker {
 
     /// Replaces any earlier marker. The folder must exist.
     @discardableResult
-    func write(_ state: State, pid: pid_t = getpid(), started: Int64) -> Bool {
-        guard remove(), let data = try? JSONEncoder().encode(Content(pid: pid, started: started, state: state))
+    func write(_ state: State, pid: pid_t = getpid(), started: Int64, session: LoginSession? = .current) -> Bool {
+        guard remove(), let data = try? JSONEncoder().encode(Content(pid: pid, started: started, state: state,
+                                                                     session: session))
         else { return false }
         let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { return false }
@@ -445,18 +473,27 @@ struct SessionMarker {
     @discardableResult
     func remove() -> Bool { unlink(path) == 0 || errno == ENOENT }
 
-    /// Reads without changing anything.
-    func last(me: pid_t = getpid(), started: (pid_t) -> Int64? = ProcessFacts.started) -> Last {
+    /// Reads without changing anything. `here` is the login of the process that asks.
+    func last(me: pid_t = getpid(), started: (pid_t) -> Int64? = ProcessFacts.started,
+              here: LoginSession? = .current) -> Last {
         var info = stat()
-        guard lstat(path, &info) == 0 else { return Self.judge(exists: errno != ENOENT, content: nil, me: me, started: started) }
-        return Self.judge(exists: true, content: read(), me: me, started: started)
+        guard lstat(path, &info) == 0 else {
+            return Self.judge(exists: errno != ENOENT, content: nil, me: me, started: started, here: here)
+        }
+        return Self.judge(exists: true, content: read(), me: me, started: started, here: here)
     }
 
-    /// A marker that cannot be read still says that a run began and did not end in order.
-    static func judge(exists: Bool, content: Content?, me: pid_t, started: (pid_t) -> Int64?) -> Last {
+    /// A marker that cannot be read still says that a run began and did not end in order. So does one that does
+    /// not say which login it was written in, and one that is read by a process that cannot tell its own login:
+    /// only a marker that is known to come from another login is taken to be from an earlier one.
+    static func judge(exists: Bool, content: Content?, me: pid_t, started: (pid_t) -> Int64?,
+                      here: LoginSession?) -> Last {
         guard exists else { return .nothing }
         guard let content, content.version == 1 else { return .ended(.running) }
-        guard started(content.pid) == content.started else { return .ended(content.state) }
+        guard started(content.pid) == content.started else {
+            if let then = content.session, let here, then != here { return .earlier }
+            return .ended(content.state)
+        }
         return content.pid == me ? .nothing : .working(content.pid)
     }
 
@@ -614,12 +651,10 @@ enum LastRun {
         return parts.joined(separator: " ")
     }
 
-    /// Asks, acts on the answer and then forgets the marker. Without an answer the marker stays, so the next
-    /// start asks again. Returns what to tell the user afterwards.
-    static func settle(_ state: SessionMarker.State, windowControl: Bool,
-                       ask: (_ title: String, _ message: String) -> Choice?,
-                       reveal: () -> Outcome, forget: () -> Void) -> String? {
-        guard let choice = ask(title(state), message(windowControl: windowControl)) else { return nil }
+    /// Acts on the answer and then forgets the marker. Without an answer the marker stays, so the next start
+    /// asks again. Returns what to tell the user afterwards.
+    static func settle(_ choice: Choice?, windowControl: Bool, reveal: () -> Outcome, forget: () -> Void) -> String? {
+        guard let choice else { return nil }
         // Forgotten only when the windows have been shown. A reveal that is cut off is offered again.
         defer { forget() }
         return choice == .reveal ? notice(reveal(), windowControl: windowControl) : nil

@@ -84,6 +84,23 @@ struct Launch {
     }
 }
 
+/// How this copy was started, as far as it decides what the copy shows by itself.
+enum StartKind {
+    /// macOS notes in the event that opens an app that it opens it as a login item: `keyAELaunchedAsLogInItem`
+    /// in `AERegistry.h`. The event is at hand only while `applicationDidFinishLaunching` runs, so it is read
+    /// there, once.
+    static func loginItem(_ event: NSAppleEventDescriptor?) -> Bool {
+        guard let event, event.eventClass == AEEventClass(kCoreEventClass),
+              event.eventID == AEEventID(kAEOpenApplication) else { return false }
+        return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+
+    /// Nobody has asked to see Reprise at a login, or at a start with `--quiet`. Nothing then opens by itself.
+    static func quiet(arguments: [String], event: NSAppleEventDescriptor?) -> Bool {
+        arguments.dropFirst().contains("--quiet") || loginItem(event)
+    }
+}
+
 /// A started copy of Reprise that works with the user's windows and the saved list.
 struct RunningCopy: Equatable {
     let pid: pid_t

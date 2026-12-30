@@ -21,13 +21,18 @@ final class FirstRunWindow: NSObject, NSWindowDelegate {
     /// Notes that this start is the first one, without showing anything.
     func offer(to owner: AppDelegate) { guided = owner }
 
+    /// Brings the open guide in front of other windows. False when there is none.
+    @discardableResult
+    func bringForward() -> Bool {
+        guard let window else { return false }
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+
     func show(for owner: AppDelegate, atStart: Bool = false) {
         if atStart { offer(to: owner) }
-        if let window {
-            NSApp.activate()
-            window.makeKeyAndOrderFront(nil)
-            return
-        }
+        if bringForward() { return }
         let model = FirstRunModel(owner: owner)
         let window = Self.make(model)
         window.delegate = self

@@ -22,7 +22,10 @@ struct LastRunTests {
             let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
             #expect(mode == 0o600)
             let content = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-            #expect(Set(content.keys) == ["version", "pid", "started", "state"])
+            #expect(Set(content.keys) == ["version", "pid", "started", "state", "session"])
+            // Which start of the Mac and which login: two identifiers, no name.
+            let session = try #require(content["session"] as? [String: Any])
+            #expect(Set(session.keys) == ["boot", "login"])
             #expect(marker.remove())
             #expect(!FileManager.default.fileExists(atPath: file.path))
             #expect(marker.remove())
@@ -43,6 +46,52 @@ struct LastRunTests {
             // This run's own marker says nothing about the last one.
             #expect(marker.last(me: 4242, started: { _ in 100 }) == .nothing)
         }
+    }
+
+    /// A logout, a restart or a shutdown can leave the marker. At the next login every app has been started anew,
+    /// so nothing that the run hid is still hidden by it.
+    @Test func aMarkerFromAnEarlierLoginSaysNothingAboutTheWindowsNow() throws {
+        try folder { marker, _ in
+            let then = LoginSession(boot: "start-a", login: 100_015)
+            for state in [SessionMarker.State.running, .unfinished] {
+                #expect(marker.write(state, pid: 4242, started: 100, session: then))
+                // The same login: the run did not end in order, and its windows may still be hidden.
+                #expect(marker.last(me: 7, started: { _ in nil }, here: then) == .ended(state))
+                // Logged out and in again, and the Mac started again. The login numbers begin anew at each start.
+                #expect(marker.last(me: 7, started: { _ in nil }, here: LoginSession(boot: "start-a", login: 100_200)) == .earlier)
+                #expect(marker.last(me: 7, started: { _ in nil }, here: LoginSession(boot: "start-b", login: 100_015)) == .earlier)
+                // A login that cannot be told is taken to be the same one, so the start asks.
+                #expect(marker.last(me: 7, started: { _ in nil }, here: nil) == .ended(state))
+            }
+            // A copy that is still running stops the start whichever login it belongs to.
+            #expect(marker.last(me: 7, started: { $0 == 4242 ? 100 : nil }, here: LoginSession(boot: "start-b", login: 1))
+                    == .working(4242))
+        }
+    }
+
+    @Test func aMarkerThatDoesNotSayWhichLoginStillAsks() throws {
+        try folder { marker, file in
+            let now = LoginSession(boot: "start-b", login: 100_200)
+            // As an earlier build wrote it.
+            try Data(#"{"version":1,"pid":4242,"started":100,"state":"unfinished"}"#.utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            #expect(marker.last(me: 7, started: { _ in nil }, here: now) == .ended(.unfinished))
+            // Written by a run that could not read its own login.
+            #expect(marker.write(.running, pid: 4242, started: 100, session: nil))
+            #expect(marker.last(me: 7, started: { _ in nil }, here: now) == .ended(.running))
+            // One that cannot be read at all.
+            try Data("{}".utf8).write(to: file)
+            #expect(marker.last(me: 7, started: { _ in nil }, here: now) == .ended(.running))
+        }
+    }
+
+    @Test func theLoginOfThisProcessCanBeRead() throws {
+        let here = try #require(LoginSession.current)
+        // The kernel's identifier of this start of the Mac, and the number of the audit session that this
+        // process runs in. The number depends on how the tests were started, so only its being the same at
+        // every look is checked.
+        #expect(UUID(uuidString: here.boot) != nil)
+        #expect(LoginSession.current == here)
     }
 
     @Test func aMarkerThatCannotBeReadStillCounts() throws {
@@ -190,15 +239,53 @@ struct LastRunTests {
         try body(app, SessionMarker(directory: root))
     }
 
+    /// How the look at the last run ended: whether the start went on, and the copy it must give way to.
+    private struct Settled: Equatable {
+        var went = 0
+        var working: pid_t?
+    }
+
+    private func settle(_ app: AppDelegate) -> Settled {
+        var settled = Settled()
+        app.settleLastRun { working in
+            settled.went += 1
+            settled.working = working
+        }
+        return settled
+    }
+
+    /// A user who answers at once.
+    private func answer(_ app: AppDelegate, _ choice: @escaping (_ title: String, _ message: String) -> LastRun.Choice?) {
+        app.startSeams.askLastRun = { title, message, answer in
+            answer(choice(title, message))
+            return {}
+        }
+    }
+
     @Test func aCleanStartAsksNothing() throws {
         try delegate { app, marker in
-            app.startSeams.askLastRun = { _, _ in
+            answer(app) { _, _ in
                 Issue.record("Nothing to ask about")
                 return nil
             }
-            #expect(app.settleLastRun() == nil)
+            #expect(settle(app) == Settled(went: 1))
+            #expect(!app.questionWaits)
             #expect(!app.askedAtStart && app.startNotice == nil)
             #expect(marker.last() == .nothing)
+        }
+    }
+
+    @Test func aMarkerFromAnEarlierLoginIsForgottenWithoutAQuestion() throws {
+        try delegate { app, marker in
+            marker.write(.unfinished, pid: 4242, started: 100, session: LoginSession(boot: "an earlier start", login: 100_015))
+            answer(app) { _, _ in
+                Issue.record("Every app has been started anew since that login")
+                return .reveal
+            }
+            #expect(settle(app) == Settled(went: 1))
+            #expect(!app.askedAtStart && app.startNotice == nil)
+            let file = app.directory.appendingPathComponent(SessionMarker.name)
+            #expect(!FileManager.default.fileExists(atPath: file.path))
         }
     }
 
@@ -206,7 +293,7 @@ struct LastRunTests {
         try delegate { app, marker in
             marker.write(.running, pid: 4242, started: 100)
             var titles: [String] = [], reveals = 0
-            app.startSeams.askLastRun = { title, message in
+            answer(app) { title, message in
                 titles.append(title)
                 #expect(message == LastRun.message(windowControl: true))
                 return .reveal
@@ -217,9 +304,9 @@ struct LastRunTests {
                 #expect(marker.last() == .ended(.running))
                 return .init(apps: 1, windows: 2)
             }
-            #expect(app.settleLastRun() == nil)
+            #expect(settle(app) == Settled(went: 1))
             #expect(titles == ["Reprise avslutades oväntat"] && reveals == 1)
-            #expect(app.askedAtStart)
+            #expect(app.askedAtStart && !app.questionWaits)
             #expect(app.startNotice == "Visade 1 dold app och tog fram 2 fönster ur Dock.")
             #expect(marker.last() == .nothing)
         }
@@ -229,11 +316,11 @@ struct LastRunTests {
         try delegate { app, marker in
             marker.write(.unfinished, pid: 4242, started: 100)
             var titles: [String] = []
-            app.startSeams.askLastRun = { title, _ in
+            answer(app) { title, _ in
                 titles.append(title)
                 return .leave
             }
-            #expect(app.settleLastRun() == nil)
+            #expect(settle(app) == Settled(went: 1))
             #expect(titles == ["Reprise avslutades innan alla fönster hade visats"])
             #expect(app.askedAtStart && app.startNotice == nil)
             #expect(marker.last() == .nothing)
@@ -243,10 +330,214 @@ struct LastRunTests {
     @Test func withoutAnAnswerTheNextStartAsksAgain() throws {
         try delegate { app, marker in
             marker.write(.running, pid: 4242, started: 100)
-            app.startSeams.askLastRun = { _, _ in nil }
-            #expect(app.settleLastRun() == nil)
+            answer(app) { _, _ in nil }
+            #expect(settle(app) == Settled(went: 1))
             #expect(app.startNotice == nil)
             #expect(marker.last() == .ended(.running))
+        }
+    }
+
+    /// The question holds up nothing but the start. Until it is answered Reprise reads nothing, hides nothing and
+    /// writes nothing, and opening Reprise once more leads to the question.
+    @Test func theStartWaitsForTheAnswerAndChangesNothingMeanwhile() throws {
+        _ = NSApplication.shared
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: root) }
+        let marker = SessionMarker(directory: root)
+        marker.write(.running, pid: 4242, started: 100)
+        QuitNote(directory: root).write([HiddenWindow(pid: 10, started: 1234.5, number: 77)])
+        func contents() throws -> [String: Data] {
+            try Dictionary(uniqueKeysWithValues: files.contentsOfDirectory(atPath: root.path).map {
+                ($0, try Data(contentsOf: root.appendingPathComponent($0)))
+            })
+        }
+        let before = try contents()
+        #expect(Set(before.keys) == [SessionMarker.name, QuitNote.name])
+
+        let app = AppDelegate(directory: root)
+        app.startSeams.windowControl = { true }
+        var reveals = 0, forwards = 0
+        var pending: ((LastRun.Choice?) -> Void)?
+        app.startSeams.reveal = {
+            reveals += 1
+            return .init(apps: 1, windows: 2)
+        }
+        app.startSeams.askLastRun = { title, _, answer in
+            #expect(title == "Reprise avslutades oväntat")
+            pending = answer
+            return { forwards += 1 }
+        }
+        var settled = Settled()
+        app.settleLastRun { working in
+            settled.went += 1
+            settled.working = working
+        }
+
+        // Asked, and nothing more.
+        let answer = try #require(pending)
+        #expect(settled.went == 0 && app.questionWaits && app.askedAtStart)
+        #expect(app.desktop == nil && reveals == 0 && app.startNotice == nil)
+        #expect(try contents() == before)
+
+        // Opening Reprise once more brings the question forward, and shows no dial.
+        #expect(app.applicationShouldHandleReopen(.shared, hasVisibleWindows: false))
+        app.reopened()
+        #expect(forwards == 2 && !app.dial.visible)
+        #expect(settled.went == 0 && reveals == 0)
+        #expect(try contents() == before)
+
+        // The answer is acted on once, and the start goes on once.
+        answer(.reveal)
+        #expect(settled == Settled(went: 1) && reveals == 1 && !app.questionWaits)
+        #expect(app.startNotice == "Visade 1 dold app och tog fram 2 fönster ur Dock.")
+        #expect(marker.last() == .nothing)
+        answer(.reveal)
+        answer(.leave)
+        #expect(settled.went == 1 && reveals == 1)
+        // The question is gone, so there is nothing to bring forward.
+        app.reopened()
+        #expect(forwards == 2)
+    }
+
+    @Test func aQuitWhileTheQuestionWaitsLeavesItForTheNextStart() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let marker = SessionMarker(directory: root)
+        marker.write(.unfinished, pid: 4242, started: 100)
+        let app = AppDelegate(directory: root)
+        app.startSeams.windowControl = { true }
+        app.startSeams.reveal = {
+            Issue.record("Nothing may be shown without the user's answer")
+            return .init()
+        }
+        app.startSeams.askLastRun = { _, _, _ in {} }
+        var went = 0
+        app.settleLastRun { _ in went += 1 }
+        #expect(app.questionWaits && went == 0)
+        // Nothing has been hidden by this run, so there is nothing to show and nothing to write.
+        #expect(app.applicationShouldTerminate(.shared) == .terminateNow)
+        #expect(went == 0 && marker.last() == .ended(.unfinished))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [SessionMarker.name])
+    }
+
+    @Test func theQuestionIsAWindowOfItsOwnThatHoldsUpNothing() {
+        _ = NSApplication.shared
+        var answers: [Int] = []
+        let question = StartQuestion(title: LastRun.title(.running), message: LastRun.message(windowControl: true),
+                                     buttons: LastRun.buttons, escape: 1) { answers.append($0) }
+        let panel = question.panel
+        // Made, and not shown until it is asked for.
+        #expect(!panel.isVisible)
+        // It cannot be closed or minimized away, it stays when another app comes in front, and it is above
+        // ordinary windows on the Space that the user is looking at.
+        #expect(panel.styleMask == [.titled])
+        #expect(!panel.hidesOnDeactivate && panel.level == .modalPanel)
+        #expect(panel.collectionBehavior.contains(.moveToActiveSpace))
+        #expect(panel.title == "Reprise")
+        // The buttons in the order of the choices. Return gives the first and Escape the harmless one.
+        let buttons = question.buttons
+        #expect(buttons.map(\.title) == LastRun.buttons)
+        #expect(buttons.map(\.keyEquivalent) == ["\r", "\u{1b}"])
+        // The whole text is on the panel, where VoiceOver reads it.
+        var texts: [String] = []
+        func look(_ view: NSView) {
+            if let label = view as? NSTextField { texts.append(label.stringValue) }
+            view.subviews.forEach(look)
+        }
+        look(try! #require(panel.contentView))
+        #expect(texts == [LastRun.title(.running), LastRun.message(windowControl: true)])
+        // One answer, however many times a button is pressed.
+        buttons[1].performClick(nil)
+        buttons[0].performClick(nil)
+        buttons[1].performClick(nil)
+        #expect(answers == [1] && !panel.isVisible)
+    }
+
+    @Test func theMenuOfAStartThatWaitsLeadsToTheQuestionAndOut() {
+        _ = NSApplication.shared
+        var shown = 0, quits = 0
+        let start = StartMenu(show: { shown += 1 }, quit: { quits += 1 })
+        #expect(start.menu.items.map(\.title) == ["Visa frågan som väntar på svar", "Avsluta Reprise"])
+        #expect(start.menu.items.allSatisfy { $0.isEnabled && $0.target === start } && !start.menu.autoenablesItems)
+        // Without this AppKit drops the action of a row while a dialog runs as a modal session.
+        #expect(start.worksWhenModal())
+        start.menu.performActionForItem(at: 0)
+        #expect(shown == 1 && quits == 0)
+        start.menu.performActionForItem(at: 1)
+        #expect(shown == 1 && quits == 1)
+        for text in [StartMenu.showTitle, StartMenu.quitTitle, StartMenu.waiting] {
+            #expect(!text.contains("—") && !text.contains("–") && !text.lowercased().contains("projekt"))
+        }
+    }
+
+    /// Two starts within the same moment can both pass the first look. Only one of them may ask.
+    @Test func theQuestionIsLeftToACopyThatStartedFirst() throws {
+        try delegate { app, marker in
+            marker.write(.running, pid: 4242, started: 100)
+            var looks = 0
+            app.startSeams.verdict = {
+                looks += 1
+                return .yield(to: 777)
+            }
+            answer(app) { _, _ in
+                Issue.record("The copy that started first asks")
+                return .reveal
+            }
+            #expect(settle(app) == Settled(went: 1, working: 777))
+            #expect(looks == 1 && app.startedFirst == 777 && !app.questionWaits && !app.askedAtStart)
+            // Nothing of the last run has been touched.
+            #expect(marker.last() == .ended(.running))
+        }
+    }
+
+    @Test func aStartThatIsAloneAsksAfterOneMoreLook() throws {
+        try delegate { app, marker in
+            marker.write(.running, pid: 4242, started: 100)
+            var looks = 0, asked = 0
+            app.startSeams.verdict = {
+                looks += 1
+                return .run
+            }
+            answer(app) { _, _ in
+                // Looked before the question was put.
+                #expect(looks == 1)
+                asked += 1
+                return .leave
+            }
+            #expect(settle(app) == Settled(went: 1))
+            #expect(looks == 1 && asked == 1 && app.startedFirst == nil)
+        }
+    }
+
+    /// The answer can come long after the question. A copy that has begun to work by then has hidden windows of
+    /// its own and written its own marker.
+    @Test func anAnswerNeverTouchesTheWindowsOrTheMarkerOfACopyThatWorks() throws {
+        try delegate { app, marker in
+            marker.write(.unfinished, pid: 4242, started: 100)
+            var pending: ((LastRun.Choice?) -> Void)?
+            app.startSeams.askLastRun = { _, _, answer in
+                pending = answer
+                return {}
+            }
+            var settled = Settled()
+            app.settleLastRun { working in
+                settled.went += 1
+                settled.working = working
+            }
+            #expect(settled.went == 0 && app.questionWaits)
+            // The process that runs the tests stands in for the other copy.
+            let other = getppid()
+            let started = try #require(ProcessFacts.started(other))
+            marker.write(.running, pid: other, started: started)
+            let answer = try #require(pending)
+            answer(.reveal)
+            // Nothing was shown, since the reveal seam of this helper records an issue, and this start gives way.
+            #expect(settled == Settled(went: 1, working: other) && !app.questionWaits)
+            #expect(app.startNotice == nil && marker.last() == .working(other))
         }
     }
 
@@ -256,11 +547,11 @@ struct LastRunTests {
             let other = getppid()
             let started = try #require(ProcessFacts.started(other))
             marker.write(.running, pid: other, started: started)
-            app.startSeams.askLastRun = { _, _ in
+            answer(app) { _, _ in
                 Issue.record("The other copy has not ended")
                 return nil
             }
-            #expect(app.settleLastRun() == other)
+            #expect(settle(app) == Settled(went: 1, working: other))
             #expect(marker.last() == .working(other))
         }
     }
