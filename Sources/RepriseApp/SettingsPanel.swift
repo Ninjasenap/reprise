@@ -1,4 +1,5 @@
 import AppKit
+import RepriseMac
 import SwiftUI
 
 /// Presents settings in one app-modal panel. The caller owns dialog state and activation.
@@ -181,24 +182,33 @@ struct SettingsShortcutTab: View {
     }
 
     private let owner: AppDelegate
-    private let loadFailed: Bool
+    private let store: ShortcutStore
+    private let repair: SavedFileRepair
+    /// Why the saved shortcuts could not be read. Nothing when they were.
+    @State private var trouble: ProjectStore.StartProblem?
     @State private var draft: ShortcutSettings
     @State private var saved: ShortcutSettings
     @State private var failures: [UInt32]
     @State private var feedback: Feedback?
 
-    init(owner: AppDelegate) {
+    /// `store`, `repair` and `unreadable` are given by tests, which never read the user's folder or show a dialog.
+    init(owner: AppDelegate, store: ShortcutStore? = nil, repair: SavedFileRepair? = nil, unreadable: Bool? = nil) {
         self.owner = owner
-        loadFailed = owner.shortcutLoadFailed
+        let store = store ?? ShortcutStore(directory: owner.directory)
+        self.store = store
+        self.repair = repair ?? .live(owner)
+        _trouble = State(initialValue: (unreadable ?? owner.shortcutLoadFailed) ? store.problem() : nil)
         _draft = State(initialValue: owner.shortcutSettings)
         _saved = State(initialValue: owner.shortcutSettings)
         _failures = State(initialValue: owner.failures)
     }
 
+    private var loadFailed: Bool { trouble != nil }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            if loadFailed { loadWarning }
+            if let trouble { loadWarning(trouble) }
             shortcutList
             footer
         }
@@ -232,13 +242,22 @@ struct SettingsShortcutTab: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var loadWarning: some View {
-        Label(
-            "De sparade kortkommandona kunde inte läsas. "
-                + "Stäng inställningarna och försök igen från Reprise-menyn.",
-            systemImage: "exclamationmark.triangle.fill"
-        )
-        .fixedSize(horizontal: false, vertical: true)
+    /// Says why, and offers what can help: reading again, the folder, and starting over where the file is at fault.
+    private func loadWarning(_ problem: ProjectStore.StartProblem) -> some View {
+        // Without a single registered shortcut the defaults are not in use either.
+        let idle = Set(failures).isSuperset(of: HotKeys.bindings.map(\.id))
+        return VStack(alignment: .leading, spacing: 8) {
+            Label(SavedFileTrouble.message(problem, for: .shortcuts, idle: idle),
+                  systemImage: "exclamationmark.triangle.fill")
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button(SavedFileTrouble.retryButton, action: reload)
+                Button(SavedFileTrouble.showButton) { repair.show(owner.directory) }
+                if SavedFileTrouble.canStartOver(problem) {
+                    Button(SavedFileTrouble.startOverButton(.shortcuts), action: startOver)
+                }
+            }
+        }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
@@ -400,6 +419,28 @@ struct SettingsShortcutTab: View {
     private func refreshSaved() {
         saved = owner.shortcutSettings
         failures = owner.failures
+    }
+
+    /// The app reads the file again and registers what it holds.
+    private func reload() {
+        owner.performFromSettings { $0.retryShortcuts() }
+        refreshSaved()
+        draft = saved
+        trouble = owner.shortcutLoadFailed ? store.problem() : nil
+    }
+
+    private func startOver() {
+        guard case .moved(let folder) = repair.startOver(.shortcuts, setAside: { try store.setAside() })
+        else { return reload() }
+        reload()
+        if loadFailed {
+            report(.warning(SavedFileTrouble.movedButUnread(to: folder)))
+        } else if failures.isEmpty {
+            report(.success(SavedFileTrouble.moved(to: folder, .shortcuts)))
+        } else {
+            report(.warning(SavedFileTrouble.moved(to: folder, .shortcuts)
+                + " Alla kunde inte aktiveras. Se raderna med varningar."))
+        }
     }
 
     private func report(_ value: Feedback) {
