@@ -168,14 +168,19 @@ struct KransView: View {
 
     var recallHint: String? {
         guard mode == .switchProject, allowsRecall, state.candidate != nil, window == nil else { return nil }
-        return "R · Granska arbetsyta"
+        return Self.recallHints[0]
     }
+
+    /// The hint for R, and what remains of it in a small ring.
+    static let recallHints = ["R · Granska arbetsyta", "R · Granska"]
 
     /// What VoiceOver reads for the hint.
     static let recallHintSpoken = "Tryck R för att granska arbetsytan"
 
-    /// How wide the texts in the middle may be, as a share of the diameter.
-    static let hubWidth: CGFloat = 0.335
+    /// A hint in its wordings, the longest first, and what VoiceOver reads for it.
+    var hubHint: (texts: [String], spoken: String)? {
+        recallHint == nil ? nil : (Self.recallHints, Self.recallHintSpoken)
+    }
 
     private func hubLabel(_ target: DialItem) -> String {
         guard window == nil else { return target.project.name }
@@ -185,6 +190,17 @@ struct KransView: View {
     private var target: DialItem? {
         if let index = state.candidate { return items[index] }
         return items.first { $0.id == active }
+    }
+
+    /// What the middle says about `target`, before it is fitted to the ring.
+    func hubContent(_ target: DialItem) -> DialHub.Content {
+        DialHub.Content(
+            caption: hubLabel(target),
+            name: window?.value.name ?? target.project.name,
+            detail: window?.value.detail ?? mode.hubDetail(isActive: target.id == active, countLabel: target.countLabel),
+            hints: hubHint?.texts ?? [],
+            page: state.hasOverflow ? "Sida \(state.page + 1) av 2" : nil,
+            app: window != nil)
     }
 
     var body: some View {
@@ -200,42 +216,11 @@ struct KransView: View {
                     sector(i, label: labels[i], angle: angle, spread: spread, diameter: d, ink: ink)
                 }
                 if let target {
-                    VStack(spacing: 5) {
-                        Text(hubLabel(target))
-                            .font(.system(size: 12, weight: .semibold, design: DialText.design))
-                            .tracking(window == nil ? 1.2 : 0)
-                            .foregroundStyle(ink.accent.color)
-                            .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
-                        let name = window?.value.name ?? target.project.name
-                        let room = d * Self.hubWidth
-                        let title = DialText.fit(name, widths: [room, room], size: 25, least: 13)
-                        if title.whole {
-                            DialLabelText(label: title).accessibilityElement().accessibilityLabel(name)
-                        } else {
-                            Text(name).font(.system(size: 20, weight: .semibold, design: DialText.design))
-                                .multilineTextAlignment(.center)
-                                .lineLimit(3).minimumScaleFactor(0.5).truncationMode(.middle)
-                        }
-                        Text(window?.value.detail
-                            ?? mode.hubDetail(isActive: target.id == active, countLabel: target.countLabel))
-                            .font(.system(size: 14, weight: .medium, design: DialText.design)).foregroundStyle(ink.quiet.color)
-                            .lineLimit(1).minimumScaleFactor(0.8)
-                        if let recallHint {
-                            Text(recallHint).font(.system(size: 12, weight: .medium, design: DialText.design))
-                                .foregroundStyle(ink.quiet.color)
-                                .lineLimit(1).minimumScaleFactor(0.8)
-                                .accessibilityLabel(Self.recallHintSpoken)
-                        }
-                        if state.hasOverflow {
-                            Button(action: changePage) {
-                                Label("Sida \(state.page + 1) av 2", systemImage: "arrow.right.circle")
-                                    .font(.system(size: 12, weight: .medium, design: DialText.design))
-                                    .padding(.horizontal, 8).padding(.vertical, 4)
-                                    .background(ink.panel.color, in: Capsule())
-                            }.buttonStyle(.plain).accessibilityLabel("Visa nästa grupp")
-                        }
+                    let hub = DialHub.fit(hubContent(target), diameter: d)
+                    VStack(spacing: hub.spacing) {
+                        ForEach(hub.lines, id: \.part) { hubLine($0, in: hub, ink: ink) }
                     }
-                    .frame(width: d * Self.hubWidth).frame(width: d * 0.405, height: d * 0.405)
+                    .frame(width: d * DialHub.share, height: d * DialHub.share)
                     .background(LinearGradient(colors: [ink.panel.color, ink.base.color],
                                                startPoint: .top, endPoint: .bottom), in: Circle())
                     .overlay(Circle().stroke(ink.stroke.color, lineWidth: 1))
@@ -246,6 +231,48 @@ struct KransView: View {
         }
         .environment(\.colorScheme, ink.isDark ? .dark : .light)
         .accessibilityAction(.escape, cancel)
+    }
+
+    /// One line in the middle, in the place and size that `DialHub` measured for it.
+    @ViewBuilder
+    private func hubLine(_ line: DialHub.Line, in hub: DialHub, ink: DialPalette) -> some View {
+        let font = Font.system(size: line.size, weight: line.part == .caption || line.part == .title ? .semibold : .medium,
+                               design: DialText.design)
+        let box = line.frame.size
+        switch line.part {
+        case .caption:
+            Text(verbatim: line.text).font(font).tracking(line.tracking).foregroundStyle(ink.accent.color)
+                .lineLimit(1).minimumScaleFactor(0.9).truncationMode(.middle)
+                .frame(width: box.width, height: box.height)
+        case .title:
+            if let label = line.label {
+                DialLabelText(label: label).accessibilityElement().accessibilityLabel(line.text)
+            } else {
+                Text(verbatim: line.text).font(font).multilineTextAlignment(.center)
+                    .lineLimit(3).minimumScaleFactor(hub.metrics.blockLeast / line.size).truncationMode(.middle)
+                    .frame(width: box.width, height: box.height)
+            }
+        case .detail:
+            Text(verbatim: line.text).font(font).foregroundStyle(ink.quiet.color)
+                .lineLimit(1).minimumScaleFactor(0.9)
+                .frame(width: box.width, height: box.height)
+        case .hint:
+            Text(verbatim: line.text).font(font).foregroundStyle(ink.quiet.color)
+                .lineLimit(1).minimumScaleFactor(0.9)
+                .frame(width: box.width, height: box.height)
+                .accessibilityLabel(hubHint?.spoken ?? line.text)
+        case .page:
+            Button(action: changePage) {
+                HStack(spacing: hub.metrics.pageGap) {
+                    Image(systemName: DialHub.pageSymbol)
+                    Text(verbatim: line.text).lineLimit(1).fixedSize()
+                }
+                .font(font)
+                .frame(width: box.width, height: box.height)
+                .background(ink.panel.color, in: Capsule())
+                .contentShape(Capsule())
+            }.buttonStyle(.plain).accessibilityLabel("Visa nästa grupp")
+        }
     }
 
     private static let iconHeight: CGFloat = 30

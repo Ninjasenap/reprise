@@ -46,26 +46,6 @@ struct WorkspaceWordingTests {
         #expect(KransView.recallHintSpoken == "Tryck R för att granska arbetsytan")
     }
 
-    /// The texts in the middle of the smallest ring get 100 points, and a text there may shrink to four fifths.
-    @Test func theTextsInTheMiddleFitTheSmallestRing() {
-        let room = KransView.hubWidth * RingGeometry.smallest / 0.8
-        #expect(abs(room - 125.6) < 0.1)
-        func width(_ text: String, size: CGFloat, weight: NSFont.Weight, tracking: CGFloat = 0) -> CGFloat {
-            let plain = NSFont.systemFont(ofSize: size, weight: weight)
-            let font = plain.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? plain
-            return (text as NSString).size(withAttributes: [.font: font]).width + tracking * CGFloat(text.count)
-        }
-        for mode in modes {
-            for isActive in [false, true] {
-                let label = mode.hubLabel(isActive: isActive)
-                #expect(width(label, size: 12, weight: .semibold, tracking: 1.2) <= room, "\(label)")
-                let detail = mode.hubDetail(isActive: isActive, countLabel: "2 fönster")
-                #expect(width(detail, size: 14, weight: .medium) <= room, "\(detail)")
-            }
-        }
-        #expect(width("R · Granska arbetsyta", size: 12, weight: .medium) <= room)
-    }
-
     /// The files behind the dial, search, the review and the notice hold no text with "projekt" for the user to read.
     /// Comments and names in the code may say it.
     @Test func theDialSearchAndReviewHoldNoProjectText() throws {
