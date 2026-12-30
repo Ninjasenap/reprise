@@ -585,6 +585,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEQuitApplication))
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(poweringOff(_:)),
             name: NSWorkspace.willPowerOffNotification, object: nil)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(secondStart(_:)),
+            name: SingleInstance.handover, object: nil, suspensionBehavior: .deliverImmediately)
+    }
+
+    /// Another copy was started and gave way. Answer as when Reprise is opened a second time.
+    @objc private func secondStart(_ notification: Notification) {
+        _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
     }
 
     @objc private func poweringOff(_ notification: Notification) { poweringOffSince = .now }
