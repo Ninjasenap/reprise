@@ -18,6 +18,8 @@ public struct ProjectStore: Sendable {
         try withDirectory(bootstrap: true) { folder in
             if let existing = try folder.inspect(Self.database, allowRecovery: true) {
                 let snapshot = try SQLiteCatalog.read(folder.file(Self.database))
+                // Read first, so a catalogue that cannot be read keeps every file it has.
+                try folder.settle(Self.database)
                 try folder.confirm(Self.database, matching: existing)
                 return snapshot
             }
@@ -141,6 +143,28 @@ public struct ProjectStore: Sendable {
 
         /// Only startup may let SQLite process a rollback journal for the published file.
         func inspect(_ name: String, empty: Bool = false, allowRecovery: Bool = false) throws -> stat? {
+            try examine(name, empty: empty, allowRecovery: allowRecovery)?.info
+        }
+
+        /// SQLite ignores a journal that was never synced and leaves the file. After a read that succeeded
+        /// nothing else can remain. SQLite removes it here, without writing to the database.
+        func settle(_ name: String) throws {
+            guard try entry(name + "-journal") != nil else { return }
+            guard try examine(name, allowRecovery: true)?.unsynced == true else { throw unsafe }
+            try SQLiteCatalog.dropIgnoredJournal(file(name))
+        }
+
+        /// A save that was cut off before SQLite had synced its journal. SQLite writes the first header with
+        /// a zeroed magic number and record count, fills them in when the records are on disk, and only then
+        /// touches the database. A power loss can also leave a shorter file, or an empty one.
+        private func neverSynced(_ log: Int32, bytes: Int) -> Bool {
+            let wanted = min(bytes, 12)
+            var head = [UInt8](repeating: 0xff, count: 12)
+            return pread(log, &head, wanted, 0) == wanted && head.prefix(wanted).allSatisfy { $0 == 0 }
+        }
+
+        private func examine(_ name: String, empty: Bool = false,
+                             allowRecovery: Bool = false) throws -> (info: stat, unsynced: Bool)? {
             let current = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
             guard current >= 0 else { throw unsafe }
             defer { close(current) }
@@ -162,17 +186,22 @@ public struct ProjectStore: Sendable {
             guard file >= 0 else { throw unsafe }
             defer { close(file) }
             guard matches(file, info, mode: 0o600) else { throw unsafe }
+            var unsynced = false
             if let rollback {
                 guard allowRecovery, name == database, rollback.st_mode & S_IFMT == S_IFREG,
-                      rollback.st_nlink == 1, rollback.st_size > 512,
+                      rollback.st_nlink == 1,
                       rollback.st_size <= 2 * maximumDatabaseBytes else { throw unsafe }
                 let log = openat(fd, journal, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
                 guard log >= 0 else { throw unsafe }
                 defer { close(log) }
                 guard matches(log, rollback, mode: 0o600) else { throw unsafe }
-                try validateJournal(file, size: info.st_size, log: log, bytes: Int(rollback.st_size))
+                unsynced = neverSynced(log, bytes: Int(rollback.st_size))
+                if !unsynced {
+                    guard rollback.st_size > 512 else { throw unsafe }
+                    try validateJournal(file, size: info.st_size, log: log, bytes: Int(rollback.st_size))
+                }
             }
-            return info
+            return (info, unsynced)
         }
 
         // SQLite file format, sections 1.3 and 4. Check framing before SQLite can

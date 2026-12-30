@@ -189,16 +189,22 @@ struct ProjectStoreTests {
     /// Flush uncommitted pages to the disposable database. Exit without closing
     /// SQLite so the operating system releases the child locks, as after a crash.
     /// The SQL travels in the environment and is never interpolated into child code.
+    /// With `flush` off the child ends where a crash in the middle of a save would: the journal holds the old pages,
+    /// but SQLite has neither synced it nor written anything to the database.
     private func interruptWrite(
         _ fixture: Fixture,
-        sql: String = "UPDATE projects SET name='Uncommitted'; UPDATE state SET revision=88;"
+        sql: String = "UPDATE projects SET name='Uncommitted'; UPDATE state SET revision=88;",
+        flush: Bool = true
     ) throws {
         let child = Process()
         child.currentDirectoryURL = fixture.folder
         child.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         child.arguments = ["swift", "-"]
         var environment = ProcessInfo.processInfo.environment
-        environment["REPRISE_TEST_SQL"] = "PRAGMA synchronous=FULL; BEGIN IMMEDIATE; " + sql
+        // The unflushed case uses the settings of the app's own connection.
+        let settings = flush ? "PRAGMA synchronous=FULL; " : "PRAGMA fullfsync=ON; PRAGMA synchronous=EXTRA; "
+        environment["REPRISE_TEST_SQL"] = settings + "BEGIN IMMEDIATE; " + sql
+        environment["REPRISE_TEST_FLUSH"] = flush ? "1" : "0"
         child.environment = environment
         let input = Pipe()
         child.standardInput = input
@@ -206,9 +212,10 @@ struct ProjectStoreTests {
         import SQLite3
         import Darwin
         var db: OpaquePointer?
-        guard let sql = getenv("REPRISE_TEST_SQL"),
+        guard let sql = getenv("REPRISE_TEST_SQL"), let flush = getenv("REPRISE_TEST_FLUSH"),
               sqlite3_open_v2("reprise.sqlite", &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK,
-              sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK, sqlite3_db_cacheflush(db) == SQLITE_OK else { _exit(1) }
+              sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK,
+              flush[0] == 48 || sqlite3_db_cacheflush(db) == SQLITE_OK else { _exit(1) }
         _exit(0)
         """
         try child.run()
@@ -464,6 +471,121 @@ struct ProjectStoreTests {
             refuse(f, initial.book)
             let untouched = try Data(contentsOf: f.database) == dirty && Data(contentsOf: f.journal) == journal
             #expect(untouched)
+        }
+    }
+
+    /// Runs one query with the system library alone, as any other SQLite client would.
+    private func plainCount(_ fixture: Fixture) throws -> Int32 {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        try #require(sqlite3_open_v2(fixture.database.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK)
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        try #require(sqlite3_prepare_v2(db, "SELECT count(*) FROM projects", -1, &statement, nil) == SQLITE_OK)
+        try #require(sqlite3_step(statement) == SQLITE_ROW)
+        return sqlite3_column_int(statement, 0)
+    }
+
+    /// SQLite writes the first journal header with a zeroed magic number and record count, and fills them in only
+    /// when the records are safely on disk. Nothing is written to the database before that. A save that is cut off
+    /// in between leaves such a journal, which SQLite does not consider hot.
+    @Test func startupSettlesAJournalThatWasNeverSynced() throws {
+        try fixture { f in
+            let initial = try f.load()
+            let committed = try Data(contentsOf: f.database)
+            try interruptWrite(f, flush: false)
+            let journal = try Data(contentsOf: f.journal)
+            try #require(journal.count > 512)
+            let zeroed = journal.prefix(12).allSatisfy { $0 == 0 }
+            // The rest of the first header is there: checksum seed, page count, sector size and page size.
+            let filled = journal[12..<28].contains { $0 != 0 }
+            try #require(zeroed && filled)
+            try #require(try Data(contentsOf: f.database) == committed)
+
+            // The system library reads the database as it is and leaves the journal alone.
+            #expect(try plainCount(f) == 2)
+            try #require(try Data(contentsOf: f.journal) == journal)
+            try #require(try Data(contentsOf: f.database) == committed)
+
+            // Only a start may settle it.
+            #expect(throws: unsafe) { _ = try f.store.reload() }
+            #expect(throws: unsafe) { _ = try f.store.save(initial.book, expected: initial.revision) }
+            #expect(try Data(contentsOf: f.journal) == journal)
+
+            let restored = try f.load()
+            #expect(restored.book == initial.book && restored.revision == initial.revision)
+            #expect(!files.fileExists(atPath: f.journal.path))
+            let untouched = try Data(contentsOf: f.database) == committed
+            #expect(untouched)
+            #expect(try files.contentsOfDirectory(atPath: f.folder.path) == ["reprise.sqlite"])
+            #expect(try f.store.reload().revision == initial.revision)
+            #expect(try f.store.save(initial.book, expected: initial.revision) == initial.revision + 1)
+        }
+    }
+
+    /// A power loss can leave any length of an unsynced journal, also none at all.
+    @Test(arguments: [0, 5, 12, 512])
+    func startupSettlesAShortJournalWithoutAHeader(length: Int) throws {
+        try fixture { f in
+            let initial = try f.load()
+            let committed = try Data(contentsOf: f.database)
+            try interruptWrite(f, flush: false)
+            let journal = try Data(contentsOf: f.journal)
+            let zeroed = journal.prefix(12).allSatisfy { $0 == 0 }
+            try #require(journal.count > 512 && zeroed)
+            try Data(journal.prefix(length)).write(to: f.journal)
+            try #require(chmod(f.journal.path, 0o600) == 0)
+            #expect(throws: unsafe) { _ = try f.store.reload() }
+            let restored = try f.load()
+            #expect(restored.book == initial.book && restored.revision == initial.revision)
+            #expect(!files.fileExists(atPath: f.journal.path))
+            let untouched = try Data(contentsOf: f.database) == committed
+            #expect(untouched)
+        }
+    }
+
+    @Test func aJournalWithoutAHeaderMustStillBePrivateAndOrdinary() throws {
+        try fixture { f in
+            let initial = try f.load()
+            let committed = try Data(contentsOf: f.database)
+            try interruptWrite(f, flush: false)
+            let journal = try Data(contentsOf: f.journal)
+            let zeroed = journal.prefix(12).allSatisfy { $0 == 0 }
+            try #require(zeroed)
+            let parked = f.folder.appendingPathComponent("parked")
+
+            try #require(chmod(f.journal.path, 0o644) == 0)
+            refuse(f, initial.book)
+            try #require(chmod(f.journal.path, 0o600) == 0)
+
+            try files.linkItem(at: f.journal, to: parked)
+            refuse(f, initial.book)
+            try files.removeItem(at: f.journal)
+
+            try files.createSymbolicLink(at: f.journal, withDestinationURL: parked)
+            refuse(f, initial.book)
+            try files.removeItem(at: f.journal)
+
+            // Too large to be the journal of a catalogue.
+            try Data(count: 2_097_153).write(to: f.journal)
+            try #require(chmod(f.journal.path, 0o600) == 0)
+            refuse(f, initial.book)
+            try files.removeItem(at: f.journal)
+
+            // A short journal that starts with anything else is not something SQLite leaves behind.
+            for bytes in [Data([1]), Data([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]), Data(repeating: 0xd9, count: 512)] {
+                try bytes.write(to: f.journal)
+                try #require(chmod(f.journal.path, 0o600) == 0)
+                refuse(f, initial.book)
+                #expect(try Data(contentsOf: f.journal) == bytes)
+                try files.removeItem(at: f.journal)
+            }
+
+            try files.moveItem(at: parked, to: f.journal)
+            let untouched = try Data(contentsOf: f.database) == committed && Data(contentsOf: f.journal) == journal
+            #expect(untouched)
+            #expect(try f.load().book == initial.book)
+            #expect(!files.fileExists(atPath: f.journal.path))
         }
     }
 }
