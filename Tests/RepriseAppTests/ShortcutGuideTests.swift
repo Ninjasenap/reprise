@@ -114,7 +114,8 @@ import Testing
     }
 
     @Test func zonePickerRouteRemainsWhenItsShortcutFails() {
-        let route = "Placera aktivt fönster → Välj zon…"
+        // The menu is named Placera fönster, see `LayoutMenu`.
+        let route = "Placera fönster → Välj zon…"
         let hint = "Välj zon med siffror eller piltangenter. Retur placerar fönstret."
         let registered = ShortcutGuide(failures: []).help(gesture: gesture)
         #expect(registered.contains(route + "    Hyper + G\n"))
@@ -133,8 +134,25 @@ import Testing
             #expect(help.contains("Spara layout här 26/37/37"))
             #expect(help.contains("Spara mall 26/37/37 som Skrivrum"))
             #expect(help.contains("arbetsytans standard"))
-            #expect(help.contains("tills Reprise avslutas"))
             #expect(help.contains(gesture))
+        }
+    }
+
+    /// Links are saved, and a window can belong to several workspaces. See `docs/restore-links.md`.
+    @Test func linkGuidanceDescribesSavedLinksAndWhatASwitchHides() {
+        for failures in [[], [9, 8], ids] {
+            let help = ShortcutGuide(failures: failures).help(gesture: gesture)
+            let section = help.components(separatedBy: "\n\n").first { $0.hasPrefix("Vid byte") }
+            #expect(section == """
+            Vid byte visas fönster som är kopplade till arbetsytan och fönster som är fästa. \
+            Fönster som bara hör till andra arbetsytor döljs. \
+            När Koppla fönster automatiskt är på döljs också fönster som inte är kopplade.
+            Reprise sparar vilka arbetsytor en app hör till, och det finns kvar när Reprise startas om. \
+            Appar som inte kan sparas är kopplade tills Reprise avslutas. Fästa fönster sparas inte.
+            """)
+            // The earlier text said that every link ends with Reprise and that every linked window is hidden.
+            #expect(!help.contains("Kopplingarna gäller tills Reprise avslutas"))
+            #expect(!help.contains("Vid byte döljs kopplade fönster som inte är fästa"))
         }
     }
 }
