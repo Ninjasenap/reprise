@@ -258,6 +258,28 @@ struct HotKeysTests {
         #expect(!age.drops(occurred: now - 5, now: now))
     }
 
+    /// Someone whose key does nothing presses it again and again. Presses that follow closely on each other must not
+    /// hold the count still, or the keys stay dead for as long as the user keeps trying.
+    @Test func pressesThatAlwaysLookOldComeBackWhileTheKeyIsPressedAgainAndAgain() {
+        let age = Ages()
+        var now: TimeInterval = 500
+        #expect(age.drops(occurred: now - 5, now: now))
+        // Five presses a second, each of them old. An occasion ends with the first press later than `apart`, so
+        // each takes at most one press more than that.
+        let step = 0.2, presses = Int((Double(PressAge.occasions) * (PressAge.apart + step) / step).rounded(.up)) + 1
+        for _ in 0..<presses {
+            now += step
+            _ = age.drops(occurred: now - 5, now: now)
+        }
+        for _ in 0..<10 {
+            now += step
+            #expect(!age.drops(occurred: now - 5, now: now))
+        }
+        // A press in time still starts the count over.
+        #expect(!age.drops(occurred: now - 0.1, now: now))
+        #expect(age.drops(occurred: now - 5, now: now))
+    }
+
     /// Ordinary use: an old press now and then, with presses in time between them, is dropped every time.
     @Test func anOldPressNowAndThenIsAlwaysDropped() {
         let age = Ages()

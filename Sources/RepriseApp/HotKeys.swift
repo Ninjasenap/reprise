@@ -312,7 +312,8 @@ extension HotKeys {
 struct PressAge {
     /// Longer than Reprise normally takes to answer a key, and shorter than the time before somebody presses again.
     static let limit: TimeInterval = 0.5
-    /// Old presses further apart than this are separate occasions.
+    /// An occasion lasts this long from its first old press. An old press after that begins the next occasion, also
+    /// when the key was pressed all the while: someone whose key does nothing presses it again and again.
     static let apart: TimeInterval = 1
     /// After this many occasions in a row, with no press in time between them, the times are not trusted.
     static let occasions = 3
@@ -332,8 +333,12 @@ struct PressAge {
             latest = nil
             return false
         }
-        if latest.map({ now - $0 > Self.apart }) ?? true { count += 1 }
-        latest = now
+        // Counted from the occasion's first press. Counted from its latest, presses in a steady stream would be one
+        // occasion without end, and the keys would stay dead for as long as the user kept trying.
+        if latest.map({ now - $0 > Self.apart }) ?? true {
+            count += 1
+            latest = now
+        }
         // If every press looks old, the clocks disagree. The keys then work again by themselves.
         return count <= Self.occasions
     }
