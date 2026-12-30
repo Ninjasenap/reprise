@@ -7,7 +7,8 @@ import SwiftUI
 enum SettingsPanel {
     // Fits the tallest tab and the footer within the visible area of a 1280x720 display.
     private static let initialSize = NSSize(width: 780, height: 580)
-    private static let minimumSize = NSSize(width: 680, height: 560)
+    // Eight tab labels need 692 points at their natural width, and the bar has 16 points on each side.
+    private static let minimumSize = NSSize(width: 740, height: 560)
 
     static func show(_ model: SettingsModel) {
         guard NSApp.modalWindow == nil else { return }
@@ -84,17 +85,20 @@ private final class SettingsLifecycle: NSObject, NSWindowDelegate {
 }
 
 enum SettingsTab: String, CaseIterable {
-    case workspaces, links, layout, assistant, shortcuts, appearance, animations
+    case workspaces, links, layout, assistant, shortcuts, appearance, animations, general
 }
 
 @MainActor
 struct SettingsRoot: View {
     let model: SettingsModel
     @State private var tab: SettingsTab
+    @State private var login: LoginItemModel
 
-    init(model: SettingsModel, tab: SettingsTab = .workspaces) {
+    /// Tests give a stand-in for the login item, so that nothing is asked of macOS.
+    init(model: SettingsModel, tab: SettingsTab = .workspaces, loginItem: (any LoginItemService)? = nil) {
         self.model = model
         _tab = State(initialValue: tab)
+        _login = State(initialValue: LoginItemModel(service: loginItem ?? SystemLoginItem()))
     }
 
     var body: some View {
@@ -114,6 +118,9 @@ struct SettingsRoot: View {
                     .tabItem { Label("Utseende", systemImage: "paintpalette") }.tag(SettingsTab.appearance)
                 AnimationSettingsView()
                     .tabItem { Label("Animationer", systemImage: "sparkles") }.tag(SettingsTab.animations)
+                // Last, so that the panel still opens on the workspaces.
+                SettingsGeneralTab(login: login)
+                    .tabItem { Label("Allmänt", systemImage: "gearshape") }.tag(SettingsTab.general)
             }
             .modifier(VisibleTabs())
             .padding([.horizontal, .top], 16)
@@ -147,7 +154,7 @@ struct SettingsRoot: View {
     }
 }
 
-/// Later systems move automatic tabs to the title bar, where seven of them collapse into a menu.
+/// Later systems move automatic tabs to the title bar, where this many of them collapse into a menu.
 private struct VisibleTabs: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 15.0, *) {

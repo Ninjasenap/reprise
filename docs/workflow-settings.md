@@ -4,7 +4,7 @@ This page describes behaviour in the current source. It is not evidence of a tes
 
 ## Settings panel
 
-Open **Inställningar…** from the status menu. Lasting choices live here. The [status menu](#status-menu) only operates windows and workspaces. The panel has seven tabs.
+Open **Inställningar…** from the status menu. Lasting choices live here. The [status menu](#status-menu) only operates windows and workspaces. The panel has eight tabs.
 
 | Tab | What it changes |
 | --- | --- |
@@ -15,6 +15,7 @@ Open **Inställningar…** from the status menu. Lasting choices live here. The 
 | **Kortkommandon** | Key and modifiers for each global shortcut. One line says that Hyper is Control, Option, Shift and Command held together, since fifteen of the sixteen defaults use it. An alternate shortcut is listed directly below the shortcut it repeats. The saved order is unchanged. Changes apply after **Spara kortkommandon**. Duplicates and Hyper + V are rejected. If macOS refuses a new shortcut, Reprise tries to restore the previous set. macOS reports no error when another app already holds the same keys, so the tab says that this cannot be seen here and asks the user to try the shortcut after saving. A shortcut file that cannot be read is explained here, see [a file that cannot be read](#a-file-that-cannot-be-read). |
 | **Utseende** | Theme for Krans, and high contrast for the active workspace. **Förhandsvisa hög kontrast** above the preview changes only that picture. |
 | **Animationer** | One macOS window animation setting, plus links to System Settings. |
+| **Allmänt** | **Starta Reprise vid inloggning**, with the status that macOS reports. See [start at login](#start-at-login). |
 
 Changes take effect at once, except shortcuts and custom themes, which are saved with their own buttons. If the active workspace or its settings change while the panel is open, a choice made for the earlier state is refused with a message. **Ångra inställningsändring…** appears at the bottom of the panel when the latest change to the project catalogue can be undone.
 
@@ -41,6 +42,23 @@ Starting over is offered only when the file itself or a file beside it is at fau
 The file is read once more under the same lock as a save, immediately before it is moved. A file that can be read by then, is held by another program or comes from a later version stays where it is.
 
 While the shortcut file cannot be read, the shortcut rows are disabled and nothing can be saved over it. While the list of links cannot be read, no window is linked from it and no app is opened from it. Windows that are linked now stay linked for as long as Reprise runs.
+
+### Start at login
+
+**Starta Reprise vid inloggning** under **Allmänt** adds or removes the app itself as a login item, through `SMAppService.mainApp`. Nothing is installed besides the app, and macOS lists it under **Inloggningsobjekt** in System Settings, where it can also be turned off.
+
+The switch and the row **Status i macOS** always show what macOS reports, never what was asked for. The status is read when the tab appears, after every change and when Reprise becomes active again.
+
+| Status | Meaning |
+| --- | --- |
+| **På** | Reprise starts when the user logs in. |
+| **Av** | Reprise starts only when the user opens it. |
+| **Väntar på godkännande** | Reprise is registered, but macOS does not start it until the user allows it under **Inloggningsobjekt**. The switch is on, and the text says where to go. |
+| **Okänd** | macOS knows no login item for this copy of Reprise. Turning the switch on may still add it. |
+
+Each status has its own symbol as well as its own word. **Öppna Inloggningsobjekt…** opens that page of System Settings. If macOS refuses a change and the status does not explain it, the tab shows the system's own answer. macOS requires the app to be code signed. Whether a locally signed build is accepted has not been tested.
+
+Only the user's own press on the switch registers or unregisters anything. Tests use a stand-in for the service and never ask macOS.
 
 ### Theme presets
 

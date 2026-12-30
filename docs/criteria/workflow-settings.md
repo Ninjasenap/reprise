@@ -60,6 +60,11 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - The action is absent for a file that is only in use, for a folder that is not private and for a file from a later version, and the text says which. A file that can be read by the time of the move stays where it is.
 - Cancel the confirmation. Nothing may move.
 
+**SET-06 Start at login.** A switch in the settings adds or removes the app itself as a login item, and shows the status that macOS reports: on, off, waiting for approval or unknown, each in words and with its own symbol.
+
+- The switch never shows what was asked for. Test a refusal, a registration that waits for approval, and a change made in System Settings while the panel is open, with a stand-in for the service.
+- Automated tests never register or unregister anything. Verify registration, approval and the next login by hand on the target Mac, with the installed build.
+
 ## Workspaces and layouts
 
 **SPACE-01 Two to twelve.** Users can add, name, reorder and remove workspaces, keeping between 2 and 12. IDs, assignments and dial positions survive renaming and restart.
