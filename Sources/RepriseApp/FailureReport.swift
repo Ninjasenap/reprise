@@ -18,6 +18,9 @@ enum FailureReport: Equatable {
     static let invalidName = "Välj ett unikt namn med 1 till 40 tecken. Du kan ha upp till 12 arbetsytor."
     static let unknown = "Kontrollera fönstren i Dock och behörigheten för fönsterstyrning."
 
+    /// Windows may still be hidden or out of place, or the saved list is not the one in use. A dialog at any length.
+    static let mustBeRead: [Desktop.Problem] = [.incomplete, .partialPlacement, .retryPlacement, .externalEdit, .restart]
+
     /// What a command that threw shows.
     static func of(_ error: any Error) -> FailureReport {
         // The window is linked, so this is a notice and not a failure. It was a notice at any length before.
@@ -26,12 +29,8 @@ enum FailureReport: Equatable {
             return failure == .invalidLocation ? .dialog(title: title, message: unconfirmedSave) : brief(invalidName)
         }
         if let problem = error as? Desktop.Problem {
-            switch problem {
-            // Windows may still be hidden or out of place, or the saved list is not the one in use.
-            case .incomplete, .partialPlacement, .retryPlacement, .externalEdit, .restart:
-                return .dialog(title: title, message: problem.rawValue)
-            default: return brief(problem.rawValue, kind(of: problem))
-            }
+            return mustBeRead.contains(problem) ? .dialog(title: title, message: problem.rawValue)
+                : brief(problem.rawValue, kind(of: problem))
         }
         // Without a text of its own, nothing is known about what the command left behind.
         guard error is LocalizedError else { return .dialog(title: title, message: unknown) }
@@ -39,10 +38,12 @@ enum FailureReport: Equatable {
     }
 
     /// A failure with a title of its own, such as "Word-fönstret kunde inte kopplas". As a notice the title
-    /// comes first, since the detail alone does not say what failed.
+    /// comes first, since the detail alone does not say what failed. The callers pass the fixed text of the
+    /// error, so a text that says what the user has to check is known by its words and stays a dialog here too.
     static func titled(_ title: String, _ detail: String) -> FailureReport {
         let text = title + ". " + detail
-        return StatusNotice.holds(text) ? .notice(text, .failure) : .dialog(title: title, message: detail)
+        let check = mustBeRead.contains { $0.rawValue == detail }
+        return !check && StatusNotice.holds(text) ? .notice(text, .failure) : .dialog(title: title, message: detail)
     }
 
     private static func brief(_ text: String, _ kind: StatusNotice.Kind = .failure) -> FailureReport {

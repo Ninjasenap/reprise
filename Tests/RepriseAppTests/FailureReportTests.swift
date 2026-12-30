@@ -62,6 +62,18 @@ struct FailureReportTests {
                        message: "Kontrollera fönstren i Dock och behörigheten för fönsterstyrning."))
     }
 
+    /// A command with a title of its own reaches the same texts, and a short one would otherwise be a notice.
+    @Test func whatTheUserHasToCheckStaysADialogAlsoUnderATitleOfItsOwn() {
+        let title = "Arbetsytan kunde inte bytas"
+        #expect(StatusNotice.holds(title + ". " + Desktop.Problem.incomplete.rawValue))
+        for problem in [Desktop.Problem.incomplete, .partialPlacement, .retryPlacement, .externalEdit, .restart] {
+            #expect(FailureReport.titled(title, problem.rawValue) == .dialog(title: title, message: problem.rawValue))
+        }
+        // A refusal that leaves nothing to check is still a notice.
+        #expect(FailureReport.titled(title, Desktop.Problem.noWindow.rawValue)
+            == .notice(title + ". " + Desktop.Problem.noWindow.rawValue, .failure))
+    }
+
     @Test func aTextTooLongToReadInTimeStaysADialog() {
         for problem in [Desktop.Problem.pinnedEverywhere, .notVisible, .positionScreen] {
             #expect(!StatusNotice.holds(problem.rawValue))
