@@ -187,7 +187,7 @@ Windows of other apps are hidden as unlinked, as before. Reprise knows the windo
 
 This holds until a pass has gone through every saved link without an attempt that was disturbed, for example by a drag or a locked screen. After that a switch treats an unlinked window as it always has. A reviewed or assistant switch is not changed by any of this.
 
-Restoring waits while the dial, a menu or a dialog is open, and assistants are told that Reprise is busy. The dial that opens by itself at launch therefore closes after ten seconds if nobody uses it. Moving the pointer over it starts the ten seconds again. A key, a click or scrolling in it keeps it open until it is closed, as does opening it yourself. Restoring then starts within about half a second of closing.
+Restoring waits while the dial, a menu or a dialog is open, and assistants are told that Reprise is busy. The dial that opens by itself at launch therefore closes after ten seconds if nobody uses it, as does the one that opening Reprise once more shows. No dial opens at a start at login or with `--quiet` ([recovery](recovery.md#a-start-that-nobody-asked-to-see)). Moving the pointer over it starts the ten seconds again. A key, a click or scrolling in it keeps it open until it is closed, as does opening it yourself. Restoring then starts within about half a second of closing.
 
 ### The same windows after a restart
 

@@ -88,6 +88,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var startSeams = StartSeams()
     /// A question was put at start, so the dial does not open on top of the answer.
     private(set) var askedAtStart = false
+    /// Started at login or with `--quiet`. Nobody has asked to see Reprise then, so nothing opens by itself.
+    private(set) var quietStart = false
     /// Told once the menu bar item exists.
     private(set) var startNotice: String?
     private(set) lazy var drag = ShiftDrag(modifier: { [weak self] in
@@ -136,11 +138,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The event that opened the app says whether macOS did it at login. It is at hand only now.
+        quietStart = StartKind.quiet(arguments: CommandLine.arguments,
+                                     event: NSAppleEventManager.shared().currentAppleEvent)
         followQuitRequests()
         // Asked also at a quiet start, and before this run reads or hides anything.
-        if let working = settleLastRun() {
-            SingleInstance.giveWay(to: working, quiet: CommandLine.arguments.contains("--quiet"))
-        }
+        if let working = settleLastRun() { SingleInstance.giveWay(to: working, quiet: quietStart) }
         // Read before the note is taken, which deletes it.
         let noteWritten = QuitNote(directory: directory).written()
         guard let note = beginSession() else {
@@ -193,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The dial would cover or take focus from the system's own dialog.
         let asked = access.requestAtLaunch()
         if let startNotice { inform(startNotice) }
-        if !asked, !askedAtStart, !CommandLine.arguments.contains("--quiet") {
+        if StartRules.opensDial(askedForAccess: asked, askedAtStart: askedAtStart, quiet: quietStart) {
             showDial(held: false, limit: DialController.launchLimit)
         }
     }
@@ -297,8 +300,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Reprise was opened once more, or a second copy was started and gave way. The dial that this shows was not
+    /// asked for with a key, and macOS can send the same event by itself, so it closes when nobody uses it.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if desktop != nil && !modal && !dial.visible && !palette.visible { showDial(held: false) }
+        if desktop != nil && !modal && !dial.visible && !palette.visible {
+            showDial(held: false, limit: DialController.launchLimit)
+        }
         return true
     }
 
@@ -1000,6 +1007,16 @@ enum QuitRules {
 
     /// Windows were left hidden without the user having said so. The next start then offers to show them.
     static func unfinished(remaining: Int, accepted: Bool) -> Bool { remaining > 0 && !accepted }
+}
+
+/// What a start shows by itself.
+enum StartRules {
+    /// The dial opens by itself only at a start that somebody is looking at. It would cover the system's request
+    /// for window control and lie on top of an answer that was just given, and at login or with `--quiet`
+    /// nobody has asked to see it. An open dial holds up saved links and assistants.
+    static func opensDial(askedForAccess: Bool, askedAtStart: Bool, quiet: Bool) -> Bool {
+        !askedForAccess && !askedAtStart && !quiet
+    }
 }
 
 /// The parts of starting that reach the screen or other apps.

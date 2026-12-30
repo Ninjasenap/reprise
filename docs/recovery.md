@@ -22,10 +22,22 @@ The normal start asks the kernel for the user's other processes with the same pr
 - The copy that started first keeps running. A tie goes to the lower process number. The decision is `SingleInstance.decide`, a pure function, so two copies reach the same answer whichever of them looks first.
 - The kernel lists a process from the moment it starts, but under the program that started it until the new program is loaded, and with the start time it had from the beginning. This was measured with a shell that replaced itself: same process number and start time, another program name. A copy that looks during that interval does not see the other one, and the other one, which has the earlier start time, then keeps running too. Two starts within the same moment can therefore both run. The marker stops the later one only if the first has opened its list by then.
 - The offline commands `--preview-layout` and `--configuration-schema` and the diagnostic modes of a development build return before the guard. A running copy that was started with such an argument is not counted either.
-- The copy that gives way writes one line to standard error and exits with status 0. Unless it was started with `--quiet` it posts the local notification `Reprise.second-start`, and the running copy shows its dial, as it does when it is opened a second time.
+- The copy that gives way writes one line to standard error and exits with status 0. Unless it was started with `--quiet` it posts the local notification `Reprise.second-start`, and the running copy shows its dial, as it does when it is opened a second time. That dial closes after ten seconds if nobody uses it, like the one at launch.
 - A second line of defence: a session marker whose process is still running also stops the start.
 
 Limits. A copy is recognised by the name of its program file, so a renamed program file is only caught by the marker. A release build ignores the diagnostic arguments and runs normally, but is still not counted when started with one. An older copy that hangs keeps every new copy from starting until it is ended in Activity Monitor.
+
+## A start that nobody asked to see
+
+At a start the dial opens by itself, for at most ten seconds when nobody uses it ([a switch right after a start](restore-links.md#a-switch-right-after-a-start)). An open dial holds up saved links and assistants, so it does not open at a start that nobody is looking at:
+
+- a start with `--quiet`,
+- a start as a login item,
+- a start where macOS shows its request for window control, or where Reprise has put a question of its own.
+
+A login start is recognised by the event that opens the app. macOS notes there that it opens the app as a login item: the parameter `keyAEPropData` of the `kAEOpenApplication` event holds `keyAELaunchedAsLogInItem`, which `AERegistry.h` in the macOS SDK describes as "application was launched as a login item and probably shouldn't open up untitled documents". The event is at hand only while `applicationDidFinishLaunching` runs, so it is read there, once (`StartKind` in `Launch.swift`). The library LaunchAtLogin-Modern, which registers with `SMAppService.mainApp` as Reprise does, reads the same parameter in the same place. No page from Apple was found that says the note is made for an app registered with `SMAppService`, and it has not been seen in a real login here, since a test may not log out. If macOS does not set it, a login start behaves as before and the dial closes by itself after ten seconds.
+
+Opening Reprise once more, or starting a second copy, shows the dial also after a quiet start. Since nobody pressed a key for it, and macOS can send the same event by itself, that dial has the same ten seconds.
 
 ## Quitting
 
@@ -123,6 +135,7 @@ The tests use temporary folders, invented process numbers and replaced dialogs. 
 
 - `QuitRequestTests`: quit with a dialog open, logout and signals without a question, a logout during the question.
 - `SingleInstanceTests`: the decision, the arguments that are not sessions, which processes count.
+- `StartKindTests`: the event of a login start, the quiet start, when the dial opens by itself. The events are made in the test and sent to nobody.
 - `LastRunTests`: the marker, a marker from an earlier login, the bounded reveal, the texts, the start after a crash, the marker at quit.
 - `StartFailureTests`: the note survives a failed start, the dialog flow, another try, starting over, a list that reads by the time of the move, the texts.
 - `ProjectStoreTests`: each cause, starting over, a list in order that is not moved, the journal that was never synced.
@@ -133,5 +146,6 @@ These need the installed app and cannot be tested here:
 2. Log out while a dialog is open, and while the question about remaining windows is open.
 3. `kill -TERM` while windows are hidden, and while a dialog opened from the menu is up.
 4. Force quit while windows are hidden, then start: the question, both buttons, also with `--quiet`.
-5. Start a second copy with `open -n`: it exits, the first shows its dial.
+5. Start a second copy with `open -n`: it exits, the first shows its dial, and the dial closes after ten seconds when it is left alone.
 6. A file named `reprise.sqlite-wal` in a copy of the data folder: the dialog, each button.
+7. Turn on **Starta Reprise vid inloggning**, log out and log in: Reprise is in the menu bar and no dial opens. Open Reprise from Finder afterwards: the dial opens.

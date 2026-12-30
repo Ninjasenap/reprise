@@ -47,6 +47,8 @@ While the shortcut file cannot be read, the shortcut rows are disabled and nothi
 
 **Starta Reprise vid inloggning** under **Allmänt** adds or removes the app itself as a login item, through `SMAppService.mainApp`. Nothing is installed besides the app, and macOS lists it under **Inloggningsobjekt** in System Settings, where it can also be turned off.
 
+A start at login is quiet: Reprise appears in the menu bar and the dial does not open by itself. How the start is recognised is in [recovery](recovery.md#a-start-that-nobody-asked-to-see).
+
 The switch and the row **Status i macOS** always show what macOS reports, never what was asked for. The status is read when the tab appears, after every change and when Reprise becomes active again.
 
 | Status | Meaning |
