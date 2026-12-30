@@ -1,0 +1,117 @@
+# Recovery | start, quit and a run that did not end in order
+
+Reprise hides other apps and minimizes their windows. This page says what happens to those windows when Reprise starts, quits or ends some other way, and what the user is asked. The code is in `Launch.swift`, `AppDelegate.swift`, `QuitNote.swift` and `Dialogs.swift` in `Sources/RepriseApp`, and in `ProjectStore.swift` and `SQLiteCatalog.swift` in `Sources/RepriseMac`.
+
+## Files in the data folder
+
+The data folder is `Reprise` in the user's Application Support folder.
+
+| File | Written | Removed | Holds |
+| --- | --- | --- | --- |
+| `session.json` | when a run has opened its list | when the run has shown every window again | process number, kernel start time, one word |
+| `hidden-windows.json` | at quit, see [saved links](restore-links.md) | by the next start, once the list is open | process numbers, window numbers, workspace and zone identifiers |
+| `Undanlagd lista <date> <time>` | when the user starts over with a new list | never by Reprise | the old list and what belongs to it |
+
+No file here holds an app name or a window title.
+
+## Only one copy works at a time
+
+The normal start asks the kernel for the user's other processes with the same program name, before it creates the delegate. Nothing of the last run has been read at that point and no window has been touched.
+
+- The copy that started first keeps running. A tie goes to the lower process number. The decision is `SingleInstance.decide`, a pure function, so two copies reach the same answer whichever of them looks first.
+- The kernel lists a process from the moment it starts. There is no interval in which two copies each see nobody.
+- The offline commands `--preview-layout` and `--configuration-schema` and the diagnostic modes of a development build return before the guard. A running copy that was started with such an argument is not counted either.
+- The copy that gives way writes one line to standard error and exits with status 0. Unless it was started with `--quiet` it posts the local notification `Reprise.second-start`, and the running copy shows its dial, as it does when it is opened a second time.
+- A second line of defence: a session marker whose process is still running also stops the start.
+
+Limits. A copy is recognised by the name of its program file, so a renamed program file is only caught by the marker. A release build ignores the diagnostic arguments and runs normally, but is still not counted when started with one. An older copy that hangs keeps every new copy from starting until it is ended in Activity Monitor.
+
+## Quitting
+
+Every quit shows the windows once with `Desktop.releaseForQuit`, writes the quit note and lets go.
+
+AppKit's own handler for the quit event refuses the event while a modal session runs, and does not ask the delegate. Reprise therefore installs its own handler for the quit event. The handler reads the reason that macOS puts in the event and calls `NSApp.terminate`.
+
+| Request | A dialog of Reprise's own is open | Windows could not all be shown |
+| --- | --- | --- |
+| Menu row Avsluta Reprise | cannot be chosen then | asks "Alla fönster kunde inte visas" |
+| Quit event from another program | the dialog is abandoned, Reprise quits | asks, unless a dialog was abandoned |
+| Logout, restart, shutdown | the dialog is abandoned, Reprise quits | no question |
+| SIGTERM, SIGINT, SIGHUP | the dialog is abandoned, Reprise quits | no question |
+
+An abandoned dialog counts as cancelled. Reprise quits from inside the modal session, so no code after the dialog runs and nothing in it is approved. Its windows are taken off the screen before the other apps' windows come back.
+
+Logout, restart and shutdown are recognised by the reason in the quit event, and for five minutes after macOS has announced that the session is ending. A logout that arrives while the question about remaining windows is open ends the question, and the quit that asked finishes.
+
+The signals are received on a background queue and handed to the main run loop in its common modes. The main dispatch queue is not served while a dialog that a menu command opened is up, so a handler on that queue would not run then. SIGKILL cannot be handled. The session marker covers it.
+
+## The session marker and the offer at the next start
+
+A run writes `session.json` when it has opened its list, and removes it when it quits with every window shown, or when the user chose "Avsluta ändå". A quit that leaves windows hidden with nobody to ask rewrites the marker with the word `unfinished`.
+
+At the next start a marker from a process that is gone means that the last run did not end in order. The start then asks, before it opens the list and also when started with `--quiet`:
+
+- Title "Reprise avslutades oväntat", or "Reprise avslutades innan alla fönster hade visats" for an `unfinished` marker.
+- "Visa alla fönster" shows every hidden ordinary app and takes every minimized window of those apps out of the Dock.
+- "Låt dem vara" does nothing.
+
+Reprise does not record on disk which windows it has hidden during a run. It therefore cannot tell them from apps the user hid and windows the user minimized, and the dialog says so.
+
+The reveal is bounded. Showing an app is a request that returns at once. Each question to an app about its windows has a limit of 0.4 seconds, an app that does not answer or refuses is left as it is, and no question is put after 8 seconds. Without window control only hidden apps are shown, and the dialog says that minimized windows stay in the Dock. A short notice in the menu bar afterwards counts what was done.
+
+The marker is removed when the user has answered and the reveal is done. If the dialog is closed by a quit, or the reveal is cut off, the next start asks again. The dial does not open at a start that has asked a question.
+
+## When the list cannot be opened
+
+The start opens the list first and takes the quit note only when that has worked, so a failed start leaves the note for the next one. The note still expires 300 seconds after it was written.
+
+When `Desktop(directory:)` throws, `ProjectStore.startProblem()` looks at the folder again and names the first thing that is wrong. It changes nothing: it reads the content only when no journal is waiting. The dialog "Projektlistan kunde inte öppnas" then has one text for each cause.
+
+| Cause | Meaning | Start over offered |
+| --- | --- | --- |
+| `busy` | another process holds the folder lock | no |
+| `folder` | the folder or one above it is missing, a link, or not private | no |
+| `sidecar` | `-wal`, `-shm` or another file named `reprise.sqlite-…` | yes |
+| `journal` | a rollback journal that cannot be used, or one without its database | yes |
+| `database` | not an ordinary private file, empty or too large | yes |
+| `content` | not SQLite, another program's database, or rows that do not hold together | yes |
+| `newer` | written by a later version | yes |
+| `legacy` | no database, and `projects.json` could not be read | yes |
+| `unknown` | nothing is seen to be wrong now | yes |
+
+The buttons are "Visa mappen", "Börja om med ny lista" and "Avsluta". "Visa mappen" opens the folder in Finder and the dialog comes back. Reprise does not try again by itself after that. Quit, correct the files and start Reprise again.
+
+"Börja om med ny lista" asks once more. It then creates the folder `Undanlagd lista <date> <time>` inside the data folder and moves into it `projects.json`, `reprise.sqlite`, every file named `reprise.sqlite-…` and the folder `Durable` with the saved links, which point into the old list. Nothing is deleted or overwritten. The start is then tried again and creates a new list with the default workspaces. Other files in the data folder stay where they are.
+
+The order of the moves is deliberate. The earlier list goes first, since a start that found only that one would bring it back. The database goes before its journal, so a move that is cut short leaves a journal without a database, which the next start refuses, and never a database that looks whole without the journal that repairs it.
+
+To put the old list back, quit Reprise, move the new `reprise.sqlite` and `Durable` away, and move the content of the `Undanlagd lista` folder back into the data folder. Keep a database and its journal together.
+
+## A journal that SQLite never synced
+
+SQLite writes the first header of a rollback journal with a zeroed magic number and record count. It fills them in when the journal records are on disk, and writes to the database only after that. A save that is cut off in between leaves a journal that SQLite does not consider hot: SQLite reads the database as it is and leaves the journal file. After a power loss the file can also be shorter, or empty.
+
+The store used to refuse such a journal, both because of the zeroed header and because of a 512 byte minimum, so one interrupted save blocked every later start. This was confirmed with the system library 3.54.0 in `ProjectStoreTests.startupSettlesAJournalThatWasNeverSynced` and against the SQLite documentation: the file format page lists a header overwritten with zeros as one of the three ways a journal becomes invalid, and the atomic commit page requires a hot journal to have a header that is well formed and not zeroed.
+
+Startup now accepts a journal that is empty or whose first twelve bytes are zero, when it is an ordinary private file with one link and within the size limit. It reads the list and then has SQLite remove the file by entering and leaving persistent journal mode, which writes nothing to the database. The check afterwards still refuses a start if any journal remains. A journal that begins with anything else is validated in full as before, and `reload` and `save` still refuse every journal.
+
+Not covered: a power loss while SQLite writes the header itself can leave a header that is neither zeroed nor valid. That journal is still refused, and the start dialog names the journal as the cause.
+
+## Checked by tests and checked in the running app
+
+The tests use temporary folders, invented process numbers and replaced dialogs. They show no dialog, send no signal and never open the user's data folder. A delegate made for a test gets a folder that does not exist unless it is given one.
+
+- `QuitRequestTests`: quit with a dialog open, logout and signals without a question, a logout during the question.
+- `SingleInstanceTests`: the decision, the arguments that are not sessions, which processes count.
+- `LastRunTests`: the marker, the bounded reveal, the texts, the start after a crash, the marker at quit.
+- `StartFailureTests`: the note survives a failed start, the dialog flow, starting over, the texts.
+- `ProjectStoreTests`: each cause, starting over, the journal that was never synced.
+
+These need the installed app and cannot be tested here:
+
+1. Quit from another program while the settings panel is open.
+2. Log out while a dialog is open, and while the question about remaining windows is open.
+3. `kill -TERM` while windows are hidden, and while a dialog opened from the menu is up.
+4. Force quit while windows are hidden, then start: the question, both buttons, also with `--quiet`.
+5. Start a second copy with `open -n`: it exits, the first shows its dial.
+6. A file named `reprise.sqlite-wal` in a copy of the data folder: the dialog, each button.

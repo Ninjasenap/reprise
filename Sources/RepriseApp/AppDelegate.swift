@@ -43,7 +43,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Set while the settings panel is open, which then shows messages itself.
     private var settingsReport: ((String) -> Void)?
     var reviewingDialogs = false
-    private let directory = URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
+    /// The folder that holds everything Reprise saves.
+    let directory: URL
+    /// What quitting asks of the desktop, the user and AppKit. Tests replace these and never show a dialog.
+    var quitSeams = QuitSeams()
+    /// Logout, restart, shutdown or a signal has asked Reprise to quit. Nobody waits for an answer then.
+    var quitSignalled = false
+    /// When macOS last said that the session is ending.
+    private var poweringOffSince: ContinuousClock.Instant?
+    /// The question about windows that could not be shown is open.
+    private var askingToQuit = false
+    private var signalSources: [DispatchSourceSignal] = []
+    /// What starting asks of the user and of other apps. Tests replace these.
+    var startSeams = StartSeams()
+    /// A question was put at start, so the dial does not open on top of the answer.
+    private(set) var askedAtStart = false
+    /// Told once the menu bar item exists.
+    private(set) var startNotice: String?
     private(set) lazy var drag = ShiftDrag(modifier: { [weak self] in
         self?.desktop?.active.options.dragModifier ?? .disabled
     }, layout: { [weak self] screen in
@@ -65,24 +81,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catch { self.inform("Kunde inte spara den manuella justeringen") }
     })
 
+    static var dataFolder: URL {
+        URL.applicationSupportDirectory.appendingPathComponent("Reprise", isDirectory: true)
+    }
+
+    init(directory: URL) {
+        self.directory = directory
+        super.init()
+    }
+
+    /// Only the application itself is created this way.
+    override convenience init() { self.init(directory: Self.dataFolder) }
+
     #if DEBUG
-    // Exercise menu commands against an isolated catalogue without launching the application.
-    convenience init(testing desktop: Desktop) {
-        self.init()
+    /// Exercise menu commands against an isolated catalogue without launching the application.
+    /// Without a folder of its own the delegate gets one that does not exist, never the user's.
+    convenience init(testing desktop: Desktop, directory: URL? = nil) {
+        self.init(directory: directory ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("Reprise-test-" + UUID().uuidString, isDirectory: true))
         self.desktop = desktop
     }
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let note = QuitNote(directory: directory).takeAll()
-        do { desktop = try Desktop(directory: directory) }
-        catch {
-            _ = prompt("Det gick inte att öppna projektlistan.",
-                       message: "Stäng andra kopior av Reprise och försök igen. Om felet kvarstår, behåll hela mappen Reprise i Bibliotek/Application Support, inklusive eventuella journalfiler. Ingen reservlista har lästs in.",
-                       button: "Avsluta")
+        followQuitRequests()
+        // Asked also at a quiet start, and before this run reads or hides anything.
+        if let working = settleLastRun() {
+            SingleInstance.giveWay(to: working, quiet: CommandLine.arguments.contains("--quiet"))
+        }
+        guard let note = beginSession() else {
             NSApp.terminate(nil)
             return
         }
+        // From here on this run may hide windows.
+        SessionMarker(directory: directory).write(.running, started: ProcessFacts.started(getpid()) ?? 0)
         startLeftovers(note.windows)
         automaticLinks.count(missed: note.missed)
         if !note.links.isEmpty { notedLinks = NotedLinks(note.links) }
@@ -118,7 +150,94 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
         // The dial would cover or take focus from the system's own dialog.
         let asked = access.requestAtLaunch()
-        if !asked, !CommandLine.arguments.contains("--quiet") { showDial(held: false, limit: DialController.launchLimit) }
+        if let startNotice { inform(startNotice) }
+        if !asked, !askedAtStart, !CommandLine.arguments.contains("--quiet") {
+            showDial(held: false, limit: DialController.launchLimit)
+        }
+    }
+
+    /// Opens the list and only then takes what the last run noted. A start that fails must leave the note, which
+    /// is the only record of the windows that the last run hid. Nothing is returned when the start must end.
+    func beginSession() -> (windows: [HiddenWindow], links: [NotedLink], missed: [NoteGap: Int])? {
+        guard openCatalogue() else { return nil }
+        return QuitNote(directory: directory).takeAll()
+    }
+
+    /// When the list cannot be opened the user is told why, and may look at the folder, start over with a new
+    /// list or quit. Returns false when the start must end.
+    private func openCatalogue() -> Bool {
+        while true {
+            do {
+                desktop = try startSeams.open?(directory) ?? Desktop(directory: directory)
+                return true
+            } catch {
+                askedAtStart = true
+                guard startOver(after: ProjectStore(directory: directory).startProblem()) else { return false }
+            }
+        }
+    }
+
+    /// Returns true when the old list has been moved aside, so that the start can be tried again.
+    private func startOver(after problem: ProjectStore.StartProblem) -> Bool {
+        let message = StartFailure.message(problem), choices = StartFailure.choices(problem)
+        while true {
+            let answer = startSeams.askStart.map { $0(problem, message, choices.map(\.label)) }
+                ?? choose(StartFailure.title, message: message, buttons: choices.map(\.label), escape: choices.count - 1)
+                    .map { choices[$0].choice }
+            switch answer {
+            case .show:
+                showFolder()
+            case .startOver:
+                // Asked once more, and never offered where it cannot help.
+                guard ProjectStore.canStartOver(problem), confirmStartOver() else { continue }
+                do {
+                    let folder = try ProjectStore(directory: directory).setAside(also: [DurableStore.folder])
+                    startNotice = StartFailure.moved(to: folder)
+                    return true
+                } catch {
+                    if let tell = startSeams.tell { tell(StartFailure.notMovedTitle, StartFailure.notMovedMessage) }
+                    else { _ = prompt(StartFailure.notMovedTitle, message: StartFailure.notMovedMessage, button: "OK") }
+                }
+            case .quit, nil:
+                return false
+            }
+        }
+    }
+
+    private func confirmStartOver() -> Bool {
+        if let confirm = startSeams.confirmStartOver { return confirm() }
+        return prompt(StartFailure.confirmTitle, message: StartFailure.confirmMessage,
+                      button: StartFailure.confirmButton, cancel: true, destructive: true) != nil
+    }
+
+    private func showFolder() {
+        if let show = startSeams.showFolder { return show(directory) }
+        var folder: ObjCBool = false
+        if FileManager.default.fileExists(atPath: directory.path, isDirectory: &folder), folder.boolValue {
+            NSWorkspace.shared.open(directory)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([directory.deletingLastPathComponent()])
+        }
+    }
+
+    /// Looks at what the last run left. When it did not end in order, offers to bring every window back.
+    /// Returns the copy that is still at work, if the marker belongs to one.
+    func settleLastRun() -> pid_t? {
+        let marker = SessionMarker(directory: directory)
+        switch marker.last() {
+        case .nothing: return nil
+        case .working(let pid): return pid
+        case .ended(let state):
+            askedAtStart = true
+            let control = startSeams.windowControl?() ?? ManagedWindow.trusted
+            startNotice = LastRun.settle(state, windowControl: control, ask: { title, message in
+                if let ask = startSeams.askLastRun { return ask(title, message) }
+                return choose(title, message: message, buttons: LastRun.buttons, escape: 1).map { $0 == 0 ? .reveal : .leave }
+            }, reveal: {
+                startSeams.reveal?() ?? LastRun.Reveal.live.run(limit: LastRun.Reveal.limit, windowControl: control)
+            }, forget: { marker.remove() })
+            return nil
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -553,25 +672,100 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// AppKit's own handler refuses a quit event while a dialog is open, without asking the delegate. Logout,
+    /// restart and a quit from another program then fail. This handler asks the delegate every time.
+    private func followQuitRequests() {
+        NSAppleEventManager.shared().setEventHandler(
+            self, andSelector: #selector(quitEvent(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEQuitApplication))
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(poweringOff(_:)),
+            name: NSWorkspace.willPowerOffNotification, object: nil)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(secondStart(_:)),
+            name: SingleInstance.handover, object: nil, suspensionBehavior: .deliverImmediately)
+        for number in [SIGTERM, SIGINT, SIGHUP] {
+            // The default action ends the process at once, with windows still hidden.
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .global(qos: .userInitiated))
+            source.setEventHandler { [weak self] in
+                // The main dispatch queue is not served while a dialog that a menu command opened is up.
+                // The main run loop is, in every mode a dialog or a menu uses.
+                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+                    MainActor.assumeIsolated { _ = self?.requestQuit(unattended: true) }
+                }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
+            source.resume()
+            signalSources.append(source)
+        }
+    }
+
+    /// Another copy was started and gave way. Answer as when Reprise is opened a second time.
+    @objc private func secondStart(_ notification: Notification) {
+        _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+    }
+
+    @objc private func poweringOff(_ notification: Notification) { poweringOffSince = .now }
+
+    @objc private func quitEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        let reason = event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))?.enumCodeValue
+        guard requestQuit(unattended: QuitRules.system(reason: reason)) else { return }
+        // Still running. The sender, such as the logout window, is told that the quit was declined.
+        reply.setParam(NSAppleEventDescriptor(int32: Int32(userCanceledErr)), forKeyword: AEKeyword(keyErrorNumber))
+    }
+
+    /// Every request to quit from outside ends here: the system, another program or a signal.
+    /// Returns true when Reprise keeps running.
+    @discardableResult
+    func requestQuit(unattended: Bool) -> Bool {
+        if unattended { quitSignalled = true }
+        guard !askingToQuit else {
+            // The question about the remaining windows is open. Only a request that nobody can answer ends it.
+            // The quit that asked then finishes on its own.
+            guard unattended else { return true }
+            (quitSeams.abort ?? { NSApp.abortModal() })()
+            return false
+        }
+        (quitSeams.terminate ?? { NSApp.terminate(nil) })()
+        // Reached only when the user chose to stay.
+        return true
+    }
+
+    var quitUnattended: Bool {
+        QuitRules.unattended(signalled: quitSignalled, sincePowerOff: poweringOffSince.map { $0.duration(to: .now) })
+    }
+
+    /// Shows the windows once and lets go. A dialog of Reprise's own that is open is abandoned as if it had been
+    /// cancelled: Reprise quits from inside it, so nothing after it runs and nothing in it is approved.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let desktop else { return .terminateNow }
-        guard !modal else { return .terminateCancel }
+        let abandoned = modal
+        // Only where a dialog is really on screen. The windows of other apps are about to come back.
+        if abandoned, NSApp.modalWindow != nil { for window in NSApp.windows where window.isVisible { window.orderOut(nil) } }
         if let id = resourceOpening.id { resourceOpening.cancel(id) }
         minimizedLinks.pause()
         let note = QuitNote(directory: directory)
-        let (remaining, revealed, linked, missed) = desktop.releaseForQuit()
+        let (remaining, revealed, linked, missed) = quitSeams.release?() ?? desktop.releaseForQuit()
         // A quit soon after a start hands on what that start had not finished.
         let windows = Array(Set(revealed + (leftovers?.windows ?? [])))
         let links = linked + (notedLinks?.links ?? []).filter { left in !linked.contains { $0.window == left.window } }
-        guard remaining > 0 else {
-            note.write(windows, links: links, missed: missed)
-            return .terminateNow
+        var accepted = false
+        if QuitRules.step(remaining: remaining, dialogOpen: abandoned, unattended: quitUnattended) == .ask {
+            askingToQuit = true
+            accepted = quitSeams.ask?() ?? (prompt("Alla fönster kunde inte visas",
+                              message: "Vissa appar kan vara dolda eller ha fönster i Dock. Avbryt för att försöka igen innan kopplingarna avslutas.",
+                              button: "Avsluta ändå", cancel: true, destructive: true) != nil)
+            askingToQuit = false
+            // Logout or a signal may have ended the question. Then nobody answers, and Reprise lets go.
+            guard accepted || quitUnattended else { return .terminateCancel }
         }
-        let quit = prompt("Alla fönster kunde inte visas",
-                          message: "Vissa appar kan vara dolda eller ha fönster i Dock. Avbryt för att försöka igen innan kopplingarna avslutas.",
-                          button: "Avsluta ändå", cancel: true, destructive: true)
-        guard quit != nil else { return .terminateCancel }
         note.write(windows, links: links, missed: missed)
+        // The marker goes only when every window is back, or when the user chose to quit without them.
+        let marker = SessionMarker(directory: directory)
+        if QuitRules.unfinished(remaining: remaining, accepted: accepted) {
+            marker.write(.unfinished, started: ProcessFacts.started(getpid()) ?? 0)
+        } else {
+            marker.remove()
+        }
         return .terminateNow
     }
 
@@ -606,4 +800,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         _ = prompt("Kortkommandon och hjälp", message: hint, button: "OK",
                    document: guide.help(gesture: gesture))
     }
+}
+
+/// The parts of quitting that reach outside the delegate.
+@MainActor
+struct QuitSeams {
+    var release: (() -> (remaining: Int, revealed: [HiddenWindow], links: [NotedLink], missed: [NoteGap]))?
+    /// Whether the user chose to quit with windows still hidden.
+    var ask: (() -> Bool)?
+    var terminate: (() -> Void)?
+    /// Ends the open question without an answer.
+    var abort: (() -> Void)?
+}
+
+/// What a request to quit leads to once the windows have been shown.
+enum QuitRules {
+    enum Step: Equatable { case ask, leave }
+
+    /// How long a notice that the session is ending counts. A logout that someone cancelled must not silence
+    /// the question for good.
+    static let poweringOff: Duration = .seconds(300)
+
+    /// A question is put only to someone who can answer it. At logout, restart, shutdown and after a signal
+    /// nobody waits for an answer, and a dialog that was open when the request came is abandoned as it is.
+    static func step(remaining: Int, dialogOpen: Bool, unattended: Bool) -> Step {
+        remaining > 0 && !dialogOpen && !unattended ? .ask : .leave
+    }
+
+    /// The reasons macOS gives in the quit event when it ends the session, whether it has asked the user or not.
+    static func system(reason: OSType?) -> Bool {
+        guard let reason else { return false }
+        return [kAELogOut, kAEReallyLogOut, kAEShowRestartDialog, kAERestart, kAEShowShutdownDialog, kAEShutDown]
+            .contains { OSType($0) == reason }
+    }
+
+    static func unattended(signalled: Bool, sincePowerOff: Duration?) -> Bool {
+        signalled || sincePowerOff.map { $0 >= .zero && $0 <= poweringOff } == true
+    }
+
+    /// Windows were left hidden without the user having said so. The next start then offers to show them.
+    static func unfinished(remaining: Int, accepted: Bool) -> Bool { remaining > 0 && !accepted }
+}
+
+/// The parts of starting that reach the screen or other apps.
+@MainActor
+struct StartSeams {
+    /// The answer about the last run, or nothing when no answer was given.
+    var askLastRun: ((_ title: String, _ message: String) -> LastRun.Choice?)?
+    var reveal: (() -> LastRun.Outcome)?
+    var windowControl: (() -> Bool)?
+    var open: ((URL) throws -> Desktop)?
+    /// The answer to why the list could not be opened, with the text and the buttons that would be shown.
+    var askStart: ((_ problem: ProjectStore.StartProblem, _ message: String, _ buttons: [String]) -> StartFailure.Choice?)?
+    var confirmStartOver: (() -> Bool)?
+    var showFolder: ((URL) -> Void)?
+    var tell: ((_ title: String, _ message: String) -> Void)?
 }

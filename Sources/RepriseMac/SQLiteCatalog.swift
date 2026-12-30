@@ -87,6 +87,23 @@ enum SQLiteCatalog {
         }
     }
 
+    /// Removes a rollback journal that SQLite does not consider hot. Leaving persistent journal mode makes
+    /// SQLite delete the journal file under its own locks. Nothing is written to the database, and a hot
+    /// journal would be rolled back first, as on any other open. The caller checks that the file is gone.
+    static func dropIgnoredJournal(_ file: URL) throws {
+        var info = stat()
+        guard file.isFileURL, file.path.hasPrefix("/"), !file.path.utf8.contains(0),
+              lstat(file.path, &info) == 0, info.st_size <= ProjectStore.maximumDatabaseBytes else { throw invalid }
+        var handle: OpaquePointer?
+        defer { sqlite3_close(handle) }
+        guard sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK,
+              let handle, sqlite3_db_readonly(handle, "main") == 0 else { throw invalid }
+        let db = Database(handle: handle)
+        guard try db.run("PRAGMA journal_mode") == [[.text("delete")]],
+              try db.run("PRAGMA journal_mode = PERSIST") == [[.text("persist")]],
+              try db.run("PRAGMA journal_mode = DELETE") == [[.text("delete")]] else { throw invalid }
+    }
+
     /// The page ceiling belongs to this connection. SQLite cannot lower it below the
     /// existing page count, so verify the effective value before starting any write.
     static func limitGrowth(_ handle: OpaquePointer) throws {

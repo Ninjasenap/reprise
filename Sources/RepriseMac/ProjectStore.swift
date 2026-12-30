@@ -18,6 +18,8 @@ public struct ProjectStore: Sendable {
         try withDirectory(bootstrap: true) { folder in
             if let existing = try folder.inspect(Self.database, allowRecovery: true) {
                 let snapshot = try SQLiteCatalog.read(folder.file(Self.database))
+                // Read first, so a catalogue that cannot be read keeps every file it has.
+                try folder.settle(Self.database)
                 try folder.confirm(Self.database, matching: existing)
                 return snapshot
             }
@@ -60,7 +62,54 @@ public struct ProjectStore: Sendable {
         }
     }
 
-    private func withDirectory<T>(bootstrap: Bool, _ body: (Folder) throws -> T) throws -> T {
+    /// Why the list could not be opened at a start. Found by looking again, so it describes the files for the
+    /// user and never decides anything about them. `unknown` when nothing is seen to be wrong.
+    public enum StartProblem: Equatable, Sendable, CaseIterable {
+        /// Another process holds the folder.
+        case busy
+        /// The folder or one above it is missing, is a link, or is not private to this user.
+        case folder
+        /// Files beside the database that only another program or another journal mode leaves.
+        case sidecar
+        /// A rollback journal that cannot be used to finish or undo an interrupted save.
+        case journal
+        /// The database is not an ordinary private file of a size that a list can have.
+        case database
+        /// The file cannot be read as a list of Reprise's own.
+        case content
+        /// Written by a later version.
+        case newer
+        /// There is no database yet, and the earlier list could not be read.
+        case legacy
+        case unknown
+    }
+
+    /// Moving the list aside cannot help while another process holds the folder or the folder itself is wrong.
+    public static func canStartOver(_ problem: StartProblem) -> Bool { problem != .busy && problem != .folder }
+
+    public func startProblem() -> StartProblem {
+        var opened = false
+        do {
+            return try withDirectory(bootstrap: false, opened: { opened = true }) { folder in
+                folder.problem(Self.database, legacy: Self.legacy)
+            }
+        } catch {
+            return opened ? .busy : .folder
+        }
+    }
+
+    /// Moves the list, the files that belong to it and the named folders that point into it to a new folder
+    /// beside them, so that the next start makes a new list. Nothing is deleted or overwritten. Returns the
+    /// name of the new folder.
+    public func setAside(also extra: [String] = [], now: Date = Date()) throws -> String {
+        guard extra.allSatisfy({ !$0.isEmpty && !$0.contains("/") && !$0.utf8.contains(0) && $0 != "." && $0 != ".." })
+        else { throw Self.unsafe }
+        return try withDirectory(bootstrap: false) { folder in
+            try folder.setAside(Self.database, legacy: Self.legacy, extra: extra, now: now)
+        }
+    }
+
+    private func withDirectory<T>(bootstrap: Bool, opened: () -> Void = {}, _ body: (Folder) throws -> T) throws -> T {
         let path = directory.path
         guard directory.isFileURL, !path.utf8.contains(0),
               path.utf8.count < Int(PATH_MAX) - 80,
@@ -87,6 +136,7 @@ public struct ProjectStore: Sendable {
             guard fstat(fd, &info) == 0, info.st_uid == geteuid() || info.st_uid == 0,
                   info.st_mode & 0o022 == 0, Self.noWritableGrants(fd) else { throw Self.unsafe }
         }
+        opened()
         // Serialize inspection too. Closing an unrelated descriptor for a database
         // can release another SQLite connection's POSIX locks in the same process.
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw Self.unsafe }
@@ -141,6 +191,28 @@ public struct ProjectStore: Sendable {
 
         /// Only startup may let SQLite process a rollback journal for the published file.
         func inspect(_ name: String, empty: Bool = false, allowRecovery: Bool = false) throws -> stat? {
+            try examine(name, empty: empty, allowRecovery: allowRecovery)?.info
+        }
+
+        /// SQLite ignores a journal that was never synced and leaves the file. After a read that succeeded
+        /// nothing else can remain. SQLite removes it here, without writing to the database.
+        func settle(_ name: String) throws {
+            guard try entry(name + "-journal") != nil else { return }
+            guard try examine(name, allowRecovery: true)?.unsynced == true else { throw unsafe }
+            try SQLiteCatalog.dropIgnoredJournal(file(name))
+        }
+
+        /// A save that was cut off before SQLite had synced its journal. SQLite writes the first header with
+        /// a zeroed magic number and record count, fills them in when the records are on disk, and only then
+        /// touches the database. A power loss can also leave a shorter file, or an empty one.
+        private func neverSynced(_ log: Int32, bytes: Int) -> Bool {
+            let wanted = min(bytes, 12)
+            var head = [UInt8](repeating: 0xff, count: 12)
+            return pread(log, &head, wanted, 0) == wanted && head.prefix(wanted).allSatisfy { $0 == 0 }
+        }
+
+        private func examine(_ name: String, empty: Bool = false,
+                             allowRecovery: Bool = false) throws -> (info: stat, unsynced: Bool)? {
             let current = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
             guard current >= 0 else { throw unsafe }
             defer { close(current) }
@@ -162,17 +234,22 @@ public struct ProjectStore: Sendable {
             guard file >= 0 else { throw unsafe }
             defer { close(file) }
             guard matches(file, info, mode: 0o600) else { throw unsafe }
+            var unsynced = false
             if let rollback {
                 guard allowRecovery, name == database, rollback.st_mode & S_IFMT == S_IFREG,
-                      rollback.st_nlink == 1, rollback.st_size > 512,
+                      rollback.st_nlink == 1,
                       rollback.st_size <= 2 * maximumDatabaseBytes else { throw unsafe }
                 let log = openat(fd, journal, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
                 guard log >= 0 else { throw unsafe }
                 defer { close(log) }
                 guard matches(log, rollback, mode: 0o600) else { throw unsafe }
-                try validateJournal(file, size: info.st_size, log: log, bytes: Int(rollback.st_size))
+                unsynced = neverSynced(log, bytes: Int(rollback.st_size))
+                if !unsynced {
+                    guard rollback.st_size > 512 else { throw unsafe }
+                    try validateJournal(file, size: info.st_size, log: log, bytes: Int(rollback.st_size))
+                }
             }
-            return info
+            return (info, unsynced)
         }
 
         // SQLite file format, sections 1.3 and 4. Check framing before SQLite can
@@ -242,6 +319,88 @@ public struct ProjectStore: Sendable {
                 guard start <= bytes, data[offset..<start].allSatisfy({ $0 == 0 }) else { throw unsafe }
             }
             throw unsafe
+        }
+
+        /// Looks at what `examine` looks at, in the same order, and names the first thing that is wrong.
+        /// Reads the content only when no journal is waiting, so nothing is changed.
+        func problem(_ name: String, legacy: String) -> StartProblem {
+            // Something that cannot be looked at is there.
+            func present(_ item: String) -> Bool { do { return try entry(item) != nil } catch { return true } }
+            let current = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
+            guard current >= 0 else { return .folder }
+            defer { close(current) }
+            var directory = stat()
+            guard fstat(current, &directory) == 0, matches(fd, directory, mode: 0o700) else { return .folder }
+            let journal = name + "-journal"
+            guard !present(name + "-wal"), !present(name + "-shm"),
+                  let names = try? FileManager.default.contentsOfDirectory(atPath: url.path),
+                  !names.contains(where: { $0.lowercased().hasPrefix(name.lowercased() + "-") && $0 != journal })
+            else { return .sidecar }
+            let info: stat
+            do {
+                guard let found = try entry(name) else {
+                    if present(journal) { return .journal }
+                    return present(legacy) ? .legacy : .unknown
+                }
+                info = found
+            } catch { return .database }
+            guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, info.st_size > 0,
+                  info.st_size <= maximumDatabaseBytes else { return .database }
+            let file = openat(fd, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+            guard file >= 0 else { return .database }
+            defer { close(file) }
+            guard matches(file, info, mode: 0o600) else { return .database }
+            if present(journal) {
+                // With the folder and the database in order, only the journal can stop the examination.
+                // A journal that a start may use is left for the next start.
+                return (try? examine(name, allowRecovery: true)) == nil ? .journal : .unknown
+            }
+            var header = [UInt8](repeating: 0, count: 100)
+            guard pread(file, &header, 100, 0) == 100, header.starts(with: "SQLite format 3\0".utf8),
+                  header[18] == 1, header[19] == 1 else { return .content }
+            func word(_ index: Int) -> Int64 {
+                header.withUnsafeBytes { Int64(UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: index, as: UInt32.self))) }
+            }
+            guard word(68) == SQLiteCatalog.applicationID else { return .content }
+            if word(60) > SQLiteCatalog.version { return .newer }
+            // A plain read, which creates no file beside a database in this journal mode.
+            return (try? SQLiteCatalog.read(self.file(name))) == nil ? .content : .unknown
+        }
+
+        /// The earlier list goes first, since a start that found only that one would bring it back. The database
+        /// goes before its journal, so that a move that is cut short never leaves the database alone, looking
+        /// whole without the journal that repairs it.
+        func setAside(_ name: String, legacy: String, extra: [String], now: Date) throws -> String {
+            let current = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
+            guard current >= 0 else { throw unsafe }
+            defer { close(current) }
+            var directory = stat()
+            guard fstat(current, &directory) == 0, matches(fd, directory, mode: 0o700),
+                  let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { throw unsafe }
+            let beside = names.filter { $0.lowercased().hasPrefix(name.lowercased() + "-") }.sorted()
+            let items = try ([legacy, name] + beside + extra).filter { try entry($0) != nil }
+            guard !items.isEmpty, Set(items).count == items.count else { throw unsafe }
+
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_US_POSIX")
+            format.dateFormat = "yyyy-MM-dd HH.mm.ss"
+            let base = "Undanlagd lista " + format.string(from: now)
+            var target = base
+            var made = false
+            for attempt in 1...9 where !made {
+                target = attempt == 1 ? base : base + " (\(attempt))"
+                if mkdirat(fd, target, 0o700) == 0 { made = true } else if errno != EEXIST { throw unsafe }
+            }
+            guard made else { throw unsafe }
+            let aside = openat(fd, target, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+            guard aside >= 0 else { throw unsafe }
+            defer { close(aside) }
+            for item in items {
+                guard renameatx_np(fd, item, aside, item, UInt32(RENAME_EXCL)) == 0 else { throw unsafe }
+            }
+            _ = fsync(aside)
+            _ = fsync(fd)
+            return target
         }
 
         func confirm(_ name: String, matching expected: stat, empty: Bool = false) throws {
