@@ -102,7 +102,7 @@ struct FailureReportTests {
     @Test func theSummariesOfOpenedAndRestoredAppsHaveAKind() {
         #expect(AppDelegate.resumeKind(.init(opened: ["A"], linked: ["A"])) == .done)
         #expect(AppDelegate.resumeKind(.init(opened: ["A", "B"], linked: ["A"])) == .warning)
-        #expect(AppDelegate.resumeKind(.init(opened: ["A"], linked: ["A"], failed: ["test.c"])) == .warning)
+        #expect(AppDelegate.resumeKind(.init(opened: ["A"], linked: ["A"], failed: [.legacy("test.c")])) == .warning)
         #expect(AppDelegate.restoreKind(.init(linked: ["A"])) == .neutral)
         #expect(AppDelegate.restoreKind(.init(linked: ["A"], failed: ["test.c"])) == .warning)
         #expect(AppDelegate.restoreKind(.init(ambiguous: ["A"])) == .warning)

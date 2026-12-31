@@ -14,13 +14,13 @@ enum ContextSuggestionRules {
     struct Match: Equatable {
         let link: DurableLink
         let workspace: UUID
-        var key: RestoreRules.Key { .init(workspace: workspace, bundleID: link.app.bundleID) }
+        var key: RestoreRules.Key { .init(workspace: workspace, app: link.key) }
     }
 
     /// The app's saved link, if it names exactly one existing workspace and that is not the active one.
     /// An app that belongs to several workspaces gives no suggestion.
-    static func rule(for bundleID: String, in rules: [DurableLink], active: UUID, known: Set<UUID>) -> Match? {
-        guard let rule = rules.first(where: { $0.app.bundleID == bundleID }),
+    static func rule(for key: AppKey, in rules: [DurableLink], active: UUID, known: Set<UUID>) -> Match? {
+        guard let rule = rules.first(where: { $0.key == key }),
               case let targets = rule.workspaces.intersection(known), targets.count == 1,
               let target = targets.first, target != active else { return nil }
         return Match(link: rule, workspace: target)
@@ -202,19 +202,19 @@ extension AppDelegate {
         }
     }
 
-    /// The saved rule for the only running copy of the only installed copy in the Applications folder.
+    /// A bound rule follows its own installation. An older rule must identify the sole installed copy.
     private func contextRule(for app: NSRunningApplication) -> ContextSuggestionRules.Match? {
-        guard let id = app.bundleIdentifier, ResumePolicy.allows(id),
-              let url = app.bundleURL, ResumePolicy.isStandardLocation(url),
-              let rules = try? RestoreService.shared.store.load(),
-              let rule = ContextSuggestionRules.rule(for: id, in: rules, active: desktop.active.id,
+        guard let key = AppKey.forProcess(app), ResumePolicy.allows(key.bundleID),
+              let url = app.bundleURL, let resolved = LinkPolicy.resolved(url),
+              let rules = try? RestoreService.shared.store.load() else { return nil }
+        let lookup = rules.contains { $0.key == key } ? key : .legacy(key.bundleID)
+        guard let rule = ContextSuggestionRules.rule(for: lookup, in: rules, active: desktop.active.id,
                                                      known: Set(desktop.book.projects.map(\.id))),
-              !desktop.wasRemoved(id, from: rule.workspace) else { return nil }
-        let copies = LinkedCopies.running(id)
-        guard copies.count == 1, copies[0].isEqual(app) else { return nil }
-        let installed = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id)
-            .filter(ResumePolicy.isStandardLocation)
-        return Set(installed.map(\.path)) == [url.path] ? rule : nil
+              !desktop.wasRemoved(key, from: rule.workspace),
+              let installed = ResumeRunner.location(for: rule.link.app),
+              LinkPolicy.resolved(installed)?.path == resolved.path else { return nil }
+        let copies = LinkedCopies.running(for: rule.link.app)
+        return copies.count == 1 && copies[0].isEqual(app) ? rule : nil
     }
 
     /// Requires exactly one visible window. Reads no titles. Call only after the signature check.

@@ -14,6 +14,20 @@ struct QuitNoteTests {
         try body(QuitNote(directory: directory), directory.appendingPathComponent(QuitNote.name))
     }
 
+    @MainActor @Test func onlyTheLinkedCopyWaitsForRestore() {
+        let id = "test.synthetic.leftovers"
+        let one = AppKey(bundleID: id, location: "/Applications/One.app")
+        let two = AppKey(bundleID: id, location: "/Applications/Two.app")
+        func waits(_ key: AppKey, for saved: AppKey, sole: AppKey?) -> Bool {
+            LinkedCopies.matches(key, pid: 1, contains: { $0 == saved }, sole: { _ in sole })
+        }
+        #expect(waits(one, for: one, sole: nil))
+        #expect(!waits(two, for: one, sole: nil))
+        #expect(!waits(one, for: .legacy(id), sole: nil))
+        #expect(waits(one, for: .legacy(id), sole: one))
+        #expect(!waits(two, for: .legacy(id), sole: one))
+    }
+
     @Test func theNoteIsPrivateAndReadOnce() throws {
         try folder { note, file in
             note.write([window])

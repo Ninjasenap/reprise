@@ -78,7 +78,7 @@ struct SettingsLinksTab: View {
     }
 
     private func row(_ link: AppDelegate.SavedLink, _ token: SettingsModel.Token) -> some View {
-        let entry = AppIcons.shared.entry(for: link.bundleID)
+        let entry = link.ambiguousLegacy ? nil : AppIcons.shared.entry(for: link.key)
         let app = entry?.name ?? link.bundleID
         return LabeledContent {
             if link.excluded {
@@ -92,9 +92,14 @@ struct SettingsLinksTab: View {
         } label: {
             Label {
                 Text(app)
-                Text(link.name + (link.excluded ? " · Losskopplad" : link.zone.map { " · Zon \($0)" } ?? ""))
+                if link.ambiguousLegacy {
+                    Text(link.name + " · Oklar äldre koppling · Glöm och koppla om appen")
+                } else {
+                    Text(link.name + (link.excluded ? " · Losskopplad" : link.zone.map { " · Zon \($0)" } ?? ""))
+                }
             } icon: {
-                if let icon = entry?.icon { Image(nsImage: icon).resizable().frame(width: 22, height: 22) }
+                if link.ambiguousLegacy { Image(systemName: "exclamationmark.triangle") }
+                else if let icon = entry?.icon { Image(nsImage: icon).resizable().frame(width: 22, height: 22) }
                 else { Image(systemName: "app.dashed") }
             }
         }

@@ -21,9 +21,10 @@ struct DialWindow {
     var number: Int?
     /// A project's own Edge, which shares its identifier with the ordinary one.
     var ownKey: String?
+    var appKey: AppKey? = nil
 
     /// Matches `DialApp.key`.
-    var key: String? { ownKey ?? bundleID?.lowercased() }
+    var key: String? { ownKey ?? appKey?.dialKey ?? bundleID?.lowercased() }
     var refusal: DialRefusal? { ownKey != nil ? .project : pinned ? .pinned : nil }
 
     var closed: Bool { handle == nil }
@@ -67,7 +68,7 @@ enum WindowNumbers {
     }
 }
 
-/// Names and icons of apps by bundle identifier. Reading an icon can take several milliseconds.
+/// Names and icons of individual app copies. Reading an icon can take several milliseconds.
 @MainActor
 final class AppIcons {
     struct Entry {
@@ -76,22 +77,28 @@ final class AppIcons {
     }
 
     static let shared = AppIcons()
-    private var entries: [String: Entry] = [:]
-    private let load: (String) -> Entry?
+    private var entries: [AppKey: Entry] = [:]
+    private let load: @MainActor (AppKey) -> Entry?
 
-    init(load: @escaping (String) -> Entry? = AppIcons.installed) { self.load = load }
+    init(load: @escaping @MainActor (AppKey) -> Entry? = AppIcons.installed) { self.load = load }
 
-    /// Nil if the app is not installed. That is looked up again each time.
-    func entry(for bundleID: String) -> Entry? {
-        let key = bundleID.lowercased()
+    /// Retry a failed lookup on the next request.
+    func entry(for key: AppKey) -> Entry? {
         if let entry = entries[key] { return entry }
-        let entry = load(bundleID)
+        let entry = load(key)
         entries[key] = entry
         return entry
     }
 
-    nonisolated static func installed(_ bundleID: String) -> Entry? {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+    static func installed(_ key: AppKey) -> Entry? {
+        let target: URL?
+        if key.isLegacy {
+            target = ResumeRunner.location(of: key.bundleID).flatMap { LinkPolicy.resolved($0) }
+        } else {
+            target = LinkPolicy.expandLocation(key.location)
+                ?? (FileManager.default.fileExists(atPath: key.location) ? URL(fileURLWithPath: key.location, isDirectory: true) : nil)
+        }
+        guard let url = target else { return nil }
         let name = FileManager.default.displayName(atPath: url.path)
         return Entry(name: name.hasSuffix(".app") ? String(name.dropLast(4)) : name,
                      icon: NSWorkspace.shared.icon(forFile: url.path))
@@ -109,16 +116,23 @@ extension DialItem {
 
     /// Adds linked apps without a window here, running or not. An app with a window here is never listed as closed.
     @MainActor
-    func adding(_ rules: [DurableLink], running: (String) -> Bool, removed: (String) -> Bool,
-                icons: AppIcons = .shared) -> Self {
+    func adding(_ rules: [DurableLink], running: (LinkApp) -> Bool, removed: (LinkApp) -> Bool,
+                icons: AppIcons = .shared, soleLocation: @MainActor (String) -> String? = {
+                    ResumeRunner.location(of: $0).flatMap { LinkPolicy.canonicalLocation(of: $0) }
+                }) -> Self {
         var next = self
-        let shown = Set(windows.compactMap { $0.bundleID?.lowercased() })
+        let shownKeys = Set(windows.filter { !$0.closed && $0.ownKey == nil }
+            .compactMap { $0.appKey ?? $0.bundleID.map(AppKey.legacy) })
         let closed = rules.compactMap { rule -> DialWindow? in
-            let id = rule.app.bundleID
-            guard rule.workspaces.contains(self.id), !shown.contains(id.lowercased()), !removed(id),
-                  let entry = icons.entry(for: id) else { return nil }
-            return DialWindow(app: entry.name, bundleID: id, zone: rule.zones[self.id].map { $0.index + 1 },
-                              icon: entry.icon, running: running(id))
+            let key = rule.key
+            guard rule.workspaces.contains(self.id), !shownKeys.contains(key) else { return nil }
+            if key.isLegacy {
+                guard let location = soleLocation(key.bundleID),
+                      !shownKeys.contains(AppKey(bundleID: key.bundleID, location: location)) else { return nil }
+            }
+            guard !removed(rule.app), let entry = icons.entry(for: key) else { return nil }
+            return DialWindow(app: entry.name, bundleID: key.bundleID, zone: rule.zones[self.id].map { $0.index + 1 },
+                              icon: entry.icon, running: running(rule.app), appKey: key)
         }
         next.windows = DialWindow.arranged(windows + closed)
         return next

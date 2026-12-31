@@ -99,14 +99,14 @@ struct LocalIdentityTests {
         try withLinks([]) { (links) throws in
             try links.commit(local, live: .init(workspaces: [a], zones: [:]), removed: [], hadRule: false,
                              known: [a, b])
-            #expect(try links.rule(for: id)?.app == local)
+            #expect(try links.rule(for: .legacy(id))?.app == local)
             // A later link of another local build changes nothing but the workspaces.
             try links.commit(local, live: .init(workspaces: [b], zones: [:]), removed: [], hadRule: true,
                              known: [a, b])
-            #expect(try links.rule(for: id) == DurableLink(app: local, workspaces: [a, b]))
+            #expect(try links.rule(for: .legacy(id)) == DurableLink(app: local, workspaces: [a, b]))
             try links.commit(try strict(), live: .init(workspaces: [b], zones: [:]), removed: [], hadRule: true,
                              known: [a, b])
-            #expect(try links.rule(for: id) == DurableLink(app: try strict(), workspaces: [a, b]))
+            #expect(try links.rule(for: .legacy(id)) == DurableLink(app: try strict(), workspaces: [a, b]))
         }
     }
 }

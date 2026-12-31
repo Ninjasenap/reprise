@@ -18,7 +18,7 @@ enum DialRefusal: Equatable {
 
 /// An open app in the row above the dial. Holds no window title.
 struct DialApp {
-    /// The bundle identifier, or the process for one that shares its identifier with another app.
+    /// The app copy, or the process for an isolated browser or an unidentified app.
     let key: String
     let name: String
     var bundleID: String?
@@ -27,10 +27,11 @@ struct DialApp {
     /// Running without a window in view anywhere.
     var dimmed = false
     var refusal: DialRefusal?
+    var appKey: AppKey? = nil
 
-    static func key(bundleID: String?, pid: pid_t, isolated: Set<pid_t>) -> String {
-        guard let bundleID, !isolated.contains(pid) else { return "pid:\(pid)" }
-        return bundleID.lowercased()
+    static func key(appKey: AppKey?, pid: pid_t, isolated: Set<pid_t>) -> String {
+        guard let appKey, !isolated.contains(pid) else { return "pid:\(pid)" }
+        return appKey.dialKey
     }
 
     func isLinked(to item: DialItem) -> Bool { item.windows.contains { $0.key == key } }
@@ -38,7 +39,7 @@ struct DialApp {
     /// One entry per app, in an order that never depends on use.
     static func arranged(_ apps: [Self]) -> [Self] {
         var seen: Set<String> = []
-        // A second copy of the same app without a window says nothing more.
+        // Prefer a process with a window when several run from the same bundle.
         return apps.sorted { ($0.dimmed ? 1 : 0) < ($1.dimmed ? 1 : 0) }.filter { seen.insert($0.key).inserted }
             .sorted { first, second in
                 let order = first.name.localizedStandardCompare(second.name)

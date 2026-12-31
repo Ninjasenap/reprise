@@ -35,8 +35,5 @@ struct DurableLink: Equatable, Sendable {
         self.excluded = excluded
     }
 
-    var appKey: AppKey { app.appKey }
-
-    /// LaunchServices compares identifiers without regard to case.
-    var key: String { app.bundleID.lowercased() }
+    var key: AppKey { app.appKey }
 }

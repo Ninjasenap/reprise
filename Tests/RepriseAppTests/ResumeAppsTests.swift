@@ -177,16 +177,34 @@ struct ResumeAppsTests {
 
     // MARK: Opening
 
+    @Test func aPendingLaunchBlocksOnlyThatCopy() async throws {
+        let first = try #require(LinkApp.local("test.synthetic", location: "~/Applications/One.app"))
+        let second = try #require(LinkApp.local("test.synthetic", location: "~/Applications/Two.app"))
+        let probe = Probe()
+        let runner = ResumeRunner(running: { _ in false }, verify: { _ in Self.target }, open: { app, _ in
+            probe.opened.append(app.location)
+            if probe.opened.count == 1 {
+                probe.overlap = await probe.runner?.run([first, second], stillCurrent: { true }, link: { _, _ in true })
+            }
+            return nil
+        })
+        probe.runner = runner
+        defer { probe.runner = nil }
+        _ = await runner.run([first], stillCurrent: { true }, link: { _, _ in true })
+        #expect(probe.opened == [first.location, second.location])
+        #expect(probe.overlap == ResumeRunner.Result(opened: ["Synthetic"]))
+    }
+
     @Test func runningAppsAreSkippedAndFailuresDoNotStopOthers() async throws {
         let apps = try ["test.a.running", "test.b.invalid", "test.c.valid"].map { try app($0) }
         let probe = Probe()
-        let runner = ResumeRunner(running: { $0 == "test.a.running" }, verify: { app in
+        let runner = ResumeRunner(running: { $0.bundleID == "test.a.running" }, verify: { app in
             if app.bundleID == "test.b.invalid" { throw ResumeFailure.identity }
             return Self.target
         }, open: { app, _ in probe.opened.append(app.bundleID); return nil })
         let result = await runner.run(apps, stillCurrent: { true }, link: { _, _ in true })
         #expect(probe.opened == ["test.c.valid"])
-        #expect(result == ResumeRunner.Result(opened: ["Synthetic"], failed: ["test.b.invalid"]))
+        #expect(result == ResumeRunner.Result(opened: ["Synthetic"], failed: [.legacy("test.b.invalid")]))
     }
 
     /// A check that ran out of time is neither a failure to report nor a reason to open the app unchecked. The next
@@ -200,7 +218,7 @@ struct ResumeAppsTests {
             return Self.target
         }, open: { app, _ in probe.opened.append(app.bundleID); return nil })
         let first = await runner.run([item], stillCurrent: { true }, link: { _, _ in true })
-        #expect(first == ResumeRunner.Result() && probe.opened.isEmpty && !runner.isPending(item.bundleID))
+        #expect(first == ResumeRunner.Result() && probe.opened.isEmpty && !runner.isPending(item.appKey))
         let second = await runner.run([item], stillCurrent: { true }, link: { _, _ in true })
         #expect(second == ResumeRunner.Result(opened: ["Synthetic"]) && probe.opened == [item.bundleID])
         // The app was opened but could not be checked in time. It is left to the pass that links running apps.
@@ -298,11 +316,11 @@ struct ResumeAppsTests {
         let runner = ResumeRunner(running: { _ in false }, verify: { _ in Self.target },
                                   open: { _, _ in isNew ? NSRunningApplication.current : nil })
         let result = await runner.run([item], stillCurrent: { true }, link: { _, _ in
-            #expect(runner.isPending("TEST.synthetic.one"))
+            #expect(runner.isPending(.legacy("TEST.synthetic.one")))
             probe.offered += 1
             return true
         })
-        #expect(!runner.isPending(item.bundleID))
+        #expect(!runner.isPending(item.appKey))
         #expect(probe.offered == (isNew ? 1 : 0))
         #expect(result == ResumeRunner.Result(opened: ["Synthetic"], linked: isNew ? ["Synthetic"] : []))
     }
@@ -330,7 +348,7 @@ struct ResumeAppsTests {
         let apps = try ["test.first", "test.second"].map { try app($0) }
         let probe = Probe()
         let (stream, continuation) = AsyncStream<Void>.makeStream()
-        let service = ResumeService(runner: ResumeRunner(running: { probe.opened.contains($0) },
+        let service = ResumeService(runner: ResumeRunner(running: { probe.opened.contains($0.bundleID) },
                                                          verify: { _ in Self.target }, open: { app, _ in
             probe.opened.append(app.bundleID)
             probe.current = false
@@ -343,14 +361,14 @@ struct ResumeAppsTests {
             probe.offered += 1
             return true
         }) { _ in probe.looks += 1 }
-        await until { service.isOpening("test.first") && !probe.opened.isEmpty }
-        #expect(service.claim(UUID()) && service.isOpening("test.first"))
+        await until { service.isOpening(apps[0].appKey) && !probe.opened.isEmpty }
+        #expect(service.claim(UUID()) && service.isOpening(apps[0].appKey))
         #expect(service.claim(UUID()))
         service.start([apps[0]], stillCurrent: { true }, link: { _, _ in probe.offered += 10; return true }) { _ in }
         await service.waitForCurrent()
         #expect(probe.opened == ["test.first"] && probe.offered == 0)
         continuation.finish()
-        await until { !service.isOpening("test.first") }
+        await until { !service.isOpening(apps[0].appKey) }
         #expect(probe.offered == 1 && probe.looks == 0)
     }
 
@@ -416,7 +434,9 @@ struct ResumeAppsTests {
 
     @Test func summarySeparatesLinkedAndManualApps() {
         #expect(AppDelegate.resumeSummary(.init(), automatic: true) == nil)
-        #expect(AppDelegate.resumeSummary(.init(opened: ["A", "B"], linked: ["A"], failed: ["test.c"]), automatic: true)
+        let copies = ResumeRunner.Result(opened: ["A", "A"], linked: ["A"])
+        #expect(copies.unlinked == ["A"] && AppDelegate.resumeKind(copies) == .warning)
+        #expect(AppDelegate.resumeSummary(.init(opened: ["A", "B"], linked: ["A"], failed: [.legacy("test.c")]), automatic: true)
             == "Öppnade A. Öppnade B, men inget fönster kopplades. Ta fram fönstret, så kopplas det. "
             + "Kunde inte öppna eller bekräfta test.c.")
         #expect(AppDelegate.resumeSummary(.init(opened: ["B"]), automatic: false)?
@@ -600,16 +620,20 @@ struct ResumeAppsTests {
         #expect(probe.offered == 1 && !service.isBusy)
     }
 
-    @Test func aFailureIsReportedOnce() async throws {
-        let item = try app()
+    @Test func aFailureIsReportedOncePerCopy() async throws {
+        let first = try #require(LinkApp.local("test.synthetic", location: "~/Applications/One.app"))
+        let second = try #require(LinkApp.local("test.synthetic", location: "~/Applications/Two.app"))
         let probe = Probe()
         let service = ResumeService(runner: ResumeRunner(
             running: { _ in false }, verify: { _ in throw ResumeFailure.location }, open: { _, _ in nil }), delay: .zero)
         for _ in 0..<2 {
-            service.start([item], stillCurrent: { true }, link: { _, _ in true }) { probe.offered += $0.failed.count }
+            service.start([first, second], stillCurrent: { true }, link: { _, _ in true }) { result in
+                #expect(result.failed == (probe.offered == 0 ? [first.appKey, second.appKey] : []))
+                probe.offered += 1
+            }
             await service.waitForCurrent()
         }
-        #expect(probe.offered == 1)
+        #expect(probe.offered == 2)
     }
 
     @Test func passingThroughAWorkspaceOpensNothing() async throws {

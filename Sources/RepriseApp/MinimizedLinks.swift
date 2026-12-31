@@ -287,9 +287,9 @@ extension AppDelegate {
     }
 
     private func loadDialIcons() {
-        let saved = (try? RestoreService.shared.store.load())?.map(\.app.bundleID) ?? []
-        for id in Set(desktop.linkedApplications.compactMap(\.bundleIdentifier) + saved) {
-            _ = AppIcons.shared.entry(for: id)
+        let saved = (try? RestoreService.shared.store.load())?.map(\.key) ?? []
+        for key in Set(desktop.linkedApplications.compactMap { AppKey.forProcess($0) } + saved) {
+            _ = AppIcons.shared.entry(for: key)
         }
     }
 
@@ -318,7 +318,7 @@ extension AppDelegate {
     }
 
     func isArriving(_ app: NSRunningApplication) -> Bool {
-        ResumeService.shared.isOpening(app.bundleIdentifier) || automaticLinks.reopened.holds(app.processIdentifier)
+        ResumeService.shared.isOpening(app) || automaticLinks.reopened.holds(app.processIdentifier)
     }
 
     /// Command + H counts as minimizing. A hide that comes from Reprise itself is taken back instead.

@@ -58,7 +58,7 @@ struct AutoLinkTests {
             try links.commit(first, live: .init(workspaces: [a, b], zones: [:]), removed: [], hadRule: false, known: known)
             try links.commit(second, live: .init(workspaces: [a], zones: [a: zone(1)]), removed: [],
                              hadRule: false, known: known)
-            #expect(try links.rule(for: id) == nil)
+            #expect(try links.rule(for: .legacy(id)) == nil)
             #expect(try links.setZone(zone(0), for: first.appKey, in: a))
             #expect(try links.rule(for: first.appKey)?.zones == [a: zone(0)])
             #expect(try links.remove(first.appKey, from: a, excluding: true))
@@ -79,7 +79,7 @@ struct AutoLinkTests {
             #expect(try links.remove(bound.appKey, from: b, excluding: true, legacyFallback: true))
             try links.commit(bound, live: .init(workspaces: [c], zones: [:]), removed: [], hadRule: false, known: known)
             #expect(try links.rule(for: bound.appKey, legacyFallback: true)?.workspaces == [c])
-            #expect(try links.rule(for: id) == link([a], zones: [a: zone(0)], excluded: [b]))
+            #expect(try links.rule(for: .legacy(id)) == link([a], zones: [a: zone(0)], excluded: [b]))
         }
     }
 
@@ -97,7 +97,7 @@ struct AutoLinkTests {
                 let second = try app(location: "~/Applications/One.app")
                 try links.commit(second, live: .init(workspaces: [c], zones: [:]), removed: [],
                                  hadRule: false, known: known, absorbLegacy: false)
-                #expect(try links.rule(for: id) == legacy)
+                #expect(try links.rule(for: .legacy(id)) == legacy)
                 #expect(try links.rule(for: bound.appKey) == DurableLink(app: bound, workspaces: [b]))
                 #expect(try links.rule(for: second.appKey) == DurableLink(app: second, workspaces: [c]))
             }
@@ -127,13 +127,13 @@ struct AutoLinkTests {
             // The latest placement in a workspace counts. A window without a zone keeps the saved one.
             try commit(links, [a], zones: [a: zone(1)], placed: [a], hadRule: true)
             try commit(links, [b], hadRule: true)
-            #expect(try links.rule(for: id)?.zones == [a: zone(1), b: zone(1)])
+            #expect(try links.rule(for: .legacy(id))?.zones == [a: zone(1), b: zone(1)])
         }
     }
 
     @Test func unlinkingRemovesOneWorkspaceAndStaysThatWay() throws {
         try withLinks([try link([a, b], zones: [a: zone(0), b: zone(1)])]) { (links, _) throws in
-            #expect(try links.remove("test.Synthetic.One", from: a, excluding: true))
+            #expect(try links.remove(.legacy("test.Synthetic.One"), from: a, excluding: true))
             #expect(try links.store.load() == [link([b], zones: [b: zone(1)], excluded: [a])])
             // Another window of the app elsewhere does not bring it back.
             try commit(links, [c], hadRule: true)
@@ -146,9 +146,9 @@ struct AutoLinkTests {
 
     @Test func theLastUnlinkIsRememberedWithoutAnyLink() throws {
         try withLinks([try link([a])]) { (links, root) throws in
-            #expect(try links.remove(id, from: a, excluding: true))
+            #expect(try links.remove(.legacy(id), from: a, excluding: true))
             #expect(try DurableStore(directory: root).load() == [link([], excluded: [a])])
-            #expect(try !links.remove(id, from: a, excluding: false))
+            #expect(try !links.remove(.legacy(id), from: a, excluding: false))
             #expect(try links.store.load().isEmpty)
         }
     }
@@ -164,8 +164,8 @@ struct AutoLinkTests {
 
     @Test func aLinkForgottenDuringTheCheckIsNotRecreated() throws {
         try withLinks([try link([a])]) { (links, _) throws in
-            #expect(try links.rule(for: id.uppercased()) != nil)
-            try links.remove(id, from: a, excluding: false)
+            #expect(try links.rule(for: .legacy(id.uppercased())) != nil)
+            try links.remove(.legacy(id), from: a, excluding: false)
             #expect(throws: AutoLinkFailure.forgotten) { try commit(links, [a], hadRule: true) }
             #expect(try links.store.load().isEmpty)
         }
@@ -181,11 +181,11 @@ struct AutoLinkTests {
 
     @Test func aZoneIsSavedOnlyWhereTheAppIsLinked() throws {
         try withLinks([try link([a])]) { (links, _) throws in
-            #expect(try links.setZone(zone(1), for: id, in: a))
-            #expect(try !links.setZone(zone(1), for: id, in: b))
-            #expect(try !links.setZone(zone(1), for: "test.synthetic.two", in: a))
+            #expect(try links.setZone(zone(1), for: .legacy(id), in: a))
+            #expect(try !links.setZone(zone(1), for: .legacy(id), in: b))
+            #expect(try !links.setZone(zone(1), for: .legacy("test.synthetic.two"), in: a))
             #expect(try links.store.load() == [link([a], zones: [a: zone(1)])])
-            #expect(try links.setZone(nil, for: id, in: a))
+            #expect(try links.setZone(nil, for: .legacy(id), in: a))
             #expect(try links.store.load() == [link([a])])
         }
     }
@@ -205,8 +205,8 @@ struct AutoLinkTests {
             let file = root.appendingPathComponent(DurableStore.folder).appendingPathComponent(DurableStore.database)
             try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
             #expect(throws: DurableFailure.storage) { try commit(links, [a]) }
-            #expect(throws: DurableFailure.storage) { try links.remove(id, from: a, excluding: true) }
-            #expect(throws: DurableFailure.storage) { try links.setZone(nil, for: id, in: a) }
+            #expect(throws: DurableFailure.storage) { try links.remove(.legacy(id), from: a, excluding: true) }
+            #expect(throws: DurableFailure.storage) { try links.setZone(nil, for: .legacy(id), in: a) }
         }
     }
 
@@ -225,12 +225,12 @@ struct AutoLinkTests {
     @Test func linkingAWindowNeverChangesAZoneThatNobodyHasChosen() throws {
         try withLinks([try link([a], zones: [a: zone(1)])]) { (links, _) throws in
             try commit(links, [a, b], zones: [a: zone(0), b: zone(0)], hadRule: true)
-            #expect(try links.rule(for: id)?.zones == [a: zone(1), b: zone(0)])
+            #expect(try links.rule(for: .legacy(id))?.zones == [a: zone(1), b: zone(0)])
             try commit(links, [a, b], zones: [a: zone(0), b: zone(1)], placed: [b], hadRule: true)
-            #expect(try links.rule(for: id)?.zones == [a: zone(1), b: zone(1)])
+            #expect(try links.rule(for: .legacy(id))?.zones == [a: zone(1), b: zone(1)])
             // A zone that the user has taken away while the save was pending.
             try commit(links, [a, b], zones: [a: zone(0)], placed: [b], hadRule: true)
-            #expect(try links.rule(for: id)?.zones == [a: zone(1)])
+            #expect(try links.rule(for: .legacy(id))?.zones == [a: zone(1)])
         }
     }
 

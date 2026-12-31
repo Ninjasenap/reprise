@@ -24,18 +24,18 @@ struct ContextSuggestionTests {
     @Test func onlyAnotherKnownWorkspaceIsSuggested() throws {
         let here = UUID(), there = UUID(), id = "test.synthetic.one"
         let saved = try rule(in: [there])
-        #expect(ContextSuggestionRules.rule(for: id, in: [saved], active: here, known: [here, there])
+        #expect(ContextSuggestionRules.rule(for: .legacy(id), in: [saved], active: here, known: [here, there])
             == .init(link: saved, workspace: there))
-        #expect(ContextSuggestionRules.rule(for: id, in: [saved], active: there, known: [here, there]) == nil)
-        #expect(ContextSuggestionRules.rule(for: id, in: [saved], active: here, known: [here]) == nil)
-        #expect(ContextSuggestionRules.rule(for: "test.synthetic.two", in: [saved], active: here,
+        #expect(ContextSuggestionRules.rule(for: .legacy(id), in: [saved], active: there, known: [here, there]) == nil)
+        #expect(ContextSuggestionRules.rule(for: .legacy(id), in: [saved], active: here, known: [here]) == nil)
+        #expect(ContextSuggestionRules.rule(for: .legacy("test.synthetic.two"), in: [saved], active: here,
                                             known: [here, there]) == nil)
     }
 
     @Test func anAppOnSeveralWorkspacesGivesNoSuggestion() throws {
         let here = UUID(), there = UUID(), other = UUID(), id = "test.synthetic.one"
         func found(_ workspaces: Set<UUID>, known: Set<UUID>) throws -> UUID? {
-            ContextSuggestionRules.rule(for: id, in: [try rule(in: workspaces)], active: here, known: known)?.workspace
+            ContextSuggestionRules.rule(for: .legacy(id), in: [try rule(in: workspaces)], active: here, known: known)?.workspace
         }
         #expect(try found([there, here], known: [here, there, other]) == nil)
         #expect(try found([there, other], known: [here, there, other]) == nil)
@@ -85,8 +85,8 @@ struct ContextSuggestionTests {
 
     @Test func cooldownExpiresButDismissalDoesNot() {
         let start = ContinuousClock.now
-        let first = ContextSuggestionGate.Key(workspace: UUID(), bundleID: "test.synthetic.one")
-        let second = ContextSuggestionGate.Key(workspace: UUID(), bundleID: "test.synthetic.two")
+        let first = ContextSuggestionGate.Key(workspace: UUID(), app: .legacy("test.synthetic.one"))
+        let second = ContextSuggestionGate.Key(workspace: UUID(), app: .legacy("test.synthetic.two"))
         var gate = ContextSuggestionGate()
         gate.hold(first, from: start, for: ContextSuggestionGate.cooldown)
         gate.hold(first, from: start, for: ContextSuggestionGate.retry)

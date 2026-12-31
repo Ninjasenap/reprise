@@ -9,20 +9,20 @@ struct AwaitedApp: Equatable {
     static let settling = Duration.milliseconds(500)
 
     let id = UUID()
-    let bundleID: String
+    let appKey: AppKey
     let visit: UUID
     /// Clicks and key presses, also in the app itself. Nil until the choice's own press must have been counted.
     private(set) var presses: UInt32?
 
-    init(bundleID: String, visit: UUID) {
-        self.bundleID = bundleID
+    init(appKey: AppKey, visit: UUID) {
+        self.appKey = appKey
         self.visit = visit
     }
 
     mutating func settle(_ presses: UInt32) { if self.presses == nil { self.presses = presses } }
 
-    func isStillWanted(_ bundleID: String, visit: UUID, presses: UInt32) -> Bool {
-        self.bundleID.lowercased() == bundleID.lowercased() && self.visit == visit
+    func isStillWanted(_ key: AppKey, visit: UUID, presses: UInt32) -> Bool {
+        appKey == key && self.visit == visit
             && (self.presses.map { $0 == presses } ?? true)
     }
 }
@@ -45,9 +45,9 @@ extension AppDelegate {
         let switching = desktop.active.id != workspace
         awaitedApp = nil
         guard let handle = window.handle as? ManagedWindow else {
-            guard let id = window.bundleID else { throw Desktop.Problem.noWindow }
+            guard let key = window.appKey else { throw Desktop.Problem.noWindow }
             if switching { try switchTo(workspace) }
-            open(id, named: window.name)
+            open(key, named: window.name)
             return
         }
         quietFocus()
@@ -77,24 +77,24 @@ extension AppDelegate {
         }
     }
 
-    private func open(_ bundleID: String, named name: String, service: ResumeService = .shared) {
-        awaitedApp = AwaitedApp(bundleID: bundleID, visit: desktop.visit)
+    private func open(_ key: AppKey, named name: String, service: ResumeService = .shared) {
+        awaitedApp = AwaitedApp(appKey: key, visit: desktop.visit)
         settleChoice()
         // The switch may already have asked for it, together with the workspace's other apps.
-        guard !service.isOpening(bundleID) else { return }
-        guard LinkedCopies.running(bundleID).isEmpty else {
-            showWindow(of: bundleID, named: name)
+        guard !service.isOpening(key) else { return }
+        guard LinkedCopies.running(key: key).isEmpty else {
+            showWindow(of: key, named: name)
             return
         }
         inform("Öppnar \(name).")
-        openLinkedApp(bundleID, service: service)
+        openLinkedApp(key, service: service)
     }
 
     /// Call when the windows of an app that Reprise opened have been linked here.
-    func bringForwardIfAwaited(_ window: ManagedWindow, of bundleID: String) {
-        guard let awaited = awaitedApp, awaited.bundleID.lowercased() == bundleID.lowercased() else { return }
+    func bringForwardIfAwaited(_ window: ManagedWindow, of key: AppKey) {
+        guard let awaited = awaitedApp, awaited.appKey == key else { return }
         awaitedApp = nil
-        guard awaited.isStillWanted(bundleID, visit: desktop.visit, presses: InputCount.current().presses),
+        guard awaited.isStillWanted(key, visit: desktop.visit, presses: InputCount.current().presses),
               desktop.isHere(window) else { return }
         quietFocus()
         if !desktop.bringForward(window) { inform(Self.windowGone(window.appName, switched: false), .failure) }

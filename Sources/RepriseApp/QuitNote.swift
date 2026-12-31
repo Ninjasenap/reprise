@@ -309,7 +309,8 @@ extension AppDelegate {
         let noted = left.pids
         let here = Set(rules.filter { $0.workspaces.contains(desktop.active.id) }.map(\.key))
         let held = here.isEmpty ? [] : Set(NSWorkspace.shared.runningApplications.filter { app in
-            guard noted.contains(app.processIdentifier), let id = app.bundleIdentifier?.lowercased(), here.contains(id)
+            guard noted.contains(app.processIdentifier), let key = AppKey.forProcess(app),
+                  LinkedCopies.matches(key, pid: app.processIdentifier, contains: here.contains)
             else { return false }
             // Only an app with a single window gets its link back by itself.
             return ManagedWindow.ordinaryWindows(in: app).map { $0.count < 2 } ?? true

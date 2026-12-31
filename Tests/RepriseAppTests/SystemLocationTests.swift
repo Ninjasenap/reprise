@@ -181,7 +181,7 @@ struct SystemLocationTests {
         let result = await runner.run([finder, other], stillCurrent: { true }, link: { _, _ in true })
         #expect(probe.verified == ["test.synthetic.one"] && probe.opened == ["test.synthetic.one"])
         #expect(result == ResumeRunner.Result(opened: ["Synthetic"]))
-        #expect(!runner.isPending("com.apple.finder"))
+        #expect(!runner.isPending(finder.appKey))
     }
 
     // MARK: The catalogue

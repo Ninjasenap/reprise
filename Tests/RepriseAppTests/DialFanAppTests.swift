@@ -11,8 +11,8 @@ struct DialFanAppTests {
 
     private final class Token {}
 
-    private func rule(_ id: String, _ workspaces: [UUID], zones: [UUID: Int] = [:]) throws -> DurableLink {
-        let app = try #require(LinkApp(bundleID: id, team: "ABCDE12345",
+    private func rule(_ id: String, _ workspaces: [UUID], zones: [UUID: Int] = [:], location: String = "") throws -> DurableLink {
+        let app = try #require(LinkApp(bundleID: id, location: location, team: "ABCDE12345",
                                        requirement: "identifier \"\(id)\" and anchor apple generic"))
         let display = UUID().uuidString
         let saved = try zones.mapValues {
@@ -21,8 +21,8 @@ struct DialFanAppTests {
         return try #require(DurableLink(app: app, workspaces: Set(workspaces), zones: saved))
     }
 
-    private let icons = AppIcons { id in
-        id == "test.missing" ? nil : .init(name: "App " + id.suffix(1), icon: NSImage())
+    private let icons = AppIcons { key in
+        key.bundleID == "test.missing" ? nil : .init(name: "App " + key.bundleID.suffix(1), icon: NSImage())
     }
 
     // MARK: Content
@@ -64,7 +64,8 @@ struct DialFanAppTests {
         let rules = try [rule("TEST.app1", [here]), rule("test.app2", [here, there], zones: [here: 2, there: 0]),
                          rule("test.app3", [there]), rule("test.app4", [here]), rule("test.app5", [here]),
                          rule("test.missing", [here]), rule("test.app6", [here])]
-        let result = item.adding(rules, running: { $0 == "test.app4" }, removed: { $0 == "test.app5" }, icons: icons)
+        let result = item.adding(rules, running: { $0.bundleID == "test.app4" }, removed: { $0.bundleID == "test.app5" },
+                                 icons: icons, soleLocation: { "/Applications/\($0).app" })
         #expect(result.windows.map(\.app) == ["App 1", "App 2", "App 4", "App 6"])
         #expect(result.windows.map(\.closed) == [false, true, true, true])
         // Running without a window here looks the same but is not called closed.
@@ -73,6 +74,39 @@ struct DialFanAppTests {
         #expect(result.countLabel == "4 kopplingar")
         // The written review names open windows only.
         #expect(result.apps == ["App 1"])
+    }
+
+    @Test func aWindowSuppressesOnlyItsOwnCopyInTheFan() throws {
+        let project = try ProjectBook(names: ["Alfa", "Beta"]).projects[0]
+        let id = "test.app"
+        let first = try rule(id, [project.id], location: "/Applications/One.app")
+        let second = try rule(id, [project.id], location: "~/Applications/Two.app")
+        let removed = try rule(id, [project.id], location: "~/Applications/Three.app")
+        let open = DialWindow(app: "One", bundleID: id, handle: Token(), appKey: first.key)
+        let item = DialItem(project: project, windows: [open])
+        let result = item.adding([first, second, removed], running: { $0 == second.app }, removed: { $0 == removed.app },
+                                 icons: icons, soleLocation: { _ in nil })
+        #expect(result.windows.compactMap(\.appKey) == [first.key, second.key])
+        #expect(result.windows.map(\.closed) == [false, true])
+        #expect(result.windows.map(\.running) == [false, true])
+    }
+
+    @Test func aLegacyLinkRequiresOneLocationAndNoMatchingOrdinaryWindow() throws {
+        let project = try ProjectBook(names: ["Alfa", "Beta"]).projects[0]
+        let id = "com.microsoft.edgemac"
+        let link = try rule(id, [project.id])
+        let key = AppKey(bundleID: id, location: "/Applications/Edge.app")
+        func fan(_ windows: [DialWindow], location: String?) -> [DialWindow] {
+            DialItem(project: project, windows: windows)
+                .adding([link], running: { _ in false }, removed: { _ in false }, icons: icons,
+                        soleLocation: { _ in location }).windows
+        }
+        #expect(fan([], location: nil).isEmpty)
+        #expect(fan([], location: key.location).first?.appKey == link.key)
+        var window = DialWindow(app: "Edge", bundleID: id, handle: Token(), appKey: key)
+        #expect(fan([window], location: key.location).map(\.closed) == [false])
+        window.ownKey = "pid:7"
+        #expect(fan([window], location: key.location).map(\.closed) == [false, true])
     }
 
     /// Closed, or hidden with Command + H, but the app is still running.
@@ -85,17 +119,22 @@ struct DialFanAppTests {
             DialWindow(app: "App 3", bundleID: "test.app3", pinned: true, handle: pinned, serial: 3)
         ], snapshot: true)
         let result = item.inView { $0 === open }
-            .adding([try rule("test.app2", [here])], running: { _ in true }, removed: { _ in false }, icons: icons)
+            .adding([try rule("test.app2", [here])], running: { _ in true }, removed: { _ in false },
+                    icons: icons, soleLocation: { "/Applications/\($0).app" })
         #expect(result.windows.map(\.app) == ["App 1", "App 3", "App 2"])
         #expect(result.windows.map(\.closed) == [false, false, true])
     }
 
-    @Test func iconsAreReadOnce() {
+    @Test func iconsAreReadOncePerCopy() {
         var reads = 0
         let icons = AppIcons { _ in reads += 1; return .init(name: "A", icon: NSImage()) }
-        _ = icons.entry(for: "test.a")
-        _ = icons.entry(for: "TEST.A")
+        _ = icons.entry(for: .legacy("test.a"))
+        _ = icons.entry(for: .legacy("TEST.A"))
         #expect(reads == 1)
+        _ = icons.entry(for: AppKey(bundleID: "test.a", location: "/Applications/One.app"))
+        _ = icons.entry(for: AppKey(bundleID: "TEST.A", location: "/Applications/ONE.app"))
+        _ = icons.entry(for: AppKey(bundleID: "test.a", location: "/Applications/Two.app"))
+        #expect(reads == 3)
     }
 
     @Test func voiceOverHearsAppZoneStateAndPosition() {
@@ -218,20 +257,30 @@ struct DialFanAppTests {
             == "Arbetsytan byttes, men Text 2 kunde inte tas fram. Fönstret kan ha stängts.")
     }
 
+    @Test func onlyTheChosenCopyCanComeForward() {
+        let visit = UUID()
+        let one = AppKey(bundleID: "test.app", location: "/Applications/One.app")
+        let two = AppKey(bundleID: "test.app", location: "/Applications/Two.app")
+        let awaited = AwaitedApp(appKey: one, visit: visit)
+        #expect(awaited.isStillWanted(one, visit: visit, presses: 7))
+        #expect(!awaited.isStillWanted(two, visit: visit, presses: 7))
+        #expect(!awaited.isStillWanted(.legacy(one.bundleID), visit: visit, presses: 7))
+    }
+
     @Test func anOpenedAppComesForwardOnlyWhileTheUserWaits() {
         let visit = UUID()
-        var awaited = AwaitedApp(bundleID: "test.App", visit: visit)
+        var awaited = AwaitedApp(appKey: .legacy("test.App"), visit: visit)
         // Linked before the settling time, whether or not the choice's own press has been counted.
-        #expect(awaited.isStillWanted("TEST.app", visit: visit, presses: 7))
-        #expect(awaited.isStillWanted("test.app", visit: visit, presses: 8))
-        #expect(!awaited.isStillWanted("test.other", visit: visit, presses: 7))
-        #expect(!awaited.isStillWanted("test.app", visit: UUID(), presses: 7))
+        #expect(awaited.isStillWanted(.legacy("TEST.app"), visit: visit, presses: 7))
+        #expect(awaited.isStillWanted(.legacy("test.app"), visit: visit, presses: 8))
+        #expect(!awaited.isStillWanted(.legacy("test.other"), visit: visit, presses: 7))
+        #expect(!awaited.isStillWanted(.legacy("test.app"), visit: UUID(), presses: 7))
         awaited.settle(8)
-        #expect(awaited.isStillWanted("test.app", visit: visit, presses: 8))
+        #expect(awaited.isStillWanted(.legacy("test.app"), visit: visit, presses: 8))
         // Only one time is right. A later press must cancel.
         awaited.settle(9)
-        #expect(!awaited.isStillWanted("test.app", visit: visit, presses: 9))
-        #expect(!awaited.isStillWanted("test.app", visit: UUID(), presses: 8))
+        #expect(!awaited.isStillWanted(.legacy("test.app"), visit: visit, presses: 9))
+        #expect(!awaited.isStillWanted(.legacy("test.app"), visit: UUID(), presses: 8))
     }
 
     /// macOS counts the click or Return that made the choice 70 to 430 ms late.
@@ -263,11 +312,11 @@ struct DialFanAppTests {
         let visit = UUID()
         func input(_ presses: UInt32) -> InputCount { InputCount(presses: presses, secondsSince: 0) }
         func wanted(_ presses: UInt32) -> Bool? {
-            delegate.awaitedApp?.isStillWanted("test.app", visit: visit, presses: presses)
+            delegate.awaitedApp?.isStillWanted(.legacy("test.app"), visit: visit, presses: presses)
         }
         delegate.automaticLinks.gate.mark(input(7))
         delegate.minimizedLinks.gate.mark(input(7))
-        delegate.awaitedApp = AwaitedApp(bundleID: "test.app", visit: visit)
+        delegate.awaitedApp = AwaitedApp(appKey: .legacy("test.app"), visit: visit)
         let choice = delegate.settleChoice(after: .zero, input: { input(8) })
         // Before the count has settled, no focus change is the user's.
         #expect(delegate.automaticLinks.gate.verdict(event: .now, launching: false, input: input(8)) == .refuse(.settling))
@@ -279,9 +328,9 @@ struct DialFanAppTests {
             == .refuse(.noInput))
         #expect(!delegate.minimizedLinks.gate.accepts(input(8), now: .now + .seconds(3)))
         // A new choice of the same app waits for its own press.
-        delegate.awaitedApp = AwaitedApp(bundleID: "test.app", visit: visit)
+        delegate.awaitedApp = AwaitedApp(appKey: .legacy("test.app"), visit: visit)
         let first = delegate.settleChoice(after: .zero, input: { input(9) })
-        delegate.awaitedApp = AwaitedApp(bundleID: "test.app", visit: visit)
+        delegate.awaitedApp = AwaitedApp(appKey: .legacy("test.app"), visit: visit)
         await first.value
         #expect(wanted(10) == true)
     }

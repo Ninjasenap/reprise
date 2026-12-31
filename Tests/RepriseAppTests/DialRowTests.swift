@@ -304,9 +304,22 @@ struct DialRowTests {
             DialApp(key: "pid:7", name: "Edge", refusal: .project), DialApp(key: "edge", name: "Edge")
         ])
         #expect(apps.map(\.key) == ["a", "edge", "pid:7", "b"] && apps[0].dimmed == false)
-        #expect(DialApp.key(bundleID: "Com.Edge", pid: 7, isolated: [7]) == "pid:7")
-        #expect(DialApp.key(bundleID: "Com.Edge", pid: 8, isolated: [7]) == "com.edge")
-        #expect(DialApp.key(bundleID: nil, pid: 8, isolated: []) == "pid:8")
+        #expect(DialApp.key(appKey: .legacy("Com.Edge"), pid: 7, isolated: [7]) == "pid:7")
+        #expect(DialApp.key(appKey: .legacy("Com.Edge"), pid: 8, isolated: [7]) == "com.edge")
+        #expect(DialApp.key(appKey: nil, pid: 8, isolated: []) == "pid:8")
+    }
+
+    @Test func theRowMarksOnlyTheLinkedCopy() throws {
+        let project = try ProjectBook(names: ["Alfa", "Beta"]).projects[0]
+        let one = AppKey(bundleID: "test.app", location: "/Applications/One.app")
+        let two = AppKey(bundleID: "test.app", location: "/Applications/Two.app")
+        let window = DialWindow(app: "Editor", bundleID: one.bundleID, handle: Token(), appKey: one)
+        let item = DialItem(project: project, windows: [window])
+        let row = DialApp.arranged([two, one].map { key in
+            DialApp(key: DialApp.key(appKey: key, pid: 8, isolated: []), name: "Editor", bundleID: key.bundleID, appKey: key)
+        })
+        #expect(row.map(\.key) == [one.dialKey, two.dialKey])
+        #expect(row.map { $0.isLinked(to: item) } == [true, false])
     }
 
     @Test func theRowNamesStateAndLinkInWords() throws {

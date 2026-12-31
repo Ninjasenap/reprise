@@ -57,10 +57,10 @@ extension AppDelegate {
                 guard target != desktop.active.id else {
                     ask(process, named: app.name, focus: false)
                     // Finder is never asked. The notice that follows says what to do.
-                    let asks = LinkPolicy.opens(app.bundleID)
+                    let asks = LinkPolicy.opens(app.appKey?.bundleID)
                     return DialReply(text: asks ? "Ber \(app.name) om ett fönster." : "\(app.name) har inget fönster öppet.", pending: true)
                 }
-                return try linkWithoutWindow(app.bundleID, named: app.name, process: process, to: target)
+                return try linkWithoutWindow(app.appKey, named: app.name, process: process, to: target)
             }
             guard target == desktop.active.id else { return DialReply(text: try desktop.linkAway(desktop.toShow(windows), to: target)) }
             return DialReply(text: try desktop.linkShown(desktop.toShow(windows)))
@@ -69,51 +69,58 @@ extension AppDelegate {
                 guard target == desktop.active.id else { return DialReply(text: try desktop.linkAway([window], to: target)) }
                 return DialReply(text: try desktop.linkShown([window]))
             }
-            guard let id = value.bundleID else { throw Desktop.Problem.noWindow }
-            if let process = LinkedCopies.running(id).first {
-                return try carryOut(.linkApp(DialApp(key: id.lowercased(), name: value.app, bundleID: id, process: process), target))
+            guard let key = value.appKey else { throw Desktop.Problem.noWindow }
+            // A legacy entry can become ambiguous while the dial is open. Never drag a sibling's windows.
+            guard let copy = key.isLegacy ? ResumeRunner.soleKey(for: key.bundleID) : key else {
+                throw Desktop.Problem.noWindow
             }
-            let reply = try linkWithoutWindow(id, named: value.app, process: nil, to: target)
+            if let process = LinkedCopies.running(key: copy).first {
+                let app = DialApp(key: key.dialKey, name: value.app, bundleID: key.bundleID, process: process, appKey: key)
+                return try carryOut(.linkApp(app, target))
+            }
+            let reply = try linkWithoutWindow(key, named: value.app, process: nil, to: target)
             guard target == desktop.active.id else { return reply }
-            openLinkedApp(id, service: .shared)
+            openLinkedApp(key, service: .shared)
             return DialReply(text: "Öppnar \(value.app).", pending: true)
         case .unlinkWindow(let value, let target):
             defer { automaticLinks.putAway() }
             if let window = value.handle as? ManagedWindow {
                 return DialReply(text: try desktop.unlink([window], from: target))
             }
-            guard let id = value.bundleID else { throw Desktop.Problem.noWindow }
-            return DialReply(text: try desktop.unlinkApp(id, name: value.app, from: target))
+            guard let key = value.appKey else { throw Desktop.Problem.noWindow }
+            return DialReply(text: try desktop.unlinkApp(key, name: value.app, from: target))
         case .unlinkApp(let app, let target):
             defer { automaticLinks.putAway() }
             let windows = app.process.map { desktop.windows(of: $0, in: target) } ?? []
             if !windows.isEmpty { return DialReply(text: try desktop.unlink(windows, from: target)) }
-            guard let id = app.bundleID, try desktop.savedApp(id) != nil else {
+            guard let key = app.appKey, try desktop.savedApp(key) != nil else {
                 return DialReply(text: "\(app.name) är inte kopplad dit.")
             }
-            return DialReply(text: try desktop.unlinkApp(id, name: app.name, from: target))
+            return DialReply(text: try desktop.unlinkApp(key, name: app.name, from: target))
         }
     }
 
     /// Saves the link of an app that has no window to link. Its signature is read first unless the app is saved.
-    private func linkWithoutWindow(_ bundleID: String?, named name: String, process: NSRunningApplication?,
+    private func linkWithoutWindow(_ key: AppKey?, named name: String, process: NSRunningApplication?,
                                    to target: UUID) throws -> DialReply {
-        if let id = bundleID, let app = try desktop.savedApp(id) {
+        if let key, let app = try desktop.savedApp(key) {
             return DialReply(text: try desktop.linkApp(app, name: name, to: target, hadRule: true))
         }
-        if let reason = LinkRefusal.check(pinned: false, reserved: false, bundleID: bundleID,
+        if let reason = LinkRefusal.check(pinned: false, reserved: false, bundleID: key?.bundleID,
                                           regular: process?.activationPolicy == .regular,
                                           standardLocation: process?.bundleURL.map(LinkPolicy.isStandardLocation) == true) {
             return DialReply(text: "\(name) kopplades inte. \(reason.text). Öppna ett fönster i appen först.")
         }
-        guard let id = bundleID, let process, let url = process.bundleURL else { throw Desktop.Problem.noWindow }
+        guard let key, let process, let url = process.bundleURL else { throw Desktop.Problem.noWindow }
         let pid = process.processIdentifier
         Task { @MainActor [weak self] in
             let captured = try? await ResumeSignature.run {
-                try ResumeSignature.captureLink(bundleID: id, at: url, pid: pid)
+                try ResumeSignature.captureLink(bundleID: key.bundleID, at: url, pid: pid)
             }
             guard let self else { return }
-            guard let captured else { return inform("\(name) kopplades inte. \(LinkRefusal.signature.text).", .failure) }
+            guard let captured, captured.appKey == key else {
+                return inform("\(name) kopplades inte. \(LinkRefusal.signature.text).", .failure)
+            }
             do { inform(try desktop.linkApp(captured, name: name, to: target, hadRule: false), .done) }
             catch { inform("\(name) kopplades inte. " + error.localizedDescription, .failure) }
         }

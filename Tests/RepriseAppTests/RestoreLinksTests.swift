@@ -12,9 +12,9 @@ struct RestoreLinksTests {
     @MainActor
     private final class Probe { var events: [String] = [] }
 
-    private func rule(_ id: String = "test.synthetic.one", in workspaces: Set<UUID>,
+    private func rule(_ id: String = "test.synthetic.one", location: String = "", in workspaces: Set<UUID>,
                       zones: [UUID: SharedZone] = [:], excluded: Set<UUID> = []) throws -> DurableLink {
-        let app = try #require(LinkApp(bundleID: id, team: "ABCDE12345",
+        let app = try #require(LinkApp(bundleID: id, location: location, team: "ABCDE12345",
                                        requirement: "identifier \"\(id)\" and anchor apple generic"))
         return try #require(DurableLink(app: app, workspaces: workspaces, zones: zones, excluded: excluded))
     }
@@ -83,9 +83,9 @@ struct RestoreLinksTests {
         let a = UUID(), b = UUID()
         let here = try rule("test.synthetic.one", in: [a, b]), there = try rule("test.synthetic.two", in: [b])
         let gone = try rule("test.synthetic.three", in: [a]), unlinked = try rule("test.synthetic.four", in: [a])
-        let pids: [String: pid_t] = [here.key: 10, there.key: 20, unlinked.key: 40]
+        let pids: [AppKey: pid_t] = [here.key: 10, there.key: 20, unlinked.key: 40]
         let awaited = AppDelegate.awaited([here, there, gone, unlinked], target: a,
-                                          removed: { $0 == "test.synthetic.four" }) { pids[$0.key] }
+                                          removed: { $0 == unlinked.key }) { pids[$0.key] }
         // One is saved elsewhere only, one is not running or is linked already, one was unlinked here in this run.
         #expect(awaited == [10])
         #expect(Desktop.takesAlong(pid: 20, awaiting: awaited) && !Desktop.takesAlong(pid: 10, awaiting: awaited))
@@ -178,10 +178,14 @@ struct RestoreLinksTests {
         try await withRoot { root in
             let service = RestoreService(store: DurableStore(directory: root))
             let a = UUID()
-            let first = try rule(in: [a]), second = try rule("test.synthetic.two", in: [a])
+            let first = try rule(location: "/Applications/One.app", in: [a])
+            let second = try rule(location: "/Applications/Two.app", in: [a])
             // The test process is only an opaque token here.
             service.settle(first, .current)
             #expect(service.isSettled(first, .current) && !service.isSettled(second, .current))
+            #expect(service.shouldHint(first, .current))
+            #expect(!service.shouldHint(first, .current))
+            #expect(service.shouldHint(second, .current))
         }
     }
 
@@ -238,17 +242,22 @@ struct RestoreLinksTests {
                                  excluded: [projects[1].id])
             try service.store.save([saved], replacing: [])
 
-            let rows = AppDelegate.savedLinks(try service.store.load(), projects: projects)
+            let rows = AppDelegate.savedLinks(try service.store.load(), projects: projects) { _ in
+                URL(fileURLWithPath: "/Applications/One.app")
+            }
             #expect(rows == [
-                .init(bundleID: "test.here", workspace: projects[0].id, name: projects[0].name, zone: 2, excluded: false),
-                .init(bundleID: "test.here", workspace: projects[1].id, name: projects[1].name, zone: nil, excluded: true),
-                .init(bundleID: "test.here", workspace: gone, name: "Borttagen arbetsyta", zone: nil, excluded: false),
+                .init(key: saved.key, workspace: projects[0].id, name: projects[0].name,
+                      zone: 2, excluded: false, ambiguousLegacy: false),
+                .init(key: saved.key, workspace: projects[1].id, name: projects[1].name,
+                      zone: nil, excluded: true, ambiguousLegacy: false),
+                .init(key: saved.key, workspace: gone, name: "Borttagen arbetsyta",
+                      zone: nil, excluded: false, ambiguousLegacy: false),
             ])
             #expect(Set(rows.map(\.id)).count == rows.count)
 
             try delegate.allowSavedLink(rows[1], app: "Test", service: service)
             #expect(try service.store.load().first?.excluded.isEmpty == true)
-            try AppDelegate.forgetRestore("test.here", in: gone, service: service)
+            try AppDelegate.forgetRestore(saved.key, in: gone, service: service)
             #expect(try service.store.load() == [rule("test.here", in: [projects[0].id], zones: [projects[0].id: zone()])])
         }
     }
@@ -269,24 +278,75 @@ struct RestoreLinksTests {
     }
     #endif
 
-    /// Two copies are installed. The signature of the running one is checked, so the other does not matter for a
-    /// window that is already open. Opening the app still needs a single copy.
-    @Test func anotherInstalledCopyDoesNotKeepAnOpenWindowFromItsLink() {
-        let one = URL(fileURLWithPath: "/Applications/One.app"), two = URL(fileURLWithPath: "/Applications/Two.app")
-        let single = ResumeRunner.location(among: [one, two])
-        #expect(single == nil && ResumeRunner.location(among: [one]) == one)
-        #expect(AppDelegate.soleCopy([one], url: { $0 }, installed: nil) == one)
-        #expect(AppDelegate.soleCopy([one], url: { $0 }, installed: { single }) == nil)
-        #expect(AppDelegate.soleCopy([one], url: { $0 }, installed: { one }) == one)
+    @Test func savedRowsAndRemovalDistinguishSiblingsAndLegacyLinks() async throws {
+        try await withRoot { root in
+            let service = RestoreService(store: DurableStore(directory: root))
+            let workspace = UUID()
+            let legacy = try rule(in: [workspace])
+            let first = try rule(location: "/Applications/One.app", in: [workspace])
+            let second = try rule(location: "/Applications/Two.app", in: [workspace])
+            try service.store.save([legacy, first, second], replacing: [])
+            let rows = AppDelegate.savedLinks(try service.store.load(), projects: []) { _ in nil }
+            #expect(Set(rows.map(\.id)).count == 3)
+            #expect(rows.filter(\.ambiguousLegacy).map(\.key) == [legacy.key])
+            #expect(rows.allSatisfy { $0.id == $0.key.dialKey + "|" + workspace.uuidString })
+
+            try AppDelegate.forgetRestore(first.key, in: workspace, service: service)
+            // A stale row must never remove the legacy rule on a second click.
+            try AppDelegate.forgetRestore(first.key, in: workspace, service: service)
+            #expect(try service.store.load() == [legacy, second])
+            try AppDelegate.forgetRestore(legacy.key, in: workspace, service: service)
+            #expect(try service.store.load() == [second])
+        }
     }
 
-    @Test func twoRunningCopiesOrOneElsewhereAreNeverLinked() {
+    @Test func aBoundLinkSeesOnlyItsOrdinaryProcesses() {
+        let edge = "com.Microsoft.edgemac"
+        let one = AppKey(bundleID: edge, location: "~/Applications/One.app")
+        let two = AppKey(bundleID: edge, location: "/Applications/Two.app")
+        let paths: [pid_t: String] = [1: one.location, 2: two.location, 3: one.location.uppercased()]
+        func running(_ key: AppKey) -> [pid_t] {
+            LinkedCopies.running(all: [1, 2, 3, 4], key: key, isolated: { [1] }, pid: { $0 }, bundlePath: { paths[$0] })
+        }
+        #expect(running(one) == [3])
+        #expect(running(two) == [2])
+        #expect(running(.legacy(edge)) == [2, 3, 4])
+        func needsInstance(_ all: [pid_t]) -> Bool {
+            LinkedCopies.needsNewInstance(all: all, key: one, isolated: { [1] }, pid: { $0 }, bundlePath: { paths[$0] })
+        }
+        #expect(!needsInstance([]))
+        #expect(needsInstance([1]) && needsInstance([2]) && needsInstance([4]))
+        #expect(needsInstance([1, 2]) && !needsInstance([1, 2, 3]))
+    }
+
+    @Test func legacyAlwaysNeedsTheOnlyInstalledCopyEvenForAnOpenWindow() throws {
+        let one = URL(fileURLWithPath: "/Applications/One.app"), two = URL(fileURLWithPath: "/Applications/Two.app")
+        let legacy = try #require(LinkApp.local("test.synthetic"))
+        let bound = try #require(LinkApp.local("test.synthetic", location: one.path))
+        func found(_ app: LinkApp, onlyInstalled: Bool, installed: [URL]) -> URL? {
+            AppDelegate.soleCopy([one], url: { $0 }, for: app, onlyInstalled: onlyInstalled) {
+                ResumeRunner.location(among: installed)
+            }
+        }
+        for strict in [false, true] {
+            #expect(found(legacy, onlyInstalled: strict, installed: [one]) == one)
+            #expect(found(legacy, onlyInstalled: strict, installed: [one, two]) == nil)
+            #expect(found(legacy, onlyInstalled: strict, installed: [two]) == nil)
+            #expect(found(legacy, onlyInstalled: strict, installed: []) == nil)
+        }
+        #expect(found(bound, onlyInstalled: false, installed: [one, two]) == one)
+        #expect(found(bound, onlyInstalled: true, installed: [one]) == one)
+        #expect(found(bound, onlyInstalled: true, installed: [two]) == nil)
+    }
+
+    @Test func twoMatchingProcessesOrOneElsewhereAreNeverLinked() throws {
         let one = URL(fileURLWithPath: "/Applications/One.app"), two = URL(fileURLWithPath: "/Applications/Two.app")
         let away = URL(fileURLWithPath: "/private/tmp/One.app")
+        let app = try #require(LinkApp.local("test.synthetic", location: one.path))
         for running in [[], [one, two], [one, one], [away]] {
-            #expect(AppDelegate.soleCopy(running, url: { $0 }, installed: nil) == nil)
+            #expect(AppDelegate.soleCopy(running, url: { $0 }, for: app, onlyInstalled: false, installed: { one }) == nil)
         }
-        #expect(AppDelegate.soleCopy([one], url: { _ in nil }, installed: nil) == nil)
+        #expect(AppDelegate.soleCopy([one], url: { _ in nil }, for: app, onlyInstalled: false, installed: { one }) == nil)
     }
 
     @Test func onlyAnAttemptThatWasDisturbedIsMadeAgain() {

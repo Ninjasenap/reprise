@@ -862,7 +862,7 @@ extension AppDelegate {
             let id = target.id, name = target.entry.name
             guard let process = target.process else {
                 // A switch opens closed apps by itself, unless the user has turned that off.
-                if !switched || !ResumeService.shared.enabled { openLinkedApp(id, service: .shared) }
+                if !switched || !ResumeService.shared.enabled { openLinkedApp(target.app?.appKey ?? .legacy(id), service: .shared) }
                 continue
             }
             do {

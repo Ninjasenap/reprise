@@ -42,18 +42,14 @@ enum LinkRefusal: Equatable {
 struct AutoLink {
     let store: DurableStore
 
-    func rule(for bundleID: String) throws -> DurableLink? {
-        try rule(for: .legacy(bundleID), legacyFallback: true)
-    }
-
     func rule(for key: AppKey, legacyFallback: Bool = false) throws -> DurableLink? {
         try rule(for: key, legacyFallback: legacyFallback, in: store.load())
     }
 
     private func rule(for key: AppKey, legacyFallback: Bool, in existing: [DurableLink]) -> DurableLink? {
-        if let exact = existing.first(where: { $0.appKey == key }) { return exact }
+        if let exact = existing.first(where: { $0.key == key }) { return exact }
         guard legacyFallback, !key.isLegacy else { return nil }
-        return existing.first { $0.appKey == .legacy(key.bundleID) }
+        return existing.first { $0.key == .legacy(key.bundleID) }
     }
 
     /// Adds the live workspaces and zones to what is saved for the app. `hadRule` is the state when the
@@ -75,10 +71,6 @@ struct AutoLink {
     }
 
     /// Changes the zone in one workspace. Returns false if the app is not saved there.
-    func setZone(_ zone: SharedZone?, for bundleID: String, in workspace: UUID) throws -> Bool {
-        try setZone(zone, for: .legacy(bundleID), in: workspace, legacyFallback: true)
-    }
-
     func setZone(_ zone: SharedZone?, for key: AppKey, in workspace: UUID, legacyFallback: Bool = false) throws -> Bool {
         let existing = try store.load()
         guard let old = rule(for: key, legacyFallback: legacyFallback, in: existing),
@@ -91,11 +83,6 @@ struct AutoLink {
 
     /// Never called when a window closes or Reprise quits. `excluding` also prevents a new automatic link.
     /// Returns false if the app was not saved in the workspace.
-    @discardableResult
-    func remove(_ bundleID: String, from workspace: UUID, excluding: Bool) throws -> Bool {
-        try remove(.legacy(bundleID), from: workspace, excluding: excluding, legacyFallback: true)
-    }
-
     @discardableResult
     func remove(_ key: AppKey, from workspace: UUID, excluding: Bool, legacyFallback: Bool = false) throws -> Bool {
         let existing = try store.load()
@@ -111,7 +98,7 @@ struct AutoLink {
 
     /// An entry without any workspace is dropped.
     private func replace(_ old: DurableLink?, with new: Content, in existing: [DurableLink]) throws {
-        var next = existing.filter { $0.appKey != old?.appKey }
+        var next = existing.filter { $0.key != old?.key }
         if !new.workspaces.isEmpty || !new.excluded.isEmpty {
             guard let link = DurableLink(app: new.app, workspaces: new.workspaces, zones: new.zones,
                                          excluded: new.excluded) else { throw DurableFailure.invalid }

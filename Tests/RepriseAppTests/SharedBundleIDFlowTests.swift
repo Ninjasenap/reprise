@@ -1,0 +1,183 @@
+import AppKit
+import RepriseCore
+import RepriseMac
+import Testing
+@testable import RepriseApp
+
+@MainActor
+struct SharedBundleIDFlowTests {
+    private let id = "test.synthetic.shared"
+    private let one = "/Applications/One.app"
+    private let two = "~/Applications/Two.app"
+
+    private func rule(_ location: String, in workspace: UUID) throws -> DurableLink {
+        let app = try #require(LinkApp.local(id, location: location))
+        return try #require(DurableLink(app: app, workspaces: [workspace]))
+    }
+
+    private func withRoot(_ body: (URL) throws -> Void) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+        try body(root)
+    }
+
+    @Test func boundLocationsIgnoreSiblingsAndNeverFallBackToThem() throws {
+        try withRoot { root in
+            let path = try #require(realpath(root.path, nil))
+            defer { free(path) }
+            let home = String(cString: path)
+            let id = "test.synthetic.copies"
+            let first = try #require(LinkApp.local(id, location: "~/Applications/One.app"))
+            let second = try #require(LinkApp.local(id, location: "~/Applications/Nested/Two.app"))
+            let legacy = try #require(LinkApp.local(id))
+            let one = try #require(LinkPolicy.expandLocation(first.location, home: home))
+            let two = try #require(LinkPolicy.expandLocation(second.location, home: home))
+            for url in [one, two] {
+                let contents = url.appendingPathComponent("Contents", isDirectory: true)
+                try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+                let info = ["CFBundleIdentifier": id.uppercased(), "CFBundlePackageType": "APPL"]
+                try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                    .write(to: contents.appendingPathComponent("Info.plist"))
+            }
+            let installed = [one, two]
+            let sole = ResumeRunner.location(among: installed, home: home)
+            #expect(sole == nil)
+            #expect(ResumeRunner.location(among: [one, one], home: home) == one)
+            #expect(ResumeRunner.location(among: [URL(fileURLWithPath: "/Applications/One.app"), two], home: home) == nil)
+            #expect(ResumeRunner.location(for: first, home: home) == one)
+            #expect(ResumeRunner.location(for: second, home: home, sole: { _ in one }) == two)
+            #expect(ResumeRunner.location(for: legacy, home: home, sole: { _ in sole }) == nil)
+            #expect(ResumeRunner.location(for: legacy, home: home, sole: { _ in one }) == one)
+
+            // The manifests are real but contain no executable. Model running copies by their bundle URLs.
+            func canonicalPath(_ url: URL) -> String? { LinkPolicy.canonicalLocation(of: url, home: home) }
+            for (app, own, sibling) in [(first, one, two), (second, two, one)] {
+                #expect(LinkedCopies.running(for: app, home: home).isEmpty)
+                #expect(!LinkedCopies.needsNewInstance(for: app, home: home))
+                let running = LinkedCopies.running(all: installed, key: app.appKey, isolated: { [] },
+                                                   pid: { _ in 1 }, bundlePath: canonicalPath)
+                #expect(running == [own])
+                @MainActor func needsInstance(_ urls: [URL]) -> Bool {
+                    LinkedCopies.needsNewInstance(all: urls, key: app.appKey, isolated: { [] },
+                                                  pid: { _ in 1 }, bundlePath: canonicalPath)
+                }
+                #expect(needsInstance([sibling]))
+                #expect(!needsInstance(installed) && !needsInstance([]))
+            }
+            let replaced = try #require(LinkApp.local("test.other", location: second.location))
+            let missing = try #require(LinkApp.local(id, location: "~/Applications/Missing.app"))
+            let linked = try #require(LinkApp.local(id, location: "~/Applications/Link.app"))
+            let link = try #require(LinkPolicy.expandLocation(linked.location, home: home))
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: one)
+            for invalid in [replaced, missing, linked] {
+                #expect(ResumeRunner.location(for: invalid, home: home, sole: { _ in one }) == nil)
+            }
+        }
+    }
+
+    @Test func theDialAndSettingsShowTheSameCopiesButOnlySettingsShowsAmbiguity() throws {
+        let project = try ProjectBook(names: ["Alfa", "Beta"]).projects[0]
+        let first = try rule(one, in: project.id), second = try rule(two, in: project.id)
+        let legacy = try rule("", in: project.id)
+        let rules = [legacy, second, first]
+        let names = [first.key: "One", second.key: "Two"]
+        let icons = AppIcons { key in .init(name: names[key] ?? "Legacy", icon: NSImage()) }
+        let apps = DialApp.arranged([second, first].map { link in
+            DialApp(key: DialApp.key(appKey: link.key, pid: 1, isolated: []),
+                    name: names[link.key] ?? "", bundleID: id, appKey: link.key)
+        })
+        let fan = DialItem(project: project, windows: []).adding(
+            rules, running: { $0 == first.app }, removed: { _ in false }, icons: icons, soleLocation: { _ in nil })
+        #expect(apps.map(\.name) == ["One", "Two"])
+        #expect(apps.map(\.key) == [first.key.dialKey, second.key.dialKey])
+        #expect(fan.windows.map(\.name) == apps.map(\.name))
+        #expect(fan.windows.compactMap(\.key) == apps.map(\.key))
+        #expect(fan.windows.map(\.running) == [true, false])
+        let open = DialWindow(app: "One", bundleID: id, handle: NSObject(), appKey: first.key)
+        let sole = DialItem(project: project, windows: [open]).adding(
+            [legacy], running: { _ in true }, removed: { _ in false }, icons: icons, soleLocation: { _ in one })
+        #expect(sole.windows.map(\.closed) == [false])
+
+        let rows = AppDelegate.savedLinks(rules, projects: [project]) { _ in nil }
+        #expect(Set(rows.map(\.id)).count == 3)
+        #expect(rows.filter(\.ambiguousLegacy).map(\.key) == [legacy.key])
+        #expect(Set(rows.filter { !$0.ambiguousLegacy }.map(\.key)) == [first.key, second.key])
+    }
+
+    @Test func suggestionsAndDismissalsStayWithTheirCopy() throws {
+        let here = UUID(), a = UUID(), b = UUID()
+        let first = try rule(one, in: a), second = try rule(two, in: b)
+        let rules = [first, second]
+        func match(_ key: AppKey) -> ContextSuggestionRules.Match? {
+            ContextSuggestionRules.rule(for: key, in: rules, active: here, known: [here, a, b])
+        }
+        let left = try #require(match(first.key)), right = try #require(match(second.key))
+        #expect(left.workspace == a && right.workspace == b)
+        #expect(match(.legacy(id)) == nil)
+        var gate = ContextSuggestionGate()
+        gate.dismiss(left.key)
+        #expect(!gate.allows(left.key, now: .now))
+        #expect(gate.allows(.init(workspace: a, app: second.key), now: .now))
+    }
+
+    @Test func aRecordedWindowUsesOnlyItsOwnExclusionsAndRemovals() throws {
+        try withRoot { root in
+            let desktop = try Desktop(directory: root.appendingPathComponent("Catalogue", isDirectory: true))
+            let a = desktop.active.id, b = desktop.book.projects[1].id
+            let first = try rule(one, in: a), second = try rule(two, in: b)
+            for link in [first, second] {
+                _ = try desktop.linkApp(link.app, name: "Synthetic", to: a, hadRule: false)
+                _ = try desktop.linkApp(link.app, name: "Synthetic", to: b, hadRule: true)
+            }
+            _ = try desktop.unlinkApp(first.key, name: "One", from: a)
+            _ = try desktop.unlinkApp(second.key, name: "Two", from: b)
+            let excluded = desktop.unlinkedWorkspaces()
+            #expect(excluded == [first.key: [a], second.key: [b]])
+            #expect(!desktop.wasRemoved(second.key, from: a))
+            let plan = RestoreRules.Plan(workspaces: [a, b], zones: [:])
+            let windows = [HiddenWindow(pid: 1, started: 1, number: 10), HiddenWindow(pid: 2, started: 1, number: 11)]
+            let notes = NotedLinks<AppKey>(windows.map { NotedLink(window: $0, plan: plan) })
+            var restored: [AppKey: Set<UUID>] = [:]
+            let count = notes.attempt(find: { entries in
+                [(first.key, [entries[0]]), (second.key, [entries[1]])]
+            }, link: { key, saved in
+                let result = Desktop.notedPlan(saved, known: [a, b], key: key, unlinked: excluded) { _, _ in false }
+                restored[key] = result.workspaces
+                return .linked
+            })
+            #expect(count == 2 && notes.links.isEmpty)
+            #expect(restored == [first.key: [b], second.key: [a]])
+            let waiting = AppDelegate.awaited([first, try rule(two, in: a)], target: a,
+                                              removed: { desktop.wasRemoved($0, from: a) }) {
+                $0.key == first.key ? 1 : 2
+            }
+            #expect(waiting == [2])
+        }
+    }
+
+    @Test func legacyRemovalsAndExplicitLinksRequireASoleMatchInBothDirections() throws {
+        try withRoot { root in
+            let desktop = try Desktop(directory: root.appendingPathComponent("Catalogue", isDirectory: true))
+            let here = desktop.active.id, legacy = AppKey.legacy(id)
+            let first = try rule(one, in: here).key, second = try rule(two, in: here).key
+            _ = try desktop.unlinkApp(legacy, name: "Legacy", from: here)
+            #expect(!desktop.wasRemoved(first, from: here))
+            #expect(desktop.wasRemoved(first, from: here, soleLocation: one.uppercased()))
+            #expect(!desktop.wasRemoved(second, from: here, soleLocation: one))
+            desktop.allowRestoring(second, in: here, soleLocation: one)
+            #expect(desktop.wasRemoved(legacy, from: here))
+            desktop.allowRestoring(first, in: here, soleLocation: one)
+            #expect(!desktop.wasRemoved(legacy, from: here))
+
+            _ = try desktop.unlinkApp(first, name: "One", from: here)
+            #expect(!desktop.wasRemoved(legacy, from: here))
+            #expect(desktop.wasRemoved(legacy, from: here, soleLocation: one))
+            desktop.allowRestoring(legacy, in: here, soleLocation: two)
+            #expect(desktop.wasRemoved(first, from: here))
+            desktop.allowRestoring(legacy, in: here, soleLocation: one)
+            #expect(!desktop.wasRemoved(first, from: here))
+        }
+    }
+}

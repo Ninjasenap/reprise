@@ -297,7 +297,7 @@ extension AppDelegate {
               app.activationPolicy == .regular, ProcessStart.of(app) != nil else { return }
         let pid = app.processIdentifier, visit = desktop.visit
         // Windows that Reprise opens are linked by the command that opens them.
-        guard !ResumeService.shared.isOpening(app.bundleIdentifier), !service.reopened.holds(pid), !opening else {
+        guard !ResumeService.shared.isOpening(app), !service.reopened.holds(pid), !opening else {
             service.follow(pid, broughtBack: broughtBack) { .refused(.reopened) }
             return
         }

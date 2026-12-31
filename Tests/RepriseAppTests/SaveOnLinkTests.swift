@@ -105,7 +105,7 @@ struct SaveOnLinkTests {
     /// LaunchServices would hand the request to the project's process if that is the only one.
     @Test func theOrdinaryEdgeOpensBesideAProjectsOwn() {
         func needs(_ all: [pid_t], _ id: String = "com.microsoft.edgemac") -> Bool {
-            LinkedCopies.needsNewInstance(all, of: id, isolated: { [2, 3] }, pid: { $0 })
+            LinkedCopies.needsNewInstance(all: all, key: .legacy(id), isolated: { [2, 3] }, pid: { $0 }, bundlePath: { _ in nil })
         }
         #expect(needs([2]) && needs([2, 3]))
         #expect(!needs([]) && !needs([1]) && !needs([1, 2]) && !needs([2], "test.synthetic"))
@@ -121,7 +121,8 @@ struct SaveOnLinkTests {
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
         let saving = AutoLink(store: DurableStore(directory: root))
-        let app = try #require(LinkApp(bundleID: edge, team: "ABCDE12345", requirement: "anchor apple generic"))
+        let app = try #require(LinkApp(bundleID: edge, location: "/Applications/Edge.app",
+                                       team: "ABCDE12345", requirement: "anchor apple generic"))
         let own: Set<pid_t> = besideProjectBrowser ? [9] : []
         func copies(_ ordinary: [pid_t]) -> [pid_t] {
             LinkedCopies.ordinary(ordinary + own, of: edge, isolated: { own }, pid: { $0 })
@@ -146,7 +147,7 @@ struct SaveOnLinkTests {
 
         // A second window belongs only where it was linked.
         let second = Window()
-        try Desktop.adopt(second, plan: RestoreRules.joining(try saving.rule(for: edge), active: b, sole: false, known: known),
+        try Desktop.adopt(second, plan: RestoreRules.joining(try saving.rule(for: app.appKey), active: b, sole: false, known: known),
                           active: b, group: first)
         #expect(!first.isMember(second, of: a) && first.isMember(second, of: b))
 
@@ -164,7 +165,9 @@ struct SaveOnLinkTests {
         // Edge quits and is opened again from B with two windows. Only the main one gets everything.
         restarted.detach(window)
         #expect(copies([]).isEmpty)
-        #expect(LinkedCopies.needsNewInstance(Array(own), of: edge, isolated: { own }, pid: { $0 }) == besideProjectBrowser)
+        let needsInstance = LinkedCopies.needsNewInstance(all: Array(own), key: app.appKey, isolated: { own },
+                                                         pid: { $0 }, bundlePath: { _ in app.location })
+        #expect(needsInstance == besideProjectBrowser)
         let main = Window(), extra = Window()
         #expect(try Desktop.adoptAll([main, extra], plan: plan, active: b, group: restarted) === main)
         #expect(restarted.isMember(main, of: a) && restarted.isMember(main, of: b))

@@ -15,13 +15,7 @@ enum RestoreRules {
 
     struct Key: Hashable, Sendable {
         let workspace: UUID
-        let bundleID: String
-
-        init(workspace: UUID, bundleID: String) {
-            self.workspace = workspace
-            // LaunchServices compares identifiers without regard to case.
-            self.bundleID = bundleID.lowercased()
-        }
+        let app: AppKey
     }
 
     /// Links to the active workspace first. `everywhere` also includes apps that belong only elsewhere, so
@@ -67,8 +61,32 @@ enum LinkedCopies {
     static var isolated: @MainActor () -> Set<pid_t> = { [] }
 
     static func running(_ bundleID: String) -> [NSRunningApplication] {
-        ordinary(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID), of: bundleID,
-                 isolated: isolated, pid: \.processIdentifier)
+        running(key: .legacy(bundleID))
+    }
+
+    static func running(for app: LinkApp, home: String = LinkPolicy.home) -> [NSRunningApplication] {
+        running(key: app.appKey, home: home)
+    }
+
+    static func running(key: AppKey, home: String = LinkPolicy.home) -> [NSRunningApplication] {
+        let all = NSRunningApplication.runningApplications(withBundleIdentifier: key.bundleID)
+        return matching(all, key: key, isolated: isolated, pid: \.processIdentifier) {
+            AppKey.forProcess($0, home: home)
+        }
+    }
+
+    private static func matching<App>(_ all: [App], key: AppKey, isolated: () -> Set<pid_t>,
+                                      pid: (App) -> pid_t, identity: (App) -> AppKey?) -> [App] {
+        let copies = ordinary(all, of: key.bundleID, isolated: isolated, pid: pid)
+        return key.isLegacy ? copies : copies.filter { identity($0) == key }
+    }
+
+    /// The caller supplies canonical locations for copies with the same bundle identifier.
+    static func running<App>(all: [App], key: AppKey, isolated: () -> Set<pid_t>,
+                             pid: (App) -> pid_t, bundlePath: (App) -> String?) -> [App] {
+        matching(all, key: key, isolated: isolated, pid: pid) { app in
+            bundlePath(app).map { AppKey(bundleID: key.bundleID, location: $0) }
+        }
     }
 
     /// Looks for project browsers only when Edge itself is concerned and running.
@@ -79,16 +97,25 @@ enum LinkedCopies {
         return all.filter { !isolated.contains(pid($0)) }
     }
 
-    /// True if only the projects' own Edge is running. LaunchServices would otherwise hand a request to open the
-    /// ordinary Edge to that process.
-    static func needsNewInstance(_ bundleID: String) -> Bool {
-        needsNewInstance(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID), of: bundleID,
-                         isolated: isolated, pid: \.processIdentifier)
+    /// LaunchServices can redirect an open request to a sibling installation or a project's own Edge.
+    static func needsNewInstance(for app: LinkApp, home: String = LinkPolicy.home) -> Bool {
+        let all = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID)
+        return !all.isEmpty && matching(all, key: app.appKey, isolated: isolated, pid: \.processIdentifier) {
+            AppKey.forProcess($0, home: home)
+        }.isEmpty
     }
 
-    static func needsNewInstance<App>(_ all: [App], of bundleID: String, isolated: () -> Set<pid_t>,
-                                      pid: (App) -> pid_t) -> Bool {
-        !all.isEmpty && ordinary(all, of: bundleID, isolated: isolated, pid: pid).isEmpty
+    static func needsNewInstance<App>(all: [App], key: AppKey, isolated: () -> Set<pid_t>,
+                                      pid: (App) -> pid_t, bundlePath: (App) -> String?) -> Bool {
+        !all.isEmpty && running(all: all, key: key, isolated: isolated, pid: pid, bundlePath: bundlePath).isEmpty
+    }
+
+    /// Only look up installations if a legacy entry could actually match this process.
+    static func matches(_ key: AppKey, pid: pid_t, contains: (AppKey) -> Bool,
+                        sole: (String) -> AppKey? = { ResumeRunner.soleKey(for: $0) }) -> Bool {
+        guard !key.isLegacy, contains(key) || (contains(.legacy(key.bundleID)) && sole(key.bundleID) == key)
+        else { return false }
+        return key.bundleID.lowercased() != browser || !isolated().contains(pid)
     }
 }
 
@@ -141,7 +168,7 @@ final class RestoreService {
     let store: DurableStore
     private var task: Task<Void, Never>?
     // One settled process per app. A relaunched app is a new process and gets a new attempt.
-    private var settled: [String: (app: NSRunningApplication, launched: Date?)] = [:]
+    private var settled: [AppKey: (app: NSRunningApplication, launched: Date?)] = [:]
 
     init(store: DurableStore) { self.store = store }
 
@@ -182,7 +209,7 @@ final class RestoreService {
     }
 
     // Ambiguity never settles a rule, so the hint needs its own memory to avoid repeating at every switch.
-    private var hinted: [String: (app: NSRunningApplication, launched: Date?)] = [:]
+    private var hinted: [AppKey: (app: NSRunningApplication, launched: Date?)] = [:]
 
     /// True once per rule and process.
     func shouldHint(_ rule: DurableLink, _ process: NSRunningApplication) -> Bool {
@@ -283,10 +310,10 @@ extension AppDelegate {
             let noted = self.leftovers?.pids ?? []
             // Apps whose windows wait to be put away come first, so that they are not left in view.
             let first = noted.isEmpty ? rules : RestorePace.ordered(rules) { rule in
-                !LinkedCopies.running(rule.app.bundleID).contains { noted.contains($0.processIdentifier) }
+                !LinkedCopies.running(for: rule.app).contains { noted.contains($0.processIdentifier) }
             }
             let ordered = RestorePace.ordered(first) { rule in
-                LinkedCopies.running(rule.app.bundleID)
+                LinkedCopies.running(for: rule.app)
                     .contains { RestorePace.launching(ProcessStart.of($0)) }
             }
             for (index, rule) in ordered.enumerated() {
@@ -297,23 +324,23 @@ extension AppDelegate {
                     }
                 }
                 // Nothing to wait for unless exactly one ordinary copy is running.
-                guard let process = self.restoreProcess(rule.app.bundleID, onlyInstalled: false) else {
-                    self.automaticLinks.count(self.restoreObstacle(rule.app.bundleID), for: rule.key)
+                guard let process = self.restoreProcess(for: rule.app, onlyInstalled: false) else {
+                    self.automaticLinks.count(self.restoreObstacle(for: rule.app), for: rule.key.dialKey)
                     continue
                 }
                 guard !service.isSettled(rule, process) else { continue }
-                guard !ResumeService.shared.isOpening(rule.app.bundleID) else {
-                    self.automaticLinks.count(.opening, for: rule.key)
+                guard !ResumeService.shared.isOpening(process) else {
+                    self.automaticLinks.count(.opening, for: rule.key.dialKey)
                     continue
                 }
                 guard await self.waitUntilIdle(current) else {
-                    self.automaticLinks.count(current() ? .busy : .interrupted, for: rule.key)
+                    self.automaticLinks.count(current() ? .busy : .interrupted, for: rule.key.dialKey)
                     unfinished = true
                     return
                 }
                 let context = self.restoreContext()
                 let code = await self.restore(rule, process: process, service: service, current: current, result: &result)
-                self.automaticLinks.count(code, for: rule.key)
+                self.automaticLinks.count(code, for: rule.key.dialKey)
                 if RestoreRules.isUnfinished(code, busy: self.restoreState == .wait, changed: self.restoreContext() != context) {
                     unfinished = true
                 }
@@ -341,29 +368,34 @@ extension AppDelegate {
         return false
     }
 
-    /// The only running copy, if it is in the application folders. Linking a window that is already open asks no more,
-    /// since the signature of this very copy is checked. With `onlyInstalled` it must also be the only installed copy,
-    /// as when Reprise opens the app or asks it for a window.
-    func restoreProcess(_ bundleID: String, onlyInstalled: Bool = true) -> NSRunningApplication? {
-        guard LinkPolicy.allows(bundleID),
-              let app = Self.soleCopy(LinkedCopies.running(bundleID), url: \.bundleURL,
-                                      installed: onlyInstalled ? { ResumeRunner.location(of: bundleID) } : nil),
-              app.bundleIdentifier == bundleID, !app.isTerminated, ProcessStart.of(app) != nil,
-              app.activationPolicy == .regular else { return nil }
-        return app
+    /// Legacy links always need one installed copy. A bound link can restore an open window from
+    /// its own location even when another copy is installed.
+    func restoreProcess(for app: LinkApp, onlyInstalled: Bool = true) -> NSRunningApplication? {
+        guard LinkPolicy.allows(app.bundleID),
+              let process = Self.soleCopy(LinkedCopies.running(for: app), url: \.bundleURL, for: app,
+                                          onlyInstalled: onlyInstalled, installed: { ResumeRunner.location(for: app) }),
+              process.bundleIdentifier == app.bundleID, !process.isTerminated, ProcessStart.of(process) != nil,
+              process.activationPolicy == .regular,
+              app.isLegacy || AppKey.forProcess(process) == app.appKey else { return nil }
+        return process
     }
 
-    /// `installed` gives the only installed copy, and is nil if others do not matter.
-    static func soleCopy<App>(_ running: [App], url: (App) -> URL?, installed: (() -> URL?)?) -> App? {
-        guard running.count == 1, let app = running.first, let url = url(app), LinkPolicy.isStandardLocation(url)
-        else { return nil }
-        guard let installed else { return app }
-        return installed()?.path == url.path ? app : nil
+    /// The running copies have already been filtered by the saved location, when present.
+    static func soleCopy<App>(_ running: [App], url: (App) -> URL?, for app: LinkApp, onlyInstalled: Bool,
+                              installed: () -> URL?) -> App? {
+        guard running.count == 1, let process = running.first, let url = url(process),
+              let resolved = LinkPolicy.resolved(url) else { return nil }
+        if app.isLegacy {
+            guard let sole = installed(), LinkPolicy.resolved(sole)?.path == resolved.path else { return nil }
+        } else if onlyInstalled, installed()?.path != resolved.path {
+            return nil
+        }
+        return process
     }
 
     /// Why `restoreProcess` finds nothing.
-    private func restoreObstacle(_ bundleID: String) -> RestoreCode {
-        switch LinkedCopies.running(bundleID).count {
+    private func restoreObstacle(for app: LinkApp) -> RestoreCode {
+        switch LinkedCopies.running(for: app).count {
         case 0: .notRunning
         case 1: .location
         default: .copies
@@ -383,7 +415,7 @@ extension AppDelegate {
                          current: @escaping @MainActor () -> Bool, result: inout RestoreResult) async -> RestoreCode {
         let id = rule.app.bundleID
         let plan = RestoreRules.plan(rule, known: Set(desktop.book.projects.map(\.id)))
-            .removing(Set(desktop.book.projects.map(\.id).filter { desktop.wasRemoved(id, from: $0) }))
+            .removing(Set(desktop.book.projects.map(\.id).filter { desktop.wasRemoved(rule.key, from: $0) }))
         guard !plan.workspaces.isEmpty else { return .unlinked }
         // Live windows keep their own workspaces. The saved link is the union of them.
         if desktop.linkedWindow(in: process) != nil {
@@ -418,8 +450,7 @@ extension AppDelegate {
             // Without answers from macOS the attempts would only be used up.
             guard current(), !self.coversDesktop, ContinuousClock.now < deadline, !process.isTerminated,
                   self.restoreContext() == context else { return false }
-            let copies = LinkedCopies.running(id)
-            return copies.count == 1 && copies[0].isEqual(process)
+            return self.restoreProcess(for: rule.app, onlyInstalled: false)?.isEqual(process) == true
         }
         let pace = RestorePace()
         let sole = await ResumeBinding.settle(
@@ -542,7 +573,7 @@ extension AppDelegate {
             }
             try desktop.restoreAway(windows, plan: plan) {
                 guard try service.store.load().contains(rule), !process.isTerminated, !windows.contains(where: \.closed),
-                      restoreProcess(rule.app.bundleID, onlyInstalled: false)?.isEqual(process) == true
+                      restoreProcess(for: rule.app, onlyInstalled: false)?.isEqual(process) == true
                 else { throw Desktop.Problem.changed }
                 // The check of the signature takes time. The app may have got another window meanwhile, or the user
                 // may have brought one of these back.
@@ -573,6 +604,10 @@ extension AppDelegate {
         Dit räknas också Finder, systemets egna appar och appar som är signerade lokalt, som webbappar och egna byggen. \
         Fästa fönster sparas inte.
 
+        Reprise skiljer appar med samma identifierare åt med hjälp av var de är installerade. En äldre koppling utan \
+        sparad plats används bara om Reprise hittar en enda installation. Är kopplingen oklar kan du glömma den \
+        här och koppla om appen.
+
         Edge fungerar som andra appar. Reprise skiljer inte på profiler, och när Edge öppnas väljer Edge själv profil. \
         Arbetsytans eget Edge-fönster är separat och sparas inte här.
 
@@ -600,25 +635,30 @@ extension AppDelegate {
 
     /// One saved app on one workspace, as listed in the settings.
     struct SavedLink: Identifiable, Equatable {
-        let bundleID: String
+        let key: AppKey
         let workspace: UUID
         let name: String
         let zone: Int?
         /// The user has unlinked the app here.
         let excluded: Bool
-        var id: String { bundleID + workspace.uuidString }
+        let ambiguousLegacy: Bool
+        var bundleID: String { key.bundleID }
+        var id: String { key.dialKey + "|" + workspace.uuidString }
     }
 
-    static func savedLinks(_ rules: [DurableLink], projects: [ProjectBook.Project]) -> [SavedLink] {
+    static func savedLinks(_ rules: [DurableLink], projects: [ProjectBook.Project],
+                           soleLocation: (String) -> URL? = { ResumeRunner.location(of: $0) }) -> [SavedLink] {
         rules.flatMap { rule in
+            let ambiguous = rule.app.isLegacy && soleLocation(rule.app.bundleID) == nil
             // Removed workspaces stay listed, so their links can always be withdrawn.
             let removed = rule.workspaces.union(rule.excluded).subtracting(projects.map(\.id))
                 .sorted { $0.uuidString < $1.uuidString }.map { ($0, "Borttagen arbetsyta") }
             return (projects.map { ($0.id, $0.name) } + removed).compactMap { workspace, name -> SavedLink? in
                 let excluded = rule.excluded.contains(workspace)
                 guard excluded || rule.workspaces.contains(workspace) else { return nil }
-                return SavedLink(bundleID: rule.app.bundleID, workspace: workspace, name: name,
-                                 zone: rule.zones[workspace].map { $0.index + 1 }, excluded: excluded)
+                return SavedLink(key: rule.key, workspace: workspace, name: name,
+                                 zone: rule.zones[workspace].map { $0.index + 1 }, excluded: excluded,
+                                 ambiguousLegacy: ambiguous)
             }
         }
     }
@@ -627,18 +667,18 @@ extension AppDelegate {
         guard prompt("Glöm den sparade kopplingen?",
                      message: "\(app) hör inte längre till \(link.name). Appen och dess nuvarande fönster lämnas orörda.",
                      button: "Glöm", cancel: true, destructive: true) != nil else { return }
-        try Self.forgetRestore(link.bundleID, in: link.workspace, service: service)
+        try Self.forgetRestore(link.key, in: link.workspace, service: service)
         inform("Den sparade kopplingen är borttagen.", .done)
     }
 
     func allowSavedLink(_ link: SavedLink, app: String, service: RestoreService = .shared) throws {
-        try Self.forgetRestore(link.bundleID, in: link.workspace, service: service)
-        desktop.allowRestoring(link.bundleID, in: link.workspace)
+        try Self.forgetRestore(link.key, in: link.workspace, service: service)
+        desktop.allowRestoring(link.key, in: link.workspace)
         inform("\(app) kan kopplas till \(link.name) igen.", .done)
     }
 
     /// Removes a saved workspace or an earlier choice to keep the app out of it.
-    static func forgetRestore(_ bundleID: String, in workspace: UUID, service: RestoreService) throws {
-        try AutoLink(store: service.store).remove(bundleID, from: workspace, excluding: false)
+    static func forgetRestore(_ key: AppKey, in workspace: UUID, service: RestoreService) throws {
+        try AutoLink(store: service.store).remove(key, from: workspace, excluding: false, legacyFallback: false)
     }
 }

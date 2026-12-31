@@ -8,17 +8,20 @@ protocol MenuSnapshotWindow: AnyObject {
     var applicationEnded: Bool { get }
     var closed: Bool { get }
     var bundleIdentifier: String? { get }
+    var appKey: AppKey? { get }
     var dialIcon: NSImage? { get }
 }
 
 extension MenuSnapshotWindow {
     var bundleIdentifier: String? { nil }
+    var appKey: AppKey? { nil }
     var dialIcon: NSImage? { nil }
 }
 
 extension ManagedWindow: MenuSnapshotWindow {
     var bundleIdentifier: String? { application.bundleIdentifier }
-    var dialIcon: NSImage? { bundleIdentifier.flatMap { AppIcons.shared.entry(for: $0)?.icon } ?? application.icon }
+    var appKey: AppKey? { AppKey.forProcess(application) }
+    var dialIcon: NSImage? { appKey.flatMap { AppIcons.shared.entry(for: $0)?.icon } ?? application.icon }
 }
 
 extension WindowGroup {
@@ -43,7 +46,8 @@ extension WindowGroup where Handle: MenuSnapshotWindow {
                 let name = window.appName, pinned = isPinned(window), serial = serial(of: window)
                 let zone = zone(of: window, in: project.id).map { $0.index + 1 }
                 shown.append(DialWindow(app: name, bundleID: window.bundleIdentifier, zone: zone, pinned: pinned,
-                                        shared: !shares(of: window).isEmpty, icon: window.dialIcon, handle: window, serial: serial))
+                                        shared: !shares(of: window).isEmpty, icon: window.dialIcon, handle: window,
+                                        serial: serial, appKey: window.appKey))
                 if refresh && includeLocal && project.id == book.active {
                     let others = book.projects.filter { $0.id != project.id && isMember(window, of: $0.id) }
                     windows.append(LocalWindow(handle: window, app: name, zone: zone, pinned: pinned,
@@ -123,8 +127,8 @@ final class Desktop {
             }
         }
     }
-    /// Bundle identifiers of apps that Reprise is opening right now.
-    var isArriving: @MainActor (String?) -> Bool = { _ in false }
+    /// Processes of apps that Reprise is opening right now.
+    var isArriving: @MainActor (NSRunningApplication) -> Bool = { _ in false }
     private let placements = PlacementHistory<Window>()
     private var reached = ReachedFrames<Window>()
     private var handMoves = HandMoves<Window>()
@@ -135,8 +139,8 @@ final class Desktop {
     private(set) var visit = UUID()
     private(set) var manualGeneration: UInt64 = 0
     private var history: [UUID] = []
-    /// Lowercased identifiers of apps unlinked in each workspace. Also covers apps that cannot be saved.
-    private var removedLinks: [UUID: Set<String>] = [:]
+    /// Identities of apps unlinked in each workspace. Also covers apps that cannot be saved.
+    private var removedLinks: [UUID: Set<AppKey>] = [:]
     /// Zones replaced by the latest placement, for undo.
     private var replacedZones: [(window: Window, workspace: UUID, zone: SharedZone?)] = []
     private let autoLink: AutoLink
@@ -434,7 +438,7 @@ final class Desktop {
         if let zone = minimizedZones.take(window, in: here, saved: rule?.zones[here]) {
             try group.setZone(zone, for: window, in: here)
         }
-        if let id = linkedID(of: window) { allowRestoring(id, in: here) }
+        if let key = linkedKey(of: window) { allowRestoring(key, in: here) }
     }
 
     /// A window in a hidden app is not minimized, but it is not visible either.
@@ -574,7 +578,7 @@ final class Desktop {
             try window.setMinimized(hide)
         })
         placements.remove { $0.same(as: current) }
-        if let id = process(of: current)?.bundleIdentifier { allowRestoring(id, in: target) }
+        if let key = linkedKey(of: current) { allowRestoring(key, in: target) }
         try forgetLink(of: current, in: source)
         return startSavingLink(of: current)
     }
@@ -647,7 +651,7 @@ final class Desktop {
         let open = Window.openWindows()
         // Windows of an app that Reprise is opening are linked, and if needed hidden, by that request.
         let arrived = open.found.filter { window in
-            !isArriving(process(of: window)?.bundleIdentifier)
+            !isArriving(window.application)
                 && Self.takesAlong(pid: window.application.processIdentifier, awaiting: awaiting)
         }.map(canonical)
         let found = Self.takenAlong(arrived, group: group) { $0.applicationCanBeHidden }
@@ -882,19 +886,19 @@ final class Desktop {
             for index in next.windows.indices {
                 guard let pid = (next.windows[index].handle as? Window)?.application.processIdentifier,
                       isolated.contains(pid) else { continue }
-                next.windows[index].ownKey = DialApp.key(bundleID: nil, pid: pid, isolated: isolated)
+                next.windows[index].ownKey = DialApp.key(appKey: nil, pid: pid, isolated: isolated)
             }
             return next
         }
         guard let rules = try? saved.store.load(), !rules.isEmpty else { return items }
-        var running: [String: Bool] = [:]
+        var running: [AppKey: Bool] = [:]
         return items.map { item in
-            item.adding(rules, running: { id in
-                if let known = running[id] { return known }
-                let now = !LinkedCopies.running(id).isEmpty
-                running[id] = now
+            item.adding(rules, running: { app in
+                if let known = running[app.appKey] { return known }
+                let now = !LinkedCopies.running(for: app).isEmpty
+                running[app.appKey] = now
                 return now
-            }, removed: { wasRemoved($0, from: item.id) })
+            }, removed: { wasRemoved($0.appKey, from: item.id) })
         }
     }
 
@@ -905,8 +909,9 @@ final class Desktop {
         let windows = items.flatMap(\.windows).filter { !$0.closed }
         let apps = NSWorkspace.shared.runningApplications.compactMap { app -> DialApp? in
             guard app.activationPolicy == .regular, !app.isTerminated, app != .current else { return nil }
-            let pid = app.processIdentifier, key = DialApp.key(bundleID: app.bundleIdentifier, pid: pid, isolated: isolated)
-            let entry = app.bundleIdentifier.flatMap { AppIcons.shared.entry(for: $0) }
+            let pid = app.processIdentifier, appKey = AppKey.forProcess(app)
+            let key = DialApp.key(appKey: appKey, pid: pid, isolated: isolated)
+            let entry = appKey.flatMap { AppIcons.shared.entry(for: $0) }
             let known = windows.filter { $0.key == key }
             var refusal: DialRefusal? = isolated.contains(pid) ? .project : nil
             if refusal == nil, !known.isEmpty, known.allSatisfy(\.pinned),
@@ -915,7 +920,7 @@ final class Desktop {
             }
             return DialApp(key: key, name: app.localizedName ?? entry?.name ?? "App", bundleID: app.bundleIdentifier,
                            icon: entry?.icon ?? app.icon, process: app,
-                           dimmed: isOutOfView(app, open: open), refusal: refusal)
+                           dimmed: isOutOfView(app, open: open), refusal: refusal, appKey: appKey)
         }
         return DialApp.arranged(apps)
     }
@@ -938,7 +943,7 @@ final class Desktop {
         for window in windows {
             try Self.linkAway(window, to: target, active: active.id, zone: savedRule(for: window)?.zones[target], group: group)
             minimizedZones.forget(window, in: target)
-            if let id = linkedID(of: window) { allowRestoring(id, in: target) }
+            if let key = linkedKey(of: window) { allowRestoring(key, in: target) }
         }
         let saving = windows.map { startSavingLink(of: $0, brief: true) }.first { !$0.isEmpty }
         return Self.linkedAwayMessage(app: windows[0].appName, to: name) + (saving.map { " " + $0 } ?? "")
@@ -964,12 +969,14 @@ final class Desktop {
         guard let workspace = workspaceName(target) else { throw Problem.changed }
         try confirmCatalogue()
         try autoLink.commit(app, live: .init(workspaces: [target], zones: [:]), removed: [], hadRule: hadRule,
-                            known: Set(book.projects.map(\.id)))
-        allowRestoring(app.bundleID, in: target)
+                            known: Set(book.projects.map(\.id)), absorbLegacy: isSoleInstalled(app.appKey))
+        allowRestoring(app.appKey, in: target)
         return Self.linkedAwayMessage(app: name, to: workspace)
     }
 
-    func savedApp(_ bundleID: String) throws -> LinkApp? { try autoLink.rule(for: bundleID)?.app }
+    func savedApp(_ key: AppKey) throws -> LinkApp? {
+        try autoLink.rule(for: key, legacyFallback: isSoleInstalled(key))?.app
+    }
 
     /// Ends the link of these windows to any workspace. In the active one they are put away.
     func unlink(_ captured: [Window], from target: UUID) throws -> String {
@@ -998,10 +1005,10 @@ final class Desktop {
     }
 
     /// Ends the saved link of an app that has no window in the workspace.
-    func unlinkApp(_ bundleID: String, name: String, from target: UUID) throws -> String {
+    func unlinkApp(_ key: AppKey, name: String, from target: UUID) throws -> String {
         guard let workspace = workspaceName(target) else { throw Problem.changed }
-        try autoLink.remove(bundleID, from: target, excluding: true)
-        removedLinks[target, default: []].insert(bundleID.lowercased())
+        try autoLink.remove(key, from: target, excluding: true, legacyFallback: isSoleInstalled(key))
+        removedLinks[target, default: []].insert(key)
         return Self.unlinkedMessage(app: name, here: workspace, siblings: false, others: "")
     }
 
@@ -1163,10 +1170,10 @@ final class Desktop {
     private func saveZone(_ zone: SharedZone?, of window: Window, in workspace: UUID) -> String? {
         // A pending save reads the current state when it commits.
         pendingLinks.place(window, in: workspace)
-        guard !pendingLinks.contains(window), let id = linkedID(of: window), LinkPolicy.allows(id)
+        guard !pendingLinks.contains(window), let key = linkedKey(of: window), LinkPolicy.allows(key.bundleID)
         else { return nil }
         do {
-            if try autoLink.setZone(zone, for: id, in: workspace) { return nil }
+            if try autoLink.setZone(zone, for: key, in: workspace, legacyFallback: isSoleInstalled(key)) { return nil }
             _ = startSavingLink(of: window, brief: true, placed: [workspace])
             return nil
         } catch { return AutoLinkFailure.notUpdated.rawValue }
@@ -1500,7 +1507,7 @@ extension Desktop {
             return ""
         }
         minimizedZones.forget(window, in: target)
-        if let id = process(of: window)?.bundleIdentifier { allowRestoring(id, in: target) }
+        if let key = linkedKey(of: window) { allowRestoring(key, in: target) }
         return startSavingLink(of: window)
     }
 
@@ -1702,23 +1709,41 @@ extension Desktop {
             $0 !== window && group.isMember($0, of: workspace) && !$0.closed && sameApp($0, window)
                 && browser.sessionOwner(of: $0) == nil
         }) else { return true }
-        guard let id = process(of: window)?.bundleIdentifier else { throw AutoLinkFailure.notRemoved }
-        if excluding { removedLinks[workspace, default: []].insert(id.lowercased()) }
+        guard let key = linkedKey(of: window) else { throw AutoLinkFailure.notRemoved }
+        if excluding { removedLinks[workspace, default: []].insert(key) }
         // Unsupported apps are never saved, so an unreadable list does not concern them.
-        if LinkPolicy.allows(id) {
-            do { try autoLink.remove(id, from: workspace, excluding: excluding) }
+        if LinkPolicy.allows(key.bundleID) {
+            do { try autoLink.remove(key, from: workspace, excluding: excluding, legacyFallback: isSoleInstalled(key)) }
             catch { throw AutoLinkFailure.notRemoved }
         }
         return false
     }
 
-    func wasRemoved(_ bundleID: String, from project: UUID) -> Bool {
-        removedLinks[project]?.contains(bundleID.lowercased()) == true
+    private func isSoleInstalled(_ key: AppKey) -> Bool {
+        !key.isLegacy && ResumeRunner.soleKey(for: key.bundleID) == key
+    }
+
+    /// The other spelling of a removal exists only for a single known installation.
+    private func counterpart(of key: AppKey, among removed: Set<AppKey>, soleLocation: String?) -> AppKey? {
+        guard !removed.isEmpty, key.isLegacy || removed.contains(.legacy(key.bundleID)) else { return nil }
+        let sole = soleLocation.map { AppKey(bundleID: key.bundleID, location: $0) }
+            ?? ResumeRunner.soleKey(for: key.bundleID)
+        if key.isLegacy { return sole }
+        return sole == key ? .legacy(key.bundleID) : nil
+    }
+
+    func wasRemoved(_ key: AppKey, from project: UUID, soleLocation: String? = nil) -> Bool {
+        guard let removed = removedLinks[project], !removed.isEmpty else { return false }
+        if removed.contains(key) { return true }
+        return counterpart(of: key, among: removed, soleLocation: soleLocation).map(removed.contains) ?? false
     }
 
     /// Only a new explicit link lifts the block.
-    func allowRestoring(_ bundleID: String, in project: UUID) {
-        removedLinks[project]?.remove(bundleID.lowercased())
+    func allowRestoring(_ key: AppKey, in project: UUID, soleLocation: String? = nil) {
+        guard var removed = removedLinks[project] else { return }
+        removed.remove(key)
+        if let other = counterpart(of: key, among: removed, soleLocation: soleLocation) { removed.remove(other) }
+        removedLinks[project] = removed.isEmpty ? nil : removed
     }
 
     private func workspaceName(_ id: UUID) -> String? { book.projects.first { $0.id == id }?.name }
@@ -1728,22 +1753,20 @@ extension Desktop {
     }
 
     /// Nil for a project's own Edge window, which has the same identifier as the ordinary Edge.
-    private func linkedID(of window: Window) -> String? {
-        browser.sessionOwner(of: window) == nil ? process(of: window)?.bundleIdentifier : nil
+    private func linkedKey(of window: Window) -> AppKey? {
+        browser.sessionOwner(of: window) == nil ? window.appKey : nil
     }
 
     /// Nil if the app is not saved or the list cannot be read. Saving reports an unreadable list.
     private func savedRule(for window: Window) -> DurableLink? {
-        guard let app = process(of: window), let id = linkedID(of: window), LinkPolicy.allows(id),
-              app.bundleURL.map(LinkPolicy.isStandardLocation) == true else { return nil }
-        return try? autoLink.rule(for: id)
+        guard let key = linkedKey(of: window), LinkPolicy.allows(key.bundleID),
+              window.application.bundleURL.map(LinkPolicy.isStandardLocation) == true else { return nil }
+        return try? autoLink.rule(for: key, legacyFallback: isSoleInstalled(key))
     }
 
-    /// A rule names an app, so a second running copy with the same identifier counts as the same app.
     private func sameApp(_ first: Window, _ second: Window) -> Bool {
-        if first.sameApplication(as: second) { return true }
-        guard let id = process(of: first)?.bundleIdentifier else { return false }
-        return id.lowercased() == process(of: second)?.bundleIdentifier?.lowercased()
+        guard let key = linkedKey(of: first) else { return first.sameApplication(as: second) }
+        return key == linkedKey(of: second)
     }
 
     static func listed(_ names: [String]) -> String {
@@ -1773,8 +1796,10 @@ extension Desktop {
             standardLocation: app.bundleURL.map(LinkPolicy.isStandardLocation) == true
         ) { return sessionOnly(reason) }
         guard let id = app.bundleIdentifier, let url = app.bundleURL else { return sessionOnly(.unsupported) }
+        let key = AppKey.forBundle(bundleID: id, url: url)
+        let sole = isSoleInstalled(key)
         let hadRule: Bool
-        do { hadRule = try autoLink.rule(for: id) != nil }
+        do { hadRule = try autoLink.rule(for: key, legacyFallback: sole) != nil }
         catch { return "Kopplingen sparades inte. " + error.localizedDescription }
 
         let token = pendingLinks.begin(window, placed: placed)
@@ -1790,7 +1815,7 @@ extension Desktop {
             guard self.pendingLinks.finish(window, token) else { return }
             // Save first: optional chaining would skip the save itself without a listener.
             let notice = self.finishSavingLink(of: window, name: name, captured: captured, linked: plan,
-                                               placed: placed, hadRule: hadRule, brief: brief)
+                                               placed: placed, hadRule: hadRule, absorbLegacy: sole, brief: brief)
             // An unsaved link still holds until Reprise quits, so it is a warning and not a failure.
             if let notice { self.linkNotice?(notice.text, notice.saved ? .done : .warning) }
         }
@@ -1800,17 +1825,21 @@ extension Desktop {
     /// No suspension from here on, so an unlink or a move comes entirely before or after the save. `linked` is
     /// what the user chose, in case the window or app has closed during the check.
     private func finishSavingLink(of window: Window, name: String, captured: LinkApp?, linked: RestoreRules.Plan,
-                                  placed: Set<UUID>, hadRule: Bool, brief: Bool) -> (text: String, saved: Bool)? {
+                                  placed: Set<UUID>, hadRule: Bool, absorbLegacy: Bool,
+                                  brief: Bool) -> (text: String, saved: Bool)? {
         let unsaved = "Kopplingen för \(name) sparades inte. "
         guard let captured else { return (unsaved + LinkRefusal.signature.text + ".", false) }
         let state = sharing(for: window)
         guard state?.pinned != true else { return (unsaved + LinkRefusal.pinned.text + ".", false) }
-        let removed = Set(removedLinks.filter { $0.value.contains(captured.bundleID.lowercased()) }.keys)
+        // Another copy may have appeared while the signature was being checked.
+        let sole = absorbLegacy && isSoleInstalled(captured.appKey)
+        let removed = Set(removedLinks.keys.filter { wasRemoved(captured.appKey, from: $0) })
         let live = state?.plan ?? linked.removing(removed)
         do {
             try confirmCatalogue()
             let known = Set(book.projects.map(\.id))
-            try autoLink.commit(captured, live: live, placed: placed, removed: removed, hadRule: hadRule, known: known)
+            try autoLink.commit(captured, live: live, placed: placed, removed: removed, hadRule: hadRule,
+                                known: known, absorbLegacy: sole)
             guard !brief, state != nil else { return nil }
             return ("Kopplingen för \(name) är sparad på \(memberNames(of: window)).", true)
         } catch { return (unsaved + error.localizedDescription, false) }
@@ -1848,15 +1877,14 @@ extension Desktop {
     /// Links a window that was linked when Reprise quit, without showing or moving it. Its app may have others.
     /// `unlinked` holds the workspaces where each saved app has been unlinked, as `unlinkedWorkspaces` gives them.
     func restoreNoted(_ captured: Window, plan: RestoreRules.Plan,
-                      unlinked: [String: Set<UUID>] = [:]) -> NotedLinks<Window>.Outcome {
+                      unlinked: [AppKey: Set<UUID>] = [:]) -> NotedLinks<Window>.Outcome {
         let window = canonical(captured)
         // Whatever the user has done with it since the start stands.
         guard group.owner(of: window) == nil, !group.isPinned(window), (try? requireRestorable(window)) != nil
         else { return .skipped }
-        let id = window.application.bundleIdentifier
-        let plan = Self.notedPlan(plan, known: Set(book.projects.map(\.id)),
-                                  unlinked: id.flatMap { unlinked[$0.lowercased()] } ?? []) { workspace in
-            id.map { wasRemoved($0, from: workspace) } == true
+        let key = linkedKey(of: window)
+        let plan = Self.notedPlan(plan, known: Set(book.projects.map(\.id)), key: key, unlinked: unlinked) {
+            wasRemoved($0, from: $1)
         }
         guard !plan.workspaces.isEmpty else { return .skipped }
         do {
@@ -1876,9 +1904,20 @@ extension Desktop {
         plan.removing(plan.workspaces.filter { !known.contains($0) || unlinked.contains($0) || removed($0) })
     }
 
-    /// The workspaces where each saved app has been unlinked, by the app's identifier in lower case. Nothing if
-    /// the list cannot be read.
-    func unlinkedWorkspaces() -> [String: Set<UUID>] {
+    static func notedPlan(_ plan: RestoreRules.Plan, known: Set<UUID>, key: AppKey?, unlinked: [AppKey: Set<UUID>],
+                          removed: (AppKey, UUID) -> Bool) -> RestoreRules.Plan {
+        var excluded = key.flatMap { unlinked[$0] } ?? []
+        if let key, !key.isLegacy, let legacy = unlinked[.legacy(key.bundleID)],
+           ResumeRunner.soleKey(for: key.bundleID) == key {
+            excluded.formUnion(legacy)
+        }
+        return notedPlan(plan, known: known, unlinked: excluded) { workspace in
+            key.map { removed($0, workspace) } == true
+        }
+    }
+
+    /// Nothing if the list cannot be read.
+    func unlinkedWorkspaces() -> [AppKey: Set<UUID>] {
         Dictionary(((try? autoLink.store.load()) ?? []).map { ($0.key, $0.excluded) }, uniquingKeysWith: { $0.union($1) })
     }
 
@@ -2335,21 +2374,45 @@ extension Desktop {
             .map { ($0.application.bundleIdentifier, $0.appName, group.zone(of: $0, in: project)) }
     }
 
-    func assistantLinks() throws -> [DurableLink] { try autoLink.store.load() }
+    /// The assistant still consumes bundle IDs. Keep this projection local to its read API.
+    struct AssistantLink {
+        let link: DurableLink
+        var key: String { link.app.bundleID.lowercased() }
+        var app: LinkApp { link.app }
+        var workspaces: Set<UUID> { link.workspaces }
+        var zones: [UUID: SharedZone] { link.zones }
+        var excluded: Set<UUID> { link.excluded }
+    }
+
+    func assistantLinks() throws -> [AssistantLink] { try autoLink.store.load().map(AssistantLink.init) }
 
     /// Saves the link at once, like a link that the user makes. Without a `zone`, a zone saved earlier remains.
     func saveAssistantLink(_ app: LinkApp, in project: UUID, zone: SharedZone?) throws {
         let known = Set(book.projects.map(\.id))
         guard known.contains(project) else { throw Problem.changed }
-        let hadRule = try autoLink.rule(for: app.bundleID) != nil
+        let sole = isSoleInstalled(app.appKey)
+        let hadRule = try autoLink.rule(for: app.appKey, legacyFallback: sole) != nil
         try autoLink.commit(app, live: .init(workspaces: [project], zones: zone.map { [project: $0] } ?? [:]),
-                            placed: zone == nil ? [] : [project], removed: [], hadRule: hadRule, known: known)
-        allowRestoring(app.bundleID, in: project)
+                            placed: zone == nil ? [] : [project], removed: [], hadRule: hadRule, known: known,
+                            absorbLegacy: sole)
+        allowRestoring(app.appKey, in: project)
+    }
+
+    /// A bundle-only assistant request cannot choose between installations.
+    private func assistantKey(_ bundleID: String) throws -> AppKey {
+        if let key = ResumeRunner.soleKey(for: bundleID) { return key }
+        let id = bundleID.lowercased()
+        var keys = Set(try assistantLinks().filter { $0.key == id }.map(\.app.appKey))
+        // Session-only links can have a location outside the application folders.
+        keys.formUnion(group.linked.compactMap { linkedKey(of: $0) }.filter { $0.bundleID.lowercased() == id })
+        guard keys.count <= 1 else { throw Problem.changed }
+        return keys.first ?? .legacy(bundleID)
     }
 
     /// Takes back a link that was just saved, when no window could be shown.
     func forgetAssistantLink(_ bundleID: String, in project: UUID) throws {
-        try autoLink.remove(bundleID, from: project, excluding: false)
+        let key = try assistantKey(bundleID)
+        try autoLink.remove(key, from: project, excluding: false, legacyFallback: isSoleInstalled(key))
     }
 
     /// Every ordinary window in view, with its place in the active workspace. Titles are never read.
@@ -2389,7 +2452,7 @@ extension Desktop {
         guard !group.isPinned(chosen) else { return chosen }
         if project == active.id { _ = try linkShown(chosen, focus: false) }
         else if !group.isMember(chosen, of: project) { _ = try linkAway([chosen], to: project) }
-        let saved = wanted == nil ? try autoLink.rule(for: id)?.zones[project] : nil
+        let saved = wanted == nil ? savedRule(for: chosen)?.zones[project] : nil
         if let zone = zone ?? saved { try group.setZone(zone, for: chosen, in: project) }
         return chosen
     }
@@ -2417,9 +2480,9 @@ extension Desktop {
     /// Ends an app's links to one workspace. In the active one its windows are minimized, as when the user unlinks
     /// them. `excluding` also keeps the app from being linked there automatically. With `only`, just those windows.
     func unlinkAssistantApp(_ bundleID: String, from project: UUID, excluding: Bool, only: [Window]? = nil) throws {
-        let id = bundleID.lowercased(), only = only?.map(canonical)
+        let key = try assistantKey(bundleID), only = only?.map(canonical)
         manualGeneration &+= 1
-        for window in group.members(in: project) where !group.isPinned(window) && linkedID(of: window)?.lowercased() == id
+        for window in group.members(in: project) where !group.isPinned(window) && linkedKey(of: window) == key
             && only?.contains(where: { $0 === window }) != false {
             if project == book.active { guard try group.unlink(window, from: project) else { continue } }
             else { try Self.unlinkAway(window, from: project, group: group) }
@@ -2432,14 +2495,15 @@ extension Desktop {
         }
         // Single windows leave the app's saved link as it is.
         guard only == nil else { return }
-        if excluding { removedLinks[project, default: []].insert(id) }
-        try autoLink.remove(bundleID, from: project, excluding: excluding)
+        if excluding { removedLinks[project, default: []].insert(key) }
+        try autoLink.remove(key, from: project, excluding: excluding, legacyFallback: isSoleInstalled(key))
     }
 
     /// The app's linked windows in one workspace, each with its zone. Pinned windows are left out, as when unlinking.
     func assistantLinkedWindows(of bundleID: String, in project: UUID) -> [(window: Window, zone: SharedZone?)] {
-        group.members(in: project)
-            .filter { !group.isPinned($0) && linkedID(of: $0)?.lowercased() == bundleID.lowercased() }
+        guard let key = try? assistantKey(bundleID) else { return [] }
+        return group.members(in: project)
+            .filter { !group.isPinned($0) && linkedKey(of: $0) == key }
             .map { ($0, group.zone(of: $0, in: project)) }
     }
 
@@ -2447,7 +2511,8 @@ extension Desktop {
 
     /// Changes only the zone that is saved for the app, not the zones of its open windows.
     func setAssistantSavedZone(_ zone: SharedZone?, of bundleID: String, in project: UUID) throws {
-        _ = try autoLink.setZone(zone, for: bundleID, in: project)
+        let key = try assistantKey(bundleID)
+        _ = try autoLink.setZone(zone, for: key, in: project, legacyFallback: isSoleInstalled(key))
     }
 
     /// Changes when a placement replaces what Ångra placering would take back. An assistant's undo moves windows
@@ -2455,9 +2520,10 @@ extension Desktop {
     var assistantPlacementMark: Int { placements.recorded }
 
     func setAssistantZone(_ zone: SharedZone?, of bundleID: String, in project: UUID) throws {
-        for window in group.members(in: project) where linkedID(of: window)?.lowercased() == bundleID.lowercased() {
+        let key = try assistantKey(bundleID)
+        for window in group.members(in: project) where linkedKey(of: window) == key {
             try group.setZone(zone, for: window, in: project)
         }
-        _ = try autoLink.setZone(zone, for: bundleID, in: project)
+        _ = try autoLink.setZone(zone, for: key, in: project, legacyFallback: isSoleInstalled(key))
     }
 }

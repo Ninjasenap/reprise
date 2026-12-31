@@ -130,7 +130,7 @@ extension AppDelegate {
         guard desktop.linksAutomatically, let rules = try? service.store.load() else { return [] }
         let linked = desktop.linkedProcesses()
         return Self.awaited(rules, target: target, removed: { desktop.wasRemoved($0, from: target) }) { rule in
-            guard let process = restoreProcess(rule.app.bundleID, onlyInstalled: false),
+            guard let process = restoreProcess(for: rule.app, onlyInstalled: false),
                   !service.isSettled(rule, process), !linked.contains(process.processIdentifier) else { return nil }
             return process.processIdentifier
         }
@@ -138,8 +138,8 @@ extension AppDelegate {
 
     /// The processes of the apps that are saved on `target` and not unlinked there in this run. `process` gives
     /// the one running copy of an app, if its link still waits to be restored.
-    static func awaited(_ rules: [DurableLink], target: UUID, removed: (String) -> Bool,
+    static func awaited(_ rules: [DurableLink], target: UUID, removed: (AppKey) -> Bool,
                         process: (DurableLink) -> pid_t?) -> Set<pid_t> {
-        Set(rules.filter { $0.workspaces.contains(target) && !removed($0.app.bundleID) }.compactMap(process))
+        Set(rules.filter { $0.workspaces.contains(target) && !removed($0.key) }.compactMap(process))
     }
 }
