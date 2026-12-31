@@ -234,6 +234,25 @@ struct DurableStoreTests {
         }
     }
 
+    @Test func oversizedSaveFailsBeforeCommitAndKeepsExistingDatabaseReadable() throws {
+        try withRoot { root in
+            let store = DurableStore(directory: root)
+            let initial = [try link()]
+            try store.save(initial, replacing: [])
+
+            let longLocation = "/Applications/" + String(repeating: "Nested/", count: 110) + "Synthetic.app"
+            let workspaces = Set((0..<8).map { _ in UUID() })
+            let padded = (0..<240).map { index -> DurableLink in
+                let bundleID = "test.synthetic.bulk.\(index)"
+                let entry = LinkApp(bundleID: bundleID, location: longLocation, team: "ABCDE12345",
+                                    requirement: "identifier \"\(bundleID)\" and anchor apple generic")!
+                return DurableLink(app: entry, workspaces: workspaces)!
+            }
+            #expect(throws: DurableFailure.storage) { try store.save(padded, replacing: initial) }
+            #expect(try DurableStore(directory: root).load() == initial)
+        }
+    }
+
     @Test func aNewerDatabaseCannotBeOverwrittenOrSetAside() throws {
         try withRoot { root in
             let store = DurableStore(directory: root)

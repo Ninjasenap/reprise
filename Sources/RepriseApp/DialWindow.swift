@@ -22,9 +22,12 @@ struct DialWindow {
     /// A project's own Edge, which shares its identifier with the ordinary one.
     var ownKey: String?
     var appKey: AppKey? = nil
+    /// Canonical key used when matching a resolved legacy entry against the top row of running apps.
+    var resolvedKey: String? = nil
 
     /// Matches `DialApp.key`.
     var key: String? { ownKey ?? appKey?.dialKey ?? bundleID?.lowercased() }
+    func matchesKey(_ dialKey: String) -> Bool { key == dialKey || resolvedKey == dialKey }
     var refusal: DialRefusal? { ownKey != nil ? .project : pinned ? .pinned : nil }
 
     var closed: Bool { handle == nil }
@@ -95,8 +98,12 @@ final class AppIcons {
         if key.isLegacy {
             target = ResumeRunner.location(of: key.bundleID).flatMap { LinkPolicy.resolved($0) }
         } else {
-            target = LinkPolicy.expandLocation(key.location)
-                ?? (FileManager.default.fileExists(atPath: key.location) ? URL(fileURLWithPath: key.location, isDirectory: true) : nil)
+            target = LinkPolicy.expandLocation(key.location).flatMap { url in
+                guard let resolved = LinkPolicy.resolved(url),
+                      Bundle(url: resolved)?.bundleIdentifier?.lowercased() == key.bundleID.lowercased()
+                else { return nil }
+                return resolved
+            }
         }
         guard let url = target else { return nil }
         let name = FileManager.default.displayName(atPath: url.path)
@@ -121,18 +128,22 @@ extension DialItem {
                     ResumeRunner.location(of: $0).flatMap { LinkPolicy.canonicalLocation(of: $0) }
                 }) -> Self {
         var next = self
+        let exactKeys = Set(rules.map(\.key).filter { !$0.isLegacy })
         let shownKeys = Set(windows.filter { !$0.closed && $0.ownKey == nil }
             .compactMap { $0.appKey ?? $0.bundleID.map(AppKey.legacy) })
         let closed = rules.compactMap { rule -> DialWindow? in
             let key = rule.key
             guard rule.workspaces.contains(self.id), !shownKeys.contains(key) else { return nil }
+            var resolvedKey: String?
             if key.isLegacy {
-                guard let location = soleLocation(key.bundleID),
-                      !shownKeys.contains(AppKey(bundleID: key.bundleID, location: location)) else { return nil }
+                guard let location = soleLocation(key.bundleID) else { return nil }
+                let resolved = AppKey(bundleID: key.bundleID, location: location)
+                guard !exactKeys.contains(resolved), !shownKeys.contains(resolved) else { return nil }
+                resolvedKey = resolved.dialKey
             }
             guard !removed(rule.app), let entry = icons.entry(for: key) else { return nil }
             return DialWindow(app: entry.name, bundleID: key.bundleID, zone: rule.zones[self.id].map { $0.index + 1 },
-                              icon: entry.icon, running: running(rule.app), appKey: key)
+                              icon: entry.icon, running: running(rule.app), appKey: key, resolvedKey: resolvedKey)
         }
         next.windows = DialWindow.arranged(windows + closed)
         return next

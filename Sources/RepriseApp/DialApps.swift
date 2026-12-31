@@ -34,7 +34,7 @@ struct DialApp {
         return appKey.dialKey
     }
 
-    func isLinked(to item: DialItem) -> Bool { item.windows.contains { $0.key == key } }
+    func isLinked(to item: DialItem) -> Bool { item.windows.contains { $0.matchesKey(key) } }
 
     /// One entry per app, in an order that never depends on use.
     static func arranged(_ apps: [Self]) -> [Self] {

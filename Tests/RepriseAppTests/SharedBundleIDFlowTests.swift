@@ -100,10 +100,24 @@ struct SharedBundleIDFlowTests {
             [legacy], running: { _ in true }, removed: { _ in false }, icons: icons, soleLocation: { _ in one })
         #expect(sole.windows.map(\.closed) == [false])
 
+        // An active legacy rule without an open window still matches the running app's canonical key.
+        let closedLegacy = DialItem(project: project, windows: []).adding(
+            [legacy], running: { _ in true }, removed: { _ in false }, icons: icons, soleLocation: { _ in one })
+        #expect(apps[0].isLinked(to: closedLegacy))
+
         let rows = AppDelegate.savedLinks(rules, projects: [project]) { _ in nil }
         #expect(Set(rows.map(\.id)).count == 3)
         #expect(rows.filter(\.ambiguousLegacy).map(\.key) == [legacy.key])
         #expect(Set(rows.filter { !$0.ambiguousLegacy }.map(\.key)) == [first.key, second.key])
+
+        // Even with one sole copy installed, a legacy rule shadowed by an exact rule is ignored at restore and flagged in settings.
+        let unlinkedExact = try #require(DurableLink(app: first.app, workspaces: [], excluded: [project.id]))
+        let shadowed = RestoreRules.effective([legacy, unlinkedExact], soleKey: { _ in first.key })
+        #expect(shadowed == [unlinkedExact])
+        let legacyWithExact = AppDelegate.savedLinks([legacy, unlinkedExact], projects: [project]) { _ in
+            URL(fileURLWithPath: one)
+        }
+        #expect(legacyWithExact.filter(\.ambiguousLegacy).map(\.key) == [legacy.key])
     }
 
     @Test func suggestionsAndDismissalsStayWithTheirCopy() throws {

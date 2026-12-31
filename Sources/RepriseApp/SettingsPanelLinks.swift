@@ -50,7 +50,8 @@ struct SettingsLinksTab: View {
                 } else if links.isEmpty {
                     Text("Inga sparade kopplingar").foregroundStyle(.secondary)
                 }
-                ForEach(links) { row($0, token) }
+                let duplicateNames = duplicateDisplayNames()
+                ForEach(links) { row($0, duplicateNames: duplicateNames, token) }
             }
             Section("Felsökning") {
                 HStack {
@@ -77,17 +78,29 @@ struct SettingsLinksTab: View {
         }
     }
 
-    private func row(_ link: AppDelegate.SavedLink, _ token: SettingsModel.Token) -> some View {
+    private func duplicateDisplayNames() -> Set<String> {
+        var keysByName: [String: Set<AppKey>] = [:]
+        for link in links where !link.ambiguousLegacy {
+            let name = AppIcons.shared.entry(for: link.key)?.name ?? link.bundleID
+            keysByName[name, default: []].insert(link.key)
+        }
+        return Set(keysByName.filter { $0.value.count > 1 }.keys)
+    }
+
+    private func row(_ link: AppDelegate.SavedLink, duplicateNames: Set<String>,
+                     _ token: SettingsModel.Token) -> some View {
         let entry = link.ambiguousLegacy ? nil : AppIcons.shared.entry(for: link.key)
         let app = entry?.name ?? link.bundleID
+        let locationNote = duplicateNames.contains(app) && !link.key.isLegacy ? " · \(link.key.location)" : ""
+        let targetName = locationNote.isEmpty ? app : "\(app) (\(link.key.location))"
         return LabeledContent {
             if link.excluded {
-                Button("Tillåt igen") { model.run(token) { try $0.allowSavedLink(link, app: app) } }
+                Button("Tillåt igen") { model.run(token) { try $0.allowSavedLink(link, app: targetName) } }
                     .help("Du har kopplat loss appen här, så den öppnas eller återkopplas inte av sig själv.")
-                    .accessibilityLabel("Tillåt \(app) på \(link.name) igen")
+                    .accessibilityLabel("Tillåt \(targetName) på \(link.name) igen")
             } else {
-                Button("Glöm…") { model.run(token) { try $0.forgetSavedLink(link, app: app) } }
-                    .accessibilityLabel("Glöm \(app) på \(link.name)")
+                Button("Glöm…") { model.run(token) { try $0.forgetSavedLink(link, app: targetName) } }
+                    .accessibilityLabel("Glöm \(targetName) på \(link.name)")
             }
         } label: {
             Label {
@@ -95,7 +108,8 @@ struct SettingsLinksTab: View {
                 if link.ambiguousLegacy {
                     Text(link.name + " · Oklar äldre koppling · Glöm och koppla om appen")
                 } else {
-                    Text(link.name + (link.excluded ? " · Losskopplad" : link.zone.map { " · Zon \($0)" } ?? ""))
+                    Text(link.name + locationNote
+                        + (link.excluded ? " · Losskopplad" : link.zone.map { " · Zon \($0)" } ?? ""))
                 }
             } icon: {
                 if link.ambiguousLegacy { Image(systemName: "exclamationmark.triangle") }

@@ -18,6 +18,16 @@ enum RestoreRules {
         let app: AppKey
     }
 
+    /// Drops legacy links whose bundle identifier now has an exact rule for the sole installed copy.
+    static func effective(_ rules: [DurableLink], soleKey: (String) -> AppKey?) -> [DurableLink] {
+        let exact = Set(rules.map(\.key).filter { !$0.isLegacy })
+        return rules.filter { rule in
+            guard rule.key.isLegacy else { return true }
+            guard let sole = soleKey(rule.app.bundleID) else { return true }
+            return !exact.contains(sole)
+        }
+    }
+
     /// Links to the active workspace first. `everywhere` also includes apps that belong only elsewhere, so
     /// they are hidden and shown with their own workspaces from the first switch.
     static func eligible(_ rules: [DurableLink], active: UUID, known: Set<UUID>, everywhere: Bool) -> [DurableLink] {
@@ -276,7 +286,8 @@ extension AppDelegate {
         let display = screenGeneration
         let rules: [DurableLink]
         do {
-            rules = RestoreRules.eligible(try service.store.load(), active: project,
+            let loaded = RestoreRules.effective(try service.store.load(), soleKey: ResumeRunner.soleKey)
+            rules = RestoreRules.eligible(loaded, active: project,
                                           known: Set(desktop.book.projects.map(\.id)),
                                           everywhere: desktop.linksAutomatically)
         } catch {
@@ -648,8 +659,10 @@ extension AppDelegate {
 
     static func savedLinks(_ rules: [DurableLink], projects: [ProjectBook.Project],
                            soleLocation: (String) -> URL? = { ResumeRunner.location(of: $0) }) -> [SavedLink] {
-        rules.flatMap { rule in
-            let ambiguous = rule.app.isLegacy && soleLocation(rule.app.bundleID) == nil
+        let exactIDs = Set(rules.filter { !$0.app.isLegacy }.map { $0.app.bundleID.lowercased() })
+        return rules.flatMap { rule in
+            let id = rule.app.bundleID.lowercased()
+            let ambiguous = rule.app.isLegacy && (soleLocation(rule.app.bundleID) == nil || exactIDs.contains(id))
             // Removed workspaces stay listed, so their links can always be withdrawn.
             let removed = rule.workspaces.union(rule.excluded).subtracting(projects.map(\.id))
                 .sorted { $0.uuidString < $1.uuidString }.map { ($0, "Borttagen arbetsyta") }

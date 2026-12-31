@@ -228,7 +228,7 @@ struct DurableStore: Sendable {
                     for table in [Self.appsTable, Self.placesTable, Self.zonesTable] { try Self.run(db, table) }
                 }
                 try Self.write(next, to: db)
-                guard try Self.read(db) == next else { throw DurableFailure.storage }
+                guard try Self.read(db) == next, try Self.fitsWithinLimit(db) else { throw DurableFailure.storage }
             }
             try confirm(fd, before)
         } }
@@ -362,6 +362,14 @@ struct DurableStore: Sendable {
                         [id, location, workspace.uuidString, zone.display, template, String(zone.index), zone.fixed ? "1" : "0"])
             }
         }
+    }
+
+    private static func fitsWithinLimit(_ db: OpaquePointer) throws -> Bool {
+        guard let pagesText = try run(db, "PRAGMA page_count").first?.first,
+              let sizeText = try run(db, "PRAGMA page_size").first?.first,
+              let pages = Int64(pagesText), let pageSize = Int64(sizeText) else { return false }
+        let (bytes, overflow) = pages.multipliedReportingOverflow(by: pageSize)
+        return !overflow && bytes <= maximumBytes
     }
 
     private static func storedVersion(_ db: OpaquePointer) throws -> String {

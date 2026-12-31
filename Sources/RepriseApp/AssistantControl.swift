@@ -967,25 +967,35 @@ extension AppDelegate {
         }
         let windows = try zip(found, wanted).map { entry, app -> ManagedWindow? in
             guard let number = app.window else { return nil }
+            let entryKey = AppKey.forBundle(bundleID: entry.bundleID, url: entry.url)
             guard let window = assistant.windows[number], !window.closed,
-                  window.application.bundleIdentifier?.lowercased() == entry.bundleID.lowercased() else {
+                  AppKey.forProcess(window.application) == entryKey else {
                 throw AssistantFailure("Fönster \(number) finns inte eller hör inte till \(entry.name). Läs reprise_windows igen. Inget har ändrats.")
             }
             return window
         }
         var apps: [String: LinkApp] = [:]
         for entry in found where apps[entry.bundleID] == nil {
-            if let known = saved.first(where: { $0.key == entry.bundleID.lowercased() }) {
+            let entryKey = AppKey.forBundle(bundleID: entry.bundleID, url: entry.url)
+            let sole = ResumeRunner.soleKey(for: entry.bundleID)
+            let matchingSaved = saved.filter { $0.key == entry.bundleID.lowercased() }
+            let runningCopies = LinkedCopies.running(entry.bundleID)
+            let ambiguous = matchingSaved.count > 1 || (sole != nil && sole != entryKey)
+                || runningCopies.contains { AppKey.forProcess($0) != entryKey }
+            if ambiguous {
+                throw AssistantFailure("\(entry.name) finns på flera ställen eller ligger utanför mapparna för program. Inget har ändrats.")
+            }
+            if let known = matchingSaved.first, sole == entryKey, known.app.isLegacy || known.app.appKey == entryKey {
                 apps[entry.bundleID] = known.app
                 continue
             }
-            let single = ResumeRunner.location(of: entry.bundleID)?.path == entry.url.path
+            let single = sole == entryKey
             if single {
                 apps[entry.bundleID] = try? await ResumeSignature.run {
                     try ResumeSignature.identify(bundleID: entry.bundleID, at: entry.url)
                 }
             }
-            guard apps[entry.bundleID] == nil, LinkedCopies.running(entry.bundleID).isEmpty else { continue }
+            guard apps[entry.bundleID] == nil, runningCopies.isEmpty else { continue }
             throw AssistantFailure(single ? "Signaturen för \(entry.name) kunde inte bekräftas. Inget har ändrats."
                 : "\(entry.name) finns på flera ställen eller ligger utanför mapparna för program. Inget har ändrats.")
         }

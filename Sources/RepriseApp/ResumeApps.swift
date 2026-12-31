@@ -391,7 +391,8 @@ extension AppDelegate {
     func resumeAppsIfNeeded(service: ResumeService = .shared, saved: RestoreService = .shared) {
         guard let desktop, desktop.previousProject != nil, service.claim(desktop.visit), service.enabled else { return }
         // An unreadable list opens nothing. The restore that follows the switch reports it.
-        guard let rules = try? saved.store.load() else { return }
+        guard let loaded = try? saved.store.load() else { return }
+        let rules = RestoreRules.effective(loaded, soleKey: ResumeRunner.soleKey)
         let request = openingRequest(service: service, saved: saved)
         let here = rules.filter { $0.workspaces.contains(request.project) }.map(\.app)
         showMissingWindows(of: here, request: request, service: service)
@@ -402,9 +403,8 @@ extension AppDelegate {
     /// Opens one linked app of the active workspace. The user chose it, so the setting for switches does not matter.
     func openLinkedApp(_ key: AppKey, service: ResumeService, saved: RestoreService = .shared) {
         let request = openingRequest(service: service, saved: saved)
-        guard let rule = (try? saved.store.load())?.first(where: {
-            $0.key == key && $0.workspaces.contains(request.project)
-        }) else {
+        let rules = (try? saved.store.load()).map { RestoreRules.effective($0, soleKey: ResumeRunner.soleKey) } ?? []
+        guard let rule = rules.first(where: { $0.key == key && $0.workspaces.contains(request.project) }) else {
             inform("Appens sparade koppling kunde inte läsas. Inget öppnades.", .failure)
             return
         }
@@ -427,7 +427,18 @@ extension AppDelegate {
                 case .ask: await reopenWindow(of: app, process: process, in: request.project, wanted: request.wanted)
                 case .show:
                     guard NSEvent.pressedMouseButtons == 0, !modal,
-                          let window = ManagedWindow.ordinaryWindows(in: process)?.first else { continue }
+                          (try? await Self.verifyRestore(app, process: process)) != nil else {
+                        if !request.current() { return }
+                        continue
+                    }
+                    guard request.current() else { return }
+                    guard request.wanted(app), !service.isOpening(app.appKey),
+                          restoreProcess(for: app)?.isEqual(process) == true, !isArriving(process),
+                          !desktop.hasWindow(of: process, in: request.project),
+                          NSEvent.pressedMouseButtons == 0, !modal,
+                          let current = ManagedWindow.ordinaryWindows(in: process),
+                          case .show = MissingWindow.step(windows: current.count, chosen: false),
+                          let window = current.first else { continue }
                     minimizedLinks.pause()
                     if (try? desktop.linkShown(window, focus: false)) != nil {
                         _ = desktop.placeReopened(window, input: .capture())
@@ -444,9 +455,9 @@ extension AppDelegate {
     func showWindow(of key: AppKey, named name: String, service: ResumeService = .shared,
                     saved: RestoreService = .shared) {
         let request = openingRequest(service: service, saved: saved)
-        guard let rule = (try? saved.store.load())?.first(where: {
-            $0.key == key && $0.workspaces.contains(request.project)
-        }), let process = restoreProcess(for: rule.app) else {
+        let rules = (try? saved.store.load()).map { RestoreRules.effective($0, soleKey: ResumeRunner.soleKey) } ?? []
+        guard let rule = rules.first(where: { $0.key == key && $0.workspaces.contains(request.project) }),
+              let process = restoreProcess(for: rule.app) else {
             awaitedApp = nil
             inform(MissingWindow.failure(name, here: desktop.active.name), .failure)
             return
@@ -455,11 +466,24 @@ extension AppDelegate {
         switch MissingWindow.step(windows: windows?.count, chosen: true) {
         case .show:
             awaitedApp = nil
-            guard let window = windows?.first else { return }
-            quietFocus()
-            do { inform(try desktop.linkShown(window, focus: true), near: window) }
-            catch { inform(MissingWindow.failure(name, here: desktop.active.name), .failure) }
-            quietFocus()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let verified = (try? await Self.verifyRestore(rule.app, process: process)) != nil
+                guard request.current() else { return }
+                guard verified, request.wanted(rule.app),
+                      restoreProcess(for: rule.app)?.isEqual(process) == true,
+                      !desktop.hasWindow(of: process, in: request.project),
+                      let current = ManagedWindow.ordinaryWindows(in: process),
+                      case .show = MissingWindow.step(windows: current.count, chosen: true),
+                      let window = current.first else {
+                    inform(MissingWindow.failure(name, here: desktop.active.name), .failure)
+                    return
+                }
+                quietFocus()
+                do { inform(try desktop.linkShown(window, focus: true), near: window) }
+                catch { inform(MissingWindow.failure(name, here: desktop.active.name), .failure) }
+                quietFocus()
+            }
         case .ask:
             Task { @MainActor [weak self] in
                 guard let self else { return }
