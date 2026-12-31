@@ -200,11 +200,12 @@ struct LocalSignatureTests {
         try withHome { (home) throws in
             let url = try home.app(id)
             let app = try ResumeSignature.identify(bundleID: id, at: url, home: home.path)
-            #expect(app == LinkApp.local(id))
+            #expect(app == LinkApp.local(id, location: "~/Applications/Synthetic.app"))
             #expect(try ResumeSignature.verify(app, at: url, home: home.path).name == "Synthetic")
             // In a subfolder too, as the web apps that a browser installs.
             let below = try home.app(id, in: "Applications/Web Apps.localized")
-            #expect(try ResumeSignature.identify(bundleID: id, at: below, home: home.path) == app)
+            #expect(try ResumeSignature.identify(bundleID: id, at: below, home: home.path)
+                    == LinkApp.local(id, location: "~/Applications/Web Apps.localized/Synthetic.app"))
         }
     }
 
@@ -342,7 +343,7 @@ struct LocalSignatureTests {
                 captured = try? ResumeSignature.captureLink(bundleID: id, at: url, pid: pid, home: home.path)
                 if captured == nil { usleep(50_000) }
             }
-            #expect(captured == local)
+            #expect(captured == LinkApp.local(id, location: "~/Applications/Synthetic.app"))
             try ResumeSignature.verifyRunning(local, pid: pid, at: url, home: home.path)
             // Without a bundle to compare with, any application folder will do.
             try ResumeSignature.verifyRunning(local, pid: pid, home: home.path)

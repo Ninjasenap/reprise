@@ -146,15 +146,19 @@ enum ResumeSignature {
     /// that names the bundle identifier gives a local one.
     static func identify(bundleID: String, at url: URL, home: String = LinkPolicy.home) throws -> LinkApp {
         let found = try inspect(url, bundleID: bundleID, signer: .either, home: home)
+        guard let location = LinkPolicy.canonicalLocation(of: found.target.url, home: home) else {
+            throw ResumeFailure.location
+        }
         guard found.distributed else {
-            guard let app = LinkApp.local(bundleID) else { throw ResumeFailure.identity }
+            guard let app = LinkApp.local(bundleID, location: location) else { throw ResumeFailure.identity }
             return app
         }
         var designated: SecRequirement?
         var text: CFString?
         guard SecCodeCopyDesignatedRequirement(found.code, [], &designated) == errSecSuccess, let designated,
               SecRequirementCopyString(designated, [], &text) == errSecSuccess, let text,
-              let app = LinkApp(bundleID: bundleID, team: found.team, requirement: text as String), !app.isLocal
+              let app = LinkApp(bundleID: bundleID, location: location, team: found.team,
+                                requirement: text as String), !app.isLocal
         else { throw ResumeFailure.identity }
         return app
     }
@@ -164,6 +168,8 @@ enum ResumeSignature {
     /// names the bundle's real place, which differs from `url` when that is the link to Safari.
     static func verify(_ app: LinkApp, at url: URL, home: String = LinkPolicy.home) throws -> ResumeTarget {
         let found = try inspect(url, bundleID: app.bundleID, signer: app.isLocal ? .local : .distributed, home: home)
+        guard app.isLegacy || LinkPolicy.canonicalLocation(of: found.target.url, home: home)?.lowercased()
+                == app.location.lowercased() else { throw ResumeFailure.location }
         guard found.team == app.team,
               SecStaticCodeCheckValidity(found.code, staticFlags, try compile(app.requirement)) == errSecSuccess,
               try stamp(found.target.url, executable: found.target.executable) == found.target.stamp
@@ -171,8 +177,8 @@ enum ResumeSignature {
         return found.target
     }
 
-    /// `url` is the bundle that was verified on disk. A local identity names no signer, so the process must also run
-    /// from that bundle, or at least from an application folder when the caller does not say which.
+    /// Check the saved location and, when supplied, the exact bundle verified on disk.
+    /// Legacy local identities still require an application folder.
     static func verifyRunning(_ app: LinkApp, pid: pid_t, at url: URL? = nil, home: String = LinkPolicy.home) throws {
         let attributes = [kSecGuestAttributePid as String: NSNumber(value: pid)] as CFDictionary
         var code: SecCode?
@@ -181,12 +187,18 @@ enum ResumeSignature {
                 || SecCodeCheckValidity(code, .noNetworkAccess, distribution(app.bundleID)) == errSecSuccess,
               SecCodeCheckValidity(code, .noNetworkAccess, try compile(app.requirement)) == errSecSuccess
         else { throw ResumeFailure.identity }
-        guard app.isLocal else { return }
+        try verifyRunningLocation(app, code: code, at: url, home: home)
+    }
+
+    /// The caller must independently verify the process signature.
+    static func verifyRunningLocation(_ app: LinkApp, code: SecCode, at url: URL?, home: String) throws {
+        guard app.isLocal || !app.isLegacy else { return }
         var onDisk: SecStaticCode?
         var path: CFURL?
         guard SecCodeCopyStaticCode(code, [], &onDisk) == errSecSuccess, let onDisk,
               SecCodeCopyPath(onDisk, [], &path) == errSecSuccess, let running = path as URL?,
-              LinkPolicy.isStandardLocation(running, home: home), url.map({ $0.path == running.path }) ?? true
+              LinkPolicy.isStandardLocation(running, home: home), url.map({ $0.path == running.path }) ?? true,
+              app.isLegacy || LinkPolicy.canonicalLocation(of: running, home: home)?.lowercased() == app.location.lowercased()
         else { throw ResumeFailure.identity }
     }
 

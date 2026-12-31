@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RepriseCore
 
@@ -57,22 +58,90 @@ enum LinkPolicy {
               parts.starts(with: root), isStandardLocation(found, home: home) else { return nil }
         return found
     }
+
+    static func canonicalLocation(of url: URL, home: String = home) -> String? {
+        guard let target = resolved(url, home: home), let parts = LocalPath.components(target.path),
+              let user = LocalPath.components(home) else { return nil }
+        if parts.starts(with: user) {
+            return "~/" + parts.dropFirst(user.count).joined(separator: "/")
+        }
+        return "/" + parts.joined(separator: "/")
+    }
+
+    /// Validate the stored spelling before Foundation can normalize any path components.
+    static func isValidLocationString(_ location: String) -> Bool {
+        guard (1...1_024).contains(location.utf8.count), !location.utf8.contains(0),
+              location.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
+              !location.hasSuffix("/") else { return false }
+        if location.hasPrefix("~/") {
+            let rest = "/" + String(location.dropFirst(2))
+            guard LocalPath.components(rest) != nil else { return false }
+            return isStandardLocation(URL(fileURLWithPath: "/Users/user" + rest, isDirectory: true), home: "/Users/user")
+        }
+        guard let parts = LocalPath.components(location), parts.first != "__nonexistent__" else { return false }
+        let url = URL(fileURLWithPath: "/" + parts.joined(separator: "/"), isDirectory: true)
+        return isStandardLocation(url, home: "/__nonexistent__")
+    }
+
+    static func expandLocation(_ location: String, home: String = home) -> URL? {
+        guard isValidLocationString(location) else { return nil }
+        let path: String
+        if location.hasPrefix("~/") {
+            guard let user = LocalPath.components(home),
+                  let rest = LocalPath.components("/" + String(location.dropFirst(2))) else { return nil }
+            path = "/" + (user + rest).joined(separator: "/")
+        } else {
+            path = location
+        }
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        guard isStandardLocation(url, home: home) else { return nil }
+        return url
+    }
 }
 
-/// The verified identity behind a saved link. No path, name, window title or argument is ever stored.
-///
-/// A strict identity names who signed the app: Apple, or a team with its designated requirement. A local identity
-/// names only the bundle identifier. It is for apps in the application folders that are signed ad hoc or with a
-/// certificate of the user's own, such as web apps that a browser installs. Another build with the same identifier
-/// in those folders then counts as the same app.
+struct AppKey: Hashable, Comparable, Sendable {
+    let bundleID: String
+    let location: String
+
+    var isLegacy: Bool { location.isEmpty }
+    var dialKey: String { isLegacy ? bundleID.lowercased() : bundleID.lowercased() + "|" + location.lowercased() }
+
+    private var folded: (String, String) { (bundleID.lowercased(), location.lowercased()) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.folded == rhs.folded }
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.folded < rhs.folded }
+
+    func hash(into hasher: inout Hasher) {
+        let (id, path) = folded
+        hasher.combine(id)
+        hasher.combine(path)
+    }
+
+    static func legacy(_ bundleID: String) -> AppKey { AppKey(bundleID: bundleID, location: "") }
+
+    static func forBundle(bundleID: String, url: URL, home: String = LinkPolicy.home) -> AppKey {
+        AppKey(bundleID: bundleID, location: LinkPolicy.canonicalLocation(of: url, home: home)
+            ?? url.standardizedFileURL.path)
+    }
+
+    static func forProcess(_ app: NSRunningApplication, home: String = LinkPolicy.home) -> AppKey? {
+        guard let id = app.bundleIdentifier else { return nil }
+        guard let url = app.bundleURL else { return legacy(id) }
+        return forBundle(bundleID: id, url: url, home: home)
+    }
+}
+
+/// A verified link binds the identifier and signing requirement to a bundle location.
+/// Legacy v1/v2 links have no location. A local identity does not require a particular signer.
 struct LinkApp: Equatable, Sendable {
     let bundleID: String
+    let location: String
     /// Empty for Apple's own apps, which carry no team identifier, and for a local identity.
     let team: String
     let requirement: String
 
-    init?(bundleID: String, team: String, requirement: String) {
-        guard Self.allows(bundleID) else { return nil }
+    init?(bundleID: String, location: String = "", team: String, requirement: String) {
+        guard Self.allows(bundleID), location.isEmpty || LinkPolicy.isValidLocationString(location) else { return nil }
         if team.isEmpty {
             // Without a team, Apple's identifiers need a requirement of Apple's, and all others exactly the local form.
             // Bytes are compared, since two different strings can be equal as text.
@@ -83,18 +152,21 @@ struct LinkApp: Equatable, Sendable {
             guard Self.acceptsIdentity(team: team, requirement: requirement) else { return nil }
         }
         self.bundleID = bundleID
+        self.location = location
         self.team = team
         self.requirement = requirement
     }
 
     /// Nil for Apple's identifiers, which always need Apple's signature.
-    static func local(_ bundleID: String) -> LinkApp? {
-        LinkApp(bundleID: bundleID, team: "", requirement: localRequirement(bundleID))
+    static func local(_ bundleID: String, location: String = "") -> LinkApp? {
+        LinkApp(bundleID: bundleID, location: location, team: "", requirement: localRequirement(bundleID))
     }
 
     /// The identifier's alphabet is restricted, so it is safe inside the quotes.
     static func localRequirement(_ bundleID: String) -> String { "identifier \"\(bundleID)\"" }
 
+    var appKey: AppKey { AppKey(bundleID: bundleID, location: location) }
+    var isLegacy: Bool { location.isEmpty }
     var isLocal: Bool { team.isEmpty && !LinkPolicy.isApple(bundleID) }
 
     /// Whether this identity, confirmed just now, may take the place of the saved one. A local identity never
