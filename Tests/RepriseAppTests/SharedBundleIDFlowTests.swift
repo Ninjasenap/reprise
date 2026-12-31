@@ -175,6 +175,17 @@ struct SharedBundleIDFlowTests {
             #expect(throws: AssistantFailure.self) { try AssistantEffects.confirm(asked) { changed } }
         }
         #expect(effects(link: "", unlink: "").binding.suffix(2) == ["link \(id) 0 -", "unlink \(id)"])
+
+        // Strays bind to exact installation keys so same-named copies stay distinct in layout approvals.
+        var strayA = AssistantEffects.Arrangement(client: "Syntet", workspace: active.name, project: active.id, active: active)
+        strayA.strays = ["Twin"]
+        strayA.strayKeys = [AppKey(bundleID: id, location: one).dialKey]
+        var strayB = strayA
+        strayB.strayKeys = [AppKey(bundleID: id, location: two).dialKey]
+        #expect(AssistantEffects.arranging(strayA).binding != AssistantEffects.arranging(strayB).binding)
+        #expect(throws: AssistantFailure.self) {
+            try AssistantEffects.confirm(AssistantEffects.arranging(strayA)) { AssistantEffects.arranging(strayB) }
+        }
     }
 
     #if DEBUG

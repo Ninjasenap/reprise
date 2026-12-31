@@ -1907,7 +1907,7 @@ extension Desktop {
     static func notedPlan(_ plan: RestoreRules.Plan, known: Set<UUID>, key: AppKey?, unlinked: [AppKey: Set<UUID>],
                           removed: (AppKey, UUID) -> Bool) -> RestoreRules.Plan {
         var excluded = key.flatMap { unlinked[$0] } ?? []
-        if let key, !key.isLegacy, let legacy = unlinked[.legacy(key.bundleID)],
+        if let key, !key.isLegacy, unlinked[key] == nil, let legacy = unlinked[.legacy(key.bundleID)],
            ResumeRunner.soleKey(for: key.bundleID) == key {
             excluded.formUnion(legacy)
         }
@@ -1918,7 +1918,8 @@ extension Desktop {
 
     /// Nothing if the list cannot be read.
     func unlinkedWorkspaces() -> [AppKey: Set<UUID>] {
-        Dictionary(((try? autoLink.store.load()) ?? []).map { ($0.key, $0.excluded) }, uniquingKeysWith: { $0.union($1) })
+        let links = RestoreRules.effective((try? autoLink.store.load()) ?? [], soleKey: ResumeRunner.soleKey)
+        return Dictionary(links.map { ($0.key, $0.excluded) }, uniquingKeysWith: { $0.union($1) })
     }
 
     /// Links windows that Reprise itself has put away while they were unlinked, by their handles. They stay out of

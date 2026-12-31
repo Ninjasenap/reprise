@@ -184,7 +184,7 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 - Test an unsigned app, an app whose signature names another identifier, and an app outside the application folders. Each says that nothing was saved.
 - Link an ad hoc build of an app that is saved with its signer. The saved link is unchanged, and the notice says that the signature could not be confirmed.
 - Link two windows of one app in Alfa and Beta. Both projects are saved, each with its own zone.
-- Version 1 and version 2 databases load with legacy empty locations. Legacy rules resolve only when one installation exists and no exact rule shadows them, upgrade in place on the next save, keep unchanged copies (`links-v1.sqlite` / `links-v2.sqlite`), and flag ambiguous entries in Settings. Saves enforce the 2 MiB size limit before `COMMIT` so the previous database stays readable on refusal.
+- Version 1 and version 2 databases load with legacy empty locations. Legacy rules resolve only when one installation exists and no exact rule shadows them, upgrade in place on the next link save (`commit`), keep unchanged copies (`links-v1.sqlite` / `links-v2.sqlite`), and flag ambiguous entries in Settings. Saves enforce the 2 MiB size limit before `COMMIT` so the previous database stays readable on refusal.
 - Pins are not saved. Document references stay unchanged.
 
 **LINK-02 Unlink one project.** Unlinking with the shortcut or menu affects the active project only, also where the window was first linked. A switch there no longer opens the app.

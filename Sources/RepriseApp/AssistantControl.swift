@@ -514,8 +514,10 @@ extension AppDelegate {
                 draft.current = words(project.template(for: currentScreen()?.repriseKey))
                 draft.displays = project.options.byDisplay.count
                 let placed = zip(found, plan.zones).filter { $1 != nil }.map { $0.0.entry.appKey }
-                draft.strays = assistantStrays(in: project.id, with: template,
-                                               except: Set(placed + removals.map(\.key)))
+                let stray = assistantStrays(in: project.id, with: template,
+                                            except: Set(placed + removals.map(\.key)))
+                draft.strays = stray.names
+                draft.strayKeys = stray.keys
             }
         }
         draft.show = arrangement.show
@@ -524,16 +526,26 @@ extension AppDelegate {
     }
 
     /// Linked apps whose zone would not exist in a new layout, apart from those that the request places or unlinks.
-    private func assistantStrays(in id: UUID, with template: ZoneTemplate, except handled: Set<AppKey>) -> [String] {
+    private func assistantStrays(in id: UUID, with template: ZoneTemplate,
+                                 except handled: Set<AppKey>) -> (names: [String], keys: [String]) {
         func stray(_ zone: SharedZone?) -> Bool { zone.map { $0.layout(for: template) == nil } ?? false }
         let rules = ((try? assistantRules()) ?? []).filter { $0.workspaces.contains(id) }
         let live = desktop.assistantMembers(in: id).filter { member in
             !rules.contains { $0.key == member.key }
         }
-        let names = rules.filter { !handled.contains($0.key) && stray($0.zones[id]) }
-            .map { AssistantApps.entry(of: $0.key).name }
-            + live.filter { $0.key.map(handled.contains) != true && stray($0.zone) }.map(\.name)
-        return Self.unique(names)
+        let candidates: [(entry: AssistantApps.Entry, key: String)] =
+            rules.filter { !handled.contains($0.key) && stray($0.zones[id]) }
+                .map { (AssistantApps.entry(of: $0.key), $0.key.dialKey) }
+            + live.filter { $0.key.map(handled.contains) != true && stray($0.zone) }.map { member in
+                let entry = member.key.map(AssistantApps.entry(of:))
+                    ?? AssistantApps.Entry(name: member.name, bundleID: "", url: URL(fileURLWithPath: "/"))
+                let key = member.key?.dialKey ?? member.name.lowercased()
+                return (entry, key)
+            }
+        var seen: Set<String> = []
+        let unique = candidates.filter { seen.insert($0.key).inserted }
+        let names = unique.isEmpty ? [] : AssistantApps.labels(unique.map(\.entry))
+        return (names, unique.map(\.key))
     }
 
     /// The general switches that a request names, with what each one also does when it is turned.
@@ -589,6 +601,7 @@ extension AppDelegate {
             var value: [String: Any] = ["app": name, "saved": saved]
             if let key {
                 value["bundle_id"] = key.bundleID
+                if !key.isLegacy { value["location"] = key.location }
                 value["running"] = !LinkedCopies.running(key: key).isEmpty
             }
             if let zone {
@@ -655,7 +668,7 @@ extension AppDelegate {
     /// `menuBar` lists installed apps that cannot be linked now, because they have no window.
     private func assistantEntries() async -> (available: [AssistantApps.Entry], menuBar: [AssistantApps.Entry]) {
         let installed = await Task.detached(priority: .userInitiated) { AssistantApps.installed() }.value
-        let saved: Set<AppKey> = Set(((try? desktop.assistantLinks()) ?? [])
+        let saved: Set<AppKey> = Set(((try? assistantRules()) ?? [])
             .filter { !$0.workspaces.isEmpty }.map(\.key))
         let available = AssistantApps.available(installed, running: AssistantApps.running(), saved: saved)
         // By installation, since an app can have another name among the available ones than among the installed.
@@ -1026,22 +1039,53 @@ extension AppDelegate {
             return window
         }
         var apps: [AppKey: LinkApp] = [:]
+        var verifiedProcesses: Set<pid_t> = []
         var targets: [Found] = []
         for (entry, window) in zip(found, windows) {
             let key = entry.appKey
+            let process = window?.application ?? LinkedCopies.running(key: key).first
             if let app = apps[key] {
+                if let process, !verifiedProcesses.contains(process.processIdentifier) {
+                    guard LinkPolicy.isStandardLocation(entry.url),
+                          (try? await ResumeSignature.run {
+                              let target = try ResumeSignature.verify(app, at: entry.url)
+                              try ResumeSignature.verifyRunning(app, pid: process.processIdentifier, at: target.url)
+                              return target
+                          }) != nil else {
+                        throw AssistantFailure("Signaturen för \(entry.name) kunde inte bekräftas. Inget har ändrats.")
+                    }
+                    verifiedProcesses.insert(process.processIdentifier)
+                }
                 targets.append((entry, app, window))
                 continue
             }
             if let known = AssistantControl.rule(for: key, in: saved) {
-                apps[key] = try AssistantControl.bound(known, to: key)
+                let savedApp = try AssistantControl.bound(known, to: key)
+                guard LinkPolicy.isStandardLocation(entry.url), LinkPolicy.resolved(entry.url) != nil,
+                      (try? await ResumeSignature.run {
+                          let target = try ResumeSignature.verify(savedApp, at: entry.url)
+                          if let process {
+                              try ResumeSignature.verifyRunning(savedApp, pid: process.processIdentifier, at: target.url)
+                          }
+                          return target
+                      }) != nil else {
+                    throw AssistantFailure("Signaturen för \(entry.name) kunde inte bekräftas. Inget har ändrats.")
+                }
+                if let process { verifiedProcesses.insert(process.processIdentifier) }
+                apps[key] = savedApp
             } else if LinkPolicy.isStandardLocation(entry.url) {
-                guard LinkPolicy.resolved(entry.url) != nil,
+                guard let resolvedURL = LinkPolicy.resolved(entry.url),
                       let app = try? await ResumeSignature.run({
-                          try ResumeSignature.identify(bundleID: entry.bundleID, at: entry.url)
+                          let identified = try ResumeSignature.identify(bundleID: entry.bundleID, at: entry.url)
+                          if let process {
+                              try ResumeSignature.verifyRunning(identified, pid: process.processIdentifier,
+                                                                at: resolvedURL)
+                          }
+                          return identified
                       }), app.appKey == key else {
                     throw AssistantFailure("Signaturen för \(entry.name) kunde inte bekräftas. Inget har ändrats.")
                 }
+                if let process { verifiedProcesses.insert(process.processIdentifier) }
                 apps[key] = app
             } else if LinkedCopies.running(key: key).isEmpty {
                 throw AssistantFailure("\(entry.name) ligger utanför mapparna för program och är inte öppen. Inget har ändrats.")

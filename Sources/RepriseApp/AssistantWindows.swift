@@ -89,6 +89,7 @@ extension AppDelegate {
         let windows = zip(found, numbers).map { item, number -> [String: Any] in
             var value: [String: Any] = ["window": number, "app": item.window.appName, "linked": item.linked]
             value["bundle_id"] = item.window.application.bundleIdentifier
+            if let key = item.window.appKey, !key.isLegacy { value["location"] = key.location }
             if item.pinned { value["on_all_workspaces"] = true }
             let overlaps = screens.map { screen -> CGFloat in
                 let shared = screen.frame.intersection(item.frame)
@@ -163,9 +164,13 @@ extension AppDelegate {
         let live = desktop.assistantMembers(in: id).filter { member in
             !rules.contains { $0.key == member.key }
         }
-        let names = rules.filter { stray($0.zones[id]) }.map { AssistantApps.entry(of: $0.key).name }
-            + live.filter { stray($0.zone) }.map(\.name)
+        let entries = rules.filter { stray($0.zones[id]) }.map { AssistantApps.entry(of: $0.key) }
+            + live.filter { stray($0.zone) }.map {
+                $0.key.map(AssistantApps.entry(of:)) ?? AssistantApps.Entry(
+                    name: $0.name, bundleID: "", url: URL(fileURLWithPath: "/"))
+            }
+        let names = entries.isEmpty ? [] : AssistantApps.labels(entries)
         guard !names.isEmpty else { return [] }
-        return ["Utan zon i layouten: \(Desktop.listed(Self.unique(names))). Ange en zon för varje app som ska ha en."]
+        return ["Utan zon i layouten: \(Desktop.listed(names)). Ange en zon för varje app som ska ha en."]
     }
 }

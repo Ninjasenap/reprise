@@ -151,7 +151,7 @@ Only the reply ends with **Förlopp**, which names the branch that the switch to
 
 - Reprise cannot verify `requested_by`. It relies on what the client states.
 - Any program that the user runs can use the socket while the mode is on.
-- An assistant sees workspace names, linked apps, zones, screen sizes, names of installed and running apps, and the place of visible windows. It sees no window titles or content, and cannot close windows or apps. The client sends what it reads to its own service.
+- An assistant sees workspace names, linked apps, zones, screen sizes, names and canonical installation locations of installed and running apps (including visible windows and status entries), and the place of visible windows. It sees no window titles or content, and cannot close windows or apps. The client sends what it reads to its own service.
 - One undo step, kept until Reprise quits. There is no redo.
 - One outcome is kept for `reprise_status`. A later request replaces it, also while a question from another client is open.
 - A question shows which apps a change links and unlinks, not how many of their windows are minimized by it.

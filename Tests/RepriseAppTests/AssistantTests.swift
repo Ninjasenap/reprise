@@ -56,6 +56,11 @@ struct AssistantTests {
         #expect(AssistantApps.match("Twin", in: copies) == .several(labels))
         #expect(AssistantApps.match("test.twin.app", in: copies) == .several(labels))
         #expect(AssistantApps.match("/Applications/Sub/Twin.app", in: copies) == .found(second))
+
+        // Exact location lookup keeps diacritics distinct instead of folding accented letters.
+        let plain = entry("Cafe", "test.cafe")
+        #expect(AssistantApps.match("/Applications/Café.app", in: [plain]) == .none)
+        #expect(AssistantApps.match("/Applications/CAFE.app", in: [plain]) == .found(plain))
     }
 
     /// Two web apps from one site can show the same name, with a file each.
@@ -131,6 +136,8 @@ struct AssistantTests {
         #expect(AssistantApps.available(installed, running: [], saved: [.legacy("test.bar")]).isEmpty)
         #expect(AssistantApps.available(installed, running: [], saved: [second.appKey]) == [second])
         #expect(AssistantApps.available(installed, running: [first], saved: []) == [first])
+        // An exact rule shadows a leftover legacy rule even for menu bar eligibility.
+        #expect(AssistantApps.available([first], running: [], saved: [.legacy("test.bar"), second.appKey]).isEmpty)
     }
 
     @Test func severalWindowsOfOneAppNeedANumberEach() {

@@ -149,8 +149,22 @@ extension AssistantEffects {
         var unlinks: [Unlink] = []
         /// Linked apps whose zone does not exist in the new layout.
         var strays: [String] = []
+        /// Installation-qualified keys matching `strays` when approval must bind across duplicate names.
+        var strayKeys: [String] = []
         var show = true
         var hidesUnlinked = true
+    }
+
+    private static func disambiguatedNames<T>(in items: [T], name: (T) -> String, location: (T) -> String) -> [String] {
+        func folded(_ text: String) -> String {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        }
+        let counts = Dictionary(items.map { (folded(name($0)), 1) }, uniquingKeysWith: +)
+        return items.map { item in
+            let base = Self.name(name(item))
+            let loc = location(item)
+            return counts[folded(name(item)), default: 0] > 1 && !loc.isEmpty ? "\(base) (\(loc))" : base
+        }
     }
 
     static func arranging(_ plan: Arrangement) -> AssistantEffects {
@@ -173,11 +187,13 @@ extension AssistantEffects {
         if !plan.strays.isEmpty {
             effects.lines.append("Blir utan zon i den nya layouten: \(listed(plan.strays.map(name))). "
                 + "De är kvar som kopplade.")
-            effects.binding += plan.strays.map { "stray " + $0 }
+            let keys = plan.strayKeys.isEmpty ? plan.strays : plan.strayKeys
+            effects.binding += keys.map { "stray " + $0 }
         }
         if !plan.links.isEmpty {
-            let apps = plan.links.map { link in
-                name(link.name) + (link.window.map { " (fönster \($0))" } ?? "") + (link.zone.map { " i zon \($0)" } ?? "")
+            let linkNames = disambiguatedNames(in: plan.links, name: \.name, location: \.location)
+            let apps = zip(plan.links, linkNames).map { link, label in
+                label + (link.window.map { " (fönster \($0))" } ?? "") + (link.zone.map { " i zon \($0)" } ?? "")
                     + (link.display.map { " på skärm \($0)" } ?? "")
             }
             effects.lines.append("Kopplar \(listed(apps)) till \(workspace)."
@@ -188,7 +204,8 @@ extension AssistantEffects {
             }
         }
         if !plan.unlinks.isEmpty {
-            effects.lines.append("Kopplar loss \(listed(plan.unlinks.map { name($0.name) })) från \(workspace)."
+            let unlinkNames = disambiguatedNames(in: plan.unlinks, name: \.name, location: \.location)
+            effects.lines.append("Kopplar loss \(listed(unlinkNames)) från \(workspace)."
                 + (visible ? " Deras fönster minimeras." : ""))
             effects.binding += plan.unlinks.map {
                 "unlink " + $0.bundleID.lowercased() + ($0.location.isEmpty ? "" : " " + $0.location.lowercased())

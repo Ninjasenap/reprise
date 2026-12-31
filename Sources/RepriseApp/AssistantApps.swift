@@ -108,11 +108,12 @@ enum AssistantApps {
         let active = Set(running.map(\.appKey))
         var known = Set(installed.map(\.appKey))
         let counts = Dictionary(installed.map { ($0.bundleID.lowercased(), 1) }, uniquingKeysWith: +)
+        let exactIDs = Set(saved.filter { !$0.isLegacy }.map { $0.bundleID.lowercased() })
         let listed = installed.filter { entry in
             guard entry.menuBar else { return true }
-            let key = entry.appKey
+            let key = entry.appKey, id = key.bundleID.lowercased()
             return active.contains(key) || saved.contains(key)
-                || (counts[key.bundleID.lowercased()] == 1 && saved.contains(.legacy(key.bundleID)))
+                || (counts[id] == 1 && !exactIDs.contains(id) && saved.contains(.legacy(key.bundleID)))
         }
         return distinct(listed + running.filter { known.insert($0.appKey).inserted }).sorted(by: inOrder)
     }
@@ -174,12 +175,13 @@ enum AssistantApps {
 
     /// Prefer the full location, then the identifier, then names and parts of names.
     static func match(_ query: String, in entries: [Entry]) -> Match {
-        let exact = fold(query)
-        if exact.hasPrefix("/") || exact.hasPrefix("~/") {
-            let hits = entries.filter { fold($0.location) == exact }
+        let pathQuery = query.lowercased()
+        if pathQuery.hasPrefix("/") || pathQuery.hasPrefix("~/") {
+            let hits = entries.filter { $0.location.lowercased() == pathQuery }
             if hits.count == 1 { return .found(hits[0]) }
             if hits.count > 1 { return .several(labels(hits)) }
         }
+        let exact = fold(query)
         let wanted = exact.hasSuffix(".app") ? String(exact.dropLast(4)) : exact
         guard !wanted.isEmpty else { return .none }
         func names(_ entry: Entry) -> [String] {
