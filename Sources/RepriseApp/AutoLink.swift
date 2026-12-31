@@ -43,7 +43,17 @@ struct AutoLink {
     let store: DurableStore
 
     func rule(for bundleID: String) throws -> DurableLink? {
-        try store.load().first { $0.key == bundleID.lowercased() }
+        try rule(for: .legacy(bundleID), legacyFallback: true)
+    }
+
+    func rule(for key: AppKey, legacyFallback: Bool = false) throws -> DurableLink? {
+        try rule(for: key, legacyFallback: legacyFallback, in: store.load())
+    }
+
+    private func rule(for key: AppKey, legacyFallback: Bool, in existing: [DurableLink]) -> DurableLink? {
+        if let exact = existing.first(where: { $0.appKey == key }) { return exact }
+        guard legacyFallback, !key.isLegacy else { return nil }
+        return existing.first { $0.appKey == .legacy(key.bundleID) }
     }
 
     /// Adds the live workspaces and zones to what is saved for the app. `hadRule` is the state when the
@@ -51,9 +61,9 @@ struct AutoLink {
     /// the app was unlinked in this run. A saved zone changes only in `placed`, where the user has placed the window
     /// or chosen its zone. The window may otherwise carry an older zone than the one saved from another window.
     func commit(_ app: LinkApp, live: RestoreRules.Plan, placed: Set<UUID> = [], removed: Set<UUID>, hadRule: Bool,
-                known: Set<UUID>) throws {
+                known: Set<UUID>, absorbLegacy: Bool = false) throws {
         let existing = try store.load()
-        let old = existing.first { $0.key == app.bundleID.lowercased() }
+        let old = rule(for: app.appKey, legacyFallback: absorbLegacy, in: existing)
         guard !hadRule || old != nil else { throw AutoLinkFailure.forgotten }
         // An app that was saved with its signer keeps it. A build that only shares the identifier is refused.
         guard old.map({ app.mayReplace($0.app) }) ?? true else { throw ResumeFailure.identity }
@@ -66,8 +76,12 @@ struct AutoLink {
 
     /// Changes the zone in one workspace. Returns false if the app is not saved there.
     func setZone(_ zone: SharedZone?, for bundleID: String, in workspace: UUID) throws -> Bool {
+        try setZone(zone, for: .legacy(bundleID), in: workspace, legacyFallback: true)
+    }
+
+    func setZone(_ zone: SharedZone?, for key: AppKey, in workspace: UUID, legacyFallback: Bool = false) throws -> Bool {
         let existing = try store.load()
-        guard let old = existing.first(where: { $0.key == bundleID.lowercased() }),
+        guard let old = rule(for: key, legacyFallback: legacyFallback, in: existing),
               old.workspaces.contains(workspace) else { return false }
         var zones = old.zones
         zones[workspace] = zone
@@ -79,8 +93,13 @@ struct AutoLink {
     /// Returns false if the app was not saved in the workspace.
     @discardableResult
     func remove(_ bundleID: String, from workspace: UUID, excluding: Bool) throws -> Bool {
+        try remove(.legacy(bundleID), from: workspace, excluding: excluding, legacyFallback: true)
+    }
+
+    @discardableResult
+    func remove(_ key: AppKey, from workspace: UUID, excluding: Bool, legacyFallback: Bool = false) throws -> Bool {
         let existing = try store.load()
-        guard let old = existing.first(where: { $0.key == bundleID.lowercased() }) else { return false }
+        guard let old = rule(for: key, legacyFallback: legacyFallback, in: existing) else { return false }
         try replace(old, with: (old.app, old.workspaces.subtracting([workspace]),
                                 old.zones.filter { $0.key != workspace },
                                 excluding ? old.excluded.union([workspace]) : old.excluded.subtracting([workspace])),
@@ -92,7 +111,7 @@ struct AutoLink {
 
     /// An entry without any workspace is dropped.
     private func replace(_ old: DurableLink?, with new: Content, in existing: [DurableLink]) throws {
-        var next = existing.filter { $0.key != (old?.key ?? new.app.bundleID.lowercased()) }
+        var next = existing.filter { $0.appKey != old?.appKey }
         if !new.workspaces.isEmpty || !new.excluded.isEmpty {
             guard let link = DurableLink(app: new.app, workspaces: new.workspaces, zones: new.zones,
                                          excluded: new.excluded) else { throw DurableFailure.invalid }

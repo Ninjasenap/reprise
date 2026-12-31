@@ -10,7 +10,8 @@ enum DurableFailure: String, LocalizedError {
 }
 
 /// Where one ordinary app belongs. No workspace owns the app. Each has its own optional zone.
-/// Holds no window title, document or executable path.
+/// Stores the canonical bundle location alongside the bundle ID, using `~/` for apps in `~/Applications`.
+/// Legacy links have no location. Holds no window title, document or executable path.
 struct DurableLink: Equatable, Sendable {
     let app: LinkApp
     let workspaces: Set<UUID>
@@ -33,6 +34,8 @@ struct DurableLink: Equatable, Sendable {
         self.zones = zones
         self.excluded = excluded
     }
+
+    var appKey: AppKey { app.appKey }
 
     /// LaunchServices compares identifiers without regard to case.
     var key: String { app.bundleID.lowercased() }

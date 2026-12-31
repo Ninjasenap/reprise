@@ -224,8 +224,8 @@ struct SavedFileRepairTests {
         }
     }
 
-    @Test(arguments: ["DELETE FROM apps", "PRAGMA user_version = 1", "CREATE TABLE extra (value TEXT)",
-                      "PRAGMA application_id = 7"])
+    @Test(arguments: ["DELETE FROM apps", "PRAGMA user_version = 1", "PRAGMA user_version = 2",
+                      "CREATE TABLE extra (value TEXT)", "PRAGMA application_id = 7"])
     func alteredLinksCountAsDamaged(sql: String) throws {
         try withRoot { root in
             let store = DurableStore(directory: root)
@@ -244,7 +244,7 @@ struct SavedFileRepairTests {
             let store = DurableStore(directory: root)
             let saved = try link()
             try store.save([saved], replacing: [])
-            try execute("PRAGMA user_version = 3", in: links(root))
+            try execute("PRAGMA user_version = 4", in: links(root))
             let bytes = try Data(contentsOf: links(root))
 
             #expect(throws: DurableFailure.storage) { _ = try store.load() }

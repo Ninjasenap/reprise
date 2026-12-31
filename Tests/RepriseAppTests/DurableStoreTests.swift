@@ -7,8 +7,8 @@ import Testing
 struct DurableStoreTests {
     private static let display = "11111111-2222-3333-4444-555555555555"
 
-    private func app(_ id: String = "test.synthetic.one") throws -> LinkApp {
-        try #require(LinkApp(bundleID: id, team: "ABCDE12345",
+    private func app(_ id: String = "test.synthetic.one", location: String = "") throws -> LinkApp {
+        try #require(LinkApp(bundleID: id, location: location, team: "ABCDE12345",
                                requirement: "identifier \"\(id)\" and anchor apple generic"))
     }
 
@@ -118,6 +118,40 @@ struct DurableStoreTests {
         }
     }
 
+    @Test func installationsKeepIndependentZonesAndExclusions() throws {
+        try withRoot { root in
+            let store = DurableStore(directory: root)
+            let shared = UUID(), extra = UUID()
+            let system = try app(location: "/Applications/Synthetic.app")
+            let personal = try app(location: "~/Applications/Synthetic.app")
+            let first = try #require(DurableLink(app: system, workspaces: [shared, extra],
+                                                 zones: [shared: try zone(index: 0)]))
+            let second = try #require(DurableLink(app: personal, workspaces: [shared],
+                                                  zones: [shared: try zone()], excluded: [extra]))
+            try store.save([second, first], replacing: [])
+            #expect(try DurableStore(directory: root).load() == [first, second])
+
+            let updated = try #require(DurableLink(app: system, workspaces: [extra]))
+            try store.save([updated, second], replacing: [second, first])
+            #expect(try store.load() == [updated, second])
+            try store.save([second], replacing: [updated, second])
+            #expect(try store.load() == [second])
+        }
+    }
+
+    @Test func duplicateAppKeysIgnoreCaseInBothFields() throws {
+        try withRoot { root in
+            let store = DurableStore(directory: root)
+            let first = try #require(DurableLink(app: try app(location: "~/Applications/Synthetic.app"),
+                                                 workspaces: [UUID()]))
+            let alias = try app("Test.Synthetic.ONE", location: "~/Applications/synthetic.app")
+            let second = try #require(DurableLink(app: alias, workspaces: [UUID()]))
+            try store.save([first], replacing: [])
+            #expect(throws: DurableFailure.invalid) { try store.save([first, second], replacing: [first]) }
+            #expect(try store.load() == [first])
+        }
+    }
+
     @Test func aStaleListNeverReplacesNewerLinks() throws {
         try withRoot { root in
             let store = DurableStore(directory: root)
@@ -172,10 +206,21 @@ struct DurableStoreTests {
         "UPDATE apps SET team = '' WHERE bundle_id = 'test.synthetic.one'",
         "UPDATE apps SET team = '', requirement = 'identifier \"test.synthetic.other\"' WHERE bundle_id = 'test.synthetic.one'",
         "UPDATE apps SET team = '', requirement = 'identifier \"test.synthetic.one\" or anchor apple' WHERE bundle_id = 'test.synthetic.one'",
+        """
+        UPDATE apps SET location = '/Users/other/Applications/Synthetic.app';
+        UPDATE places SET location = '/Users/other/Applications/Synthetic.app';
+        UPDATE zones SET location = '/Users/other/Applications/Synthetic.app';
+        """,
+        """
+        UPDATE apps SET location = '~/Downloads/Synthetic.app';
+        UPDATE places SET location = '~/Downloads/Synthetic.app';
+        UPDATE zones SET location = '~/Downloads/Synthetic.app';
+        """,
         "DELETE FROM places",
         "DELETE FROM apps",
         "PRAGMA user_version = 1",
-        "PRAGMA user_version = 3",
+        "PRAGMA user_version = 2",
+        "PRAGMA user_version = 4",
         "CREATE TABLE extra (value TEXT)"
     ])
     func alteredContentIsRefusedAsAWhole(_ sql: String) throws {
@@ -186,6 +231,20 @@ struct DurableStoreTests {
             try execute(sql, in: database(root))
             #expect(throws: DurableFailure.storage) { try store.load() }
             #expect(throws: DurableFailure.storage) { try store.save([], replacing: links) }
+        }
+    }
+
+    @Test func aNewerDatabaseCannotBeOverwrittenOrSetAside() throws {
+        try withRoot { root in
+            let store = DurableStore(directory: root)
+            let original = try link()
+            try store.save([original], replacing: [])
+            try execute("PRAGMA user_version = 4", in: database(root))
+            let before = try Data(contentsOf: database(root))
+            #expect(store.problem() == .newer)
+            #expect(throws: DurableFailure.storage) { try store.save([], replacing: [original]) }
+            #expect(throws: DurableFailure.conflict) { _ = try store.setAside() }
+            #expect(try Data(contentsOf: database(root)) == before)
         }
     }
 
@@ -227,14 +286,83 @@ struct DurableStoreTests {
         }
     }
 
-    // MARK: Version 1
-
-    /// Written with the statements of version 1, not by the store under test.
-    private func writeOld(_ root: URL, _ rows: String) throws {
+    private func createEmptyDatabase(_ root: URL) throws {
         let files = FileManager.default
         try files.createDirectory(at: root.appendingPathComponent("Durable"), withIntermediateDirectories: false,
                                   attributes: [.posixPermissions: 0o700])
         #expect(files.createFile(atPath: database(root).path, contents: Data(), attributes: [.posixPermissions: 0o600]))
+    }
+
+    // MARK: Version 2
+
+    func writeVersionTwo(_ root: URL, linked: UUID, excluded: UUID) throws -> DurableLink {
+        try createEmptyDatabase(root)
+        let id = "test.synthetic.one"
+        let template = String(decoding: try JSONEncoder().encode(ZoneTemplate.preset(.halves)), as: UTF8.self)
+        try execute("""
+            PRAGMA application_id = 1380992076;
+            PRAGMA user_version = 2;
+            CREATE TABLE apps (
+                bundle_id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+                team TEXT NOT NULL,
+                requirement TEXT NOT NULL
+            ) STRICT;
+            CREATE TABLE places (
+                bundle_id TEXT COLLATE NOCASE NOT NULL,
+                workspace TEXT NOT NULL,
+                linked INTEGER NOT NULL,
+                PRIMARY KEY(bundle_id, workspace)
+            ) STRICT;
+            CREATE TABLE zones (
+                bundle_id TEXT COLLATE NOCASE NOT NULL,
+                workspace TEXT NOT NULL,
+                display TEXT NOT NULL,
+                template TEXT NOT NULL,
+                zone INTEGER NOT NULL,
+                fixed INTEGER NOT NULL,
+                PRIMARY KEY(bundle_id, workspace)
+            ) STRICT;
+            INSERT INTO apps VALUES('\(id)', 'ABCDE12345', 'identifier "\(id)" and anchor apple generic');
+            INSERT INTO places VALUES('\(id)', '\(linked.uuidString)', 1);
+            INSERT INTO places VALUES('\(id)', '\(excluded.uuidString)', 0);
+            INSERT INTO zones VALUES('\(id)', '\(linked.uuidString)', '\(Self.display)', '\(template)', 1, 1);
+            """, in: database(root))
+
+        let fixed = try #require(SharedZone(display: Self.display, template: .preset(.halves), index: 1, fixed: true))
+        return try #require(DurableLink(app: try app(), workspaces: [linked],
+                                           zones: [linked: fixed], excluded: [excluded]))
+    }
+
+    @Test func versionTwoKeepsLegacyLocationsAndAnUnchangedBackup() throws {
+        try withRoot { root in
+            let linked = UUID()
+            let old = try writeVersionTwo(root, linked: linked, excluded: UUID())
+            let store = DurableStore(directory: root)
+            let copy = store.location.appendingPathComponent(DurableStore.backupV2)
+            let before = try Data(contentsOf: database(root))
+            #expect(try store.load() == [old])
+            #expect(throws: DurableFailure.conflict) { try store.save([], replacing: []) }
+            #expect(try Data(contentsOf: database(root)) == before)
+            #expect(!FileManager.default.fileExists(atPath: copy.path))
+
+            let added = try #require(DurableLink(app: try app(location: "~/Applications/Synthetic.app"),
+                                                 workspaces: [linked]))
+            try store.save([old, added], replacing: [old])
+            let loaded = try DurableStore(directory: root).load()
+            #expect(loaded == [old, added])
+            #expect(loaded.first?.app.location == "")
+            #expect(try Data(contentsOf: copy) == before)
+            #expect(try mode(copy) == 0o600)
+            try store.save([old], replacing: loaded)
+            #expect(try Data(contentsOf: copy) == before)
+        }
+    }
+
+    // MARK: Version 1
+
+    /// Written with the statements of version 1, not by the store under test.
+    private func writeOld(_ root: URL, _ rows: String) throws {
+        try createEmptyDatabase(root)
         try execute("""
             PRAGMA application_id = 1380992076;
             PRAGMA user_version = 1;

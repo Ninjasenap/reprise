@@ -12,8 +12,8 @@ struct AutoLinkTests {
     private let id = "test.synthetic.one"
     private var known: Set<UUID> { [a, b, c] }
 
-    private func app(_ id: String = "test.synthetic.one") throws -> LinkApp {
-        try #require(LinkApp(bundleID: id, team: "ABCDE12345",
+    private func app(_ id: String = "test.synthetic.one", location: String = "") throws -> LinkApp {
+        try #require(LinkApp(bundleID: id, location: location, team: "ABCDE12345",
                              requirement: "identifier \"\(id)\" and anchor apple generic"))
     }
 
@@ -48,6 +48,71 @@ struct AutoLinkTests {
         try withLinks { (links, root) throws in
             try commit(links, [a, b], zones: [b: zone(1)])
             #expect(try DurableStore(directory: root).load() == [link([a, b], zones: [b: zone(1)])])
+        }
+    }
+
+    @Test func installationsWithOneIdentifierKeepIndependentLinks() throws {
+        let first = try app(location: "/Applications/One.app")
+        let second = try app(location: "~/Applications/One.app")
+        try withLinks { (links, _) throws in
+            try links.commit(first, live: .init(workspaces: [a, b], zones: [:]), removed: [], hadRule: false, known: known)
+            try links.commit(second, live: .init(workspaces: [a], zones: [a: zone(1)]), removed: [],
+                             hadRule: false, known: known)
+            #expect(try links.rule(for: id) == nil)
+            #expect(try links.setZone(zone(0), for: first.appKey, in: a))
+            #expect(try links.rule(for: first.appKey)?.zones == [a: zone(0)])
+            #expect(try links.remove(first.appKey, from: a, excluding: true))
+            #expect(try links.rule(for: first.appKey) == DurableLink(app: first, workspaces: [b], excluded: [a]))
+            #expect(try links.rule(for: second.appKey) == DurableLink(app: second, workspaces: [a], zones: [a: zone(1)]))
+        }
+    }
+
+    @Test func legacyFallbackRequiresOptInAndYieldsToAnExactMatch() throws {
+        let bound = try app(location: "/Applications/One.app")
+        let legacy = try link([a, b])
+        try withLinks([legacy]) { (links, _) throws in
+            #expect(try links.rule(for: bound.appKey) == nil)
+            #expect(try !links.setZone(zone(0), for: bound.appKey, in: a))
+            #expect(try !links.remove(bound.appKey, from: b, excluding: true))
+            #expect(try links.rule(for: bound.appKey, legacyFallback: true) == legacy)
+            #expect(try links.setZone(zone(0), for: bound.appKey, in: a, legacyFallback: true))
+            #expect(try links.remove(bound.appKey, from: b, excluding: true, legacyFallback: true))
+            try links.commit(bound, live: .init(workspaces: [c], zones: [:]), removed: [], hadRule: false, known: known)
+            #expect(try links.rule(for: bound.appKey, legacyFallback: true)?.workspaces == [c])
+            #expect(try links.rule(for: id) == link([a], zones: [a: zone(0)], excluded: [b]))
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func versionTwoLinkIsAbsorbedOnlyWhenRequested(_ absorb: Bool) throws {
+        let bound = try app(location: "/Applications/One.app")
+        try withLinks { (links, root) throws in
+            let legacy = try DurableStoreTests().writeVersionTwo(root, linked: a, excluded: c)
+            try links.commit(bound, live: .init(workspaces: [b], zones: [:]), removed: [], hadRule: absorb,
+                             known: known, absorbLegacy: absorb)
+            if absorb {
+                let upgraded = try #require(DurableLink(app: bound, workspaces: [a, b], zones: legacy.zones, excluded: [c]))
+                #expect(try links.store.load() == [upgraded])
+            } else {
+                let second = try app(location: "~/Applications/One.app")
+                try links.commit(second, live: .init(workspaces: [c], zones: [:]), removed: [],
+                                 hadRule: false, known: known, absorbLegacy: false)
+                #expect(try links.rule(for: id) == legacy)
+                #expect(try links.rule(for: bound.appKey) == DurableLink(app: bound, workspaces: [b]))
+                #expect(try links.rule(for: second.appKey) == DurableLink(app: second, workspaces: [c]))
+            }
+        }
+    }
+
+    @Test func localBuildCannotAbsorbAStrictLegacyLink() throws {
+        let local = try #require(LinkApp.local(id, location: "/Applications/One.app"))
+        try withLinks { (links, root) throws in
+            let strict = try DurableStoreTests().writeVersionTwo(root, linked: a, excluded: c)
+            #expect(throws: ResumeFailure.identity) {
+                try links.commit(local, live: .init(workspaces: [b], zones: [:]), removed: [], hadRule: true,
+                                 known: known, absorbLegacy: true)
+            }
+            #expect(try links.store.load() == [strict])
         }
     }
 
