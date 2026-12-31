@@ -152,6 +152,8 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 **AUTO-03 Open what is linked.** A switch the user starts opens the linked apps that are not running, once per visit, and puts each main window in its saved zone.
 
 - Test a cold start with one window, one with two windows, an Apple app, an app that is already running, a switch away during launch and an app whose signature no longer matches.
+- For an app with a saved location, verify that the running process runs from that exact canonical location (no fallback to a sibling sharing the bundle identifier). Reopen only that bundle and launch a new instance when a sibling is already running.
+- Before showing and linking a single running window via switch restore or Krans, verify the saved signature against that process and bundle.
 - Switch away while an app is starting, with typing on the next workspace. The app is linked only where it was opened for, and hidden elsewhere. Quitting Reprise brings it back.
 - A linked app that runs without a window is asked for one. Its only window elsewhere is brought here. Several windows are left alone.
 - Starting Reprise, a reviewed switch and passing through a workspace open nothing.
@@ -174,14 +176,15 @@ If accepted, these targets amend the criteria below. Until then, the earlier rul
 
 ## Persistent window links
 
-**LINK-01 Save at once.** Linking, moving or choosing a zone saves the window's app without a prompt. A saved link names an app and its workspaces, so the number of windows never prevents saving.
+**LINK-01 Save at once.** Linking, moving or choosing a zone saves the window's app (keyed by bundle identifier and canonical installation location) without a prompt. A saved link names an app installation and its workspaces, so the number of windows never prevents saving.
 
-- Test an app with two windows, a hidden surface, a subfolder of Applications and an Apple app. Each is saved.
-- Test Safari, and an ad hoc signed app in an application folder, such as a web app from Edge. Each is saved, the second by its bundle identifier alone.
+- Test an app with two windows, a hidden surface, a subfolder of Applications and an Apple app. Each is saved with its canonical location (`~/` for `~/Applications`, resolved Cryptex target for Safari).
+- Test two distinct signed installations in standard folders that share the same `CFBundleIdentifier` and team. Each keeps independent workspace links, zones, exclusions, dial state, settings rows and undo history.
+- Test Safari, and an ad hoc signed app in an application folder, such as a web app from Edge. Each is saved, the second by its bundle identifier and canonical location.
 - Test an unsigned app, an app whose signature names another identifier, and an app outside the application folders. Each says that nothing was saved.
 - Link an ad hoc build of an app that is saved with its signer. The saved link is unchanged, and the notice says that the signature could not be confirmed.
 - Link two windows of one app in Alfa and Beta. Both projects are saved, each with its own zone.
-- A version 1 database loads with its owner and shares as equal projects. The first save converts it and keeps an unchanged copy.
+- Version 1 and version 2 databases load with legacy empty locations. Legacy rules resolve only when one installation exists and no exact rule shadows them, upgrade in place on the next save, keep unchanged copies (`links-v1.sqlite` / `links-v2.sqlite`), and flag ambiguous entries in Settings. Saves enforce the 2 MiB size limit before `COMMIT` so the previous database stays readable on refusal.
 - Pins are not saved. Document references stay unchanged.
 
 **LINK-02 Unlink one project.** Unlinking with the shortcut or menu affects the active project only, also where the window was first linked. A switch there no longer opens the app.

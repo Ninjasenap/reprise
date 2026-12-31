@@ -103,7 +103,7 @@ An assistant links apps by the same rules as a drag in Krans. In the active work
 - Finder is never asked for a window and never opened, since a request to open it makes a new window. The reply says that it has no window open. Reprise looks for fifteen seconds for one that the user opens, and then takes a new link back.
 - A closed app is saved and opened.
 
-Menu bar apps (`LSUIElement`), such as OpenClaw, are found while they have a place in the Dock or if they are already linked. Their links are saved like others. An app that cannot be saved, because it lies outside the application folders, has several installed copies or lacks an accepted signature, is linked until Reprise quits, and the reply says so. It has to be running with a window. Which folders and signatures are accepted is described under [what is saved](restore-links.md#what-is-saved). An ad hoc or locally signed app in an application folder, such as a web app from Edge, is saved.
+Menu bar apps (`LSUIElement`), such as OpenClaw, are found while that installation has a place in the Dock or is already saved for that location (or is the sole copy of a legacy saved rule). Their links are saved like others. Distinct installations that share one bundle identifier in the application folders are each verified and saved independently by bundle identifier and canonical location. Only a running app outside the application folders is linked until Reprise quits, and the reply says so; a standard-folder app whose signature cannot be confirmed is refused instead of falling back to an unsaved session link. Which folders and signatures are accepted is described under [what is saved](restore-links.md#what-is-saved). An ad hoc or locally signed app in an application folder, such as a web app from Edge, is saved.
 
 In a workspace that is not shown, only the link is made. Its window appears at the switch. Undoing an unlink follows the same rules.
 
@@ -116,11 +116,11 @@ In a workspace that is not shown, only the link is made. Its window appears at t
 - `/System/Library/CoreServices/Applications`, and Finder alone from `/System/Library/CoreServices`. The roughly one hundred helpers beside Finder are not listed.
 - every running app with a place in the Dock, wherever it is installed
 
-An app is chosen by its bundle identifier or by a name. The identifier is tried first and always selects one app. Then comes exactly the name that Reprise lists, then the name that macOS shows or the name of the bundle file, and last a part of any of them. At each step, a name that fits several apps is refused, and the reply names them.
+An app is chosen by canonical location, by bundle identifier or by a name. An exact canonical path (such as `/Applications/ChatGPT.app` or `~/Applications/Tool.app`, up to the 100-character query limit of `reprise_find_apps`) selects that installation directly. Next comes an unambiguous bundle identifier, then the name that Reprise lists, then the name macOS shows or the bundle file name, and last a substring match. At each step, if more than one installation matches (including multiple installations sharing a bundle identifier), the request is refused and the reply lists them.
 
-Two installed apps can show the same name, as two web apps from one site do. Reprise then lists each of them by the name of its bundle file, if those names differ. The name that they share still finds them, and the reply to such a request names both. If names in that reply are still the same, the bundle identifier follows each of them.
+Two installed apps can show the same name, as two web apps from one site do, or two installations in different folders can share both display name and bundle identifier. Reprise lists web apps with distinct file names separately, and when two hits still share name or bundle identifier, disambiguates them with their bundle identifier or canonical location (and `reprise_find_apps` includes locations whenever installations share a bundle identifier). Approvals, explicit window ownership checks, unlinks, saved zones and undo all bind to the selected installation.
 
-`reprise_find_apps` adds "kan bara kopplas tills Reprise avslutas" to a running app outside the folders where a link can be saved. That note goes by the folder alone. An app in a folder whose signature cannot be confirmed is also linked only until Reprise quits if it is running, and is refused if it is closed. The reply to the arrangement says which.
+`reprise_find_apps` adds "kan bara kopplas tills Reprise avslutas" to a running app outside the folders where a link can be saved. That note goes by the folder alone. An app in a standard folder whose signature cannot be confirmed is refused.
 
 ## What a switch reports
 

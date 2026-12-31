@@ -91,7 +91,7 @@ Edge is saved like any other app, and names no profile. See [Microsoft Edge](edg
 
 Builds without support for Edge refuse a list that contains it. They leave the file unchanged, but link nothing from it. To go back to such a build, restore the list from a backup. The same holds for builds from before local identities, once the list holds one.
 
-The file holds the bundle identifier, the signature identity, workspace IDs, the workspaces where the app was unlinked, and the zones with display ID and layout. The identity is a team and a requirement. For Apple's apps and for a local identity the team is empty. Titles, documents, paths and window frames are not stored. A restored window may show a different document. Pins are never saved.
+The file holds the bundle identifier, the canonical installation location (e.g. under `/Applications`, `~/Applications`, `/System/Applications`, Cryptex Safari or Finder), the signature identity, workspace IDs, the workspaces where the app was unlinked, and the zones with display ID and layout. The identity is a team and a requirement. For Apple's apps and for a local identity the team is empty. Titles, documents, arbitrary paths outside standard folders, and window frames are not stored. A restored window may show a different document. Pins are never saved.
 
 An app can also be linked without a window, by dragging it in Krans to a workspace that is not active. Only the saved link is made then. A window comes when the user switches there, as for any app without one.
 
@@ -136,7 +136,7 @@ The setting needs **Koppla fönster automatiskt**. Without that, a minimized win
 
 A window is linked only when all of these hold:
 
-- Exactly one copy of the app is running, and it is in one of the folders above. Both its bundle and process pass the saved signature check. Other installed copies do not matter here. When Reprise [opens an app](resume-apps.md) or asks a running one for a window, it must also be the only installed copy, and an app directly in `/Applications` is then compared only with other copies there.
+- Exactly one copy of the app is running from its saved installation location, and it is in one of the folders above. Both its bundle and process pass the saved signature check. Other installed copies sharing the same bundle identifier do not interfere with a location-bound link. When Reprise [opens an app](resume-apps.md) or asks a running one for a window, a bound link uses only its saved location; only a legacy link without a saved location must still resolve to a single installed copy.
 - No window of the app is already linked.
 - The app has exactly one open ordinary window, and it is visible. Panels, dialogs, overlays above the ordinary level and what macOS keeps of closed windows and background tabs do not count. A minimized window and one on another Space do. The window is stable for three looks and one final check. An app that has just launched gets up to 12 seconds. When the saved link names a single workspace, this condition is replaced by the one under [several windows](#several-windows).
 - The window does not show a document reserved by a workspace.
@@ -228,7 +228,9 @@ Quitting again brings the rest back as usual. **Mer → Visa alla dolda fönster
 
 ## Storage
 
-`Durable/links.sqlite` uses format version 2. A local identity uses the same columns and the same version. Version 1 had one owner per app and optional shares. It is read as it is, with the owner and shares as equal workspaces. The first save converts it in one transaction and leaves the original beside it as `links-v1.sqlite`. Older builds refuse version 2. To go back, quit Reprise and restore that copy.
+`Durable/links.sqlite` uses format version 3, keying saved apps by both bundle identifier and canonical installation location (`~/` for `~/Applications`, resolved Cryptex path for Safari). Version 1 had one owner per app and optional shares; version 2 stored apps and zones by bundle identifier alone without a location. Both older versions are read cleanly. When a save upgrades from version 1 or version 2, Reprise keeps the unchanged original beside it as `links-v1.sqlite` or `links-v2.sqlite` in one transaction, and enforces the 2 MiB size limit before committing so a failed save leaves the previous list readable. Older builds refuse later schema versions; to go back, quit Reprise and restore the matching backup copy.
+
+Legacy links loaded from version 1 or version 2 have an empty location. While no exact location-bound rule for the sole installed copy exists, an unambiguous sole installation continues to work and upgrades in place on the next save. If multiple installations share that bundle identifier or none is found, or if an exact rule for the sole copy already exists, the legacy rule never auto-restores, reopens, suggests or steals a sibling copy, and **Sparade fönsterkopplingar** flags it as **Oklar äldre koppling · Glöm och koppla om appen** until the user forgets it.
 
 ### A list that cannot be read
 
@@ -253,7 +255,7 @@ To take an old list back, quit Reprise and move the files out of the dated folde
 - An app that does not answer costs one read of at most 0.4 seconds when Reprise looks for unlinked windows, and its unlinked windows are left in view for that switch. That search starts no new read after one second in total, so many such apps can leave some windows in view. The notice after the switch says so. At a switch, linked windows of an app that does not answer are still read one by one. The look for linked windows out of view asks such an app once. After one missing answer its other windows are left as they are in that look. An app with more than 256 windows counts as not answering. The time with many real windows has not been measured. **Senaste byte** under **Fönsterlägen** shows it for each switch.
 - Two kinds of hidden AppKit surface are not counted as windows. One is the backing surface of a menu bar, matched against the actual screen geometry. The other is the 500 × 500 surface that AppKit keeps at the lower left corner of the primary display after text input starts. It is accepted once per process, only with that exact geometry and only when macOS lists its window number on no Space. A minimized window with exactly that frame on another Space could be mistaken for it. This case has not been tested.
 - Some apps keep other hidden surfaces. With a saved link of one workspace their windows in view are linked after a restart, see [several windows](#several-windows). With a saved link of several workspaces they are not, since Reprise cannot tell such a surface from a second window on another Space. Bringing the window forward still works. Which apps this concerns has not been measured.
-- Web apps and other locally signed apps are known by their bundle identifier alone, see [strict and local identity](#strict-and-local-identity).
+- Web apps and other locally signed apps are bound to their bundle identifier and canonical installation location, see [strict and local identity](#strict-and-local-identity). Wait-less upgrades from version 1 or 2 without a saved location only apply to a single installed copy.
 - A drag or window action during a restore check stops that attempt. A new one follows by itself.
 - A signature check that does not end within 60 seconds is not an answer about the app. Nothing is linked or reported, and the next pass checks again. The same check is not started again while it is still running.
 

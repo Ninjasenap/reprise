@@ -13,11 +13,11 @@ To stop one app from opening in a workspace, unlink it there with Hyper + W, or 
 - Every app that can have a [saved link](restore-links.md#what-is-saved) qualifies, except Finder. That includes Apple's apps, also Safari in its system folder, and locally signed apps such as web apps from Edge. Background apps and apps outside the application folders do not.
 - Finder is never opened and never asked for a window. It runs in every session, and a request to open it makes a new window. Its saved link only links its windows again.
 
-Reprise verifies the full signature of the only installed copy against the saved identity. It checks that the files are unchanged immediately before the request, and verifies the running process afterwards. A failure is reported once per app until Reprise restarts.
+Reprise verifies the full signature of the saved installation bundle against the saved identity. A location-bound link never falls back to another installation sharing the same bundle identifier, and requests a new application instance when another copy is already running so LaunchServices does not route to a sibling. Only a legacy link without a saved location requires a single installed copy across the standard folders. Reprise checks that the files are unchanged immediately before the request, and verifies both signature and canonical running location afterwards. A failure is reported once per app until Reprise restarts.
 
 A check that does not end within 60 seconds, the time in line included, is not a failure. Nothing was compared, so the app is neither confirmed nor refused. Reprise opens and links nothing from that check, reports nothing, and checks again at the next visit. The work of a check cannot be stopped, so Reprise does not start the same check again while the earlier one is still running. A check that hangs for good then holds one of the two places in line, and the other stays free for other apps. An app that was opened but could not be checked in time is left to the pass that [links running apps](restore-links.md), which checks it again.
 
-For an app with a [local identity](restore-links.md#strict-and-local-identity), the saved identity is the bundle identifier alone. Reprise then opens whatever validly signed build with that identifier is the only installed copy in the application folders. The process that starts must be valid, carry the same identifier and run from the bundle that was verified.
+For an app with a [local identity](restore-links.md#strict-and-local-identity), the saved identity pairs the bundle identifier with its canonical installation location (`~/Applications/...` or `/Applications/...`). Reprise verifies a validly signed build with that identifier at that exact location (never substituting another folder). The process that starts must be valid, carry the same identifier and run from the bundle that was verified.
 
 The app is opened without documents or activation. It gets no arguments. It may still restore windows, use the network or take focus by itself.
 
@@ -25,11 +25,11 @@ The app is opened without documents or activation. It gets no arguments. It may 
 
 A linked app can be running with no window here. After the same 0.6 seconds, Reprise counts its ordinary windows:
 
-- None: it asks the app for one, as a click in the Dock does, and waits up to 6 seconds.
-- Exactly one: it brings that window out and links it here.
+- None: after verifying the saved signature, it asks the app for one, as a click in the Dock does, and waits up to 6 seconds.
+- Exactly one: after verifying the saved signature, it brings that window out and links it here.
 - Several: it leaves them, since only the user can say which one is meant.
 
-Choosing such an app in Krans does the same at once, and takes the app's main window if there are several. The link is confirmed only when a window is in view. If none comes, Reprise says so and claims no link.
+Choosing such an app in Krans does the same at once, and takes the app's main window if there are several, verifying the signature first. The link is confirmed only when a window is in view. If none comes, Reprise says so and claims no link.
 
 ## Linking and placing
 

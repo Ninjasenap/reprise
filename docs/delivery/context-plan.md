@@ -2,7 +2,13 @@
 
 ## Resume here
 
-Start from current `main` on a new branch. Check Git and the installed signature before relying on the last verified build. Keep the version and build unchanged. P5 and P7 remain open. See [AGENTS.md](../../AGENTS.md), [launch review](launch-readiness.md) and the open checks below. Older branch, installation and rollback instructions in the dated log are historical.
+Start from current `main` on a new branch. Check Git and the installed signature before relying on the last verified build. Keep the version and build unchanged. P5 and P7 remain open (including live manual verification of two-installation ChatGPT/Codex switching and Finder window linking). See [AGENTS.md](../../AGENTS.md), [launch review](launch-readiness.md) and the open checks below. Older branch, installation and rollback instructions in the dated log are historical.
+
+## Installation identity (`AppKey`), 31 December 2026
+
+- Apps with a shared `CFBundleIdentifier` (such as ChatGPT and Codex on macOS, both carrying `com.openai.codex` under team `2DC432GLL2`) are now keyed across storage, signature checks, reopening, Krans, suggestions, Settings and assistant control by `(bundleID, canonical location)` (`AppKey`).
+- **Cluster 1** (`6d78ec0`, `565ec49`, `c58cab1`, `d62df0a`) implemented `LinkPolicy` canonical locations, `ResumeSignature` location verification, `DurableStore` schema v3 (`links-v2.sqlite` backup, pre-commit 2 MiB size check), `AutoLink` legacy absorption/precedence, `RestoreLinks`/`ResumeApps`/`DialWindow`/`DialApps`/`ContextSuggestion`/`NotedLinks`/`MinimizedLinks`/`SettingsPanelLinks`, plus fixes from a read-only Codex review (`verifyRestore` before showing an already running single window, legacy shadowing when an exact rule exists, pre-commit SQLite size check, dial key matching and duplicate Settings name labels). Cluster 1 passed `Scripts/check-commit.sh HEAD` (`1,309` tests in `RepriseAppTests` + all other targets with `-warnings-as-errors`), `REPRISE_TEST_INSTALLS=1 InstalledIdentityTests`, merged to `main` (`d62df0a`), and installed as signed debug candidate (`7ff9ecf702ad4651890f561c5b9220d0c293c324`).
+- **Cluster 2, Commit 4** (`18640e2`) removed the temporary bundle-only assistant bridge and migrated `AssistantApps`, `AssistantControl`, `AssistantWindows`, `AssistantReview`, `Desktop` and assistant tests to `AppKey`. Verified outside sandbox with `swift test -Xswiftc -warnings-as-errors` (`1,317` tests in `151` suites in `RepriseAppTests` + all other targets) and `REPRISE_TEST_INSTALLS=1 InstalledIdentityTests` (`C1 · Shared bundle ID, routing blocked.`). Remaining: documentation/criteria commit, Cluster 2 read-only review, clean commit gate, merge/push, candidate install and live checks. Local log: `.local/live-2026-12-31.md`.
 
 ## Evening verification, 30 December 2026
 
