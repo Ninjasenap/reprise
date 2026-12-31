@@ -44,11 +44,11 @@ final class AssistantControl {
         var created: ProjectBook.Project?
         var layout: (before: ProjectOptions, after: ProjectOptions)?
         /// Apps that were not linked to the workspace before.
-        var added: [String] = []
-        /// Those of them that the user had kept from being linked there automatically. In lower case.
-        var barred: Set<String> = []
+        var added: [AppKey] = []
+        /// Those of them that the user had kept from being linked there automatically.
+        var barred: Set<AppKey> = []
         /// Windows that were linked beside those that the app already had there.
-        var windows: [(bundleID: String, window: ManagedWindow)] = []
+        var windows: [(key: AppKey, window: ManagedWindow)] = []
         var zones: [Zone] = []
         var removed: [Removal] = []
         /// The catalogue around a settings change.
@@ -87,7 +87,7 @@ final class AssistantControl {
 
     /// A zone that the change replaced. With a window, only that one had the zone.
     struct Zone {
-        let bundleID: String
+        let key: AppKey
         let window: ManagedWindow?
         let before: SharedZone?
         let after: SharedZone?
@@ -98,10 +98,41 @@ final class AssistantControl {
     /// An app that was linked to the workspace. `app` is nil if the link was not saved.
     struct Removal {
         let entry: AssistantApps.Entry
+        var key: AppKey { entry.appKey }
         let app: LinkApp?
         let zone: SharedZone?
         /// Every window of the app that was linked there, each with its own zone.
         var windows: [(window: ManagedWindow, zone: SharedZone?)] = []
+    }
+
+    /// Look up the installation before filtering by workspace. An exact exclusion also shadows a legacy link.
+    static func rule(for key: AppKey, in saved: [DurableLink],
+                     soleKey: @MainActor (String) -> AppKey? = ResumeRunner.soleKey) -> DurableLink? {
+        if let exact = saved.first(where: { $0.key == key }) { return exact }
+        guard let legacy = saved.first(where: { $0.key == .legacy(key.bundleID) }),
+              soleKey(key.bundleID) == key else { return nil }
+        return legacy
+    }
+
+    /// Keep the original signing requirement when a sole installation takes over a legacy link.
+    /// This changes the stored identity only if the assistant actually saves the link.
+    static func bound(_ link: DurableLink, to key: AppKey) throws -> LinkApp {
+        let app = link.app
+        if app.appKey == key { return app }
+        guard app.isLegacy, app.appKey == .legacy(key.bundleID),
+              let bound = LinkApp(bundleID: app.bundleID, location: key.location, team: app.team,
+                                  requirement: app.requirement) else { throw Desktop.Problem.changed }
+        return bound
+    }
+
+    /// An ambiguous legacy rule must never borrow a running sibling's name or windows.
+    static func installations(_ links: [DurableLink],
+                              soleKey: @MainActor (String) -> AppKey? = ResumeRunner.soleKey) -> [DurableLink] {
+        RestoreRules.effective(links, soleKey: soleKey).compactMap { link in
+            guard link.key.isLegacy else { return link }
+            guard let key = soleKey(link.app.bundleID), let app = try? bound(link, to: key) else { return nil }
+            return DurableLink(app: app, workspaces: link.workspaces, zones: link.zones, excluded: link.excluded)
+        }
     }
 
     static let enabledKey = "assistantControlEnabled"
@@ -470,18 +501,21 @@ extension AppDelegate {
         var draft = AssistantEffects.Arrangement(client: client, workspace: plan.name, project: plan.project,
                                                  active: desktop.active)
         draft.links = zip(zip(found, arrangement.apps), plan.zones).map { pair, zone in
-            .init(name: pair.0.entry.name, bundleID: pair.0.entry.bundleID, window: pair.1.window, zone: pair.1.zone,
+            .init(name: pair.0.entry.name, bundleID: pair.0.entry.bundleID, location: pair.0.entry.location,
+                  window: pair.1.window, zone: pair.1.zone,
                   display: pair.1.display, place: zone.map { "\($0.display) \($0.index) \(words($0.template))" })
         }
-        draft.unlinks = removals.map { .init(name: $0.entry.name, bundleID: $0.entry.bundleID) }
+        draft.unlinks = removals.map {
+            .init(name: $0.entry.name, bundleID: $0.entry.bundleID, location: $0.entry.location)
+        }
         if let template = plan.template {
             draft.layout = words(template)
             if let project {
                 draft.current = words(project.template(for: currentScreen()?.repriseKey))
                 draft.displays = project.options.byDisplay.count
-                let placed = zip(found, plan.zones).filter { $1 != nil }.map { $0.0.entry.bundleID.lowercased() }
+                let placed = zip(found, plan.zones).filter { $1 != nil }.map { $0.0.entry.appKey }
                 draft.strays = assistantStrays(in: project.id, with: template,
-                                               except: Set(placed + removals.map { $0.entry.bundleID.lowercased() }))
+                                               except: Set(placed + removals.map(\.key)))
             }
         }
         draft.show = arrangement.show
@@ -490,15 +524,15 @@ extension AppDelegate {
     }
 
     /// Linked apps whose zone would not exist in a new layout, apart from those that the request places or unlinks.
-    private func assistantStrays(in id: UUID, with template: ZoneTemplate, except handled: Set<String>) -> [String] {
+    private func assistantStrays(in id: UUID, with template: ZoneTemplate, except handled: Set<AppKey>) -> [String] {
         func stray(_ zone: SharedZone?) -> Bool { zone.map { $0.layout(for: template) == nil } ?? false }
-        let rules = ((try? desktop.assistantLinks()) ?? []).filter { $0.workspaces.contains(id) }
+        let rules = ((try? assistantRules()) ?? []).filter { $0.workspaces.contains(id) }
         let live = desktop.assistantMembers(in: id).filter { member in
-            !rules.contains { $0.key == member.bundleID?.lowercased() }
+            !rules.contains { $0.key == member.key }
         }
         let names = rules.filter { !handled.contains($0.key) && stray($0.zones[id]) }
-            .map { AssistantApps.entry(of: $0.app.bundleID).name }
-            + live.filter { !handled.contains($0.bundleID?.lowercased() ?? "") && stray($0.zone) }.map(\.name)
+            .map { AssistantApps.entry(of: $0.key).name }
+            + live.filter { $0.key.map(handled.contains) != true && stray($0.zone) }.map(\.name)
         return Self.unique(names)
     }
 
@@ -540,17 +574,22 @@ extension AppDelegate {
             + Desktop.listed(projects.map(\.name)) + ".")
     }
 
+    /// Apply precedence across all workspaces before selecting the rules for one of them.
+    func assistantRules() throws -> [DurableLink] {
+        try AssistantControl.installations(desktop.assistantLinks())
+    }
+
     private func assistantStatus() throws -> String {
-        let links = try desktop.assistantLinks()
+        let links = try assistantRules()
         let current = currentScreen()?.repriseKey
         let screens = NSScreen.screens
         func number(_ key: String) -> Int? { screens.firstIndex { $0.repriseKey == key }.map { $0 + 1 } }
-        func app(_ name: String, _ id: String?, _ zone: SharedZone?, in project: ProjectBook.Project,
+        func app(_ name: String, _ key: AppKey?, _ zone: SharedZone?, in project: ProjectBook.Project,
                  saved: Bool) -> [String: Any] {
             var value: [String: Any] = ["app": name, "saved": saved]
-            if let id {
-                value["bundle_id"] = id
-                value["running"] = !LinkedCopies.running(id).isEmpty
+            if let key {
+                value["bundle_id"] = key.bundleID
+                value["running"] = !LinkedCopies.running(key: key).isEmpty
             }
             if let zone {
                 if zone.layout(for: project.template(for: zone.display)) != nil { value["zone"] = zone.index + 1 }
@@ -563,16 +602,16 @@ extension AppDelegate {
             let template = project.template(for: current)
             let saved = links.filter { $0.workspaces.contains(project.id) }
             let live = desktop.assistantMembers(in: project.id).filter { member in
-                !saved.contains { $0.key == member.bundleID?.lowercased() }
+                !saved.contains { $0.key == member.key }
             }
             return [
                 "id": project.id.uuidString, "name": project.name, "active": project.id == desktop.active.id,
                 "layout": ["name": template.name, "widths": template.widths.map(String.init).joined(separator: "/"),
                            "heights": template.proposalHeights, "zones": template.zoneCount] as [String: Any],
                 "apps": saved.map { rule in
-                    app(AssistantApps.entry(of: rule.app.bundleID).name, rule.app.bundleID, rule.zones[project.id],
+                    app(AssistantApps.entry(of: rule.key).name, rule.key, rule.zones[project.id],
                         in: project, saved: true)
-                } + live.map { app($0.name, $0.bundleID, $0.zone, in: project, saved: false) },
+                } + live.map { app($0.name, $0.key, $0.zone, in: project, saved: false) },
             ]
         }
         var status: [String: Any] = [
@@ -596,25 +635,32 @@ extension AppDelegate {
     }
 
     private func assistantCatalogue(_ query: String) async -> String {
-        let entries = await assistantEntries().available
+        Self.assistantCatalogue(query, in: await assistantEntries().available)
+    }
+
+    static func assistantCatalogue(_ query: String, in entries: [AssistantApps.Entry]) -> String {
         let hits = query.isEmpty ? entries : entries.filter { AssistantApps.mentions(query, $0) }
         guard !hits.isEmpty else {
             return "Ingen app matchar \(query). En menyradsapp går att koppla först när den visar ett fönster."
         }
-        return hits.map {
-            "\($0.name) (\($0.bundleID))"
-                + (LinkPolicy.isStandardLocation($0.url) ? "" : ", kan bara kopplas tills Reprise avslutas")
+        let copies = Dictionary(grouping: entries) { $0.bundleID.lowercased() }
+        return hits.map { entry in
+            let shared = copies[entry.bundleID.lowercased(), default: []].count > 1
+            let location = shared ? ", \(entry.location)" : ""
+            return "\(entry.name) (\(entry.bundleID)\(location))"
+                + (LinkPolicy.isStandardLocation(entry.url) ? "" : ", kan bara kopplas tills Reprise avslutas")
         }.joined(separator: "\n")
     }
 
     /// `menuBar` lists installed apps that cannot be linked now, because they have no window.
     private func assistantEntries() async -> (available: [AssistantApps.Entry], menuBar: [AssistantApps.Entry]) {
         let installed = await Task.detached(priority: .userInitiated) { AssistantApps.installed() }.value
-        let saved = Set(((try? desktop.assistantLinks()) ?? []).map(\.key))
+        let saved: Set<AppKey> = Set(((try? desktop.assistantLinks()) ?? [])
+            .filter { !$0.workspaces.isEmpty }.map(\.key))
         let available = AssistantApps.available(installed, running: AssistantApps.running(), saved: saved)
-        // By identifier, since an app can have another name among the available ones than among the installed.
-        let listed = Set(available.map { $0.bundleID.lowercased() })
-        return (available, installed.filter { !listed.contains($0.bundleID.lowercased()) })
+        // By installation, since an app can have another name among the available ones than among the installed.
+        let listed = Set(available.map(\.appKey))
+        return (available, installed.filter { !listed.contains($0.appKey) })
     }
 }
 
@@ -698,11 +744,10 @@ extension AppDelegate {
         let zone: SharedZone?
         /// Nil for the app's latest window.
         var window: ManagedWindow?
-        var id: String { entry.bundleID }
+        var key: AppKey { entry.appKey }
         @MainActor var process: NSRunningApplication? {
             if let window { return window.application }
-            let copies = LinkedCopies.running(id)
-            return copies.first { $0.bundleURL?.path == entry.url.path } ?? copies.first
+            return LinkedCopies.running(key: key).first
         }
     }
 
@@ -734,50 +779,52 @@ extension AppDelegate {
         let mark = desktop.assistantPlacementMark
         let project = try prepareAssistantProject(plan, change: &change)
         change.project = project
-        let barred = Set(try desktop.assistantLinks().filter { $0.excluded.contains(project) }.map(\.key))
+        let original = try desktop.assistantLinks()
 
         for var removal in removals {
-            removal.windows = desktop.assistantLinkedWindows(of: removal.entry.bundleID, in: project)
-            try desktop.unlinkAssistantApp(removal.entry.bundleID, from: project, excluding: true)
+            removal.windows = desktop.assistantLinkedWindows(of: removal.key, in: project)
+            try desktop.unlinkAssistantApp(removal.key, from: project, excluding: true)
             change.removed.append(removal)
         }
         if !removals.isEmpty { automaticLinks.putAway() }
-        let before = try desktop.assistantLinks().filter { $0.workspaces.contains(project) }
+        let before = removals.isEmpty ? original : try desktop.assistantLinks()
         let members = desktop.assistantMembers(in: project)
         var linked: [AssistantTarget] = [], notes: [String] = []
         for target in targets {
-            let id = target.id
-            let rule = before.first { $0.key == id.lowercased() }
-            let member = members.first { $0.bundleID?.lowercased() == id.lowercased() }
+            let key = target.key
+            let rule = AssistantControl.rule(for: key, in: before).flatMap { $0.workspaces.contains(project) ? $0 : nil }
+            let member = members.first { $0.key == key }
             let known = rule != nil || member != nil
             let wasLinked = target.window.map { desktop.assistantIsMember($0, of: project) }
             let earlier = target.window.map { desktop.assistantZone(of: $0, in: project) }
                 ?? rule?.zones[project] ?? member?.zone
-            let note = try linkForAssistant(target, in: project, known: known || change.added.contains(id))
+            let note = try linkForAssistant(target, in: project, known: known || change.added.contains(key))
             if let note { notes.append(note.text) }
             guard note?.unlinked != true else { continue }
             linked.append(target)
             if !known {
-                if !change.added.contains(id) { change.added.append(id) }
-                if barred.contains(id.lowercased()) { change.barred.insert(id.lowercased()) }
+                if !change.added.contains(key) { change.added.append(key) }
+                if AssistantControl.rule(for: key, in: original)?.excluded.contains(project) == true {
+                    change.barred.insert(key)
+                }
             } else {
                 // The link also saves the zone for the app, which is another value than the window's own.
                 let kept = rule?.zones[project]
                 let saved: (before: SharedZone?, after: SharedZone?)? =
                     target.app != nil && target.zone != nil && kept != target.zone ? (kept, target.zone) : nil
                 if let window = target.window, wasLinked == false {
-                    if desktop.assistantIsMember(window, of: project) { change.windows.append((id, window)) }
-                    if saved != nil { change.zones.append(.init(bundleID: id, window: window, before: nil, after: nil, saved: saved)) }
+                    if desktop.assistantIsMember(window, of: project) { change.windows.append((key, window)) }
+                    if saved != nil { change.zones.append(.init(key: key, window: window, before: nil, after: nil, saved: saved)) }
                 } else if let zone = target.zone {
                     let live = target.window == nil ? member?.zone : earlier
                     if live != zone || saved != nil {
-                        change.zones.append(.init(bundleID: id, window: target.window, before: live, after: zone, saved: saved))
+                        change.zones.append(.init(key: key, window: target.window, before: live, after: zone, saved: saved))
                     }
                 }
             }
             if target.app == nil, note == nil {
-                notes.append("Kopplingen för \(target.entry.name) gäller tills Reprise avslutas, eftersom appen inte "
-                    + "är entydigt installerad i en mapp för program eller saknar godkänd signatur.")
+                notes.append("Kopplingen för \(target.entry.name) gäller tills Reprise avslutas, eftersom appen "
+                    + "ligger utanför mapparna för program.")
             }
         }
         updateLabel()
@@ -835,7 +882,7 @@ extension AppDelegate {
     /// handled by `showForAssistant`.
     private func linkForAssistant(_ target: AssistantTarget, in project: UUID,
                                   known: Bool) throws -> (text: String, unlinked: Bool)? {
-        let id = target.id, name = target.entry.name
+        let name = target.entry.name
         if let app = target.app { try desktop.saveAssistantLink(app, in: project, zone: target.zone) }
         guard let process = target.process else {
             return target.app == nil ? ("\(name) kopplades inte, eftersom appen har avslutats.", true) : nil
@@ -848,7 +895,7 @@ extension AppDelegate {
             guard project == desktop.active.id, !known else {
                 return ("\(name) är kopplad, men det öppna fönstret kunde inte tas med.", false)
             }
-            try desktop.forgetAssistantLink(id, in: project)
+            try desktop.forgetAssistantLink(target.key, in: project)
             return ("\(name) kopplades inte, eftersom inget fönster kunde visas.", true)
         }
     }
@@ -856,13 +903,15 @@ extension AppDelegate {
     /// Shows a window of every app in the active workspace and puts it in its zone. Opens what is closed, and asks an
     /// app without a window for one. Returns what could not be shown.
     private func showForAssistant(_ targets: [AssistantTarget], in project: UUID, switched: Bool,
-                                  added: [String], relaid: Bool = false, change: UUID? = nil) -> [String] {
+                                  added: [AppKey], relaid: Bool = false, change: UUID? = nil) -> [String] {
         var windows: [(window: ManagedWindow, name: String)] = [], notes: [String] = []
         for target in targets {
-            let id = target.id, name = target.entry.name
+            let name = target.entry.name
             guard let process = target.process else {
                 // A switch opens closed apps by itself, unless the user has turned that off.
-                if !switched || !ResumeService.shared.enabled { openLinkedApp(target.app?.appKey ?? .legacy(id), service: .shared) }
+                if let app = target.app, !switched || !ResumeService.shared.enabled {
+                    openLinkedApp(app.appKey, service: .shared)
+                }
                 continue
             }
             do {
@@ -871,9 +920,10 @@ extension AppDelegate {
                     windows.append((window, name))
                 } else if let app = target.app {
                     // Finder is never asked. A window that the user opens meanwhile is still linked.
-                    notes.append(LinkPolicy.opens(id) ? "Ber \(name) om ett fönster." : "\(name) har inget fönster öppet.")
-                    askForAssistant(app, name: name, process: process, in: project, added: added.contains(id),
-                                    change: change)
+                    notes.append(LinkPolicy.opens(target.key.bundleID)
+                        ? "Ber \(name) om ett fönster." : "\(name) har inget fönster öppet.")
+                    askForAssistant(app, key: target.key, name: name, process: process, in: project,
+                                    added: added.contains(target.key), change: change)
                 }
             } catch { notes.append("\(name) visar inget fönster här än.") }
         }
@@ -882,15 +932,17 @@ extension AppDelegate {
     }
 
     /// The app is running without any window. A new link is taken back if none comes.
-    private func askForAssistant(_ app: LinkApp, name: String, process: NSRunningApplication, in project: UUID,
-                                 added: Bool, change: UUID?) {
+    private func askForAssistant(_ app: LinkApp, key: AppKey, name: String, process: NSRunningApplication,
+                                 in project: UUID, added: Bool, change: UUID?) {
         let request = assistant.outcome?.id, visit = desktop.visit
         // Marked now, so that the switch does not ask the same app too.
         automaticLinks.reopened.opened(process.processIdentifier)
         Task { @MainActor [weak self] in
             guard let self else { return }
             let wanted: @MainActor (LinkApp) -> Bool = { [weak self] app in
-                (try? self?.desktop.assistantLinks())?.contains { $0.app == app && $0.workspaces.contains(project) } == true
+                guard let links = try? self?.desktop.assistantLinks(),
+                      let rule = AssistantControl.rule(for: key, in: links) else { return false }
+                return rule.app == app && rule.workspaces.contains(project)
             }
             let linked = await reopenWindow(of: app, process: process, in: project, wanted: wanted)
             if linked { return automaticLinks.reopened.finished(process.processIdentifier, linked: true) }
@@ -900,9 +952,9 @@ extension AppDelegate {
             // Undone or unlinked meanwhile, so there is nothing to report.
             guard let desktop, wanted(app) else { return }
             if added, !desktop.hasWindow(of: process, in: project) {
-                try? desktop.forgetAssistantLink(app.bundleID, in: project)
+                try? desktop.forgetAssistantLink(key, in: project)
                 // Only in the record of the change that linked it, never in a later one.
-                if let change, assistant.change?.id == change { assistant.change?.added.removeAll { $0 == app.bundleID } }
+                if let change, assistant.change?.id == change { assistant.change?.added.removeAll { $0 == key } }
             }
             let place = desktop.book.projects.first { $0.id == project }?.name ?? ""
             let text = added ? MissingWindow.failure(name, here: place) : "\(name) visade inget fönster."
@@ -945,7 +997,7 @@ extension AppDelegate {
     private typealias Found = AssistantFound
 
     /// Finds each app and confirms who signed it. An app that is already linked somewhere keeps its saved identity.
-    /// A running app that cannot be saved gets a link for this run only.
+    /// Only running apps outside the application folders can be linked for this run alone.
     private func assistantTargets(_ wanted: [ControlRequest.App]) async throws -> [Found] {
         guard !wanted.isEmpty else { return [] }
         let saved = try desktop.assistantLinks()
@@ -962,49 +1014,46 @@ extension AppDelegate {
                 throw AssistantFailure("Flera appar matchar \(app.name): \(Desktop.listed(names)). Inget har ändrats.")
             }
         }
-        guard Self.distinct(zip(found, wanted).map { ($0.bundleID, $1.window) }) else {
+        guard Self.distinct(zip(found, wanted).map { ($0.appKey, $1.window) }) else {
             throw AssistantFailure("Samma app står flera gånger. Ange olika fönster med window från reprise_windows. Inget har ändrats.")
         }
         let windows = try zip(found, wanted).map { entry, app -> ManagedWindow? in
             guard let number = app.window else { return nil }
-            let entryKey = AppKey.forBundle(bundleID: entry.bundleID, url: entry.url)
             guard let window = assistant.windows[number], !window.closed,
-                  AppKey.forProcess(window.application) == entryKey else {
+                  AppKey.forProcess(window.application) == entry.appKey else {
                 throw AssistantFailure("Fönster \(number) finns inte eller hör inte till \(entry.name). Läs reprise_windows igen. Inget har ändrats.")
             }
             return window
         }
-        var apps: [String: LinkApp] = [:]
-        for entry in found where apps[entry.bundleID] == nil {
-            let entryKey = AppKey.forBundle(bundleID: entry.bundleID, url: entry.url)
-            let sole = ResumeRunner.soleKey(for: entry.bundleID)
-            let matchingSaved = saved.filter { $0.key == entry.bundleID.lowercased() }
-            let runningCopies = LinkedCopies.running(entry.bundleID)
-            let ambiguous = matchingSaved.count > 1 || (sole != nil && sole != entryKey)
-                || runningCopies.contains { AppKey.forProcess($0) != entryKey }
-            if ambiguous {
-                throw AssistantFailure("\(entry.name) finns på flera ställen eller ligger utanför mapparna för program. Inget har ändrats.")
-            }
-            if let known = matchingSaved.first, sole == entryKey, known.app.isLegacy || known.app.appKey == entryKey {
-                apps[entry.bundleID] = known.app
+        var apps: [AppKey: LinkApp] = [:]
+        var targets: [Found] = []
+        for (entry, window) in zip(found, windows) {
+            let key = entry.appKey
+            if let app = apps[key] {
+                targets.append((entry, app, window))
                 continue
             }
-            let single = sole == entryKey
-            if single {
-                apps[entry.bundleID] = try? await ResumeSignature.run {
-                    try ResumeSignature.identify(bundleID: entry.bundleID, at: entry.url)
+            if let known = AssistantControl.rule(for: key, in: saved) {
+                apps[key] = try AssistantControl.bound(known, to: key)
+            } else if LinkPolicy.isStandardLocation(entry.url) {
+                guard LinkPolicy.resolved(entry.url) != nil,
+                      let app = try? await ResumeSignature.run({
+                          try ResumeSignature.identify(bundleID: entry.bundleID, at: entry.url)
+                      }), app.appKey == key else {
+                    throw AssistantFailure("Signaturen för \(entry.name) kunde inte bekräftas. Inget har ändrats.")
                 }
+                apps[key] = app
+            } else if LinkedCopies.running(key: key).isEmpty {
+                throw AssistantFailure("\(entry.name) ligger utanför mapparna för program och är inte öppen. Inget har ändrats.")
             }
-            guard apps[entry.bundleID] == nil, runningCopies.isEmpty else { continue }
-            throw AssistantFailure(single ? "Signaturen för \(entry.name) kunde inte bekräftas. Inget har ändrats."
-                : "\(entry.name) finns på flera ställen eller ligger utanför mapparna för program. Inget har ändrats.")
+            targets.append((entry, apps[key], window))
         }
-        return zip(found, windows).map { ($0, apps[$0.bundleID], $1) }
+        return targets
     }
 
     /// The same app may be named more than once only if every mention has a window of its own.
-    static func distinct(_ items: [(bundleID: String, window: Int?)]) -> Bool {
-        Dictionary(grouping: items) { $0.bundleID.lowercased() }.values.allSatisfy { mentions in
+    static func distinct(_ items: [(key: AppKey, window: Int?)]) -> Bool {
+        Dictionary(grouping: items, by: \.key).values.allSatisfy { mentions in
             let numbers = mentions.compactMap(\.window)
             return mentions.count == 1 || (numbers.count == mentions.count && Set(numbers).count == numbers.count)
         }
@@ -1018,14 +1067,14 @@ extension AppDelegate {
     private func assistantRemovals(_ names: [String], in project: UUID?) throws -> [AssistantControl.Removal] {
         guard !names.isEmpty else { return [] }
         guard let project else { throw AssistantFailure("En ny arbetsyta har inga appar att koppla loss.") }
-        let rules = try desktop.assistantLinks().filter { $0.workspaces.contains(project) }
-        var linked = rules.map {
-            AssistantControl.Removal(entry: AssistantApps.entry(of: $0.app.bundleID), app: $0.app, zone: $0.zones[project])
+        let rules = try assistantRules().filter { $0.workspaces.contains(project) }
+        var linked = rules.map { rule in
+            AssistantControl.Removal(entry: AssistantApps.entry(of: rule.key),
+                                     app: rule.app, zone: rule.zones[project])
         }
         for member in desktop.assistantMembers(in: project) {
-            guard let id = member.bundleID,
-                  !linked.contains(where: { $0.entry.bundleID.lowercased() == id.lowercased() }) else { continue }
-            linked.append(.init(entry: AssistantApps.entry(of: id), app: nil, zone: member.zone))
+            guard let key = member.key, !linked.contains(where: { $0.key == key }) else { continue }
+            linked.append(.init(entry: AssistantApps.entry(of: key), app: nil, zone: member.zone))
         }
         // Two linked apps that show the same name are called by their file names, as in the catalogue.
         linked = zip(linked, AssistantApps.distinct(linked.map(\.entry))).map {
@@ -1118,7 +1167,7 @@ extension AppDelegate {
         if let project = change.project {
             if desktop.book.projects.contains(where: { $0.id == project }) {
                 undoArrangement(change, in: project, &result)
-            } else if change.created != nil || change.layout != nil || !(change.added + change.zones.map(\.bundleID)).isEmpty
+            } else if change.created != nil || change.layout != nil || !change.added.isEmpty || !change.zones.isEmpty
                         || !change.windows.isEmpty || !change.removed.isEmpty {
                 result.left.append("Arbetsytan finns inte längre.")
             }
@@ -1132,20 +1181,20 @@ extension AppDelegate {
 
     private func undoArrangement(_ change: AssistantControl.Change, in project: UUID, _ result: inout AssistantUndo.Outcome) {
         let links = (try? desktop.assistantLinks()) ?? []
-        func linked(_ id: String) -> Bool {
-            links.contains { $0.key == id.lowercased() && $0.workspaces.contains(project) }
-                || !desktop.assistantLinkedWindows(of: id, in: project).isEmpty
+        func linked(_ key: AppKey) -> Bool {
+            AssistantControl.rule(for: key, in: links)?.workspaces.contains(project) == true
+                || !desktop.assistantLinkedWindows(of: key, in: project).isEmpty
         }
         // An app that the user has already unlinked is as it was before the change.
         let added = change.added.filter(linked)
-        for id in added {
-            result.step("\(AssistantApps.entry(of: id).name) kunde inte kopplas loss.") {
-                try desktop.unlinkAssistantApp(id, from: project, excluding: change.barred.contains(id.lowercased()))
+        for key in added {
+            result.step("\(AssistantApps.entry(of: key).name) kunde inte kopplas loss.") {
+                try desktop.unlinkAssistantApp(key, from: project, excluding: change.barred.contains(key))
             }
         }
         for entry in change.windows where !entry.window.closed && desktop.assistantIsMember(entry.window, of: project) {
-            result.step("Ett fönster i \(AssistantApps.entry(of: entry.bundleID).name) kunde inte kopplas loss.") {
-                try desktop.unlinkAssistantApp(entry.bundleID, from: project, excluding: false, only: [entry.window])
+            result.step("Ett fönster i \(AssistantApps.entry(of: entry.key).name) kunde inte kopplas loss.") {
+                try desktop.unlinkAssistantApp(entry.key, from: project, excluding: false, only: [entry.window])
             }
         }
         if !added.isEmpty || !change.windows.isEmpty { automaticLinks.putAway() }
@@ -1164,7 +1213,7 @@ extension AppDelegate {
             if entry.before != entry.after {
                 // A window that is closed or unlinked since has no zone to put back.
                 let windows = (entry.window.map { [$0] }
-                    ?? desktop.assistantLinkedWindows(of: entry.bundleID, in: project).map(\.window))
+                    ?? desktop.assistantLinkedWindows(of: entry.key, in: project).map(\.window))
                     .filter { !$0.closed && desktop.assistantIsMember($0, of: project) }
                 let still = windows.filter { desktop.assistantZone(of: $0, in: project) == entry.after }
                 if still.isEmpty, !windows.isEmpty { kept = true }
@@ -1175,11 +1224,12 @@ extension AppDelegate {
                 }
             }
             guard let saved = entry.saved,
-                  let rule = (try? desktop.assistantLinks())?.first(where: { $0.key == entry.bundleID.lowercased() }),
+                  let current = try? desktop.assistantLinks(),
+                  let rule = AssistantControl.rule(for: entry.key, in: current),
                   rule.workspaces.contains(project) else { continue }
             if rule.zones[project] == saved.after {
                 result.step("En sparad zon kunde inte återställas.") {
-                    try desktop.setAssistantSavedZone(saved.before, of: entry.bundleID, in: project)
+                    try desktop.setAssistantSavedZone(saved.before, of: entry.key, in: project)
                 }
             } else { kept = true }
         }
@@ -1210,8 +1260,8 @@ extension AppDelegate {
                 if note?.unlinked != true { shown.append(target) }
             }
             // Each window brought its own zone. The one that was saved for the app is this.
-            if let app = entry.app, !shown.isEmpty, open.count > 0 {
-                try desktop.setAssistantSavedZone(entry.zone, of: app.bundleID, in: project)
+            if entry.app != nil, !shown.isEmpty, !open.isEmpty {
+                try desktop.setAssistantSavedZone(entry.zone, of: entry.key, in: project)
             }
         } catch {
             result.left.append("\(entry.entry.name) kunde inte kopplas tillbaka. " + error.localizedDescription)
@@ -1223,7 +1273,7 @@ extension AppDelegate {
         result.restored += 1
         result.notes += notes
         if project == desktop.active.id {
-            result.notes += showForAssistant(shown, in: project, switched: false, added: [entry.entry.bundleID])
+            result.notes += showForAssistant(shown, in: project, switched: false, added: [entry.key])
         }
     }
 

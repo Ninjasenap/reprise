@@ -2369,22 +2369,12 @@ extension Desktop {
 /// Called only by `AssistantControl`, which has checked the request and paused the automatic links.
 extension Desktop {
     /// Windows linked in this run. Reads only process-local state.
-    func assistantMembers(in project: UUID) -> [(bundleID: String?, name: String, zone: SharedZone?)] {
+    func assistantMembers(in project: UUID) -> [(key: AppKey?, name: String, zone: SharedZone?)] {
         group.members(in: project).filter { !$0.applicationEnded && browser.sessionOwner(of: $0) == nil }
-            .map { ($0.application.bundleIdentifier, $0.appName, group.zone(of: $0, in: project)) }
+            .map { (linkedKey(of: $0), $0.appName, group.zone(of: $0, in: project)) }
     }
 
-    /// The assistant still consumes bundle IDs. Keep this projection local to its read API.
-    struct AssistantLink {
-        let link: DurableLink
-        var key: String { link.app.bundleID.lowercased() }
-        var app: LinkApp { link.app }
-        var workspaces: Set<UUID> { link.workspaces }
-        var zones: [UUID: SharedZone] { link.zones }
-        var excluded: Set<UUID> { link.excluded }
-    }
-
-    func assistantLinks() throws -> [AssistantLink] { try autoLink.store.load().map(AssistantLink.init) }
+    func assistantLinks() throws -> [DurableLink] { try autoLink.store.load() }
 
     /// Saves the link at once, like a link that the user makes. Without a `zone`, a zone saved earlier remains.
     func saveAssistantLink(_ app: LinkApp, in project: UUID, zone: SharedZone?) throws {
@@ -2398,21 +2388,9 @@ extension Desktop {
         allowRestoring(app.appKey, in: project)
     }
 
-    /// A bundle-only assistant request cannot choose between installations.
-    private func assistantKey(_ bundleID: String) throws -> AppKey {
-        if let key = ResumeRunner.soleKey(for: bundleID) { return key }
-        let id = bundleID.lowercased()
-        var keys = Set(try assistantLinks().filter { $0.key == id }.map(\.app.appKey))
-        // Session-only links can have a location outside the application folders.
-        keys.formUnion(group.linked.compactMap { linkedKey(of: $0) }.filter { $0.bundleID.lowercased() == id })
-        guard keys.count <= 1 else { throw Problem.changed }
-        return keys.first ?? .legacy(bundleID)
-    }
-
     /// Takes back a link that was just saved, when no window could be shown.
-    func forgetAssistantLink(_ bundleID: String, in project: UUID) throws {
-        let key = try assistantKey(bundleID)
-        try autoLink.remove(key, from: project, excluding: false, legacyFallback: isSoleInstalled(key))
+    func forgetAssistantLink(_ key: AppKey, in project: UUID) throws {
+        try autoLink.remove(key, from: project, excluding: false, legacyFallback: key.isLegacy ? false : isSoleInstalled(key))
     }
 
     /// Every ordinary window in view, with its place in the active workspace. Titles are never read.
@@ -2479,8 +2457,8 @@ extension Desktop {
 
     /// Ends an app's links to one workspace. In the active one its windows are minimized, as when the user unlinks
     /// them. `excluding` also keeps the app from being linked there automatically. With `only`, just those windows.
-    func unlinkAssistantApp(_ bundleID: String, from project: UUID, excluding: Bool, only: [Window]? = nil) throws {
-        let key = try assistantKey(bundleID), only = only?.map(canonical)
+    func unlinkAssistantApp(_ key: AppKey, from project: UUID, excluding: Bool, only: [Window]? = nil) throws {
+        let only = only?.map(canonical)
         manualGeneration &+= 1
         for window in group.members(in: project) where !group.isPinned(window) && linkedKey(of: window) == key
             && only?.contains(where: { $0 === window }) != false {
@@ -2496,13 +2474,12 @@ extension Desktop {
         // Single windows leave the app's saved link as it is.
         guard only == nil else { return }
         if excluding { removedLinks[project, default: []].insert(key) }
-        try autoLink.remove(key, from: project, excluding: excluding, legacyFallback: isSoleInstalled(key))
+        try autoLink.remove(key, from: project, excluding: excluding, legacyFallback: key.isLegacy ? false : isSoleInstalled(key))
     }
 
     /// The app's linked windows in one workspace, each with its zone. Pinned windows are left out, as when unlinking.
-    func assistantLinkedWindows(of bundleID: String, in project: UUID) -> [(window: Window, zone: SharedZone?)] {
-        guard let key = try? assistantKey(bundleID) else { return [] }
-        return group.members(in: project)
+    func assistantLinkedWindows(of key: AppKey, in project: UUID) -> [(window: Window, zone: SharedZone?)] {
+        group.members(in: project)
             .filter { !group.isPinned($0) && linkedKey(of: $0) == key }
             .map { ($0, group.zone(of: $0, in: project)) }
     }
@@ -2510,20 +2487,18 @@ extension Desktop {
     func assistantIsMember(_ window: Window, of project: UUID) -> Bool { group.isMember(canonical(window), of: project) }
 
     /// Changes only the zone that is saved for the app, not the zones of its open windows.
-    func setAssistantSavedZone(_ zone: SharedZone?, of bundleID: String, in project: UUID) throws {
-        let key = try assistantKey(bundleID)
-        _ = try autoLink.setZone(zone, for: key, in: project, legacyFallback: isSoleInstalled(key))
+    func setAssistantSavedZone(_ zone: SharedZone?, of key: AppKey, in project: UUID) throws {
+        _ = try autoLink.setZone(zone, for: key, in: project, legacyFallback: key.isLegacy ? false : isSoleInstalled(key))
     }
 
     /// Changes when a placement replaces what Ångra placering would take back. An assistant's undo moves windows
     /// back only while this has the value that its own change left, so that it never takes back the user's placement.
     var assistantPlacementMark: Int { placements.recorded }
 
-    func setAssistantZone(_ zone: SharedZone?, of bundleID: String, in project: UUID) throws {
-        let key = try assistantKey(bundleID)
+    func setAssistantZone(_ zone: SharedZone?, of key: AppKey, in project: UUID) throws {
         for window in group.members(in: project) where linkedKey(of: window) == key {
             try group.setZone(zone, for: window, in: project)
         }
-        _ = try autoLink.setZone(zone, for: key, in: project, legacyFallback: isSoleInstalled(key))
+        _ = try autoLink.setZone(zone, for: key, in: project, legacyFallback: key.isLegacy ? false : isSoleInstalled(key))
     }
 }

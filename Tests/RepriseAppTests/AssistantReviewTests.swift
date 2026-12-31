@@ -312,7 +312,7 @@ struct AssistantReviewTests {
         let book = try ProjectBook(names: ["Alfa", "Beta"])
         var change = AssistantControl.Change(summary: "Skapade arbetsytan Beta.", previous: UUID())
         change.created = book.projects[1]
-        change.added = ["test.notes"]
+        change.added = [.legacy("test.notes")]
         change.settings = (.init(linkAutomatically: true, unlinkMinimized: nil, reopenApps: nil),
                            .init(linkAutomatically: false, unlinkMinimized: nil, reopenApps: nil))
         let effects = AssistantEffects.undoing(client: "Syntet", change: change.id, summary: change.summary,

@@ -14,8 +14,8 @@ struct AssistantTests {
         try Desktop.linkAway(window, to: workspace, active: UUID(), zone: nil, group: group)
     }
 
-    private func entry(_ name: String, _ id: String) -> AssistantApps.Entry {
-        .init(name: name, bundleID: id, url: URL(fileURLWithPath: "/Applications/\(name).app"))
+    private func entry(_ name: String, _ id: String, folder: String = "/Applications") -> AssistantApps.Entry {
+        .init(name: name, bundleID: id, url: URL(fileURLWithPath: "\(folder)/\(name).app"))
     }
 
     @Test func findsTheAppThatIsMeant() {
@@ -28,6 +28,34 @@ struct AssistantTests {
         #expect(AssistantApps.match("Passwords.app", in: all) == .found(pass))
         #expect(AssistantApps.match("note", in: all) == .several(["Notes", "Notes Plus"]))
         #expect(AssistantApps.match("missing", in: all) == .none && AssistantApps.match(".app", in: all) == .none)
+    }
+
+    @Test func aSharedIdentifierNeedsANameOrLocation() {
+        let chat = entry("ChatGPT", "test.synthetic.shared", folder: "/Applications/Synthetic")
+        let codex = entry("Codex", "Test.Synthetic.Shared", folder: "/Applications/Synthetic")
+        let all = AssistantApps.available([chat], running: [chat, codex, codex], saved: [])
+        #expect(all == [chat, codex])
+        #expect(AssistantApps.match("test.synthetic.shared", in: all) == .several(["ChatGPT", "Codex"]))
+        #expect(AssistantApps.match("ChatGPT", in: all) == .found(chat))
+        #expect(AssistantApps.match("Codex", in: all) == .found(codex))
+        #expect(AssistantApps.match("/Applications/Synthetic/CODEX.app", in: all) == .found(codex))
+        #expect(AssistantApps.mentions("/Synthetic/Codex.app", codex))
+        #expect(!AssistantApps.mentions("/Synthetic/Codex.app", chat))
+        #expect(AppDelegate.assistantCatalogue("Codex", in: all)
+            == "Codex (Test.Synthetic.Shared, /Applications/Synthetic/Codex.app)")
+        #expect(AppDelegate.assistantCatalogue("", in: [chat]) == "ChatGPT (test.synthetic.shared)")
+    }
+
+    @Test func copiesWithTheSameNameAndIdentifierAreLabelledByLocation() {
+        let first = entry("Twin", "test.twin.app")
+        let second = AssistantApps.Entry(name: "TWIN", bundleID: "Test.Twin.app",
+                                         url: URL(fileURLWithPath: "/Applications/Sub/Twin.app"))
+        let copies = AssistantApps.distinct([first, second])
+        let labels = ["Twin (/Applications/Twin.app)", "TWIN (/Applications/Sub/Twin.app)"]
+        #expect(AssistantApps.labels(copies) == labels)
+        #expect(AssistantApps.match("Twin", in: copies) == .several(labels))
+        #expect(AssistantApps.match("test.twin.app", in: copies) == .several(labels))
+        #expect(AssistantApps.match("/Applications/Sub/Twin.app", in: copies) == .found(second))
     }
 
     /// Two web apps from one site can show the same name, with a file each.
@@ -88,18 +116,31 @@ struct AssistantTests {
         bar.menuBar = true
         let notes = entry("Notes", "test.notes")
         let outside = AssistantApps.Entry(name: "Local", bundleID: "test.local", url: URL(fileURLWithPath: "/tmp/Local.app"))
-        func names(_ running: [AssistantApps.Entry], _ saved: Set<String> = []) -> [String] {
+        func names(_ running: [AssistantApps.Entry], _ saved: Set<AppKey> = []) -> [String] {
             AssistantApps.available([bar, notes], running: running, saved: saved).map(\.name)
         }
-        #expect(names([]) == ["Notes"] && names([], ["test.bar"]) == ["Notes", "Synthetic Bar"])
+        #expect(names([]) == ["Notes"] && names([], [.legacy("test.bar")]) == ["Notes", "Synthetic Bar"])
         #expect(names([entry("Synthetic Bar", "Test.Bar"), outside]) == ["Local", "Notes", "Synthetic Bar"])
     }
 
+    @Test func aRunningOrSavedMenuBarAppDoesNotMakeItsSiblingAvailable() {
+        var first = entry("First", "test.bar"), second = entry("Second", "Test.Bar")
+        first.menuBar = true
+        second.menuBar = true
+        let installed = [first, second]
+        #expect(AssistantApps.available(installed, running: [], saved: [.legacy("test.bar")]).isEmpty)
+        #expect(AssistantApps.available(installed, running: [], saved: [second.appKey]) == [second])
+        #expect(AssistantApps.available(installed, running: [first], saved: []) == [first])
+    }
+
     @Test func severalWindowsOfOneAppNeedANumberEach() {
-        #expect(AppDelegate.distinct([("test.a", nil), ("test.b", nil)]))
-        #expect(AppDelegate.distinct([("test.a", 1), ("Test.A", 2)]))
-        #expect(!AppDelegate.distinct([("test.a", 1), ("Test.A", 1)]))
-        #expect(!AppDelegate.distinct([("test.a", 1), ("test.a", nil)]))
+        let first = entry("One", "test.a").appKey, same = entry("One", "Test.A").appKey
+        let copy = entry("Two", "test.a").appKey
+        #expect(AppDelegate.distinct([(first, nil), (entry("Other", "test.b").appKey, nil)]))
+        #expect(AppDelegate.distinct([(first, nil), (copy, nil)]))
+        #expect(AppDelegate.distinct([(first, 1), (same, 2)]))
+        #expect(!AppDelegate.distinct([(first, 1), (same, 1)]))
+        #expect(!AppDelegate.distinct([(first, 1), (first, nil)]))
     }
 
     @Test func aWindowNumberIsNeverReused() {

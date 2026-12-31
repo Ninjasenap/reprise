@@ -116,6 +116,7 @@ extension AssistantEffects {
     struct Link: Equatable {
         var name: String
         var bundleID: String
+        var location: String = ""
         /// The number that `reprise_windows` gave the window. Nil for the app's latest window.
         var window: Int?
         /// Counted from one.
@@ -129,6 +130,7 @@ extension AssistantEffects {
     struct Unlink: Equatable {
         var name: String
         var bundleID: String
+        var location: String = ""
     }
 
     struct Arrangement {
@@ -182,12 +184,15 @@ extension AssistantEffects {
                 + (visible ? " Stängda appar bland dem öppnas." : ""))
             effects.binding += plan.links.map {
                 "link \($0.bundleID.lowercased()) \($0.window ?? 0) \($0.place ?? "-")"
+                    + ($0.location.isEmpty ? "" : " " + $0.location.lowercased())
             }
         }
         if !plan.unlinks.isEmpty {
             effects.lines.append("Kopplar loss \(listed(plan.unlinks.map { name($0.name) })) från \(workspace)."
                 + (visible ? " Deras fönster minimeras." : ""))
-            effects.binding += plan.unlinks.map { "unlink " + $0.bundleID.lowercased() }
+            effects.binding += plan.unlinks.map {
+                "unlink " + $0.bundleID.lowercased() + ($0.location.isEmpty ? "" : " " + $0.location.lowercased())
+            }
         }
         if plan.show, plan.project != plan.active.id {
             effects.lines.append("Byter till \(workspace). " + hidden(workspace, unlinked: plan.hidesUnlinked))

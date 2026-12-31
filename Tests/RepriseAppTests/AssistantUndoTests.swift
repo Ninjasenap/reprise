@@ -225,7 +225,7 @@ struct AssistantUndoTests {
         change.summary = "Ändrade arbetsytan Alfa."
         change.project = UUID()
         #expect(change.isEmpty && change.parts.isEmpty)
-        change.added = ["test.notes"]
+        change.added = [.legacy("test.notes")]
         #expect(!change.isEmpty && change.parts == ["Kopplar loss det som kopplades. Fönster i arbetsytan som visas minimeras."])
         #expect(AssistantControl.Change(summary: "x", previous: UUID()).isEmpty == false)
         #expect(AssistantControl.Change().id != AssistantControl.Change().id)

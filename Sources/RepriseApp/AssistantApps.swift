@@ -13,6 +13,9 @@ enum AssistantApps {
         /// The name that macOS shows, when `name` is the file's name instead because several apps share it.
         var shared: String?
 
+        var appKey: AppKey { AppKey.forBundle(bundleID: bundleID, url: url) }
+        var location: String { appKey.location }
+
         /// The name of the bundle file. Two apps in one folder never share it.
         var file: String { AssistantText.line(url.deletingPathExtension().lastPathComponent) }
     }
@@ -20,7 +23,7 @@ enum AssistantApps {
     enum Match: Equatable {
         case found(Entry)
         case none
-        /// Names to ask about. Those that are alike carry their identifiers.
+        /// Names to ask about. Those that are alike carry their identifiers or locations.
         case several([String])
     }
 
@@ -43,10 +46,10 @@ enum AssistantApps {
         installed(from: sources(home: home)) { LinkPolicy.resolved($0, home: home) }
     }
 
-    /// The first folder wins, as when Reprise looks for the only copy of an app. `place` gives the bundle to list
+    /// List each copy once, even when two paths lead to the same bundle. `place` gives the bundle to list
     /// for a path, or nil if no link may be saved for an app there.
     static func installed(from sources: [Source], place: (URL) -> URL?) -> [Entry] {
-        var entries: [String: Entry] = [:]
+        var entries: [AppKey: Entry] = [:]
         for source in sources {
             let folder = URL(fileURLWithPath: source.folder, isDirectory: true)
             collect(folder, names: source.names, depth: 0, place: place, into: &entries)
@@ -56,13 +59,13 @@ enum AssistantApps {
 
     private static func inOrder(_ first: Entry, _ second: Entry) -> Bool {
         let order = first.name.localizedStandardCompare(second.name)
-        return order == .orderedSame ? first.bundleID < second.bundleID : order == .orderedAscending
+        return order == .orderedSame ? first.appKey < second.appKey : order == .orderedAscending
     }
 
     /// A link to a folder is skipped. A link to an app is listed only where `place` follows it, which the policy
     /// does for `/Applications/Safari.app` alone. The entry then names the real bundle.
     private static func collect(_ folder: URL, names: [String]?, depth: Int, place: (URL) -> URL?,
-                                into entries: inout [String: Entry]) {
+                                into entries: inout [AppKey: Entry]) {
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
         let items = names?.map { folder.appendingPathComponent($0, isDirectory: true) }
             ?? (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys,
@@ -82,9 +85,10 @@ enum AssistantApps {
             else { continue }
             let info = bundle.infoDictionary ?? [:]
             guard !ResumePolicy.isBackground(info) else { continue }
-            if entries[id.lowercased()] == nil {
-                entries[id.lowercased()] = Entry(name: name(of: plain), bundleID: id, url: plain,
-                                                  menuBar: ResumePolicy.isMenuBar(info))
+            let key = AppKey.forBundle(bundleID: id, url: plain)
+            if entries[key] == nil {
+                entries[key] = Entry(name: name(of: plain), bundleID: id, url: plain,
+                                     menuBar: ResumePolicy.isMenuBar(info))
             }
         }
     }
@@ -100,20 +104,30 @@ enum AssistantApps {
     }
 
     /// What can be linked now. A menu bar app counts only while it has a place in the Dock, or if it is `saved`.
-    static func available(_ installed: [Entry], running: [Entry], saved: Set<String>) -> [Entry] {
-        let active = Set(running.map { $0.bundleID.lowercased() })
-        var known = Set(installed.map { $0.bundleID.lowercased() })
-        let listed = installed.filter {
-            let id = $0.bundleID.lowercased()
-            return !$0.menuBar || active.contains(id) || saved.contains(id)
+    static func available(_ installed: [Entry], running: [Entry], saved: Set<AppKey>) -> [Entry] {
+        let active = Set(running.map(\.appKey))
+        var known = Set(installed.map(\.appKey))
+        let counts = Dictionary(installed.map { ($0.bundleID.lowercased(), 1) }, uniquingKeysWith: +)
+        let listed = installed.filter { entry in
+            guard entry.menuBar else { return true }
+            let key = entry.appKey
+            return active.contains(key) || saved.contains(key)
+                || (counts[key.bundleID.lowercased()] == 1 && saved.contains(.legacy(key.bundleID)))
         }
-        return distinct(listed + running.filter { known.insert($0.bundleID.lowercased()).inserted }).sorted(by: inOrder)
+        return distinct(listed + running.filter { known.insert($0.appKey).inserted }).sorted(by: inOrder)
     }
 
     /// The entry of an app that is already linked. Two installed copies must not hide its name.
     @MainActor
-    static func entry(of bundleID: String) -> Entry {
-        let url = ResumeRunner.location(of: bundleID) ?? LinkedCopies.running(bundleID).first?.bundleURL
+    static func entry(of key: AppKey) -> Entry {
+        let bundleID = key.bundleID
+        if !key.isLegacy {
+            let path = LinkPolicy.expandLocation(key.location)
+                ?? URL(fileURLWithPath: key.location, isDirectory: true)
+            let url = LinkPolicy.resolved(path) ?? path
+            return Entry(name: name(of: url), bundleID: bundleID, url: url)
+        }
+        let url = ResumeRunner.location(of: bundleID) ?? LinkedCopies.running(key: key).first?.bundleURL
             ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
         guard let url else {
             return Entry(name: bundleID, bundleID: bundleID, url: URL(fileURLWithPath: "/Applications/\(bundleID).app"))
@@ -150,22 +164,30 @@ enum AssistantApps {
         return result
     }
 
-    /// Whether a search text is part of any of the app's names or of its identifier.
+    /// Search names, identifiers and locations.
     static func mentions(_ query: String, _ entry: Entry) -> Bool {
         let wanted = fold(query)
-        return [entry.name, entry.file, entry.bundleID, entry.shared].contains { $0.map(fold)?.contains(wanted) == true }
+        return [entry.name, entry.file, entry.bundleID, entry.shared, entry.location].contains {
+            $0.map(fold)?.contains(wanted) == true
+        }
     }
 
-    /// An identifier or the exact name that Reprise shows wins. Then the name that macOS shows or the file's name,
-    /// and last a part of any of them, which must point to a single app.
+    /// Prefer the full location, then the identifier, then names and parts of names.
     static func match(_ query: String, in entries: [Entry]) -> Match {
-        let wanted = fold(query.hasSuffix(".app") ? String(query.dropLast(4)) : query)
+        let exact = fold(query)
+        if exact.hasPrefix("/") || exact.hasPrefix("~/") {
+            let hits = entries.filter { fold($0.location) == exact }
+            if hits.count == 1 { return .found(hits[0]) }
+            if hits.count > 1 { return .several(labels(hits)) }
+        }
+        let wanted = exact.hasSuffix(".app") ? String(exact.dropLast(4)) : exact
         guard !wanted.isEmpty else { return .none }
         func names(_ entry: Entry) -> [String] {
             ([entry.name, entry.file] + (entry.shared.map { [$0] } ?? [])).map(fold)
         }
-        if let entry = entries.first(where: { fold($0.bundleID) == wanted }) { return .found(entry) }
         let tests: [(Entry) -> Bool] = [
+            { exact != wanted && fold($0.bundleID) == exact },
+            { fold($0.bundleID) == wanted },
             { fold($0.name) == wanted },
             { names($0).contains(wanted) },
             // "Word" means Microsoft Word, not an app with "password" in its name.
@@ -180,9 +202,15 @@ enum AssistantApps {
         return .none
     }
 
-    /// Hits with the same name are told apart by their identifiers, which `match` also accepts.
+    /// Use locations when even the identifier cannot tell two names apart.
     static func labels(_ hits: [Entry]) -> [String] {
         let counts = Dictionary(hits.map { (fold($0.name), 1) }, uniquingKeysWith: +)
-        return hits.map { counts[fold($0.name)] == 1 ? $0.name : "\($0.name) (\($0.bundleID))" }
+        let copies = Dictionary(hits.map { ([fold($0.name), fold($0.bundleID)], 1) }, uniquingKeysWith: +)
+        return hits.map { entry in
+            let name = fold(entry.name)
+            guard counts[name] != 1 else { return entry.name }
+            let unique = copies[[name, fold(entry.bundleID)]] == 1
+            return "\(entry.name) (\(unique ? entry.bundleID : entry.location))"
+        }
     }
 }

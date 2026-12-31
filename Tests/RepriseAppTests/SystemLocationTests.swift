@@ -202,38 +202,42 @@ struct SystemLocationTests {
 
     /// A temporary tree with property lists only. No bundle in it can run.
     @Test func theCatalogueTakesOnlyTheNamedAppFromAFolderOfHelpers() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        func bundle(_ path: String, _ id: String, _ extra: [String: Any] = [:]) throws {
-            _ = try self.bundle(root.appendingPathComponent(path), id, extra)
-        }
-        try bundle("Applications/One.app", "test.one")
-        try bundle("Applications/Suite/Two.app", "test.two")
-        try bundle("Applications/One.app/Contents/Helpers/Inner.app", "test.inner")
-        try bundle("Applications/Daemon.app", "test.daemon", ["LSBackgroundOnly": true])
-        try bundle("Applications/Bar.app", "test.bar", ["LSUIElement": true])
-        try bundle("Core/Finder.app", "test.finder")
-        try bundle("Core/Helper.app", "test.helper")
-        try bundle("Core/Sub/Deep.app", "test.deep")
-        try bundle("Core/Applications/Tool.app", "test.tool")
-        try bundle("Cryptex/Browser.app", "test.browser")
-        // A second copy is not listed.
-        try bundle("Cryptex/One.app", "test.one")
+        try withHome { root in
+            func bundle(_ path: String, _ id: String, _ extra: [String: Any] = [:]) throws {
+                _ = try self.bundle(root.appendingPathComponent(path), id, extra)
+            }
+            try bundle("Applications/One.app", "test.one")
+            try bundle("Applications/Suite/Two.app", "test.two")
+            try bundle("Applications/One.app/Contents/Helpers/Inner.app", "test.inner")
+            try bundle("Applications/Daemon.app", "test.daemon", ["LSBackgroundOnly": true])
+            try bundle("Applications/Bar.app", "test.bar", ["LSUIElement": true])
+            try bundle("Core/Finder.app", "test.finder")
+            try bundle("Core/Helper.app", "test.helper")
+            try bundle("Core/Sub/Deep.app", "test.deep")
+            try bundle("Core/Applications/Tool.app", "test.tool")
+            try bundle("Cryptex/Browser.app", "test.browser")
+            // Both copies count, but a link to the same bundle as the browser does not add another entry.
+            try bundle("Cryptex/One.app", "test.one")
+            let browser = root.appendingPathComponent("Cryptex/Browser.app", isDirectory: true)
+            let link = root.appendingPathComponent("Applications/Browser.app")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: browser)
 
-        let base = root.path
-        let sources: [AssistantApps.Source] = [
-            .init(folder: base + "/Applications"), .init(folder: base + "/Missing"), .init(folder: base + "/Cryptex"),
-            .init(folder: base + "/Core/Applications"), .init(folder: base + "/Core", names: ["Finder.app", "Gone.app"]),
-        ]
-        let found = AssistantApps.installed(from: sources) { $0 }
-        #expect(found.map(\.bundleID) == ["test.bar", "test.browser", "test.finder", "test.one", "test.tool", "test.two"])
-        #expect(found.map(\.name) == ["Bar", "Browser", "Finder", "One", "Tool", "Two"])
-        #expect(found.map(\.menuBar) == [true, false, false, false, false, false])
-        #expect(found.first { $0.bundleID == "test.one" }?.url.path.hasSuffix("/Applications/One.app") == true)
-        #expect(found.first { $0.bundleID == "test.browser" }?.url.path.hasSuffix("/Cryptex/Browser.app") == true)
-        // The policy has the last word.
-        let tool = AssistantApps.installed(from: sources) { $0.lastPathComponent == "Tool.app" ? $0 : nil }
-        #expect(tool.map(\.bundleID) == ["test.tool"])
+            let base = root.path
+            let sources: [AssistantApps.Source] = [
+                .init(folder: base + "/Applications"), .init(folder: base + "/Missing"), .init(folder: base + "/Cryptex"),
+                .init(folder: base + "/Core/Applications"), .init(folder: base + "/Core", names: ["Finder.app", "Gone.app"]),
+            ]
+            let found = AssistantApps.installed(from: sources) { $0.path == link.path ? browser : $0 }
+            #expect(found.map(\.bundleID) == ["test.bar", "test.browser", "test.finder", "test.one", "test.one", "test.tool", "test.two"])
+            #expect(found.map(\.name) == ["Bar", "Browser", "Finder", "One", "One", "Tool", "Two"])
+            #expect(found.map(\.menuBar) == [true, false, false, false, false, false, false])
+            let copies = found.filter { $0.bundleID == "test.one" }
+            #expect(copies.map(\.url.path) == [base + "/Applications/One.app", base + "/Cryptex/One.app"])
+            #expect(found.first { $0.bundleID == "test.browser" }?.url.path.hasSuffix("/Cryptex/Browser.app") == true)
+            // The policy has the last word.
+            let tool = AssistantApps.installed(from: sources) { $0.lastPathComponent == "Tool.app" ? $0 : nil }
+            #expect(tool.map(\.bundleID) == ["test.tool"])
+        }
     }
 
     /// A link in an application folder is not an app there. Only the link to Safari is followed, to its real place.

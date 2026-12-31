@@ -159,11 +159,11 @@ extension AppDelegate {
         func stray(_ zone: SharedZone?) -> Bool {
             zone.map { $0.layout(for: project.template(for: $0.display)) == nil } ?? true
         }
-        let rules = ((try? desktop.assistantLinks()) ?? []).filter { $0.workspaces.contains(id) }
+        let rules = ((try? assistantRules()) ?? []).filter { $0.workspaces.contains(id) }
         let live = desktop.assistantMembers(in: id).filter { member in
-            !rules.contains { $0.key == member.bundleID?.lowercased() }
+            !rules.contains { $0.key == member.key }
         }
-        let names = rules.filter { stray($0.zones[id]) }.map { AssistantApps.entry(of: $0.app.bundleID).name }
+        let names = rules.filter { stray($0.zones[id]) }.map { AssistantApps.entry(of: $0.key).name }
             + live.filter { stray($0.zone) }.map(\.name)
         guard !names.isEmpty else { return [] }
         return ["Utan zon i layouten: \(Desktop.listed(Self.unique(names))). Ange en zon för varje app som ska ha en."]

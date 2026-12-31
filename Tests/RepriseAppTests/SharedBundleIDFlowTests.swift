@@ -120,6 +120,96 @@ struct SharedBundleIDFlowTests {
         #expect(legacyWithExact.filter(\.ambiguousLegacy).map(\.key) == [legacy.key])
     }
 
+    @Test func assistantEntriesKeepTheExactLocationEvenWhenTheBundleIsMissing() {
+        for location in [one, two, "/Volumes/Synthetic/One.app"] {
+            let key = AppKey(bundleID: id, location: location)
+            let entry = AssistantApps.entry(of: key)
+            #expect(entry.appKey == key)
+            #expect(entry.location == location)
+            #expect(AssistantApps.match(location, in: [entry]) == .found(entry))
+        }
+    }
+
+    @Test func theAssistantUsesLegacyIdentityOnlyForAnUnambiguousInstallationWithoutAnExactRule() throws {
+        let project = UUID()
+        let first = try rule(one, in: project), second = try rule(two, in: project)
+        let legacy = try rule("", in: project)
+        let excluded = try #require(DurableLink(app: first.app, workspaces: [], excluded: [project]))
+        let rules = [legacy, second, excluded]
+        #expect(AssistantControl.rule(for: first.key, in: rules, soleKey: { _ in first.key }) == excluded)
+        #expect(AssistantControl.rule(for: second.key, in: rules, soleKey: { _ in nil }) == second)
+        #expect(AssistantControl.rule(for: first.key, in: [legacy], soleKey: { _ in first.key }) == legacy)
+        #expect(AssistantControl.rule(for: second.key, in: [legacy], soleKey: { _ in first.key }) == nil)
+        #expect(AssistantControl.rule(for: first.key, in: [legacy, second], soleKey: { _ in nil }) == nil)
+    }
+
+    @Test func theAssistantListsOnlyResolvedRulesAndKeepsTheOriginalSigner() throws {
+        let project = UUID()
+        let first = try rule(one, in: project), second = try rule(two, in: project)
+        let signer = try #require(LinkApp(bundleID: id, team: "ABCDEFGHIJ", requirement: "synthetic requirement"))
+        let old = try #require(DurableLink(app: signer, workspaces: [project]))
+        let ambiguous = AssistantControl.installations([old, first, second], soleKey: { _ in nil })
+        #expect(ambiguous == [first, second])
+        let shadowed = AssistantControl.installations([old, first], soleKey: { _ in first.key })
+        #expect(shadowed == [first])
+        let sole = AssistantControl.installations([old], soleKey: { _ in first.key })
+        #expect(sole.map(\.key) == [first.key])
+        #expect(sole.first?.app.team == signer.team)
+        #expect(sole.first?.app.requirement == signer.requirement)
+        #expect(sole.first?.workspaces == [project])
+    }
+
+    @Test func approvalCannotTransferToAnotherInstallationWithTheSameName() throws {
+        let active = try ProjectBook(names: ["Alfa", "Beta"]).projects[0]
+        func effects(link: String, unlink: String) -> AssistantEffects {
+            var plan = AssistantEffects.Arrangement(client: "Syntet", workspace: active.name, project: active.id, active: active)
+            plan.links = [.init(name: "Twin", bundleID: id, location: link)]
+            plan.unlinks = [.init(name: "Twin", bundleID: id, location: unlink)]
+            return .arranging(plan)
+        }
+        let asked = effects(link: one, unlink: two)
+        try AssistantEffects.confirm(asked) { effects(link: one.uppercased(), unlink: two.uppercased()) }
+        for changed in [effects(link: two, unlink: two), effects(link: one, unlink: one)] {
+            #expect(asked.lines == changed.lines)
+            #expect(asked.binding != changed.binding)
+            #expect(throws: AssistantFailure.self) { try AssistantEffects.confirm(asked) { changed } }
+        }
+        #expect(effects(link: "", unlink: "").binding.suffix(2) == ["link \(id) 0 -", "unlink \(id)"])
+    }
+
+    #if DEBUG
+    @Test func assistantUndoRestoresExclusionsAndSavedZonesIndependentlyForEachCopy() throws {
+        _ = NSApplication.shared
+        try withRoot { root in
+            let desktop = try Desktop(directory: root.appendingPathComponent("Catalogue", isDirectory: true))
+            let delegate = AppDelegate(testing: desktop, directory: root)
+            let project = desktop.active.id, display = UUID().uuidString
+            let first = try rule(one, in: project), second = try rule(two, in: project)
+            let left = try #require(SharedZone(display: display, template: .preset(.halves), index: 0))
+            let right = try #require(SharedZone(display: display, template: .preset(.halves), index: 1))
+            try desktop.saveAssistantLink(first.app, in: project, zone: left)
+            try desktop.saveAssistantLink(second.app, in: project, zone: left)
+            try desktop.setAssistantZone(right, of: second.key, in: project)
+            let saved = try desktop.assistantLinks()
+            #expect(saved.first { $0.key == first.key }?.zones[project] == left)
+            #expect(saved.first { $0.key == second.key }?.zones[project] == right)
+
+            var change = AssistantControl.Change(summary: "Ändrade arbetsytan.", project: project)
+            change.added = [first.key]
+            change.barred = [first.key]
+            change.zones = [.init(key: second.key, window: nil, before: nil, after: nil, saved: (left, right))]
+            delegate.assistant.change = change
+            _ = try delegate.undoForAssistant()
+            let restored = try desktop.assistantLinks()
+            #expect(restored.first { $0.key == first.key }?.excluded == [project])
+            #expect(restored.first { $0.key == second.key }?.zones[project] == left)
+            #expect(!desktop.wasRemoved(second.key, from: project))
+            try desktop.forgetAssistantLink(second.key, in: project)
+            #expect(try desktop.assistantLinks().map(\.key) == [first.key])
+        }
+    }
+    #endif
+
     @Test func suggestionsAndDismissalsStayWithTheirCopy() throws {
         let here = UUID(), a = UUID(), b = UUID()
         let first = try rule(one, in: a), second = try rule(two, in: b)
